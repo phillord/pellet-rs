@@ -1,0 +1,3164 @@
+{
+ "version": 1,
+ "roots": {
+  "whelk": {
+   "env": "WHELK_RS_FIXTURES",
+   "default": "../../../whelk-rs/master/src/data/inference-tests"
+  },
+  "data": {
+   "default": "data"
+  }
+ },
+ "entries": [
+  {
+   "id": "whelk/go-extract",
+   "source": "whelk-rs inference-tests",
+   "root": "whelk",
+   "path": "go-extract/go-extract-asserted.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "subsumptions",
+    "entailed": "go-extract/go-extract-entailed.owx"
+   }
+  },
+  {
+   "id": "whelk/object-property-assertion-ranges",
+   "source": "whelk-rs inference-tests",
+   "root": "whelk",
+   "path": "object-property-assertion-ranges/object-property-assertion-ranges-asserted.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "subsumptions",
+    "entailed": "object-property-assertion-ranges/object-property-assertion-ranges-entailed.owx",
+    "not_entailed": "object-property-assertion-ranges/object-property-assertion-ranges-invalid.owx"
+   }
+  },
+  {
+   "id": "whelk/object-property-ranges",
+   "source": "whelk-rs inference-tests",
+   "root": "whelk",
+   "path": "object-property-ranges/object-property-ranges-asserted.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "subsumptions",
+    "entailed": "object-property-ranges/object-property-ranges-entailed.owx",
+    "not_entailed": "object-property-ranges/object-property-ranges-invalid.owx"
+   }
+  },
+  {
+   "id": "whelk/skeletons",
+   "source": "whelk-rs inference-tests",
+   "root": "whelk",
+   "path": "skeletons/skeletons-asserted.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "subsumptions",
+    "entailed": "skeletons/skeletons-entailed.owx",
+    "not_entailed": "skeletons/skeletons-invalid.owx"
+   }
+  },
+  {
+   "id": "whelk/transitive-existential-conjunction",
+   "source": "whelk-rs inference-tests",
+   "root": "whelk",
+   "path": "transitive-existential-conjunction/transitive-existential-conjunction-asserted.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "subsumptions",
+    "entailed": "transitive-existential-conjunction/transitive-existential-conjunction-entailed.owx"
+   }
+  },
+  {
+   "id": "wg/DisjointClasses-002",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/DisjointClasses-002.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "inconsistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-different-individuals-2-annotation-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-different-individuals-2-annotation-ar.premise.ofn",
+   "format": "ofn",
+   "status": "None",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-different-individuals-2-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-different-individuals-2-ar.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-different-individuals-3-annotation-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-different-individuals-3-annotation-ar.premise.ofn",
+   "format": "ofn",
+   "status": "None",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-different-individuals-3-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-different-individuals-3-ar.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-disjoint-classes-2-annotation-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-disjoint-classes-2-annotation-ar.premise.ofn",
+   "format": "ofn",
+   "status": "None",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-disjoint-classes-2-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-disjoint-classes-2-ar.premise.ofn",
+   "format": "ofn",
+   "status": "None",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-disjoint-classes-3-annotation-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-disjoint-classes-3-annotation-ar.premise.ofn",
+   "format": "ofn",
+   "status": "None",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-disjoint-classes-3-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-disjoint-classes-3-ar.premise.ofn",
+   "format": "ofn",
+   "status": "None",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-domain-range-simple-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-domain-range-simple-ar.premise.ofn",
+   "format": "ofn",
+   "status": "None",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-equivalent-classes-2-annotation-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-equivalent-classes-2-annotation-ar.premise.ofn",
+   "format": "ofn",
+   "status": "None",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-equivalent-classes-2-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-equivalent-classes-2-ar.premise.ofn",
+   "format": "ofn",
+   "status": "None",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-equivalent-classes-3-annotation-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-equivalent-classes-3-annotation-ar.premise.ofn",
+   "format": "ofn",
+   "status": "None",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-equivalent-classes-3-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-equivalent-classes-3-ar.premise.ofn",
+   "format": "ofn",
+   "status": "None",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-no-builtin-prefixes-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-no-builtin-prefixes-ar.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-ontology-annotation-annotation-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-ontology-annotation-annotation-ar.premise.ofn",
+   "format": "ofn",
+   "status": "None",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-propertychain-2-annotated-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-propertychain-2-annotated-ar.premise.ofn",
+   "format": "ofn",
+   "status": "None",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-propertychain-2-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-propertychain-2-ar.premise.ofn",
+   "format": "ofn",
+   "status": "None",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/FS2RDF-same-individual-2-ar",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/FS2RDF-same-individual-2-ar.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/New-Feature-AnnotationAnnotations-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-AnnotationAnnotations-001.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/New-Feature-AxiomAnnotations-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-AxiomAnnotations-001.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/New-Feature-BottomDataProperty-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-BottomDataProperty-001.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "inconsistent"
+   }
+  },
+  {
+   "id": "wg/New-Feature-BottomObjectProperty-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-BottomObjectProperty-001.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "inconsistent"
+   }
+  },
+  {
+   "id": "wg/New-Feature-Keys-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-Keys-001.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/New-Feature-Keys-001.conclusion.ofn"
+   }
+  },
+  {
+   "id": "wg/New-Feature-Keys-002",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-Keys-002.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "inconsistent"
+   }
+  },
+  {
+   "id": "wg/New-Feature-Keys-003",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-Keys-003.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/New-Feature-Keys-003.conclusion.ofn"
+   }
+  },
+  {
+   "id": "wg/New-Feature-Keys-004",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-Keys-004.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "not_entails",
+    "non_conclusion": "owl2-wg/New-Feature-Keys-004.nonconclusion.ofn"
+   }
+  },
+  {
+   "id": "wg/New-Feature-Keys-005",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-Keys-005.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/New-Feature-Keys-006",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-Keys-006.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "inconsistent"
+   }
+  },
+  {
+   "id": "wg/New-Feature-Keys-007",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-Keys-007.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "not_entails",
+    "non_conclusion": "owl2-wg/New-Feature-Keys-007.nonconclusion.ofn"
+   }
+  },
+  {
+   "id": "wg/New-Feature-NegativeDataPropertyAssertion-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-NegativeDataPropertyAssertion-001.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "inconsistent"
+   }
+  },
+  {
+   "id": "wg/New-Feature-NegativeObjectPropertyAssertion-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-NegativeObjectPropertyAssertion-001.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "inconsistent"
+   }
+  },
+  {
+   "id": "wg/New-Feature-ObjectPropertyChain-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-ObjectPropertyChain-001.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/New-Feature-ObjectPropertyChain-001.conclusion.ofn"
+   }
+  },
+  {
+   "id": "wg/New-Feature-ObjectPropertyChain-BJP-002",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-ObjectPropertyChain-BJP-002.premise.ofn",
+   "format": "ofn",
+   "status": "Proposed",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/New-Feature-ObjectPropertyChain-BJP-002.conclusion.ofn"
+   }
+  },
+  {
+   "id": "wg/New-Feature-ObjectPropertyChain-BJP-003",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-ObjectPropertyChain-BJP-003.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/New-Feature-ObjectPropertyChain-BJP-003.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/New-Feature-ObjectPropertyChain-BJP-004",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-ObjectPropertyChain-BJP-004.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "not_entails",
+    "non_conclusion": "owl2-wg/New-Feature-ObjectPropertyChain-BJP-004.nonconclusion.owl"
+   }
+  },
+  {
+   "id": "wg/New-Feature-ReflexiveProperty-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-ReflexiveProperty-001.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/New-Feature-ReflexiveProperty-001.conclusion.ofn"
+   }
+  },
+  {
+   "id": "wg/New-Feature-SelfRestriction-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-SelfRestriction-001.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/New-Feature-SelfRestriction-001.conclusion.ofn"
+   }
+  },
+  {
+   "id": "wg/New-Feature-SelfRestriction-002",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/New-Feature-SelfRestriction-002.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/New-Feature-SelfRestriction-002.conclusion.ofn"
+   }
+  },
+  {
+   "id": "wg/Plus and Minus Zero are Distinct",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/Plus and Minus Zero are Distinct.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "inconsistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-AnnotationProperty-003",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-AnnotationProperty-003.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-AnnotationProperty-004",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-AnnotationProperty-004.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-I4.6-005",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-I4.6-005.premise.owl",
+   "format": "rdf_xml",
+   "status": "Proposed",
+   "expected": {
+    "kind": "not_entails",
+    "non_conclusion": "owl2-wg/WebOnt-I4.6-005.nonconclusion.owl"
+   },
+   "alternative_semantics": true
+  },
+  {
+   "id": "wg/WebOnt-I4.6-005-Direct",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-I4.6-005-Direct.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-I4.6-005-Direct.conclusion.owl"
+   },
+   "alternative_semantics": true
+  },
+  {
+   "id": "wg/WebOnt-I5.26-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-I5.26-001.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-I5.26-002",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-I5.26-002.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-I5.26-005",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-I5.26-005.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-I5.26-010",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-I5.26-010.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-I5.26-010.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/WebOnt-I5.5-005",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-I5.5-005.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-I5.5-005.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/WebOnt-I5.8-011",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-I5.8-011.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-I5.8-011.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/WebOnt-Nothing-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-Nothing-001.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "inconsistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-Ontology-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-Ontology-001.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-Ontology-001.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/WebOnt-Restriction-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-Restriction-001.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "inconsistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-Restriction-002",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-Restriction-002.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "inconsistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-Thing-003",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-Thing-003.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "inconsistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-Thing-004",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-Thing-004.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   },
+   "alternative_semantics": true
+  },
+  {
+   "id": "wg/WebOnt-Thing-005",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-Thing-005.premise.owl",
+   "format": "rdf_xml",
+   "status": "Proposed",
+   "expected": {
+    "kind": "inconsistent"
+   },
+   "alternative_semantics": true
+  },
+  {
+   "id": "wg/WebOnt-backwardCompatibleWith-002",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-backwardCompatibleWith-002.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-differentFrom-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-differentFrom-001.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-differentFrom-001.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/WebOnt-disjointWith-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-disjointWith-001.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-disjointWith-001.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/WebOnt-disjointWith-003",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-disjointWith-003.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-disjointWith-004",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-disjointWith-004.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-disjointWith-005",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-disjointWith-005.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-disjointWith-006",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-disjointWith-006.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-disjointWith-007",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-disjointWith-007.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-disjointWith-008",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-disjointWith-008.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-disjointWith-009",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-disjointWith-009.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-equivalentClass-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-equivalentClass-001.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-equivalentClass-001.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/WebOnt-equivalentClass-002",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-equivalentClass-002.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-equivalentClass-002.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/WebOnt-equivalentClass-003",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-equivalentClass-003.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-equivalentClass-003.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/WebOnt-equivalentClass-008",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-equivalentClass-008.premise.owl",
+   "format": "rdf_xml",
+   "status": "Proposed",
+   "expected": {
+    "kind": "not_entails",
+    "non_conclusion": "owl2-wg/WebOnt-equivalentClass-008.nonconclusion.owl"
+   },
+   "alternative_semantics": true
+  },
+  {
+   "id": "wg/WebOnt-equivalentClass-008-Direct",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-equivalentClass-008-Direct.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-equivalentClass-008-Direct.conclusion.owl"
+   },
+   "alternative_semantics": true
+  },
+  {
+   "id": "wg/WebOnt-equivalentProperty-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-equivalentProperty-001.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-equivalentProperty-001.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/WebOnt-equivalentProperty-002",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-equivalentProperty-002.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-equivalentProperty-002.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/WebOnt-equivalentProperty-003",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-equivalentProperty-003.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-equivalentProperty-003.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/WebOnt-imports-011",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-imports-011.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-imports-011.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/WebOnt-imports-013",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-imports-013.input.owl",
+   "format": "rdf_xml",
+   "status": "None",
+   "expected": {
+    "kind": "profile",
+    "profile": "EL"
+   }
+  },
+  {
+   "id": "wg/WebOnt-miscellaneous-302",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-miscellaneous-302.premise.owl",
+   "format": "rdf_xml",
+   "status": "Proposed",
+   "expected": {
+    "kind": "not_entails",
+    "non_conclusion": "owl2-wg/WebOnt-miscellaneous-302.nonconclusion.owl"
+   },
+   "alternative_semantics": true
+  },
+  {
+   "id": "wg/WebOnt-miscellaneous-302-Direct",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-miscellaneous-302-Direct.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-miscellaneous-302-Direct.conclusion.owl"
+   },
+   "alternative_semantics": true
+  },
+  {
+   "id": "wg/WebOnt-miscellaneous-303",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-miscellaneous-303.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/WebOnt-sameAs-001",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/WebOnt-sameAs-001.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/WebOnt-sameAs-001.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/bnode2somevaluesfrom",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/bnode2somevaluesfrom.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/bnode2somevaluesfrom.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/chain2trans1",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/chain2trans1.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "entails",
+    "conclusion": "owl2-wg/chain2trans1.conclusion.owl"
+   }
+  },
+  {
+   "id": "wg/owl2-rl-invalid-rightside-somevaluesfrom",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/owl2-rl-invalid-rightside-somevaluesfrom.premise.owl",
+   "format": "rdf_xml",
+   "status": "Approved",
+   "expected": {
+    "kind": "consistent"
+   }
+  },
+  {
+   "id": "wg/string-integer-clash",
+   "source": "OWL 2 WG test cases (semantics-direct)",
+   "root": "data",
+   "path": "owl2-wg/string-integer-clash.premise.ofn",
+   "format": "ofn",
+   "status": "Approved",
+   "expected": {
+    "kind": "inconsistent"
+   }
+  },
+  {
+   "id": "corpus/ACVD_ONTOLOGY",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ACVD_ONTOLOGY.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/AD-CDO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/AD-CDO.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/AEO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/AEO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/ALLERGIDOC",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ALLERGIDOC.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/AO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/AO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/ARO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ARO.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/ASSAYNODE",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ASSAYNODE.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/BCLION",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/BCLION.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/BCON",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/BCON.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/BCTT",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/BCTT.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/BERVO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/BERVO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/BIFO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/BIFO.ofn",
+   "format": "ofn",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/BKO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/BKO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/BNO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/BNO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/CARELEX",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/CARELEX.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/CDSSONTOBRIEF",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/CDSSONTOBRIEF.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/CKDO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/CKDO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/COPDO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/COPDO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/COVID19",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/COVID19.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/CRYOEM",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/CRYOEM.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/CSO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/CSO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/CSSO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/CSSO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/CSTD",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/CSTD.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "inconsistent",
+    "hermit": "inconsistent"
+   }
+  },
+  {
+   "id": "corpus/CTCAE",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/CTCAE.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/CWD",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/CWD.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/D3O",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/D3O.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "inconsistent",
+    "hermit": "inconsistent"
+   }
+  },
+  {
+   "id": "corpus/DDIEM",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/DDIEM.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/DFO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/DFO.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/DHMO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/DHMO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/DIAB",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/DIAB.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/DISDRIV",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/DISDRIV.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/DLORO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/DLORO.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/E-PPO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/E-PPO.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/ECOSIM",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ECOSIM.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/ELIG",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ELIG.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/EMAPA",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/EMAPA.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/ENDOH",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ENDOH.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/EOL",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/EOL.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/EPIE",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/EPIE.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "inconsistent",
+    "hermit": "inconsistent"
+   }
+  },
+  {
+   "id": "corpus/EPILONT",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/EPILONT.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/EPIP",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/EPIP.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "inconsistent",
+    "hermit": "inconsistent"
+   }
+  },
+  {
+   "id": "corpus/ESO_C",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ESO_C.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/EXON",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/EXON.ofn",
+   "format": "ofn",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/FAO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/FAO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/FDSAJFAHSJK",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/FDSAJFAHSJK.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "failed",
+    "hermit": "failed"
+   }
+  },
+  {
+   "id": "corpus/FGNHNS",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/FGNHNS.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/FNS-H",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/FNS-H.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/FOUR-M_VOCABS",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/FOUR-M_VOCABS.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/FTC",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/FTC.omn",
+   "format": "omn",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/FYPO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/FYPO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/GCBO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/GCBO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/GOLDTERMS",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/GOLDTERMS.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/HAMIDEHSGH",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/HAMIDEHSGH.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/HENEGEO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/HENEGEO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/HFO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/HFO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/HOM",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/HOM.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/HPIO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/HPIO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "failed",
+    "hermit": "failed"
+   }
+  },
+  {
+   "id": "corpus/HPO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/HPO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/HSAPDV",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/HSAPDV.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/HTO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/HTO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/ICW",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ICW.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/IDG_GL",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/IDG_GL.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/IFAR",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/IFAR.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/ILLNESSINJURY",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ILLNESSINJURY.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/IMOBO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/IMOBO.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/INO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/INO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/INSECTH",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/INSECTH.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/IRAEO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/IRAEO.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/ISO-ANNOTATIONS",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ISO-ANNOTATIONS.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "failed",
+    "hermit": "failed"
+   }
+  },
+  {
+   "id": "corpus/ISPO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ISPO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/LHN",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/LHN.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/LONGCOVID",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/LONGCOVID.ofn",
+   "format": "ofn",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "inconsistent",
+    "hermit": "inconsistent"
+   }
+  },
+  {
+   "id": "corpus/LUNGMAP_H_CELL",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/LUNGMAP_H_CELL.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/LUNGMAP_M_CELL",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/LUNGMAP_M_CELL.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/MEDEON",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/MEDEON.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/MEDICALINFO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/MEDICALINFO.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/MEDO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/MEDO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/METABUS",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/METABUS.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/MGBD",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/MGBD.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/MICRONT",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/MICRONT.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/MLTX",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/MLTX.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/MMUSDV",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/MMUSDV.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/MRO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/MRO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "failed"
+   }
+  },
+  {
+   "id": "corpus/NCCNEHR",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/NCCNEHR.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/NEUMORE",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/NEUMORE.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "failed",
+    "hermit": "failed"
+   }
+  },
+  {
+   "id": "corpus/NPDX",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/NPDX.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/NPI",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/NPI.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/OARCS",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/OARCS.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/OBOE",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/OBOE.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/OCDM",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/OCDM.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "failed",
+    "hermit": "failed"
+   }
+  },
+  {
+   "id": "corpus/OGCO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/OGCO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/OGR",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/OGR.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/OMP",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/OMP.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/ONL-TASKS",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ONL-TASKS.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/ONTOPARON_SOCIAL",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ONTOPARON_SOCIAL.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/ONTOPNEUMO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ONTOPNEUMO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/ONTOTOXNUC",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ONTOTOXNUC.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/ONTRISCAL",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ONTRISCAL.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "inconsistent",
+    "hermit": "inconsistent"
+   }
+  },
+  {
+   "id": "corpus/ORDO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/ORDO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/PATCT",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/PATCT.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/PATEL",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/PATEL.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/PATGV",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/PATGV.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/PATHLEX",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/PATHLEX.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/PATIT",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/PATIT.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/PATMHC",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/PATMHC.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/PCAO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/PCAO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/PE",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/PE.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/PHENX",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/PHENX.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "failed",
+    "hermit": "failed"
+   }
+  },
+  {
+   "id": "corpus/PINO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/PINO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/PTRANS",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/PTRANS.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/PU",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/PU.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/PVONTO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/PVONTO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "failed",
+    "hermit": "failed"
+   }
+  },
+  {
+   "id": "corpus/RAO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/RAO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/RDAO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/RDAO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "inconsistent",
+    "hermit": "inconsistent"
+   }
+  },
+  {
+   "id": "corpus/REPO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/REPO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/RNPRIO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/RNPRIO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/SBO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/SBO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/SCDO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/SCDO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/SIBO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/SIBO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/SOCPRES",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/SOCPRES.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/SOS",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/SOS.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/SYMP",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/SYMP.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/TAXRANK",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/TAXRANK.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/TCO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/TCO.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "timeout"
+   }
+  },
+  {
+   "id": "corpus/TESTEX",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/TESTEX.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/TEST_A",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/TEST_A.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/TEST_CBI",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/TEST_CBI.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/THESISDEMO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/THESISDEMO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/TM-CONST",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/TM-CONST.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/TM-MER",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/TM-MER.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/TM-OTHER-FACTORS",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/TM-OTHER-FACTORS.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/TM-SIGNS-AND-SYMPTS",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/TM-SIGNS-AND-SYMPTS.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/TML",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/TML.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/TOP-MENELAS",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/TOP-MENELAS.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/TTO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/TTO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/UNITSONT",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/UNITSONT.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/UO",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/UO.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/VFB_DRIVERS",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/VFB_DRIVERS.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/VRD",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/VRD.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/WWECA",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/WWECA.owx",
+   "format": "owl_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  },
+  {
+   "id": "corpus/suicideo",
+   "source": "ontology-corpus (BioPortal)",
+   "root": "data",
+   "path": "ontology-corpus/suicideo.owl",
+   "format": "rdf_xml",
+   "expected": {
+    "kind": "oracle",
+    "status": "pending"
+   },
+   "crosscheck": {
+    "elk": "ok",
+    "hermit": "ok"
+   }
+  }
+ ]
+}
