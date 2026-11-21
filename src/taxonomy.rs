@@ -12,6 +12,7 @@
 //! Not ported yet (needed only by the pass-2 `CDOptimizedTaxonomyBuilder`):
 //! per-node data maps, `merge`, `computeLCA`, depth statistics.
 
+pub mod builder;
 pub mod printer;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
