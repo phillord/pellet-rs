@@ -55,3 +55,5 @@ prints the taxonomy:
 Other commands: `pellet consistency|realize|unsatisfiable|...` (see
 `pellet help`). Progress and OWL API WARN lines go to stdout/stderr and must be
 filtered by the TSV runner (next task).
+
+FaCT++ / JFact cross-check runner: see `factpp.md`.
