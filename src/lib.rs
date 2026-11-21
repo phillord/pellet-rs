@@ -7,6 +7,7 @@ pub mod datatypes;
 pub mod el;
 pub mod fsm;
 pub mod kb;
+pub mod reasoner;
 pub mod tableau;
 pub mod taxonomy;
 pub mod tbox;

@@ -1,0 +1,2 @@
+# Conformance cases expected to fail: one manifest id per line, optional "# reason".
+# Remove a line when its case starts passing (the runner reports "UnexpectedPass").

@@ -25,3 +25,12 @@ Regenerate: `corpus/build_manifest.py` (env: `WHELK_RS`, `PELLET_JAVA`, `ONT_COR
 Test `tests/corpus_manifest.rs` checks that everything loads with horned-owl 5.0.0
 (`CORPUS_FULL=1` includes the large ontology-corpus entries). Some WG RDF/XML premises parse
 incompletely (OWL 1 style, undeclared entities); the test notes them but does not fail.
+
+## Conformance runner
+
+`tests/conformance.rs` runs a `pellet::reasoner::Reasoner` over every manifest entry
+(`cargo test --test conformance -- --nocapture` prints the per-case report). Today it
+runs the `NullReasoner`. Oracle results are read from `data/oracle/<id>.tsv` (so
+`data/oracle/corpus/<name>.tsv`, made by `oracle/run.sh`); entries without one are skipped.
+`known_failures.txt` lists ids expected to fail. Cases checked by named-class subsumption
+only skip conclusions with other axiom types.
