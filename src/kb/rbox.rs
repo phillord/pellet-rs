@@ -4,7 +4,7 @@
 //! (transitive, reflexive) are axioms rather than flags on a role object, so
 //! the loader stays a plain translation.
 
-use crate::terms::{RoleExpr, TermId};
+use crate::terms::{RoleExpr, RoleId, TermId};
 
 /// One asserted role axiom.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,5 +57,393 @@ impl RoleAxioms {
 
     pub fn is_empty(&self) -> bool {
         self.axioms.is_empty()
+    }
+}
+
+/// Prepared role information (Pellet `RBox.prepare` and `propagateDomainRange`).
+///
+/// Built from the asserted [`RoleAxioms`] for the EL slice: sub-role and
+/// super-role closure, sub-role chains, transitivity, reflexivity, and
+/// domains and ranges propagated down the hierarchy. Every query takes a
+/// [`RoleExpr`]; an inverse is a role in its own right, and every axiom is
+/// mirrored onto the inverses (`r <= s` gives `r- <= s-`, a chain
+/// `r1 o r2 <= s` gives `r2- o r1- <= s-`, `Transitive(r)` gives
+/// `Transitive(r-)`). Roles at or above `role_count` have no information.
+///
+/// Not yet covered, deferred to the DL phase with the loader: functional,
+/// symmetric, irreflexive, asymmetric and disjoint roles, simplicity
+/// checks, role automata (`fsm`) and dependency tracking. As in Pellet,
+/// reflexivity is not propagated to super-roles.
+#[derive(Clone, Debug, Default)]
+pub struct RoleBox {
+    subs: Vec<Vec<RoleExpr>>,
+    supers: Vec<Vec<RoleExpr>>,
+    chains: Vec<Vec<Vec<RoleExpr>>>,
+    transitive: Vec<bool>,
+    reflexive: Vec<bool>,
+    complex: Vec<bool>,
+    domains: Vec<Vec<TermId>>,
+}
+
+/// Dense index of a role expression: `2 * id` for named, `2 * id + 1` inverse.
+fn index(r: RoleExpr) -> usize {
+    match r {
+        RoleExpr::Named(id) => 2 * id.0 as usize,
+        RoleExpr::Inverse(id) => 2 * id.0 as usize + 1,
+    }
+}
+
+fn expr(i: usize) -> RoleExpr {
+    let id = RoleId((i / 2) as u32);
+    if i % 2 == 0 {
+        RoleExpr::Named(id)
+    } else {
+        RoleExpr::Inverse(id)
+    }
+}
+
+/// `r1 o ... o rn` inverted is `rn- o ... o r1-`.
+fn inverse_chain(chain: &[RoleExpr]) -> Vec<RoleExpr> {
+    chain.iter().rev().map(|r| r.inverse()).collect()
+}
+
+fn sorted<T: Ord>(mut v: Vec<T>) -> Vec<T> {
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+impl RoleBox {
+    /// Compute the closure for `role_count` named roles.
+    pub fn prepare(axioms: &RoleAxioms, role_count: usize) -> Self {
+        let n = 2 * role_count;
+        let mut direct_subs = vec![Vec::new(); n];
+        let mut direct_chains = vec![Vec::new(); n];
+        let mut transitive = vec![false; n];
+        let mut reflexive = vec![false; n];
+        let mut asserted_domains = vec![Vec::new(); n];
+
+        // Each asserted fact is recorded for the expression and its inverse.
+        for axiom in axioms.iter() {
+            match axiom {
+                RoleAxiom::SubRole { sub, sup } => {
+                    for (s, p) in [(*sub, *sup), (sub.inverse(), sup.inverse())] {
+                        direct_subs[index(p)].push(s);
+                    }
+                }
+                RoleAxiom::EquivalentRoles(a, b) => {
+                    for (s, p) in [(*a, *b), (*b, *a)] {
+                        direct_subs[index(p)].push(s);
+                        direct_subs[index(p.inverse())].push(s.inverse());
+                    }
+                }
+                RoleAxiom::SubRoleChain { chain, sup } => {
+                    direct_chains[index(*sup)].push(chain.clone());
+                    direct_chains[index(sup.inverse())].push(inverse_chain(chain));
+                }
+                RoleAxiom::Transitive(r) => {
+                    for r in [*r, r.inverse()] {
+                        transitive[index(r)] = true;
+                        direct_chains[index(r)].push(vec![r, r]);
+                    }
+                }
+                RoleAxiom::Reflexive(r) => {
+                    reflexive[index(*r)] = true;
+                    reflexive[index(r.inverse())] = true;
+                }
+                // A range of `r` is a domain of `r-`.
+                RoleAxiom::Domain { role, class } => asserted_domains[index(*role)].push(*class),
+                RoleAxiom::Range { role, class } => {
+                    asserted_domains[index(role.inverse())].push(*class)
+                }
+            }
+        }
+
+        let subs: Vec<Vec<RoleExpr>> = (0..n)
+            .map(|i| Self::sub_closure(&direct_subs, expr(i)))
+            .collect();
+        let mut supers = vec![Vec::new(); n];
+        for (i, ss) in subs.iter().enumerate() {
+            for s in ss {
+                supers[index(*s)].push(expr(i));
+            }
+        }
+        // `subs` and `supers` are each sorted: indices ascend in `expr` order.
+
+        let chains: Vec<Vec<Vec<RoleExpr>>> = subs
+            .iter()
+            .map(|ss| {
+                sorted(
+                    ss.iter()
+                        .flat_map(|s| direct_chains[index(*s)].clone())
+                        .collect(),
+                )
+            })
+            .collect();
+
+        // A role is complex when some chain is not just `s o s` for a
+        // sub-role `s` (those only make the role transitive).
+        let complex = (0..n)
+            .map(|i| {
+                chains[i].iter().any(|c| match c[..] {
+                    [a, b] => a != b || !subs[i].contains(&a),
+                    _ => true,
+                })
+            })
+            .collect();
+
+        // Equivalent to a transitive role is transitive (Pellet's third pass).
+        let transitive = (0..n)
+            .map(|i| {
+                subs[i]
+                    .iter()
+                    .any(|s| transitive[index(*s)] && subs[index(*s)].contains(&expr(i)))
+            })
+            .collect();
+
+        let domains = (0..n)
+            .map(|i| {
+                sorted(
+                    supers[i]
+                        .iter()
+                        .flat_map(|s| asserted_domains[index(*s)].iter().copied())
+                        .collect(),
+                )
+            })
+            .collect();
+
+        RoleBox {
+            subs,
+            supers,
+            chains,
+            transitive,
+            reflexive,
+            complex,
+            domains,
+        }
+    }
+
+    /// `r` and everything below it, by reflexive transitive closure.
+    fn sub_closure(direct: &[Vec<RoleExpr>], r: RoleExpr) -> Vec<RoleExpr> {
+        let mut seen = vec![r];
+        let mut stack = vec![r];
+        while let Some(x) = stack.pop() {
+            for &s in &direct[index(x)] {
+                if !seen.contains(&s) {
+                    seen.push(s);
+                    stack.push(s);
+                }
+            }
+        }
+        sorted(seen)
+    }
+
+    fn get<T>(table: &[Vec<T>], r: RoleExpr) -> &[T] {
+        table.get(index(r)).map_or(&[], Vec::as_slice)
+    }
+
+    fn flag(table: &[bool], r: RoleExpr) -> bool {
+        table.get(index(r)).copied().unwrap_or(false)
+    }
+
+    /// `r` and its sub-roles (including through inverses), sorted.
+    pub fn sub_roles(&self, r: RoleExpr) -> &[RoleExpr] {
+        Self::get(&self.subs, r)
+    }
+
+    /// `r` and its super-roles, sorted.
+    pub fn super_roles(&self, r: RoleExpr) -> &[RoleExpr] {
+        Self::get(&self.supers, r)
+    }
+
+    /// Chains `r1 o ... o rn` (n >= 2) that entail `r`, from `r` or any of its
+    /// sub-roles. Includes `[s, s]` for a transitive sub-role `s`.
+    pub fn sub_role_chains(&self, r: RoleExpr) -> &[Vec<RoleExpr>] {
+        Self::get(&self.chains, r)
+    }
+
+    pub fn is_sub_role_of(&self, sub: RoleExpr, sup: RoleExpr) -> bool {
+        self.sub_roles(sup).contains(&sub)
+    }
+
+    /// Transitive by assertion, through an inverse, or by being equivalent to
+    /// a transitive role.
+    pub fn is_transitive(&self, r: RoleExpr) -> bool {
+        Self::flag(&self.transitive, r)
+    }
+
+    /// Asserted reflexive, or the inverse of a reflexive role.
+    pub fn is_reflexive(&self, r: RoleExpr) -> bool {
+        Self::flag(&self.reflexive, r)
+    }
+
+    /// Some sub-role chain is more than `s o s` for a sub-role `s`
+    /// (Pellet `hasComplexSubRole`).
+    pub fn has_complex_sub_role(&self, r: RoleExpr) -> bool {
+        Self::flag(&self.complex, r)
+    }
+
+    /// Asserted domains of `r` and its super-roles, plus ranges of their
+    /// inverses, sorted.
+    pub fn domains(&self, r: RoleExpr) -> &[TermId] {
+        Self::get(&self.domains, r)
+    }
+
+    /// Ranges of `r`: the domains of its inverse.
+    pub fn ranges(&self, r: RoleExpr) -> &[TermId] {
+        self.domains(r.inverse())
+    }
+
+    /// Named roles that are reflexive.
+    pub fn reflexive_roles(&self) -> impl Iterator<Item = RoleId> + '_ {
+        self.reflexive
+            .iter()
+            .enumerate()
+            .step_by(2)
+            .filter(|(_, &b)| b)
+            .map(|(i, _)| RoleId((i / 2) as u32))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn n(i: u32) -> RoleExpr {
+        RoleExpr::Named(RoleId(i))
+    }
+    fn inv(i: u32) -> RoleExpr {
+        n(i).inverse()
+    }
+    fn sub(sub: RoleExpr, sup: RoleExpr) -> RoleAxiom {
+        RoleAxiom::SubRole { sub, sup }
+    }
+    fn prepare(count: usize, axs: Vec<RoleAxiom>) -> RoleBox {
+        let mut a = RoleAxioms::default();
+        for x in axs {
+            a.add(x);
+        }
+        RoleBox::prepare(&a, count)
+    }
+    fn class(i: u32) -> TermId {
+        // Any distinct ids will do; the box never inspects them.
+        let mut t = crate::terms::Terms::new();
+        (0..=i)
+            .map(|c| t.class(crate::terms::ClassId(c)))
+            .last()
+            .unwrap()
+    }
+
+    #[test]
+    fn hierarchy_is_reflexive_transitive_and_mirrored() {
+        let b = prepare(3, vec![sub(n(0), n(1)), sub(n(1), n(2))]);
+        assert_eq!(b.sub_roles(n(2)), [n(0), n(1), n(2)]);
+        assert_eq!(b.super_roles(n(0)), [n(0), n(1), n(2)]);
+        assert_eq!(b.sub_roles(inv(2)), [inv(0), inv(1), inv(2)]);
+        assert!(b.is_sub_role_of(inv(0), inv(2)));
+        assert!(!b.is_sub_role_of(n(2), n(0)));
+        // A role with no axioms is its own sub and super role.
+        let b = prepare(1, vec![]);
+        assert_eq!(b.sub_roles(n(0)), [n(0)]);
+        // Unknown roles have no information.
+        assert!(b.sub_roles(n(9)).is_empty());
+    }
+
+    #[test]
+    fn inverse_sub_role_and_cycles() {
+        // r <= s-, hence r- <= s; and a cycle terminates.
+        let b = prepare(2, vec![sub(n(0), inv(1)), sub(n(1), n(0))]);
+        assert!(b.is_sub_role_of(inv(0), n(1)));
+        assert!(b.is_sub_role_of(n(1), n(0)));
+        assert!(b.is_sub_role_of(n(0), inv(1)));
+    }
+
+    #[test]
+    fn equivalent_roles_are_mutual_sub_roles() {
+        let b = prepare(2, vec![RoleAxiom::EquivalentRoles(n(0), inv(1))]);
+        assert!(b.is_sub_role_of(n(0), inv(1)) && b.is_sub_role_of(inv(1), n(0)));
+        assert!(b.is_sub_role_of(inv(0), n(1)) && b.is_sub_role_of(n(1), inv(0)));
+    }
+
+    #[test]
+    fn chains_are_inherited_and_inverted() {
+        let b = prepare(
+            4,
+            vec![
+                RoleAxiom::SubRoleChain {
+                    chain: vec![n(0), n(1)],
+                    sup: n(2),
+                },
+                sub(n(2), n(3)),
+            ],
+        );
+        assert_eq!(b.sub_role_chains(n(2)), [vec![n(0), n(1)]]);
+        assert_eq!(b.sub_role_chains(n(3)), [vec![n(0), n(1)]]);
+        assert_eq!(b.sub_role_chains(inv(3)), [vec![inv(1), inv(0)]]);
+        assert!(b.has_complex_sub_role(n(3)));
+        assert!(!b.has_complex_sub_role(n(0)));
+    }
+
+    #[test]
+    fn transitive_is_simple_chain_not_complex() {
+        let b = prepare(2, vec![RoleAxiom::Transitive(n(0)), sub(n(0), n(1))]);
+        assert!(b.is_transitive(n(0)) && b.is_transitive(inv(0)));
+        assert!(!b.is_transitive(n(1)));
+        assert_eq!(b.sub_role_chains(n(0)), [vec![n(0), n(0)]]);
+        assert_eq!(b.sub_role_chains(n(1)), [vec![n(0), n(0)]]);
+        assert!(!b.has_complex_sub_role(n(0)));
+        assert!(!b.has_complex_sub_role(n(1)));
+    }
+
+    #[test]
+    fn equivalent_to_transitive_is_transitive() {
+        let b = prepare(
+            2,
+            vec![
+                RoleAxiom::Transitive(n(0)),
+                RoleAxiom::EquivalentRoles(n(0), n(1)),
+            ],
+        );
+        assert!(b.is_transitive(n(1)));
+    }
+
+    #[test]
+    fn reflexive_follows_inverse_only() {
+        let b = prepare(3, vec![RoleAxiom::Reflexive(n(0)), sub(n(0), n(1))]);
+        assert!(b.is_reflexive(n(0)) && b.is_reflexive(inv(0)));
+        assert!(!b.is_reflexive(n(1)));
+        assert_eq!(b.reflexive_roles().collect::<Vec<_>>(), [RoleId(0)]);
+    }
+
+    #[test]
+    fn domains_and_ranges_propagate_to_sub_roles_and_inverses() {
+        let (c0, c1, c2) = (class(0), class(1), class(2));
+        let b = prepare(
+            3,
+            vec![
+                sub(n(0), n(1)),
+                RoleAxiom::Domain {
+                    role: n(1),
+                    class: c0,
+                },
+                RoleAxiom::Range {
+                    role: n(1),
+                    class: c1,
+                },
+                RoleAxiom::Domain {
+                    role: inv(2),
+                    class: c2,
+                },
+            ],
+        );
+        assert_eq!(b.domains(n(0)), [c0]);
+        assert_eq!(b.ranges(n(0)), [c1]);
+        assert_eq!(b.domains(inv(0)), [c1]);
+        assert_eq!(b.ranges(inv(0)), [c0]);
+        // The domain of r- is the range of r.
+        assert_eq!(b.ranges(n(2)), [c2]);
+        // Not inherited upwards.
+        assert!(b.domains(n(2)).is_empty());
+        assert_eq!(b.domains(n(1)), [c0]);
     }
 }

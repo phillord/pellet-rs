@@ -13,7 +13,7 @@ use horned_owl::model::{ForIRI, Individual, IRI};
 use crate::tbox::Axioms;
 use crate::terms::{ClassId, IndividualId, RoleId, Terms};
 use abox::Assertions;
-use rbox::RoleAxioms;
+use rbox::{RoleAxioms, RoleBox};
 
 pub mod abox;
 pub mod load;
@@ -104,6 +104,11 @@ impl<A: ForIRI> KnowledgeBase<A> {
 
     pub fn role_count(&self) -> usize {
         self.roles.keys.len()
+    }
+
+    /// Role closure over the asserted role axioms (Pellet `rbox.prepare()`).
+    pub fn prepare_roles(&self) -> RoleBox {
+        RoleBox::prepare(&self.rbox, self.role_count())
     }
 
     pub fn individual_count(&self) -> usize {
