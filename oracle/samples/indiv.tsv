@@ -1,0 +1,13 @@
+consistent	true
+sub	http://example.org/i#Animal	http://www.w3.org/2002/07/owl#Thing
+sub	http://example.org/i#Cat	http://example.org/i#Animal
+sub	http://example.org/i#Cat	http://www.w3.org/2002/07/owl#Thing
+sub	http://example.org/i#Food	http://www.w3.org/2002/07/owl#Thing
+sub	http://example.org/i#Mouse	http://example.org/i#Animal
+sub	http://example.org/i#Mouse	http://www.w3.org/2002/07/owl#Thing
+type	http://example.org/i#jerry	http://example.org/i#Animal
+type	http://example.org/i#jerry	http://example.org/i#Mouse
+type	http://example.org/i#jerry	http://www.w3.org/2002/07/owl#Thing
+type	http://example.org/i#tom	http://example.org/i#Animal
+type	http://example.org/i#tom	http://example.org/i#Cat
+type	http://example.org/i#tom	http://www.w3.org/2002/07/owl#Thing

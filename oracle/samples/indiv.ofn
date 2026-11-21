@@ -1,0 +1,10 @@
+Prefix(:=<http://example.org/i#>)
+Ontology(<http://example.org/i>
+SubClassOf(:Cat :Animal)
+SubClassOf(:Animal ObjectSomeValuesFrom(:eats :Food))
+ClassAssertion(:Cat :tom)
+ObjectPropertyAssertion(:likes :tom :jerry)
+ObjectPropertyDomain(:likes :Animal)
+ObjectPropertyRange(:likes :Mouse)
+SubClassOf(:Mouse :Animal)
+)

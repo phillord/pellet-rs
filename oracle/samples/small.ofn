@@ -1,0 +1,7 @@
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t>
+SubClassOf(:A :B)
+SubClassOf(:B :C)
+SubClassOf(:D ObjectSomeValuesFrom(:r :A))
+EquivalentClasses(:E ObjectIntersectionOf(:B :C))
+)

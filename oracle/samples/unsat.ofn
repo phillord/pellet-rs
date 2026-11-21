@@ -1,0 +1,8 @@
+Prefix(:=<http://example.org/u#>)
+Ontology(<http://example.org/u>
+DisjointClasses(:A :B)
+SubClassOf(:C :A)
+SubClassOf(:C :B)
+SubClassOf(:D :C)
+SubClassOf(:E :A)
+)

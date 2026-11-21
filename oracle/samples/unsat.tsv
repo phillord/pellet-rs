@@ -1,0 +1,7 @@
+consistent	true
+unsat	http://example.org/u#C
+unsat	http://example.org/u#D
+sub	http://example.org/u#A	http://www.w3.org/2002/07/owl#Thing
+sub	http://example.org/u#B	http://www.w3.org/2002/07/owl#Thing
+sub	http://example.org/u#E	http://example.org/u#A
+sub	http://example.org/u#E	http://www.w3.org/2002/07/owl#Thing
