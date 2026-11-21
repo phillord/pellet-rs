@@ -39,3 +39,17 @@ cp data/results/*.tsv data/results/*.wall results/ && conformance/report.py resu
 ```
 
 About 25 minutes wall-clock in total, dominated by timeouts (HermiT 10 min, Pellet 4, rustdl 4).
+
+## Stage 1 gate for pellet-rs (TASK-75)
+
+`cargo test --test w3c -- --nocapture` (`tests/w3c.rs`, shared runner in `tests/common/runner.rs`)
+runs a pellet-rs `Reasoner` over `data/export/manifest.tsv` (made by `fetch.sh` and `export.sh`;
+the test is skipped with a message if that is missing). Expected results are the test kinds from
+the W3C metadata. In scope: Approved and Proposed tests in the OWL 2 DL profile (EL-tagged ones
+run first, as a separate group); skipped and counted separately: other statuses, non-DL tests,
+failed exports, and entailments whose conclusion is not named-class subsumptions (the only
+thing the `Reasoner` interface can answer today). Each case has `W3C_TIMEOUT_SECS` (default 10)
+on its own thread; a case that overruns is a failure and its thread is left running.
+Regressions fail the test: a failure not in `pellet_rs_known_failures.txt`, or a listed case
+that now passes. `W3C_BLESS=1` rewrites that file from the current results. It currently holds
+every failure of the stub `NullReasoner`.
