@@ -12,8 +12,12 @@ use horned_owl::model::{ForIRI, Individual, IRI};
 
 use crate::tbox::Axioms;
 use crate::terms::{ClassId, IndividualId, RoleId, Terms};
+use abox::Assertions;
+use rbox::RoleAxioms;
 
+pub mod abox;
 pub mod load;
+pub mod rbox;
 
 /// Hands out dense `u32` ids to keys, in first-seen order.
 #[derive(Debug)]
@@ -48,6 +52,8 @@ impl<K: Clone + Eq + Hash> Interner<K> {
 pub struct KnowledgeBase<A: ForIRI> {
     pub terms: Terms,
     pub tbox: Axioms,
+    pub rbox: RoleAxioms,
+    pub abox: Assertions,
     classes: Interner<IRI<A>>,
     roles: Interner<IRI<A>>,
     individuals: Interner<Individual<A>>,
@@ -64,6 +70,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
         Self {
             terms: Terms::new(),
             tbox: Axioms::default(),
+            rbox: RoleAxioms::default(),
+            abox: Assertions::default(),
             classes: Interner::default(),
             roles: Interner::default(),
             individuals: Interner::default(),

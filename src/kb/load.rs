@@ -2,7 +2,9 @@
 //!
 //! One pass over the ontology. Declarations and the class axioms
 //! `SubClassOf`, `EquivalentClasses`, `DisjointClasses` and `DisjointUnion` are
-//! loaded; everything else is looked up in [`coverage`], the explicit matrix
+//! loaded, as are the role and individual axioms EL needs (role hierarchy and
+//! chains, transitive and reflexive roles, domain and range, class and role
+//! assertions, same and different individuals); everything else is looked up in [`coverage`], the explicit matrix
 //! over every [`ComponentKind`]. A component that is not loaded is either
 //! recorded as a [`LoadWarning`] or, for annotations and ontology metadata with
 //! no logical content, deliberately ignored. Nothing is dropped silently.
@@ -10,12 +12,14 @@
 use horned_owl::model::{
     AnnotatedComponent, ClassExpression, Component, ComponentKind, DeclareClass,
     DeclareNamedIndividual, DeclareObjectProperty, ForIRI, Individual, Kinded,
-    ObjectPropertyExpression, Ontology,
+    ObjectPropertyExpression, Ontology, SubObjectPropertyExpression,
 };
 
+use super::abox::Assertion;
+use super::rbox::RoleAxiom;
 use super::KnowledgeBase;
 use crate::tbox::Axiom;
-use crate::terms::{RoleExpr, TermId};
+use crate::terms::{IndividualId, RoleExpr, TermId};
 
 /// What the loader does with a kind of component.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,8 +37,8 @@ pub enum Coverage {
 pub fn coverage(kind: ComponentKind) -> Coverage {
     use ComponentKind::*;
     use Coverage::*;
-    const ROLE: &str = "role axioms are loaded by the role/ABox loader task";
-    const ABOX: &str = "individual axioms are loaded by the role/ABox loader task";
+    const ROLE: &str = "role characteristics beyond EL wait for the DL phase";
+    const ABOX: &str = "individual axioms beyond EL wait for the DL phase";
     const DATA: &str = "datatypes and data properties wait for the DL phase";
     match kind {
         DeclareClass
@@ -43,7 +47,17 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         | SubClassOf
         | EquivalentClasses
         | DisjointClasses
-        | DisjointUnion => Loaded,
+        | DisjointUnion
+        | SubObjectPropertyOf
+        | EquivalentObjectProperties
+        | ObjectPropertyDomain
+        | ObjectPropertyRange
+        | ReflexiveObjectProperty
+        | TransitiveObjectProperty
+        | SameIndividual
+        | DifferentIndividuals
+        | ClassAssertion
+        | ObjectPropertyAssertion => Loaded,
 
         OntologyID
         | DocIRI
@@ -56,26 +70,15 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
 
         Import => Deferred("imports are not resolved by the loader"),
 
-        SubObjectPropertyOf
-        | EquivalentObjectProperties
-        | DisjointObjectProperties
+        DisjointObjectProperties
         | InverseObjectProperties
-        | ObjectPropertyDomain
-        | ObjectPropertyRange
         | FunctionalObjectProperty
         | InverseFunctionalObjectProperty
-        | ReflexiveObjectProperty
         | IrreflexiveObjectProperty
         | SymmetricObjectProperty
-        | AsymmetricObjectProperty
-        | TransitiveObjectProperty => Deferred(ROLE),
+        | AsymmetricObjectProperty => Deferred(ROLE),
 
-        SameIndividual
-        | DifferentIndividuals
-        | ClassAssertion
-        | ObjectPropertyAssertion
-        | NegativeObjectPropertyAssertion
-        | HasKey => Deferred(ABOX),
+        NegativeObjectPropertyAssertion | HasKey => Deferred(ABOX),
 
         DeclareDataProperty
         | DeclareDatatype
@@ -179,6 +182,81 @@ impl<A: ForIRI> Loader<A> {
                     self.add_disjoint(ts);
                 }
             }
+            Component::SubObjectPropertyOf(ax) => {
+                let sup = self.role_expr(&ax.sup);
+                let axiom = match &ax.sub {
+                    SubObjectPropertyExpression::ObjectPropertyExpression(r) => {
+                        RoleAxiom::SubRole {
+                            sub: self.role_expr(r),
+                            sup,
+                        }
+                    }
+                    SubObjectPropertyExpression::ObjectPropertyChain(rs) => {
+                        let chain: Vec<_> = rs.iter().map(|r| self.role_expr(r)).collect();
+                        match chain.len() {
+                            // OWL requires at least two; be lenient with degenerate input.
+                            0 => return self.warn(kind, "axiom skipped: empty role chain"),
+                            1 => RoleAxiom::SubRole { sub: chain[0], sup },
+                            _ => RoleAxiom::SubRoleChain { chain, sup },
+                        }
+                    }
+                };
+                self.kb.rbox.add(axiom);
+            }
+            Component::EquivalentObjectProperties(rs) => {
+                let rs: Vec<_> = rs.0.iter().map(|r| self.role_expr(r)).collect();
+                for pair in rs.windows(2) {
+                    self.kb
+                        .rbox
+                        .add(RoleAxiom::EquivalentRoles(pair[0], pair[1]));
+                }
+            }
+            Component::TransitiveObjectProperty(r) => {
+                let role = self.role_expr(&r.0);
+                self.kb.rbox.add(RoleAxiom::Transitive(role));
+            }
+            Component::ReflexiveObjectProperty(r) => {
+                let role = self.role_expr(&r.0);
+                self.kb.rbox.add(RoleAxiom::Reflexive(role));
+            }
+            Component::ObjectPropertyDomain(ax) => {
+                let role = self.role_expr(&ax.ope);
+                if let Some(ts) = self.terms(kind, [&ax.ce]) {
+                    self.kb.rbox.add(RoleAxiom::Domain { role, class: ts[0] });
+                }
+            }
+            Component::ObjectPropertyRange(ax) => {
+                let role = self.role_expr(&ax.ope);
+                if let Some(ts) = self.terms(kind, [&ax.ce]) {
+                    self.kb.rbox.add(RoleAxiom::Range { role, class: ts[0] });
+                }
+            }
+            Component::ClassAssertion(ax) => {
+                let individual = self.kb.individual(&ax.i);
+                if let Some(ts) = self.terms(kind, [&ax.ce]) {
+                    self.kb.abox.add(Assertion::Class {
+                        individual,
+                        class: ts[0],
+                    });
+                }
+            }
+            Component::ObjectPropertyAssertion(ax) => {
+                let role = self.role_expr(&ax.ope);
+                let (from, to) = (self.kb.individual(&ax.from), self.kb.individual(&ax.to));
+                self.kb.abox.add(Assertion::Role { role, from, to });
+            }
+            Component::SameIndividual(inds) => {
+                let ids = self.individuals(&inds.0);
+                for pair in ids.windows(2) {
+                    self.kb.abox.add(Assertion::Same(pair[0], pair[1]));
+                }
+            }
+            Component::DifferentIndividuals(inds) => {
+                let ids = self.individuals(&inds.0);
+                if ids.len() >= 2 {
+                    self.kb.abox.add(Assertion::Different(ids));
+                }
+            }
             _ => match coverage(kind) {
                 Coverage::Deferred(why) => self.warn(kind, format!("not loaded: {why}")),
                 Coverage::Ignored(_) => {}
@@ -211,6 +289,10 @@ impl<A: ForIRI> Loader<A> {
             }
         }
         Some(out)
+    }
+
+    fn individuals(&mut self, inds: &[Individual<A>]) -> Vec<IndividualId> {
+        inds.iter().map(|i| self.kb.individual(i)).collect()
     }
 
     fn role_expr(&mut self, ope: &ObjectPropertyExpression<A>) -> RoleExpr {
@@ -301,11 +383,16 @@ impl<A: ForIRI> Loader<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kb::abox::Assertion;
+    use crate::kb::rbox::RoleAxiom;
     use crate::terms::Term;
     use horned_owl::model::{
-        ArcStr, Build, DataProperty, DeclareAnnotationProperty, DisjointClasses, DisjointUnion,
-        EquivalentClasses, InverseObjectProperties, Literal, MutableOntology,
-        ReflexiveObjectProperty, SubClassOf, TransitiveObjectProperty,
+        ArcStr, Build, ClassAssertion, DataProperty, DeclareAnnotationProperty,
+        DifferentIndividuals, DisjointClasses, DisjointUnion, EquivalentClasses,
+        EquivalentObjectProperties, FunctionalObjectProperty, InverseObjectProperties, Literal,
+        MutableOntology, ObjectPropertyAssertion, ObjectPropertyDomain, ObjectPropertyRange,
+        ReflexiveObjectProperty, SameIndividual, SubClassOf, SubObjectPropertyOf,
+        SymmetricObjectProperty, TransitiveObjectProperty,
     };
     use horned_owl::ontology::set::SetOntology;
 
@@ -505,8 +592,8 @@ mod tests {
         let b = b();
         let mut o = Onto::default();
         let r = ObjectPropertyExpression::ObjectProperty(b.object_property("http://e.org/r"));
-        o.insert(TransitiveObjectProperty(r.clone()));
-        o.insert(ReflexiveObjectProperty(r));
+        o.insert(SymmetricObjectProperty(r.clone()));
+        o.insert(FunctionalObjectProperty(r));
         o.insert(InverseObjectProperties(
             b.object_property("http://e.org/r"),
             b.object_property("http://e.org/s"),
@@ -521,14 +608,231 @@ mod tests {
             kinds,
             vec![
                 ComponentKind::InverseObjectProperties,
-                ComponentKind::ReflexiveObjectProperty,
-                ComponentKind::TransitiveObjectProperty,
+                ComponentKind::FunctionalObjectProperty,
+                ComponentKind::SymmetricObjectProperty,
             ]
         );
         assert!(l
             .warnings
             .iter()
             .all(|w| w.message.starts_with("not loaded")));
+    }
+
+    fn ope(b: &Build<ArcStr>, r: &str) -> ObjectPropertyExpression<ArcStr> {
+        ObjectPropertyExpression::ObjectProperty(b.object_property(format!("http://e.org/{r}")))
+    }
+
+    fn ind(b: &Build<ArcStr>, n: &str) -> Individual<ArcStr> {
+        Individual::Named(b.named_individual(format!("http://e.org/{n}")))
+    }
+
+    fn role_axioms(l: &Loaded<ArcStr>) -> Vec<RoleAxiom> {
+        l.kb.rbox.iter().cloned().collect()
+    }
+
+    #[test]
+    fn sub_role_and_chain() {
+        let b = b();
+        let mut o = Onto::default();
+        o.insert(SubObjectPropertyOf {
+            sup: ope(&b, "s"),
+            sub: ope(&b, "r").into(),
+        });
+        o.insert(SubObjectPropertyOf {
+            sup: ope(&b, "t"),
+            sub: SubObjectPropertyExpression::ObjectPropertyChain(vec![ope(&b, "r"), ope(&b, "s")]),
+        });
+        let l = load(&o);
+        assert!(l.warnings.is_empty());
+        assert_eq!(l.kb.role_count(), 3);
+        let axioms = role_axioms(&l);
+        assert_eq!(axioms.len(), 2);
+        assert!(axioms
+            .iter()
+            .any(|a| matches!(a, RoleAxiom::SubRole { .. })));
+        assert!(axioms
+            .iter()
+            .any(|a| matches!(a, RoleAxiom::SubRoleChain { chain, .. } if chain.len() == 2)));
+    }
+
+    #[test]
+    fn sub_role_keeps_inverse_and_degenerate_chains() {
+        let b = b();
+        let mut o = Onto::default();
+        let inv =
+            ObjectPropertyExpression::InverseObjectProperty(b.object_property("http://e.org/r"));
+        o.insert(SubObjectPropertyOf {
+            sup: ope(&b, "s"),
+            sub: SubObjectPropertyExpression::ObjectPropertyChain(vec![inv]),
+        });
+        o.insert(SubObjectPropertyOf {
+            sup: ope(&b, "s"),
+            sub: SubObjectPropertyExpression::ObjectPropertyChain(vec![]),
+        });
+        let l = load(&o);
+        assert!(matches!(
+            role_axioms(&l)[..],
+            [RoleAxiom::SubRole {
+                sub: RoleExpr::Inverse(_),
+                sup: RoleExpr::Named(_)
+            }]
+        ));
+        assert_eq!(l.warnings.len(), 1);
+        assert_eq!(l.warnings[0].kind, ComponentKind::SubObjectPropertyOf);
+    }
+
+    #[test]
+    fn equivalent_roles_chain_pairwise() {
+        let b = b();
+        let mut o = Onto::default();
+        o.insert(EquivalentObjectProperties(vec![
+            ope(&b, "r"),
+            ope(&b, "s"),
+            ope(&b, "t"),
+        ]));
+        let l = load(&o);
+        let axioms = role_axioms(&l);
+        // Source order is not preserved, so check the shape: two pairs over
+        // three roles, sharing exactly one.
+        let [RoleAxiom::EquivalentRoles(a, b), RoleAxiom::EquivalentRoles(c, d)] = axioms[..]
+        else {
+            panic!("{axioms:?}")
+        };
+        let mut all = vec![a, b, c, d];
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), 3);
+    }
+
+    #[test]
+    fn transitive_and_reflexive() {
+        let b = b();
+        let mut o = Onto::default();
+        o.insert(TransitiveObjectProperty(ope(&b, "r")));
+        o.insert(ReflexiveObjectProperty(ope(&b, "s")));
+        let l = load(&o);
+        assert!(l.warnings.is_empty());
+        let axioms = role_axioms(&l);
+        assert_eq!(axioms.len(), 2);
+        let t = axioms.iter().find_map(|a| match a {
+            RoleAxiom::Transitive(r) => Some(*r),
+            _ => None,
+        });
+        let r = axioms.iter().find_map(|a| match a {
+            RoleAxiom::Reflexive(r) => Some(*r),
+            _ => None,
+        });
+        assert!(t.is_some() && r.is_some() && t != r);
+    }
+
+    #[test]
+    fn domain_and_range_translate_the_class_expression() {
+        let b = b();
+        let mut o = Onto::default();
+        o.insert(ObjectPropertyDomain {
+            ope: ope(&b, "r"),
+            ce: cls(&b, "A"),
+        });
+        o.insert(ObjectPropertyRange {
+            ope: ope(&b, "r"),
+            ce: some(&b, "s", cls(&b, "B")),
+        });
+        let l = load(&o);
+        assert!(l.warnings.is_empty());
+        let axioms = role_axioms(&l);
+        let d = axioms.iter().find_map(|a| match a {
+            RoleAxiom::Domain { class, .. } => Some(*class),
+            _ => None,
+        });
+        let r = axioms.iter().find_map(|a| match a {
+            RoleAxiom::Range { class, .. } => Some(*class),
+            _ => None,
+        });
+        assert!(l.kb.terms.is_class(d.unwrap()));
+        assert!(matches!(l.kb.terms.get(r.unwrap()), Term::Some(..)));
+    }
+
+    #[test]
+    fn unsupported_domain_expression_skips_with_warning() {
+        let b = b();
+        let mut o = Onto::default();
+        o.insert(ObjectPropertyDomain {
+            ope: ope(&b, "r"),
+            ce: ClassExpression::DataHasValue {
+                dp: b.data_property("http://e.org/d"),
+                l: Literal::Simple {
+                    literal: "x".into(),
+                },
+            },
+        });
+        let l = load(&o);
+        assert!(l.kb.rbox.is_empty());
+        assert_eq!(l.warnings.len(), 1);
+        assert_eq!(l.warnings[0].kind, ComponentKind::ObjectPropertyDomain);
+    }
+
+    #[test]
+    fn class_and_role_assertions() {
+        let b = b();
+        let mut o = Onto::default();
+        o.insert(ClassAssertion {
+            ce: some(&b, "r", cls(&b, "A")),
+            i: ind(&b, "a"),
+        });
+        o.insert(ObjectPropertyAssertion {
+            ope: ObjectPropertyExpression::InverseObjectProperty(
+                b.object_property("http://e.org/r"),
+            ),
+            from: ind(&b, "a"),
+            to: ind(&b, "b"),
+        });
+        let l = load(&o);
+        assert!(l.warnings.is_empty());
+        assert_eq!(l.kb.individual_count(), 2);
+        let asserted: Vec<_> = l.kb.abox.iter().collect();
+        let class_assertion = asserted.iter().find_map(|a| match a {
+            Assertion::Class { individual, class } => Some((individual, class)),
+            _ => None,
+        });
+        let role_assertion = asserted.iter().find_map(|a| match a {
+            Assertion::Role { role, from, to } => Some((role, from, to)),
+            _ => None,
+        });
+        let ((individual, class), (role, from, to)) =
+            (class_assertion.unwrap(), role_assertion.unwrap());
+        assert_eq!(*individual, *from);
+        assert_ne!(from, to);
+        assert!(matches!(l.kb.terms.get(*class), Term::Some(..)));
+        assert!(matches!(role, RoleExpr::Inverse(_)));
+    }
+
+    #[test]
+    fn same_and_different_individuals() {
+        let b = b();
+        let mut o = Onto::default();
+        o.insert(SameIndividual(vec![
+            ind(&b, "a"),
+            ind(&b, "b"),
+            ind(&b, "c"),
+        ]));
+        o.insert(DifferentIndividuals(vec![
+            ind(&b, "a"),
+            ind(&b, "b"),
+            ind(&b, "c"),
+        ]));
+        o.insert(DifferentIndividuals(vec![ind(&b, "a")]));
+        let l = load(&o);
+        assert!(l.warnings.is_empty());
+        let asserted: Vec<_> = l.kb.abox.iter().collect();
+        assert_eq!(asserted.len(), 3);
+        let same = asserted
+            .iter()
+            .filter(|a| matches!(a, Assertion::Same(..)))
+            .count();
+        assert_eq!(same, 2);
+        assert!(asserted
+            .iter()
+            .any(|a| matches!(a, Assertion::Different(ids) if ids.len() == 3)));
     }
 
     #[test]
@@ -539,19 +843,19 @@ mod tests {
             .iter()
             .filter(|&&k| coverage(k) == Coverage::Loaded)
             .collect();
-        assert_eq!(loaded.len(), 7);
+        assert_eq!(loaded.len(), 17);
         let ignored = kinds
             .iter()
             .filter(|&&k| matches!(coverage(k), Coverage::Ignored(_)))
             .count();
         assert_eq!(ignored, 8);
-        // Role and ABox axioms are deferred, never loaded or ignored.
+        // Non-EL role and ABox axioms are deferred, never loaded or ignored.
         assert!(matches!(
-            coverage(ComponentKind::TransitiveObjectProperty),
+            coverage(ComponentKind::SymmetricObjectProperty),
             Coverage::Deferred(_)
         ));
         assert!(matches!(
-            coverage(ComponentKind::ClassAssertion),
+            coverage(ComponentKind::HasKey),
             Coverage::Deferred(_)
         ));
     }
