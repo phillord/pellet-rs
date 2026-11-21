@@ -1,0 +1,22 @@
+[package]
+name = "pellet-rs"
+version = "0.1.0"
+edition = "2021"
+description = "A Rust port of the Pellet OWL 2 reasoner, built on horned-owl."
+license = "AGPL-3.0-only"
+readme = "README.md"
+rust-version = "1.85"
+
+[lib]
+name = "pellet"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pellet-rs"
+path = "src/bin/pellet-rs.rs"
+
+[dependencies]
+# Released horned-owl only (public API, no [patch], no path/vendored copy), so
+# this crate can later move into the horned-owl workspace unchanged.
+# `remote` (HTTP import resolver) is not needed.
+horned-owl = { version = "5.0.0", default-features = false }

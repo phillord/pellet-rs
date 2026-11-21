@@ -1,0 +1,13 @@
+//! pellet-rs: a Rust port of the Pellet OWL 2 reasoner on horned-owl.
+//!
+//! Modules mirror the Pellet Java packages (see `docs/plan.md`, section 1).
+//! Everything is generic over horned-owl's `ForIRI`.
+
+pub mod datatypes;
+pub mod el;
+pub mod fsm;
+pub mod kb;
+pub mod tableau;
+pub mod taxonomy;
+pub mod tbox;
+pub mod terms;
