@@ -10,6 +10,11 @@ use std::fmt;
 use horned_owl::model::RcStr;
 use horned_owl::ontology::set::SetOntology;
 
+use crate::el::classifier::{self, Classified};
+use crate::kb::load::load;
+use crate::taxonomy::printer;
+use crate::terms::Term;
+
 pub const OWL_THING: &str = "http://www.w3.org/2002/07/owl#Thing";
 
 /// The ontology type reasoners are given (the corpus loaders produce this).
@@ -124,6 +129,38 @@ impl Reasoner for NullReasoner {
     }
 }
 
+/// pellet-rs. Classifies with the EL classifier, Pellet's choice for EL
+/// ontologies; anything else is [`Unsupported`] until the DL tableau exists.
+///
+/// The ontology is loaded into a knowledge base, the role box prepared,
+/// the TBox saturated, and the taxonomy printed as the oracle TSV and parsed
+/// back, so the result is exactly what `oracle/PelletTsv.java` would print.
+#[derive(Debug, Default)]
+pub struct PelletReasoner;
+
+impl Reasoner for PelletReasoner {
+    fn name(&self) -> &str {
+        "pellet-rs"
+    }
+
+    fn classify(&mut self, ontology: &Ontology) -> Result<Classification, Unsupported> {
+        let loaded = load(ontology);
+        if let Some(w) = loaded.warnings.first() {
+            return Err(Unsupported(format!("{:?}: {}", w.kind, w.message)));
+        }
+        let mut kb = loaded.kb;
+        let taxonomy = match classifier::classify(&mut kb).map_err(|e| Unsupported(e.0))? {
+            Classified::Inconsistent => return Ok(Classification::default()),
+            Classified::Taxonomy(t) => t,
+        };
+        let tsv = printer::tsv(&taxonomy, |&t| match kb.terms.get(t) {
+            Term::Class(c) => kb.class_iri(*c).to_string(),
+            _ => OWL_THING.to_string(),
+        });
+        Classification::from_tsv(&tsv).map_err(Unsupported)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,5 +191,64 @@ mod tests {
         let d = got.diff(&want, 3);
         assert_eq!(d.len(), 4);
         assert!(d[3].contains("more differences"));
+    }
+
+    fn pellet(body: &str) -> Result<Classification, Unsupported> {
+        use horned_owl::io::{ofn, ParserConfiguration};
+        let text = format!(
+            "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{body}\n)"
+        );
+        let cfg = ParserConfiguration::<RcStr>::default();
+        let (ontology, _): (Ontology, _) = ofn::reader::read(&mut text.as_bytes(), cfg).unwrap();
+        PelletReasoner.classify(&ontology)
+    }
+
+    fn sub(c: &Classification, a: &str, b: &str) -> bool {
+        let iri = |x: &str| match x {
+            OWL_THING => x.to_string(),
+            _ => format!("http://example.org/t#{x}"),
+        };
+        c.subs.contains(&(iri(a), iri(b)))
+    }
+
+    #[test]
+    fn pellet_classifies_an_el_ontology() {
+        let c = pellet(
+            "SubObjectPropertyOf(ObjectPropertyChain(:r :s) :t) \
+             SubClassOf(:A ObjectSomeValuesFrom(:r :B)) \
+             SubClassOf(:B ObjectSomeValuesFrom(:s :C)) \
+             EquivalentClasses(:X ObjectSomeValuesFrom(:t :C)) \
+             DisjointClasses(:C :Y) SubClassOf(:Z :C) SubClassOf(:Z :Y)",
+        )
+        .unwrap();
+        assert!(c.consistent);
+        assert!(sub(&c, "A", "X"));
+        assert!(!sub(&c, "B", "X"));
+        assert!(sub(&c, "A", OWL_THING));
+        assert_eq!(
+            c.unsat,
+            BTreeSet::from(["http://example.org/t#Z".to_string()])
+        );
+        assert!(c.types.is_empty());
+    }
+
+    #[test]
+    fn pellet_reports_an_unsatisfiable_top_as_inconsistent() {
+        let c = pellet("SubClassOf(<http://www.w3.org/2002/07/owl#Thing> :A) SubClassOf(:A :B) DisjointClasses(:A :B)");
+        // Thing is a subclass of the empty class A, so there is no model.
+        assert_eq!(c.unwrap(), Classification::default());
+    }
+
+    #[test]
+    fn pellet_declines_what_is_not_el() {
+        for body in [
+            "SubClassOf(:A ObjectUnionOf(:B :C))",
+            "ClassAssertion(:A :i)",
+            "SubClassOf(:A ObjectSomeValuesFrom(:r ObjectOneOf(:i)))",
+            "SubObjectPropertyOf(:r ObjectInverseOf(:s))",
+            "FunctionalObjectProperty(:r)",
+        ] {
+            assert!(pellet(body).is_err(), "{body}");
+        }
     }
 }

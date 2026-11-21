@@ -299,6 +299,15 @@ impl RoleBox {
         self.domains(r.inverse())
     }
 
+    /// Whether any named role is transitive or has a complex sub-role
+    /// chain (Pellet `hasTransitivity() || hasComplexSubRoles()`).
+    pub fn has_complex_roles(&self) -> bool {
+        self.transitive
+            .iter()
+            .zip(&self.complex)
+            .any(|(&t, &c)| t || c)
+    }
+
     /// Named roles that are reflexive.
     pub fn reflexive_roles(&self) -> impl Iterator<Item = RoleId> + '_ {
         self.reflexive

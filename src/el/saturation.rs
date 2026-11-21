@@ -18,9 +18,11 @@
 //! Anything that becomes a subclass of `Bottom` is unsatisfiable, and so is
 //! every predecessor of it.
 //!
-//! Not here yet (TASK-66): role chains and transitivity (Pellet's
-//! `hasComplexRoles` branch of `addSuccessor`), nominals, and the wiring
-//! into a reasoner. Pellet's flags `PREPROCESS_DOMAINS` and
+//! When the roles include transitive roles or role chains (Pellet's
+//! `hasComplexRoles`), a new edge is also composed with the edges around it,
+//! through the [`RoleChainCache`], and successors are stored for that.
+//! Nominals are not EL in Pellet and are refused (see [`super::classifier`]).
+//! Pellet's flags `PREPROCESS_DOMAINS` and
 //! `MATERIALIZE_SUPER_PROPERTIES` are fixed to false there, so only that
 //! behaviour is ported.
 //!
@@ -32,6 +34,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::concept::{ConceptId, Concepts};
+use super::role_chains::RoleChainCache;
 use super::role_restrictions::RoleRestrictionCache;
 use crate::kb::rbox::RoleBox;
 use crate::tbox::{Axiom, Axioms};
@@ -66,13 +69,16 @@ pub fn saturate(
     classes: impl IntoIterator<Item = ClassId>,
 ) -> Result<Saturation, NotEl> {
     let restrictions = RoleRestrictionCache::new(terms, roles);
-    let mut concepts = Concepts::new(false);
+    let complex = roles.has_complex_roles();
+    let mut concepts = Concepts::new(complex);
     let top = concepts.intern(terms.top());
     let bottom = concepts.intern(terms.bottom());
     let mut c = Classifier {
         terms,
         roles,
         restrictions,
+        chains: RoleChainCache::new(roles),
+        complex,
         concepts,
         top,
         bottom,
@@ -93,6 +99,9 @@ struct Classifier<'a> {
     terms: &'a mut Terms,
     roles: &'a RoleBox,
     restrictions: RoleRestrictionCache,
+    chains: RoleChainCache,
+    /// Whether edges are composed (transitive roles or role chains exist).
+    complex: bool,
     concepts: Concepts,
     top: ConceptId,
     bottom: ConceptId,
@@ -324,7 +333,36 @@ impl Classifier<'_> {
                 let domain = self.known(domain);
                 self.add_to_queue(pred, domain);
             }
+            if self.complex {
+                work.extend(self.composed_edges(pred, p, succ));
+            }
         }
+    }
+
+    /// The edges that the new edge `pred -p-> succ` gives by composition
+    /// with the edges into `pred` and out of `succ`.
+    fn composed_edges(
+        &self,
+        pred: ConceptId,
+        p: RoleExpr,
+        succ: ConceptId,
+    ) -> Vec<(ConceptId, RoleExpr, ConceptId)> {
+        let mut edges = Vec::new();
+        for before in self.concepts.predecessor_roles(pred) {
+            for sup in self.chains.super_roles(before, p) {
+                for pp in self.concepts.predecessors(pred, before) {
+                    edges.push((pp, sup, succ));
+                }
+            }
+        }
+        for after in self.concepts.successor_roles(succ) {
+            for sup in self.chains.super_roles(p, after) {
+                for ss in self.concepts.successors(succ, after) {
+                    edges.push((pred, sup, ss));
+                }
+            }
+        }
+        edges
     }
 
     // ---- Helpers ----
@@ -512,6 +550,53 @@ mod tests {
     fn reflexive_role_puts_its_range_on_top() {
         let body = "ReflexiveObjectProperty(:r) ObjectPropertyRange(:r :R) SubClassOf(:A :B)";
         assert_eq!(supers(body, "A"), names(&["B", "R"]));
+    }
+
+    #[test]
+    fn transitive_role_composes_edges() {
+        // A -r-> B -r-> C and r transitive: A has an r-successor in C.
+        let body = "TransitiveObjectProperty(:r) \
+                    SubClassOf(:A ObjectSomeValuesFrom(:r :B)) \
+                    SubClassOf(:B ObjectSomeValuesFrom(:r :C)) \
+                    EquivalentClasses(:X ObjectSomeValuesFrom(:r :C))";
+        assert_eq!(supers(body, "A"), names(&["X"]));
+        assert_eq!(supers(body, "B"), names(&["X"]));
+        assert!(supers(body, "C").is_empty());
+        // Without transitivity only B has an r-successor in C.
+        let body = body.replace("TransitiveObjectProperty(:r)", "");
+        assert!(supers(&body, "A").is_empty());
+        assert_eq!(supers(&body, "B"), names(&["X"]));
+    }
+
+    #[test]
+    fn role_chain_composes_edges() {
+        let body = "SubObjectPropertyOf(ObjectPropertyChain(:r :s) :t) \
+                    SubClassOf(:A ObjectSomeValuesFrom(:r :B)) \
+                    SubClassOf(:B ObjectSomeValuesFrom(:s :C)) \
+                    EquivalentClasses(:X ObjectSomeValuesFrom(:t :C))";
+        assert_eq!(supers(body, "A"), names(&["X"]));
+        assert!(supers(body, "B").is_empty());
+    }
+
+    #[test]
+    fn long_chain_and_sub_roles_of_the_chain_roles() {
+        // r2 <= r, so r2 o s o u <= t applies through the anonymous roles.
+        let body = "SubObjectPropertyOf(:r2 :r) \
+                    SubObjectPropertyOf(ObjectPropertyChain(:r :s :u) :t) \
+                    SubClassOf(:A ObjectSomeValuesFrom(:r2 ObjectIntersectionOf(:B ObjectSomeValuesFrom(:s ObjectSomeValuesFrom(:u :D))))) \
+                    EquivalentClasses(:X ObjectSomeValuesFrom(:t :D))";
+        assert_eq!(supers(body, "A"), names(&["X"]));
+    }
+
+    #[test]
+    fn composed_edge_gives_the_domain_of_its_role() {
+        // The composed edge A -t-> C gives A the domain Z, which clashes with Y.
+        let body = "SubObjectPropertyOf(ObjectPropertyChain(:r :s) :t) \
+                    ObjectPropertyDomain(:t :Z) DisjointClasses(:Z :Y) \
+                    SubClassOf(:A ObjectSomeValuesFrom(:r :B)) \
+                    SubClassOf(:B ObjectSomeValuesFrom(:s :C)) \
+                    SubClassOf(:A :Y) SubClassOf(:B :Y)";
+        assert_eq!(unsat(body), names(&["A"]));
     }
 
     #[test]

@@ -5,7 +5,9 @@
 //! sections 1 and 2). `ELClassifier`, `Trigger` and the rule-based and
 //! Jena-based variants are unused in Pellet and are not ported.
 
+pub mod classifier;
 pub mod concept;
+pub mod hierarchy;
 pub mod role_chains;
 pub mod role_restrictions;
 pub mod saturation;
