@@ -1,1 +1,453 @@
 //! Hash-consed concept terms, replacing Pellet's ATerm library.
+//!
+//! Terms live in a [`Terms`] arena and are named by `Copy` [`TermId`]s; two
+//! structurally equal terms always get the same id, so equality of ids is
+//! equality of terms. The arena is independent of horned-owl: classes, roles
+//! and individuals are `u32` ids assigned by the caller (the loader interns
+//! IRIs into them).
+//!
+//! `Top` and `Bottom` are explicit variants (Java Pellet encodes bottom as
+//! `not(TOP)`). The `and` and `or` operands are kept sorted and deduplicated,
+//! so `and(a, b)` and `and(b, a)` are the same term. Data restrictions and
+//! data ranges are not here yet (DL phase); adding variants appends to the
+//! enum and does not change existing ids.
+
+use std::collections::HashMap;
+
+/// Id of a named class, assigned by the caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClassId(pub u32);
+
+/// Id of a named object property, assigned by the caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RoleId(pub u32);
+
+/// Id of a named individual, assigned by the caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct IndividualId(pub u32);
+
+/// An object property expression: a named role or its inverse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RoleExpr {
+    Named(RoleId),
+    Inverse(RoleId),
+}
+
+impl RoleExpr {
+    /// The inverse expression; `r.inverse().inverse() == r`.
+    pub fn inverse(self) -> RoleExpr {
+        match self {
+            RoleExpr::Named(r) => RoleExpr::Inverse(r),
+            RoleExpr::Inverse(r) => RoleExpr::Named(r),
+        }
+    }
+
+    /// The underlying named role.
+    pub fn role(self) -> RoleId {
+        match self {
+            RoleExpr::Named(r) | RoleExpr::Inverse(r) => r,
+        }
+    }
+}
+
+/// Handle to a term in a [`Terms`] arena. Only meaningful for the arena that
+/// made it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TermId(u32);
+
+/// The shape of a term; children are [`TermId`]s into the same arena.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Term {
+    Top,
+    Bottom,
+    Class(ClassId),
+    Nominal(IndividualId),
+    Not(TermId),
+    /// Sorted, deduplicated, at least two operands (see [`Terms::and`]).
+    And(Box<[TermId]>),
+    /// Sorted, deduplicated, at least two operands (see [`Terms::or`]).
+    Or(Box<[TermId]>),
+    Some(RoleExpr, TermId),
+    All(RoleExpr, TermId),
+    Min(u32, RoleExpr, TermId),
+    Max(u32, RoleExpr, TermId),
+    /// `ObjectHasSelf`.
+    SelfRestriction(RoleExpr),
+}
+
+/// Arena of hash-consed terms.
+#[derive(Debug)]
+pub struct Terms {
+    terms: Vec<Term>,
+    index: HashMap<Term, TermId>,
+}
+
+impl Default for Terms {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Terms {
+    const TOP: TermId = TermId(0);
+    const BOTTOM: TermId = TermId(1);
+
+    pub fn new() -> Self {
+        let mut t = Terms {
+            terms: Vec::new(),
+            index: HashMap::new(),
+        };
+        let top = t.intern(Term::Top);
+        let bottom = t.intern(Term::Bottom);
+        debug_assert_eq!((top, bottom), (Self::TOP, Self::BOTTOM));
+        t
+    }
+
+    /// Number of distinct terms.
+    pub fn len(&self) -> usize {
+        self.terms.len()
+    }
+
+    /// Always false: `Top` and `Bottom` exist from the start.
+    pub fn is_empty(&self) -> bool {
+        self.terms.is_empty()
+    }
+
+    /// The shape of `id`.
+    pub fn get(&self, id: TermId) -> &Term {
+        &self.terms[id.0 as usize]
+    }
+
+    fn intern(&mut self, term: Term) -> TermId {
+        if let Some(&id) = self.index.get(&term) {
+            return id;
+        }
+        let id = TermId(u32::try_from(self.terms.len()).expect("term arena exceeds u32 ids"));
+        self.terms.push(term.clone());
+        self.index.insert(term, id);
+        id
+    }
+
+    pub fn top(&self) -> TermId {
+        Self::TOP
+    }
+
+    pub fn bottom(&self) -> TermId {
+        Self::BOTTOM
+    }
+
+    pub fn class(&mut self, c: ClassId) -> TermId {
+        self.intern(Term::Class(c))
+    }
+
+    pub fn nominal(&mut self, i: IndividualId) -> TermId {
+        self.intern(Term::Nominal(i))
+    }
+
+    /// Negation; `not(Top)` is `Bottom`, `not(Bottom)` is `Top`, and a double
+    /// negation is removed.
+    pub fn not(&mut self, t: TermId) -> TermId {
+        match *self.get(t) {
+            Term::Top => Self::BOTTOM,
+            Term::Bottom => Self::TOP,
+            Term::Not(inner) => inner,
+            _ => self.intern(Term::Not(t)),
+        }
+    }
+
+    /// Simplified conjunction: nested `And`s are flattened, `Top` operands and
+    /// duplicates dropped, operands sorted. Any `Bottom` operand (or a
+    /// complementary pair `x`, `not x`) gives `Bottom`; no operands give
+    /// `Top`; a single operand is returned as is.
+    pub fn and(&mut self, operands: impl IntoIterator<Item = TermId>) -> TermId {
+        self.nary(operands, Self::TOP, Self::BOTTOM, Term::And)
+    }
+
+    /// Dual of [`Terms::and`]: `Top` absorbs, `Bottom` is dropped, empty is
+    /// `Bottom`.
+    pub fn or(&mut self, operands: impl IntoIterator<Item = TermId>) -> TermId {
+        self.nary(operands, Self::BOTTOM, Self::TOP, Term::Or)
+    }
+
+    /// Shared body of `and`/`or`: `unit` is dropped, `zero` absorbs.
+    fn nary(
+        &mut self,
+        operands: impl IntoIterator<Item = TermId>,
+        unit: TermId,
+        zero: TermId,
+        make: fn(Box<[TermId]>) -> Term,
+    ) -> TermId {
+        let is_and = unit == Self::TOP;
+        let mut flat: Vec<TermId> = Vec::new();
+        for op in operands {
+            match self.get(op) {
+                Term::And(inner) if is_and => flat.extend(inner.iter().copied()),
+                Term::Or(inner) if !is_and => flat.extend(inner.iter().copied()),
+                _ => flat.push(op),
+            }
+        }
+        flat.retain(|&t| t != unit);
+        if flat.contains(&zero) {
+            return zero;
+        }
+        flat.sort_unstable();
+        flat.dedup();
+        let clash = flat
+            .iter()
+            .any(|&t| matches!(self.get(t), &Term::Not(n) if flat.binary_search(&n).is_ok()));
+        if clash {
+            return zero;
+        }
+        match flat.len() {
+            0 => unit,
+            1 => flat[0],
+            _ => self.intern(make(flat.into_boxed_slice())),
+        }
+    }
+
+    pub fn some(&mut self, r: RoleExpr, filler: TermId) -> TermId {
+        self.intern(Term::Some(r, filler))
+    }
+
+    pub fn all(&mut self, r: RoleExpr, filler: TermId) -> TermId {
+        self.intern(Term::All(r, filler))
+    }
+
+    pub fn min(&mut self, n: u32, r: RoleExpr, filler: TermId) -> TermId {
+        self.intern(Term::Min(n, r, filler))
+    }
+
+    pub fn max(&mut self, n: u32, r: RoleExpr, filler: TermId) -> TermId {
+        self.intern(Term::Max(n, r, filler))
+    }
+
+    pub fn self_restriction(&mut self, r: RoleExpr) -> TermId {
+        self.intern(Term::SelfRestriction(r))
+    }
+
+    /// True for a named class (Pellet's `isPrimitive`).
+    pub fn is_class(&self, t: TermId) -> bool {
+        matches!(self.get(t), Term::Class(_))
+    }
+
+    /// Negation normal form: negation only in front of classes, nominals and
+    /// self restrictions.
+    pub fn nnf(&mut self, t: TermId) -> TermId {
+        self.nnf_polarity(t, true)
+    }
+
+    /// NNF of `t` if `positive`, else of `not t`.
+    fn nnf_polarity(&mut self, t: TermId, positive: bool) -> TermId {
+        let term = self.get(t).clone();
+        match (term, positive) {
+            (Term::Top, true) | (Term::Bottom, false) => Self::TOP,
+            (Term::Bottom, true) | (Term::Top, false) => Self::BOTTOM,
+            (Term::Class(_) | Term::Nominal(_) | Term::SelfRestriction(_), true) => t,
+            (Term::Class(_) | Term::Nominal(_) | Term::SelfRestriction(_), false) => {
+                self.intern(Term::Not(t))
+            }
+            (Term::Not(inner), p) => self.nnf_polarity(inner, !p),
+            (Term::And(ops), true) | (Term::Or(ops), false) => {
+                let ops: Vec<_> = ops
+                    .iter()
+                    .map(|&o| self.nnf_polarity(o, positive))
+                    .collect();
+                self.and(ops)
+            }
+            (Term::Or(ops), true) | (Term::And(ops), false) => {
+                let ops: Vec<_> = ops
+                    .iter()
+                    .map(|&o| self.nnf_polarity(o, positive))
+                    .collect();
+                self.or(ops)
+            }
+            (Term::Some(r, f), true) | (Term::All(r, f), false) => {
+                let f = self.nnf_polarity(f, positive);
+                self.some(r, f)
+            }
+            (Term::All(r, f), true) | (Term::Some(r, f), false) => {
+                let f = self.nnf_polarity(f, positive);
+                self.all(r, f)
+            }
+            (Term::Min(n, r, f), true) => {
+                let f = self.nnf_polarity(f, true);
+                self.min(n, r, f)
+            }
+            (Term::Max(n, r, f), true) => {
+                let f = self.nnf_polarity(f, true);
+                self.max(n, r, f)
+            }
+            // not (>= 0 r.C) is unsatisfiable; otherwise <= n-1.
+            (Term::Min(0, ..), false) => Self::BOTTOM,
+            (Term::Min(n, r, f), false) => {
+                let f = self.nnf_polarity(f, true);
+                self.max(n - 1, r, f)
+            }
+            (Term::Max(n, r, f), false) => {
+                let f = self.nnf_polarity(f, true);
+                self.min(n + 1, r, f)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const R: RoleExpr = RoleExpr::Named(RoleId(0));
+
+    fn setup() -> (Terms, TermId, TermId, TermId) {
+        let mut t = Terms::new();
+        let a = t.class(ClassId(0));
+        let b = t.class(ClassId(1));
+        let c = t.class(ClassId(2));
+        (t, a, b, c)
+    }
+
+    #[test]
+    fn hash_consing_shares_ids() {
+        let (mut t, a, b, _) = setup();
+        assert_eq!(a, t.class(ClassId(0)));
+        assert_ne!(a, b);
+        let n = t.len();
+        let s1 = t.some(R, a);
+        let s2 = t.some(R, a);
+        assert_eq!(s1, s2);
+        assert_eq!(t.len(), n + 1);
+        assert_ne!(s1, t.all(R, a));
+        assert_ne!(s1, t.some(R.inverse(), a));
+    }
+
+    #[test]
+    fn top_and_bottom_are_fixed() {
+        let t = Terms::new();
+        assert_eq!(t.get(t.top()), &Term::Top);
+        assert_eq!(t.get(t.bottom()), &Term::Bottom);
+        assert!(!t.is_empty());
+    }
+
+    #[test]
+    fn inverse_is_involutive() {
+        assert_eq!(R.inverse().inverse(), R);
+        assert_eq!(R.inverse().role(), RoleId(0));
+    }
+
+    #[test]
+    fn and_is_order_insensitive_and_flattens() {
+        let (mut t, a, b, c) = setup();
+        let ab = t.and([a, b]);
+        assert_eq!(ab, t.and([b, a, a]));
+        let abc = t.and([a, b, c]);
+        let bc = t.and([b, c]);
+        assert_eq!(abc, t.and([a, bc]));
+        assert_eq!(abc, t.and([ab, c]));
+    }
+
+    #[test]
+    fn and_simplifies() {
+        let (mut t, a, ..) = setup();
+        let (top, bot) = (t.top(), t.bottom());
+        assert_eq!(t.and([]), top);
+        assert_eq!(t.and([a]), a);
+        assert_eq!(t.and([a, top]), a);
+        assert_eq!(t.and([a, bot]), bot);
+        let na = t.not(a);
+        assert_eq!(t.and([a, na]), bot);
+    }
+
+    #[test]
+    fn or_simplifies() {
+        let (mut t, a, b, _) = setup();
+        let (top, bot) = (t.top(), t.bottom());
+        assert_eq!(t.or([]), bot);
+        assert_eq!(t.or([a, bot]), a);
+        assert_eq!(t.or([a, top]), top);
+        let na = t.not(a);
+        assert_eq!(t.or([a, na]), top);
+        assert_eq!(t.or([a, b]), t.or([b, a]));
+        assert_ne!(t.or([a, b]), t.and([a, b]));
+    }
+
+    #[test]
+    fn not_simplifies() {
+        let (mut t, a, ..) = setup();
+        let (top, bot) = (t.top(), t.bottom());
+        assert_eq!(t.not(top), bot);
+        assert_eq!(t.not(bot), top);
+        let na = t.not(a);
+        assert_eq!(t.not(na), a);
+    }
+
+    #[test]
+    fn nnf_pushes_negation_inward() {
+        let (mut t, a, b, _) = setup();
+        let nom = t.nominal(IndividualId(0));
+        let (na, nb) = (t.not(a), t.not(b));
+
+        let ab = t.and([a, b]);
+        let n = t.not(ab);
+        let expect = t.or([na, nb]);
+        assert_eq!(t.nnf(n), expect);
+
+        let s = t.some(R, ab);
+        let n = t.not(s);
+        let inner = t.or([na, nb]);
+        let expect = t.all(R, inner);
+        assert_eq!(t.nnf(n), expect);
+
+        let al = t.all(R, a);
+        let n = t.not(al);
+        let expect = t.some(R, na);
+        assert_eq!(t.nnf(n), expect);
+
+        let n = t.not(nom);
+        assert_eq!(t.nnf(n), n);
+        let slf = t.self_restriction(R);
+        let n = t.not(slf);
+        assert_eq!(t.nnf(n), n);
+    }
+
+    #[test]
+    fn nnf_cardinalities() {
+        let (mut t, a, ..) = setup();
+        let na = t.not(a);
+        let min2 = t.min(2, R, a);
+        let max1 = t.max(1, R, a);
+        let n = t.not(min2);
+        assert_eq!(t.nnf(n), max1);
+        let n = t.not(max1);
+        assert_eq!(t.nnf(n), min2);
+        let min0 = t.min(0, R, a);
+        let n = t.not(min0);
+        assert_eq!(t.nnf(n), t.bottom());
+        // negation inside a filler is normalised too
+        let nn = t.not(na);
+        let m = t.min(1, R, nn);
+        assert_eq!(t.nnf(m), t.min(1, R, a));
+    }
+
+    #[test]
+    fn nnf_is_idempotent_and_fixes_nnf_terms() {
+        let (mut t, a, b, _) = setup();
+        let nb = t.not(b);
+        let all = t.all(R, nb);
+        let some = t.some(R, a);
+        let ors = t.or([all, some]);
+        let x = t.not(ors);
+        let once = t.nnf(x);
+        assert_eq!(t.nnf(once), once);
+        assert_eq!(t.nnf(a), a);
+        let top = t.top();
+        assert_eq!(t.nnf(top), top);
+    }
+
+    #[test]
+    fn is_class_only_for_named() {
+        let (mut t, a, ..) = setup();
+        assert!(t.is_class(a));
+        let s = t.some(R, a);
+        assert!(!t.is_class(s));
+        assert!(!t.is_class(t.top()));
+    }
+}
