@@ -19,6 +19,7 @@ of the build in `docs/oracle.md`), so no reasoner output is ever used as an expe
 |---|---|
 | `fetch.sh` | data/w3c/all.rdf, HermiT 1.4.3.456 + OWL API 4.5.6 (Maven Central), ELK 0.6.0 (GitHub release) into `data/` (gitignored) |
 | `run_java.sh pellet\|hermit\|elk [TIMEOUT_MS] [ID_SUBSTR]` | `java/WgRun.java` through OWL API 4 reasoner factories, in `maven:3.6-jdk-8`; one thread per test, `Thread.stop` on timeout (default 30 s); hard cap 20 min per run |
+| `run_factpp.sh factpp\|jfact [TIMEOUT_MS] [ID_SUBSTR]` | FaCT++ / JFact through their OWL API 4.3.1 binding on host JDK 11 (needs `oracle/factpp/build.sh`): same `WgRun`, one JVM per test, run serially, 3 GB cgroup cap; a quick JVM death is `MEMORY_LIMIT` |
 | `export.sh` | `java/WgExport.java`: DIRECT-semantics premises/conclusions as `.ofn` + `.owl` in `data/export/`, `manifest.tsv` |
 | `run_cli.py rustdl\|whelk [TIMEOUT_S] [ID_SUBSTR]` | drives the `rustdl` and `whelk` binaries (build with `cargo build --release`, in `rustdl/` with `-p owl-dl-cli`, and `whelk-rs/master/`) over the export; one process per test with a timeout (default 30 s) |
 | hermit-rs | `cargo test --release --test owl_wg_conformance -- --nocapture` in `hermit-rs/` (its own harness; per-test timeout 15 s in child processes; writes the gitignored `tests/owl_wg/results.txt`, copied to `results/hermit-rs.txt`) |
@@ -26,7 +27,7 @@ of the build in `docs/oracle.md`), so no reasoner output is ever used as an expe
 
 Result columns: `id kind status semantics profiles reasoner result ms detail`. Results: `PASS`, `FAIL`
 (wrong answer), `UNSUPPORTED` (reasoner or adapter cannot answer), `PARSE_ERROR` (input could not
-be loaded), `TIMEOUT`, `ERROR`, `OUT_OF_SCOPE` (no DIRECT semantics; not run).
+be loaded), `TIMEOUT`, `MEMORY_LIMIT`, `ERROR`, `OUT_OF_SCOPE` (no DIRECT semantics; not run).
 `profiles` is the set of syntactic profiles the test ontologies satisfy per the test metadata.
 
 ## Re-running everything
@@ -35,6 +36,7 @@ be loaded), `TIMEOUT`, `ERROR`, `OUT_OF_SCOPE` (no DIRECT semantics; not run).
 conformance/fetch.sh && conformance/export.sh
 for r in pellet hermit elk; do conformance/run_java.sh $r; done
 for r in rustdl whelk; do conformance/run_cli.py $r; done
+for r in factpp jfact; do conformance/run_factpp.sh $r; done
 cp data/results/*.tsv data/results/*.wall results/ && conformance/report.py results
 ```
 

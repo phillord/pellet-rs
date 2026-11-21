@@ -9,8 +9,8 @@ import csv, collections, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 D = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "results")
-ORDER = ["pellet", "hermit", "elk", "rustdl", "whelk"]
-COLS = ["PASS", "FAIL", "UNSUPPORTED", "PARSE_ERROR", "TIMEOUT", "ERROR"]
+ORDER = ["pellet", "hermit", "factpp", "jfact", "elk", "rustdl", "whelk"]
+COLS = ["PASS", "FAIL", "UNSUPPORTED", "PARSE_ERROR", "TIMEOUT", "MEMORY_LIMIT", "ERROR"]
 
 
 def load(r):

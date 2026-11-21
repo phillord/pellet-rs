@@ -2,7 +2,7 @@
 
 Run 2026-11-21 on this machine. Versions: Java Pellet 2.4.0-SNAPSHOT (commit `4c7d16b`, OWL API 4.1.4);
 HermiT 1.4.3.456 (OWL API 4.5.6); ELK 0.6.0; hermit-rs `f108d31`; rustdl `1cacc54` (0.4.17);
-whelk-rs master `a1f7e54`. Timeout 30 s per test (hermit-rs: 15 s). Test source and method:
+whelk-rs master `a1f7e54`; FaCT++ 1.7.0-SNAPSHOT (commit `650a50c`, OWL API 4.3.1), JFact 4.0.4 (added by TASK-80, 2026-11-21). Timeout 30 s per test (hermit-rs: 15 s). Test source and method:
 [README.md](README.md).
 
 ## Headline
@@ -15,6 +15,15 @@ runs the consistency check of each entailment test).
   parse errors (below). Pellet's own `OWLWGTestCase` is `@Ignore("Failing tests")` upstream.
 - **HermiT (Java)**: 267 of 271; 2 timeouts, 2 harness parse errors; no wrong answers.
 - **hermit-rs**: 359 of 359 runs pass (own harness; checked by running it, not taken from its docs).
+- **FaCT++** (native kernel via OWL API 4.3.1): 237 of 271 pass; 10 wrong answers, 2 harness parse errors (the same
+  two as Pellet and HermiT), 1 memory limit (`WebOnt-description-logic-661`), 21 errors, almost all
+  `ReasonerInternalException` for features FaCT++ does not implement: `HasKey` (7 tests), `owl:rational` (3),
+  datatypes such as `xsd:unsignedInt`/`nonPositiveInteger` (5), the `pattern` facet, and blank-node individuals in
+  the conclusion (3). Disagreement with Pellet on a test is not automatically a Pellet bug. **JFact**: 245 of 271;
+  13 wrong answers, 1 timeout, 10 errors (mostly `HasKey` on data properties). On the main scope neither matches
+  Pellet or HermiT; both are cross-checks only. Memory: FaCT++ exhausts a 3 GB cgroup cap on four
+  `WebOnt-description-logic-` tests (661 in the main scope; 663, 664 and 909 outside it), and an uncapped run is
+  the likely cause of an out-of-memory kill of the whole machine (12.7 GB) on 2026-11-21. JFact and HermiT never hit the cap.
 - **ELK** (EL only): 49 of 66 EL-profile tests; it is not a DL reasoner, so the rest is expected.
 - **rustdl**: 142 of 271, but 82 are `UNSUPPORTED` by the CLI adapter (conclusions other than
   named-class subsumption); **whelk-rs**: 86 of 271, same adapter limits, plus it cannot detect
@@ -23,13 +32,15 @@ runs the consistency check of each entailment test).
 
 ### Main scope (DIRECT, DL, Approved/Proposed), one result per test
 
-| reasoner | tests | PASS | FAIL | UNSUPPORTED | PARSE_ERROR | TIMEOUT | ERROR | wall s |
-|---|---|---|---|---|---|---|---|---|
-| pellet | 271 | 262 | 5 | 2 | 2 | 0 | 0 | 224 |
-| hermit | 271 | 267 | 0 | 0 | 2 | 2 | 0 | 580 |
-| elk | 271 | 123 | 146 | 0 | 2 | 0 | 0 | 9 |
-| rustdl | 271 | 142 | 41 | 82 | 4 | 0 | 2 | 219 |
-| whelk | 271 | 86 | 99 | 82 | 4 | 0 | 0 | 0 |
+| reasoner | tests | PASS | FAIL | UNSUPPORTED | PARSE_ERROR | TIMEOUT | MEMORY_LIMIT | ERROR | wall s |
+|---|---|---|---|---|---|---|---|---|---|
+| pellet | 271 | 262 | 5 | 2 | 2 | 0 | 0 | 0 | 224 |
+| hermit | 271 | 267 | 0 | 0 | 2 | 2 | 0 | 0 | 580 |
+| factpp | 271 | 237 | 10 | 0 | 2 | 0 | 1 | 21 | 545 |
+| jfact | 271 | 245 | 13 | 0 | 2 | 1 | 0 | 10 | 651 |
+| elk | 271 | 123 | 146 | 0 | 2 | 0 | 0 | 0 | 9 |
+| rustdl | 271 | 142 | 41 | 82 | 4 | 0 | 0 | 2 | 219 |
+| whelk | 271 | 86 | 99 | 82 | 4 | 0 | 0 | 0 | 0 |
 
 ### By profile (main scope; a test counts in every profile it satisfies; pass / total)
 
@@ -37,6 +48,8 @@ runs the consistency check of each entailment test).
 |---|---|---|---|---|
 | pellet | 65 / 66 | 44 / 45 | 69 / 71 | 175 / 182 |
 | hermit | 66 / 66 | 45 / 45 | 71 / 71 | 178 / 182 |
+| factpp | 58 / 66 | 43 / 45 | 60 / 71 | 162 / 182 |
+| jfact | 57 / 66 | 43 / 45 | 63 / 71 | 169 / 182 |
 | elk | 49 / 66 | 36 / 45 | 42 / 71 | 69 / 182 |
 | rustdl | 33 / 66 | 27 / 45 | 38 / 71 | 99 / 182 |
 | whelk | 26 / 66 | 22 / 45 | 26 / 71 | 57 / 182 |
@@ -47,19 +60,23 @@ runs the consistency check of each entailment test).
 |---|---|---|---|---|
 | pellet | 82 / 85 | 97 / 98 | 74 / 79 | 9 / 9 |
 | hermit | 83 / 85 | 98 / 98 | 78 / 79 | 8 / 9 |
+| factpp | 78 / 85 | 88 / 98 | 67 / 79 | 4 / 9 |
+| jfact | 80 / 85 | 91 / 98 | 67 / 79 | 7 / 9 |
 | elk | 83 / 85 | 5 / 98 | 26 / 79 | 9 / 9 |
 | rustdl | 82 / 85 | 56 / 98 | 3 / 79 | 1 / 9 |
 | whelk | 82 / 85 | 1 / 98 | 2 / 79 | 1 / 9 |
 
 ### Outside the main scope (extra credit, no status, not DL), all tests that were run
 
-| reasoner | tests | PASS | FAIL | UNSUPPORTED | PARSE_ERROR | TIMEOUT | ERROR |
-|---|---|---|---|---|---|---|---|
-| pellet | 206 | 159 | 38 | 0 | 0 | 7 | 2 |
-| hermit | 206 | 148 | 38 | 0 | 0 | 16 | 4 |
-| elk | 206 | 138 | 67 | 0 | 0 | 0 | 1 |
-| rustdl | 206 | 54 | 18 | 120 | 1 | 4 | 9 |
-| whelk | 206 | 42 | 36 | 122 | 1 | 0 | 5 |
+| reasoner | tests | PASS | FAIL | UNSUPPORTED | PARSE_ERROR | TIMEOUT | MEMORY_LIMIT | ERROR |
+|---|---|---|---|---|---|---|---|---|
+| pellet | 206 | 159 | 38 | 0 | 0 | 7 | 0 | 2 |
+| hermit | 206 | 148 | 38 | 0 | 0 | 16 | 0 | 4 |
+| factpp | 206 | 150 | 29 | 0 | 0 | 4 | 3 | 20 |
+| jfact | 206 | 148 | 36 | 0 | 0 | 8 | 0 | 14 |
+| elk | 206 | 138 | 67 | 0 | 0 | 0 | 0 | 1 |
+| rustdl | 206 | 54 | 18 | 120 | 1 | 4 | 0 | 9 |
+| whelk | 206 | 42 | 36 | 122 | 1 | 0 | 0 | 5 |
 
 ### Non-passing tests in the main scope
 
@@ -81,6 +98,72 @@ runs the consistency check of each entailment test).
 - `WebOnt-description-logic-209` (non-entailment, DL) TIMEOUT 
 - `WebOnt-miscellaneous-001` (consistency, DL) PARSE_ERROR OWLOntologyRenameException: Could not rename ontology. An ontology with this ID already ex
 - `WebOnt-miscellaneous-002` (consistency, DL) PARSE_ERROR OWLOntologyRenameException: Could not rename ontology. An ontology with this ID already ex
+
+**factpp** (34)
+
+- `Datatype-DataComplementOf-001` (consistency, DL) FAIL 
+- `Datatype-Float-Discrete-001` (inconsistency, DL) FAIL 
+- `Inconsistent Byte Filler` (inconsistency, DL) FAIL 
+- `Inconsistent Disjoint Dataproperties` (inconsistency, DL) FAIL 
+- `Inconsistent String Pattern with Disjoint Dataproperties` (inconsistency, DL) ERROR ReasonerInternalException: FaCT++ Kernel: unsupported facet 'getPattern'
+- `Minus Infinity is not in owl:real` (inconsistency, DL) ERROR ReasonerInternalException: Unsupported datatype 'http://www.w3.org/2001/XMLSchema#unsigned
+- `New-Feature-DisjointDataProperties-001` (inconsistency, DL,QL,RL) FAIL 
+- `New-Feature-DisjointDataProperties-002` (entailment, DL,QL,RL) FAIL 
+- `New-Feature-Keys-001` (entailment, DL,EL) ERROR ReasonerInternalException: FaCT++ Kernel: unsupported operation 'getObjectPropertyKey'
+- `New-Feature-Keys-002` (inconsistency, DL,EL) ERROR ReasonerInternalException: FaCT++ Kernel: unsupported operation 'getObjectPropertyKey'
+- `New-Feature-Keys-003` (entailment, DL,EL,RL) ERROR ReasonerInternalException: FaCT++ Kernel: unsupported operation 'getObjectPropertyKey'
+- `New-Feature-Keys-004` (non-entailment, DL,EL,RL) ERROR ReasonerInternalException: FaCT++ Kernel: unsupported operation 'getObjectPropertyKey'
+- `New-Feature-Keys-005` (consistency, DL,EL,RL) ERROR ReasonerInternalException: FaCT++ Kernel: unsupported operation 'getObjectPropertyKey'
+- `New-Feature-Keys-006` (inconsistency, DL,EL,RL) ERROR ReasonerInternalException: FaCT++ Kernel: unsupported operation 'getObjectPropertyKey'
+- `New-Feature-Keys-007` (non-entailment, DL,EL) ERROR ReasonerInternalException: FaCT++ Kernel: unsupported operation 'getObjectPropertyKey'
+- `New-Feature-Rational-001` (consistency, DL) ERROR ReasonerInternalException: Unsupported datatype 'http://www.w3.org/2002/07/owl#rational'
+- `New-Feature-Rational-002` (inconsistency, DL) ERROR ReasonerInternalException: Unsupported datatype 'http://www.w3.org/2002/07/owl#rational'
+- `New-Feature-Rational-003` (consistency, DL) ERROR ReasonerInternalException: Unsupported datatype 'http://www.w3.org/2002/07/owl#rational'
+- `Plus and Minus Zero are Distinct` (inconsistency, DL,EL,RL) FAIL 
+- `Qualified-cardinality-boolean` (entailment, DL) FAIL 
+- `Qualified-cardinality-restricted-int` (entailment, DL) FAIL 
+- `WebOnt-AnnotationProperty-002` (entailment, DL) ERROR ReasonerInternalException: individual name expected in the isInstance()
+- `WebOnt-I4.6-004` (non-entailment, DL,RL) ERROR ReasonerInternalException: Only known individuals are allowed in the isSameAs()
+- `WebOnt-I5.8-007` (non-entailment, DL,RL) ERROR ReasonerInternalException: Unsupported datatype 'http://www.w3.org/2001/XMLSchema#unsigned
+- `WebOnt-I5.8-008` (entailment, DL,RL) ERROR ReasonerInternalException: Unsupported datatype 'http://www.w3.org/2001/XMLSchema#unsigned
+- `WebOnt-I5.8-009` (entailment, DL,RL) ERROR ReasonerInternalException: Unsupported datatype 'http://www.w3.org/2001/XMLSchema#nonPosit
+- `WebOnt-I5.8-010` (entailment, DL) ERROR ReasonerInternalException: Unsupported datatype 'http://www.w3.org/2001/XMLSchema#nonPosit
+- `WebOnt-allValuesFrom-002` (non-entailment, DL) ERROR ReasonerInternalException: Unable to register '_:genid1289' as a individual
+- `WebOnt-description-logic-661` (entailment, DL) MEMORY_LIMIT cgroup MemoryMax 3G hit (oom-kill, verified)
+- `WebOnt-miscellaneous-001` (consistency, DL) PARSE_ERROR OWLOntologyRenameException: Could not rename ontology. An ontology with this ID already ex
+- `WebOnt-miscellaneous-002` (consistency, DL) PARSE_ERROR OWLOntologyRenameException: Could not rename ontology. An ontology with this ID already ex
+- `WebOnt-miscellaneous-202` (consistency, DL) FAIL 
+- `WebOnt-someValuesFrom-003` (entailment, DL) ERROR ReasonerInternalException: Unable to register '_:genid1292' as a individual
+- `somevaluesfrom2bnode` (entailment, DL) ERROR ReasonerInternalException: Unable to register '_:genid1290' as a individual
+
+**jfact** (26)
+
+- `Consistent owl:real range with DataOneOf` (consistency, DL) FAIL 
+- `Consistent-but-all-unsat` (entailment, DL) FAIL 
+- `Inconsistent Disjoint Dataproperties` (inconsistency, DL) FAIL 
+- `Inconsistent String Pattern with Disjoint Dataproperties` (inconsistency, DL) FAIL 
+- `New-Feature-DataQCR-001` (entailment, DL) FAIL 
+- `New-Feature-DisjointDataProperties-001` (inconsistency, DL,QL,RL) FAIL 
+- `New-Feature-DisjointDataProperties-002` (entailment, DL,QL,RL) FAIL 
+- `New-Feature-Keys-001` (entailment, DL,EL) ERROR ReasonerInternalException: JFact Kernel: unsupported operation 'getDataPropertyKey'
+- `New-Feature-Keys-002` (inconsistency, DL,EL) ERROR ReasonerInternalException: JFact Kernel: unsupported operation 'getDataPropertyKey'
+- `New-Feature-Keys-003` (entailment, DL,EL,RL) ERROR ReasonerInternalException: JFact Kernel: unsupported operation 'getDataPropertyKey'
+- `New-Feature-Keys-004` (non-entailment, DL,EL,RL) ERROR ReasonerInternalException: JFact Kernel: unsupported operation 'getDataPropertyKey'
+- `New-Feature-Keys-005` (consistency, DL,EL,RL) ERROR ReasonerInternalException: JFact Kernel: unsupported operation 'getDataPropertyKey'
+- `New-Feature-Keys-006` (inconsistency, DL,EL,RL) ERROR ReasonerInternalException: JFact Kernel: unsupported operation 'getDataPropertyKey'
+- `New-Feature-Keys-007` (non-entailment, DL,EL) ERROR ReasonerInternalException: JFact Kernel: unsupported operation 'getDataPropertyKey'
+- `New-Feature-Rational-002` (inconsistency, DL) FAIL 
+- `New-Feature-SelfRestriction-001` (entailment, DL,EL) ERROR ReasonerInternalException: Invalid role expression
+- `New-Feature-SelfRestriction-002` (entailment, DL,EL) ERROR ReasonerInternalException: Invalid role expression
+- `WebOnt-I5.8-008` (entailment, DL,RL) ERROR ClassCastException: class java.lang.Long cannot be cast to class java.lang.Integer (java.l
+- `WebOnt-I5.8-009` (entailment, DL,RL) FAIL 
+- `WebOnt-description-logic-661` (entailment, DL) TIMEOUT 
+- `WebOnt-miscellaneous-001` (consistency, DL) PARSE_ERROR OWLOntologyRenameException: Could not rename ontology. An ontology with this ID already ex
+- `WebOnt-miscellaneous-002` (consistency, DL) PARSE_ERROR OWLOntologyRenameException: Could not rename ontology. An ontology with this ID already ex
+- `WebOnt-miscellaneous-202` (consistency, DL) FAIL 
+- `WebOnt-someValuesFrom-003` (entailment, DL) FAIL 
+- `one=two` (inconsistency, DL) FAIL 
+- `somevaluesfrom2bnode` (entailment, DL) FAIL 
 
 **elk** (148)
 
@@ -122,6 +205,12 @@ fails 38 more; these are not gate cases (see `results/pellet.tsv`) and are not d
 - Wall-clock (feeds TASK-77): the whole suite is cheap. Pellet 224 s and HermiT 580 s are almost all
   30 s timeouts (7 and about 16 outside the main scope, plus 2 for HermiT inside it); a shorter limit
   would cut this proportionally. hermit-rs: 9.6 s run (plus a 29 s release build). ELK 9 s.
+- FaCT++ and JFact (TASK-80) run with `run_factpp.sh`: one JVM per test, one at a time, heap 1 GB and a 3 GB
+  cgroup cap (`systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0`), because FaCT++ is native code:
+  `-Xmx` does not bound it and `Thread.stop` cannot reclaim a timed-out test. A JVM that dies quickly with no row
+  is recorded as `MEMORY_LIMIT` (checked against the journal's `oom-kill` for the four FaCT++ cases). Wall-clock
+  545 s (FaCT++) and 651 s (JFact), dominated by JVM start-up per test (about 1.1 s each) and 30 s timeouts; one JVM
+  per test makes the figures not comparable with the single-JVM runs of the others.
 - Differences between this harness and HermiT's: an inconsistent premise entails everything (as in
   HermiT's harness); the verdict for an entailment test is the entailment answer only (Pellet's
   `owlwg` runner also runs a consistency check of the premise).

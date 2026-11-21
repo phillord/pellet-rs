@@ -1,6 +1,6 @@
 # FaCT++ and JFact as cross-check reasoners
 
-Task: TASK-79. Background and licence notes: `reports/factplusplus.md`. External
+Task: TASK-79 (W3C results: TASK-80, `conformance/RESULTS.md`). Background and licence notes: `reports/factplusplus.md`. External
 tools only; nothing is copied from them. Pellet remains the ground truth.
 
 ## Run
@@ -43,7 +43,7 @@ outside the pellet-rs repo, never committed).
 ## Results on oracle/samples (2026-11-21)
 
 `small`, `unsat`, `indiv`: FaCT++ output is byte-identical to the Pellet TSVs, and so
-is JFact's. About 0.5 s each. The W3C suite is not run here (TASK-80).
+is JFact's. About 0.5 s each. The W3C suite is run by `conformance/run_factpp.sh` (TASK-80).
 
 ## Decision on JFact
 
