@@ -1,0 +1,478 @@
+id	kind	status	semantics	profiles	reasoner	result	ms	detail
+Datatype-Float-Discrete-001	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+New-Feature-BottomObjectProperty-001	inconsistency	APPROVED	DIRECT	DL,EL	rustdl	FAIL	1	
+WebOnt-I5.3-007	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+WebOnt-I5.3-008	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-I5.3-009	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+FS2RDF-equivalent-classes-3-annotation-ar	consistency	null	DIRECT	DL,EL,QL,RL	rustdl	PARSE_ERROR	0	FAILED: NullPointerException
+WebOnt-I5.3-005	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+WebOnt-I5.3-006	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+Different types in Datatype Restrictions and Complement	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+WebOnt-extra-credit-003	entailment	PROPOSED	DIRECT	-	rustdl	TIMEOUT	30017	
+WebOnt-extra-credit-002	entailment	PROPOSED	DIRECT	-	rustdl	TIMEOUT	30015	
+FS2RDF-negative-property-assertion-ar	consistency	null	DIRECT	DL	rustdl	PASS	2	
+WebOnt-description-logic-641	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	4	
+rdfbased-sem-rdfs-subprop-trans	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-642	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	3	
+FS2RDF-disjoint-classes-2-annotation-ar	consistency	null	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-description-logic-643	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	4	
+owl2-rl-invalid-oneof	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-644	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+WebOnt-imports-012	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+FS2RDF-no-builtin-prefixes-ar	consistency	APPROVED	DIRECT	DL,EL,RL	rustdl	PASS	1	
+WebOnt-imports-011	entailment	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-extra-credit-004	entailment	PROPOSED	DIRECT	-	rustdl	TIMEOUT	30036	
+WebOnt-description-logic-646	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	38	
+Minus Infinity is not in owl:real	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+WebOnt-imports-010	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-allValuesFrom-001	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-prop-label-type	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-allValuesFrom-002	non-entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+FS2RDF-propertychain-2-annotated-ar	consistency	null	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-description-logic-650	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	13	
+New-Feature-ReflexiveProperty-001	entailment	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-char-inversefunc-inst	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+owl2-rl-valid-rightside-allvaluesfrom	consistency	APPROVED	DIRECT	DL,RL	rustdl	PASS	1	
+FS2RDF-different-individuals-2-ar	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-I5.3-014	entailment	PROPOSED	DIRECT	-	rustdl	ERROR	2	    class IRI not in ontology: http://example.org/y
+WebOnt-I5.3-015	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.3-010	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+FS2RDF-disjoint-classes-3-annotation-ar	consistency	null	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-I5.3-011	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+rdfbased-sem-chain-def	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+FS2RDF-equivalent-classes-2-annotation-ar	consistency	null	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-imports-001	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-imports-003	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-enum-inst-included	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-imports-002	non-entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-equivalentClass-008-Direct	entailment	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.8-006	entailment	APPROVED	DIRECT	DL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.8-007	non-entailment	APPROVED	DIRECT	DL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.8-008	entailment	APPROVED	DIRECT	DL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.8-009	entailment	APPROVED	DIRECT	DL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.8-002	consistency	EXTRACREDIT	DIRECT	DL	rustdl	PASS	115	
+WebOnt-I5.8-003	inconsistency	EXTRACREDIT	DIRECT	DL	rustdl	FAIL	12	
+WebOnt-I5.8-004	entailment	EXTRACREDIT	DIRECT	DL	rustdl	UNSUPPORTED	12	conclusion beyond named-class subsumption
+WebOnt-I5.8-005	non-entailment	EXTRACREDIT	DIRECT	DL	rustdl	UNSUPPORTED	11	conclusion beyond named-class subsumption
+WebOnt-I5.8-001	inconsistency	EXTRACREDIT	DIRECT	DL	rustdl	FAIL	118	
+WebOnt-description-logic-627	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	10004	
+WebOnt-description-logic-628	consistency	APPROVED	DIRECT	DL	rustdl	PASS	65	
+rdfbased-sem-eqdis-eqprop-subst	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+DisjointClasses-002	inconsistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-description-logic-629	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	5	
+DisjointClasses-001	entailment	APPROVED	DIRECT	DL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+DisjointClasses-003	entailment	APPROVED	DIRECT	DL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-restrict-maxcard-inst-obj-one	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-501	consistency	APPROVED	DIRECT	DL	rustdl	PASS	109	
+rdfbased-sem-char-asymmetric-term	inconsistency	APPROVED	DIRECT	-	rustdl	FAIL	1	
+WebOnt-description-logic-623	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1702	
+WebOnt-description-logic-502	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	147	
+WebOnt-description-logic-503	consistency	APPROVED	DIRECT	DL	rustdl	PASS	3	
+WebOnt-description-logic-624	consistency	APPROVED	DIRECT	DL	rustdl	PASS	4	
+WebOnt-description-logic-625	consistency	APPROVED	DIRECT	DL	rustdl	PASS	4	
+WebOnt-description-logic-504	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	3	
+WebOnt-description-logic-626	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	10004	
+WebOnt-I5.8-017	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-DisjointUnion-001	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.8-013	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+WebOnt-I5.8-014	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+WebOnt-I5.8-015	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+WebOnt-I5.8-016	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+WebOnt-I5.8-010	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.8-011	entailment	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-cardinality-002	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-cardinality-003	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-eqdis-sameas-subst	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-cardinality-001	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-cardinality-006	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+FS2RDF-different-individuals-2-annotation-ar	consistency	null	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-cardinality-004	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-630	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	65	
+WebOnt-description-logic-631	consistency	APPROVED	DIRECT	DL	rustdl	PASS	62	
+WebOnt-description-logic-632	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	5	
+WebOnt-description-logic-633	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	50	
+WebOnt-description-logic-634	consistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+Plus and Minus Zero are Distinct	inconsistency	APPROVED	DIRECT	DL,EL,RL	rustdl	FAIL	1	
+rdfbased-sem-restrict-maxqcr-inst-obj-zero	inconsistency	APPROVED	DIRECT	-	rustdl	FAIL	1	
+WebOnt-description-logic-209	non-entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	474	conclusion beyond named-class subsumption
+WebOnt-SymmetricProperty-002	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+WebOnt-SymmetricProperty-003	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-201	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	10179	conclusion beyond named-class subsumption
+WebOnt-I5.26-002	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	2	
+WebOnt-description-logic-202	entailment	EXTRACREDIT	DIRECT	DL	rustdl	UNSUPPORTED	268	conclusion beyond named-class subsumption
+WebOnt-I5.26-003	consistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+WebOnt-description-logic-203	entailment	EXTRACREDIT	DIRECT	DL	rustdl	UNSUPPORTED	268	conclusion beyond named-class subsumption
+WebOnt-description-logic-204	entailment	EXTRACREDIT	DIRECT	DL	rustdl	UNSUPPORTED	538	conclusion beyond named-class subsumption
+WebOnt-I5.26-001	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	2	
+WebOnt-description-logic-205	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+WebOnt-I5.26-006	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+WebOnt-description-logic-206	entailment	EXTRACREDIT	DIRECT	DL	rustdl	UNSUPPORTED	253	conclusion beyond named-class subsumption
+WebOnt-I5.26-007	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+WebOnt-description-logic-207	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.26-004	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-208	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	472	conclusion beyond named-class subsumption
+WebOnt-I5.26-005	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	2	
+somevaluesfrom2bnode	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-SymmetricProperty-001	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+Inconsistent Byte Filler	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+rdfbased-sem-bool-union-inst-comp	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-AnnotationAnnotations-001	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-description-logic-661	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	255	conclusion beyond named-class subsumption
+WebOnt-description-logic-662	entailment	EXTRACREDIT	DIRECT	DL	rustdl	UNSUPPORTED	249	conclusion beyond named-class subsumption
+rdfbased-sem-eqdis-eqclass-rflxv	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+WebOnt-description-logic-663	entailment	EXTRACREDIT	DIRECT	DL	rustdl	UNSUPPORTED	470	conclusion beyond named-class subsumption
+rdfbased-sem-restrict-hasvalue-cmp-prop	entailment	APPROVED	DIRECT	-	rustdl	ERROR	3	    class IRI not in ontology: http://www.example.org#x1
+bnode2somevaluesfrom	entailment	APPROVED	DIRECT	DL,EL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-664	entailment	EXTRACREDIT	DIRECT	DL	rustdl	UNSUPPORTED	498	conclusion beyond named-class subsumption
+WebOnt-description-logic-665	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	10008	conclusion beyond named-class subsumption
+owl2-rl-anonymous-individual	consistency	APPROVED	DIRECT	DL,RL	rustdl	PASS	1	
+WebOnt-description-logic-667	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	60	conclusion beyond named-class subsumption
+WebOnt-I5.26-009	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+WebOnt-AllDifferent-001	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-ndis-alldifferent-fw	inconsistency	APPROVED	DIRECT	-	rustdl	PASS	1	
+rdfbased-sem-eqdis-eqclass-inst	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.26-010	entailment	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+FS2RDF-different-individuals-3-annotation-ar	consistency	null	DIRECT	DL,EL,QL,RL	rustdl	PASS	0	
+WebOnt-I5.5-002	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-restrict-hasvalue-inst-obj	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.5-001	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.5-004	inconsistency	PROPOSED	DIRECT	-	rustdl	FAIL	0	
+WebOnt-I5.5-003	inconsistency	PROPOSED	DIRECT	-	rustdl	FAIL	1	
+WebOnt-I5.5-006	non-entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.5-005	entailment	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.5-007	non-entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-restrict-allvalues-cmp-prop	entailment	APPROVED	DIRECT	-	rustdl	ERROR	3	    class IRI not in ontology: http://www.example.org#x2
+rdfbased-sem-eqdis-sameas-rflxv	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-someValuesFrom-002	non-entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-someValuesFrom-003	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+WebOnt-someValuesFrom-001	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-FunctionalProperty-001	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-Thing-004	consistency	APPROVED	DIRECT	DL,EL	rustdl	PASS	1	
+WebOnt-FunctionalProperty-002	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-FunctionalProperty-003	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-Thing-003	inconsistency	APPROVED	DIRECT	DL,EL,QL	rustdl	PASS	1	
+rdfbased-sem-eqdis-eqprop-rflxv	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-FunctionalProperty-004	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+inconsistent-integer-filler	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-FunctionalProperty-005	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	0	conclusion beyond named-class subsumption
+New-Feature-DisjointDataProperties-001	inconsistency	APPROVED	DIRECT	DL,QL,RL	rustdl	PASS	1	
+New-Feature-DisjointDataProperties-002	entailment	APPROVED	DIRECT	DL,QL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-class-thing-term	entailment	APPROVED	DIRECT	-	rustdl	PASS	1	
+New-Feature-NegativeDataPropertyAssertion-001	inconsistency	APPROVED	DIRECT	DL,EL,RL	rustdl	PASS	1	
+New-Feature-AsymmetricProperty-001	inconsistency	APPROVED	DIRECT	DL,QL,RL	rustdl	PASS	0	
+FS2RDF-equivalent-classes-3-ar	consistency	null	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+Disjoint_Props_via_Disjoint_Domains	entailment	null	DIRECT	DL,EL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-restrict-somevalues-cmp-prop	entailment	APPROVED	DIRECT	-	rustdl	ERROR	1	    class IRI not in ontology: http://www.example.org#x1
+WebOnt-InverseFunctionalProperty-001	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-InverseFunctionalProperty-002	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-InverseFunctionalProperty-003	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-InverseFunctionalProperty-004	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+one=two	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	685	
+WebOnt-Ontology-001	entailment	APPROVED	DIRECT	DL,EL,QL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-Ontology-004	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-Ontology-003	non-entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-902	non-entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-903	entailment	EXTRACREDIT	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-904	non-entailment	EXTRACREDIT	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-905	consistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+WebOnt-description-logic-906	consistency	EXTRACREDIT	DIRECT	DL	rustdl	PASS	21115	
+WebOnt-description-logic-907	consistency	EXTRACREDIT	DIRECT	DL	rustdl	TIMEOUT	30035	
+WebOnt-description-logic-908	consistency	APPROVED	DIRECT	DL	rustdl	PASS	77	
+rdfbased-sem-restrict-maxcard-inst-obj-zero	inconsistency	APPROVED	DIRECT	-	rustdl	FAIL	2	
+consistent-integer-filler	consistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+WebOnt-description-logic-909	inconsistency	EXTRACREDIT	DIRECT	DL	rustdl	FAIL	2	
+WebOnt-description-logic-901	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-Restriction-005-direct	entailment	PROPOSED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-restrict-somevalues-inst-subj	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+datatype-restriction-min-max-inconsistency	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+rdfbased-sem-char-symmetric-inst	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-910	inconsistency	EXTRACREDIT	DIRECT	DL	rustdl	FAIL	28104	
+Inconsistent Disjoint Dataproperties	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	3	
+FS2RDF-same-individual-2-annotation-ar	consistency	null	DIRECT	DL,QL,RL	rustdl	PASS	2	
+Datatype-DataComplementOf-001	consistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+WebOnt-description-logic-605	consistency	APPROVED	DIRECT	DL	rustdl	PASS	5	
+WebOnt-description-logic-606	consistency	APPROVED	DIRECT	DL	rustdl	PASS	328	
+FS2RDF-same-individual-3-annotation-ar	consistency	null	DIRECT	DL,QL,RL	rustdl	PASS	2	
+WebOnt-TransitiveProperty-002	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-608	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	398	
+Plus and Minus Zero Integer	consistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+WebOnt-description-logic-609	consistency	APPROVED	DIRECT	DL	rustdl	PASS	82	
+owl2-rl-valid-oneof	consistency	APPROVED	DIRECT	DL,RL	rustdl	PASS	2	
+WebOnt-sameAs-001	entailment	APPROVED	DIRECT	DL,EL,RL	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+rdfbased-sem-eqdis-different-irrflxv	inconsistency	APPROVED	DIRECT	-	rustdl	FAIL	2	
+WebOnt-TransitiveProperty-001	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+WebOnt-description-logic-601	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	9	
+WebOnt-description-logic-602	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	5	
+WebOnt-description-logic-603	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	140	
+WebOnt-description-logic-604	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	7	
+WebOnt-complementOf-001	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+rdfbased-sem-char-irreflexive-inst	inconsistency	APPROVED	DIRECT	-	rustdl	PASS	2	
+rdfbased-sem-eqdis-eqclass-subst	entailment	APPROVED	DIRECT	-	rustdl	PASS	5	
+rdfbased-sem-eqdis-eqclass-subclass-2	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+rdfbased-sem-eqdis-eqclass-subclass-1	entailment	APPROVED	DIRECT	-	rustdl	ERROR	3	    class IRI not in ontology: http://www.example.org#c1
+WebOnt-description-logic-616	consistency	APPROVED	DIRECT	DL	rustdl	PASS	82	
+WebOnt-description-logic-617	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	7	
+WebOnt-description-logic-610	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	11	
+WebOnt-description-logic-611	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	5	
+owl2-rl-rules-ifp-differentFrom	entailment	APPROVED	DIRECT	DL,RL	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+WebOnt-description-logic-612	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	3	
+WebOnt-description-logic-613	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	128	
+WebOnt-description-logic-614	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	3	
+WebOnt-description-logic-615	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	61	
+rdfbased-sem-bool-union-term	entailment	APPROVED	DIRECT	-	rustdl	PASS	3	
+New-Feature-SelfRestriction-001	entailment	APPROVED	DIRECT	DL,EL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-SelfRestriction-002	entailment	APPROVED	DIRECT	DL,EL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-miscellaneous-302-Direct	entailment	APPROVED	DIRECT	DL,EL,QL	rustdl	UNSUPPORTED	0	conclusion beyond named-class subsumption
+owl2-rl-rules-fp-differentFrom	entailment	APPROVED	DIRECT	DL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-bool-complement-inst	inconsistency	APPROVED	DIRECT	-	rustdl	PASS	1	
+rdfbased-sem-eqdis-eqclass-sym	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I4.6-004	non-entailment	APPROVED	DIRECT	DL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+Footnote-not-about-self	inconsistency	null	DIRECT	DL	rustdl	FAIL	1	
+rdfbased-sem-prop-versioninfo-type	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-restrict-allvalues-inst-obj	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-class-nothing-type	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+FS2RDF-disjoint-classes-3-ar	consistency	null	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+Inconsistent String Pattern with Disjoint Dataproperties	inconsistency	PROPOSED	DIRECT	DL	rustdl	FAIL	1	
+New-Feature-DataQCR-001	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-AnnotationProperty-003	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-AnnotationProperty-002	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+FS2RDF-domain-range-expression-ar	consistency	null	DIRECT	DL	rustdl	PASS	1	
+New-Feature-Keys-001	entailment	APPROVED	DIRECT	DL,EL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-Keys-002	inconsistency	APPROVED	DIRECT	DL,EL	rustdl	FAIL	1	
+rdfbased-sem-rdfsext-domain-superclass	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-Keys-003	entailment	APPROVED	DIRECT	DL,EL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-Keys-004	non-entailment	APPROVED	DIRECT	DL,EL,RL	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+WebOnt-AnnotationProperty-004	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+New-Feature-Keys-005	consistency	APPROVED	DIRECT	DL,EL,RL	rustdl	PASS	1	
+New-Feature-Keys-006	inconsistency	APPROVED	DIRECT	DL,EL,RL	rustdl	PASS	1	
+New-Feature-Keys-007	non-entailment	APPROVED	DIRECT	DL,EL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+owl2-rl-invalid-rightside-unionof	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+rdfbased-sem-char-transitive-inst	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+Qualified-cardinality-boolean	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-Class-006	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+Contradicting-dateTime-restrictions	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+functionality-clash	inconsistency	APPROVED	DIRECT	DL,RL	rustdl	PASS	1	
+rdfbased-sem-rdfs-range-cond	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-prop-comment-type	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-Class-001	entailment	PROPOSED	DIRECT	-	rustdl	ERROR	2	    class IRI not in ontology: http://www.w3.org/2000/01/rdf-schema#Class
+WebOnt-Class-002	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-Class-003	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-eqdis-disprop-irrflxv	inconsistency	APPROVED	DIRECT	-	rustdl	FAIL	1	
+WebOnt-Class-004	non-entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-unionOf-004	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I6.1-001	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+owl2-rl-invalid-unionof	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-unionOf-001	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	0	conclusion beyond named-class subsumption
+New-Feature-AxiomAnnotations-001	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-unionOf-002	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-unionOf-003	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-oneOf-001	consistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+owl2-rl-invalid-owlreal	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-oneOf-002	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-oneOf-003	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-oneOf-004	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-rdfs-subprop-cond	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I4.5-001	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-DatatypeProperty-001	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+rdfbased-sem-inv-inst	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-Restriction-006	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	0	conclusion beyond named-class subsumption
+WebOnt-Restriction-004	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+rdfbased-sem-char-asymmetric-inst	inconsistency	APPROVED	DIRECT	-	rustdl	PASS	0	
+WebOnt-I4.5-002	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-Restriction-003	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-Restriction-002	inconsistency	APPROVED	DIRECT	DL,EL	rustdl	PASS	0	
+rdfbased-sem-rdfs-subclass-cond	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	0	conclusion beyond named-class subsumption
+WebOnt-disjointWith-001	entailment	APPROVED	DIRECT	DL,EL,QL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-eqdis-eqprop-trans	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-Restriction-001	inconsistency	APPROVED	DIRECT	DL,EL	rustdl	PASS	0	
+Consistent-dateTime	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+rdfbased-sem-rdfs-subclass-trans	entailment	APPROVED	DIRECT	-	rustdl	PASS	2	
+rdfbased-sem-rdfs-domain-cond	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.2-011	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+rdfbased-sem-ndis-alldisjointproperties-fw	inconsistency	APPROVED	DIRECT	-	rustdl	FAIL	1	
+WebOnt-I4.6-005-Direct	entailment	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.2-010	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+rdfbased-sem-bool-intersection-inst-comp	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-IrreflexiveProperty-001	inconsistency	APPROVED	DIRECT	DL,RL	rustdl	PASS	0	
+rdfbased-sem-eqdis-sameas-sym	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	0	conclusion beyond named-class subsumption
+WebOnt-I5.2-006	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	6	conclusion beyond named-class subsumption
+FS2RDF-equivalent-classes-2-ar	consistency	null	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-I5.2-004	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-disjointWith-010	inconsistency	PROPOSED	DIRECT	-	rustdl	FAIL	2	
+WebOnt-I5.2-005	consistency	APPROVED	DIRECT	DL	rustdl	PASS	6	
+rdfbased-sem-eqdis-disclass-inst	inconsistency	APPROVED	DIRECT	-	rustdl	PASS	1	
+rdfbased-sem-restrict-somevalues-cmp-class	entailment	APPROVED	DIRECT	-	rustdl	ERROR	2	    class IRI not in ontology: http://www.example.org#x1
+rdfbased-sem-eqdis-disprop-inst	inconsistency	APPROVED	DIRECT	-	rustdl	FAIL	1	
+rdfbased-sem-eqdis-sameas-trans	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.2-002	entailment	APPROVED	DIRECT	DL	rustdl	ERROR	2	    class IRI not in ontology: http://www.w3.org/2002/07/owl#Nothing
+WebOnt-disjointWith-005	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-disjointWith-004	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-I5.2-003	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-disjointWith-003	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-disjointWith-002	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.2-001	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-disjointWith-009	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-disjointWith-008	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-disjointWith-007	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-disjointWith-006	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+rdfbased-sem-rdfsext-range-superclass	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-ObjectQCR-001	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-ObjectQCR-002	entailment	APPROVED	DIRECT	DL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-prop-incompatiblewith-type-annot	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-npa-dat-fw	inconsistency	APPROVED	DIRECT	-	rustdl	FAIL	1	
+Consistent Datatype restrictions with Different Types	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+rdfbased-sem-prop-backwardcompatiblewith-type-annot	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+FS2RDF-propertychain-2-ar	consistency	null	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+rdfbased-sem-eqdis-eqprop-subprop-1	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-restrict-hasvalue-inst-subj	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-eqdis-eqprop-subprop-2	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-NegativeObjectPropertyAssertion-001	inconsistency	APPROVED	DIRECT	DL,EL,RL	rustdl	PASS	1	
+New-Feature-Rational-003	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+rdfbased-sem-rdfsext-domain-subprop	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-char-inversefunc-data	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-Rational-002	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+consistent-dataproperty-disjointness	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+New-Feature-Rational-001	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+Consistent owl:real range with DataOneOf	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+Contradicting datatype Restrictions	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+WebOnt-inverseOf-001	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-ObjectPropertyChain-001	entailment	APPROVED	DIRECT	DL,EL,RL	rustdl	UNSUPPORTED	0	conclusion beyond named-class subsumption
+Qualified-cardinality-restricted-int	entailment	PROPOSED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-class-thing-type	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-Nothing-001	inconsistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	0	
+WebOnt-Nothing-002	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-npa-ind-fw	inconsistency	APPROVED	DIRECT	-	rustdl	FAIL	1	
+WebOnt-distinctMembers-001	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+WebOnt-equivalentClass-009	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-equivalentClass-007	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-equivalentClass-006	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-eqdis-disclass-eqclass	inconsistency	APPROVED	DIRECT	-	rustdl	PASS	1	
+WebOnt-intersectionOf-001	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-equivalentClass-005	non-entailment	APPROVED	DIRECT	DL	rustdl	PASS	2	
+rdfbased-sem-eqdis-disclass-irrflxv	inconsistency	APPROVED	DIRECT	-	rustdl	PASS	0	
+WebOnt-equivalentClass-004	entailment	APPROVED	DIRECT	DL	rustdl	PASS	3	
+WebOnt-equivalentClass-003	entailment	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	2	
+rdfbased-sem-ndis-alldifferent-fw-distinctmembers	inconsistency	APPROVED	DIRECT	-	rustdl	PASS	2	
+Consistent-but-all-unsat	entailment	APPROVED	DIRECT	DL	rustdl	ERROR	2	    class IRI not in ontology: http://www.w3.org/2002/07/owl#Nothing
+WebOnt-equivalentClass-002	entailment	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	2	
+WebOnt-equivalentClass-001	entailment	APPROVED	DIRECT	DL,EL,QL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-001	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-002	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+rdfbased-sem-restrict-maxqcr-inst-obj-one	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+rdfbased-sem-prop-seealso-type	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+string-integer-clash	inconsistency	APPROVED	DIRECT	DL,EL,RL	rustdl	FAIL	1	
+New-Feature-BottomDataProperty-001	inconsistency	APPROVED	DIRECT	DL,EL	rustdl	FAIL	1	
+rdfbased-sem-ndis-alldisjointclasses-fw	inconsistency	APPROVED	DIRECT	-	rustdl	PASS	0	
+rdfbased-sem-bool-intersection-term	entailment	APPROVED	DIRECT	-	rustdl	PASS	2	
+WebOnt-miscellaneous-002	consistency	APPROVED	DIRECT	DL	rustdl	PARSE_ERROR	0	FAILED: OntologyParseException
+WebOnt-miscellaneous-001	consistency	APPROVED	DIRECT	DL	rustdl	PARSE_ERROR	0	FAILED: OntologyParseException
+WebOnt-Class-005-direct	entailment	PROPOSED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-DisjointObjectProperties-002	entailment	APPROVED	DIRECT	DL,QL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-equivalentProperty-005	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-DisjointObjectProperties-001	entailment	APPROVED	DIRECT	DL,QL,RL	rustdl	UNSUPPORTED	0	conclusion beyond named-class subsumption
+WebOnt-equivalentProperty-006	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+FS2RDF-different-individuals-3-ar	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	0	
+WebOnt-description-logic-003	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-004	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+WebOnt-description-logic-005	consistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+WebOnt-description-logic-006	consistency	APPROVED	DIRECT	DL	rustdl	PASS	42	
+WebOnt-description-logic-007	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+FS2RDF-same-individual-2-ar	consistency	APPROVED	DIRECT	DL,EL,RL	rustdl	PASS	1	
+owl2-rl-valid-mincard	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-008	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-009	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-010	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+WebOnt-description-logic-011	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-012	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+WebOnt-description-logic-013	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+rdfbased-sem-key-def	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-equivalentProperty-003	entailment	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-eqdis-disprop-eqprop	inconsistency	APPROVED	DIRECT	-	rustdl	FAIL	1	
+WebOnt-equivalentProperty-004	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-equivalentProperty-001	entailment	APPROVED	DIRECT	DL,EL,QL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-miscellaneous-011	entailment	EXTRACREDIT	DIRECT	DL	rustdl	UNSUPPORTED	1075	conclusion beyond named-class subsumption
+WebOnt-equivalentProperty-002	entailment	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-maxCardinality-001	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+rdfbased-sem-prop-isdefinedby-type	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-class-nothing-term	entailment	APPROVED	DIRECT	-	rustdl	PASS	1	
+WebOnt-description-logic-014	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+WebOnt-description-logic-015	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-016	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+rdfbased-sem-prop-priorversion-type-annot	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-017	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-018	consistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+WebOnt-description-logic-019	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	13	
+rdfbased-sem-rdfsext-range-subprop	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-bool-intersection-inst-expr	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-101	inconsistency	APPROVED	DIRECT	DL,RL	rustdl	PASS	1	
+WebOnt-miscellaneous-103	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-miscellaneous-102	consistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+rdfbased-sem-eqdis-eqprop-sym	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+FS2RDF-ontology-annotation-annotation-ar	consistency	null	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+FS2RDF-literals-ar	consistency	null	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-102	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+WebOnt-description-logic-103	inconsistency	APPROVED	DIRECT	DL,RL	rustdl	PASS	1	
+rdfbased-sem-eqdis-eqprop-inst	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-104	inconsistency	APPROVED	DIRECT	DL,QL,RL	rustdl	PASS	2	
+WebOnt-description-logic-105	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-I5.1-001	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-106	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-107	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+WebOnt-description-logic-108	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-109	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-I5.24-001	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-restrict-allvalues-cmp-class	entailment	APPROVED	DIRECT	-	rustdl	ERROR	2	    class IRI not in ontology: http://www.example.org#x1
+WebOnt-description-logic-110	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+WebOnt-description-logic-111	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+rdfbased-sem-char-functional-inst	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.24-004	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.24-002	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.24-003	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-I5.1-010	consistency	PROPOSED	DIRECT	-	rustdl	PASS	10	
+FS2RDF-disjoint-classes-2-ar	consistency	null	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-description-logic-040	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+chain2trans1	entailment	APPROVED	DIRECT	DL,EL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+New-Feature-TopObjectProperty-001	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+inconsistent_datatypes	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+WebOnt-miscellaneous-204	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+WebOnt-miscellaneous-203	inconsistency	APPROVED	DIRECT	DL	rustdl	PARSE_ERROR	0	FAILED: OWLOntologyStorageException
+WebOnt-miscellaneous-202	consistency	APPROVED	DIRECT	DL	rustdl	PARSE_ERROR	0	FAILED: OWLOntologyStorageException
+owl2-rl-invalid-leftside-maxcard	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+New-Feature-ObjectPropertyChain-BJP-004	non-entailment	APPROVED	DIRECT	DL,EL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-class-nothing-ext	inconsistency	APPROVED	DIRECT	-	rustdl	PASS	1	
+New-Feature-ObjectPropertyChain-BJP-003	entailment	APPROVED	DIRECT	DL,EL,RL	rustdl	UNSUPPORTED	2	conclusion beyond named-class subsumption
+New-Feature-ObjectPropertyChain-BJP-002	entailment	PROPOSED	DIRECT	DL,EL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+rdfbased-sem-eqdis-different-sameas	inconsistency	APPROVED	DIRECT	-	rustdl	PASS	1	
+rdfbased-sem-eqdis-eqclass-trans	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-backwardCompatibleWith-002	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-backwardCompatibleWith-001	consistency	PROPOSED	DIRECT	-	rustdl	PASS	1	
+WebOnt-differentFrom-001	entailment	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-differentFrom-002	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-020	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-021	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-022	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+WebOnt-description-logic-023	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+owl2-rl-rules-ifp-askey	entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-024	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-miscellaneous-303	consistency	APPROVED	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+WebOnt-miscellaneous-301	non-entailment	PROPOSED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+FS2RDF-domain-range-simple-ar	consistency	null	DIRECT	DL,EL,QL,RL	rustdl	PASS	1	
+FS2RDF-property-attributes-ar	consistency	null	DIRECT	DL	rustdl	PASS	1	
+owl2-rl-invalid-rightside-somevaluesfrom	consistency	APPROVED	DIRECT	DL,EL,QL	rustdl	PASS	1	
+Inconsistent Data Complement with the Restrictions	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+WebOnt-I5.21-002	entailment	APPROVED	DIRECT	DL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-025	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-026	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+WebOnt-description-logic-027	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+WebOnt-description-logic-028	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-029	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-030	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-031	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-032	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+Disjoint_Props_via_Disjoint_Ranges	entailment	null	DIRECT	DL,EL,RL	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+WebOnt-description-logic-033	inconsistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+WebOnt-description-logic-034	consistency	APPROVED	DIRECT	DL	rustdl	PASS	2	
+WebOnt-description-logic-035	inconsistency	APPROVED	DIRECT	DL	rustdl	FAIL	1	
+rdfbased-sem-prop-deprecated-type	entailment	APPROVED	DIRECT	-	rustdl	UNSUPPORTED	1	conclusion beyond named-class subsumption
+owl2-rl-invalid-leftside-allvaluesfrom	consistency	APPROVED	DIRECT	DL	rustdl	PASS	1	
+Individual-Class_Punning_vs._ObjectOneOf	non-entailment	null	DIRECT	DL,EL,RL	rustdl	ERROR	2	    class IRI not in ontology: http://example.org/Lois

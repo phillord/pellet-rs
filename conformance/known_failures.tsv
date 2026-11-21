@@ -1,0 +1,12 @@
+reasoner	id	kind	result	decision
+pellet	New-Feature-DisjointDataProperties-002	entailment	FAIL	follow test
+pellet	Qualified-cardinality-restricted-int	entailment	FAIL	follow test
+pellet	WebOnt-Class-005-direct	entailment	FAIL	follow test
+pellet	WebOnt-Restriction-005-direct	entailment	FAIL	follow test
+pellet	WebOnt-miscellaneous-202	consistency	FAIL	follow test
+pellet	Inconsistent String Pattern with Disjoint Dataproperties	inconsistency	UNSUPPORTED	follow test
+pellet	New-Feature-ObjectPropertyChain-BJP-002	entailment	UNSUPPORTED	follow test
+pellet	WebOnt-miscellaneous-001	consistency	PARSE_ERROR	harness issue; expect consistent
+pellet	WebOnt-miscellaneous-002	consistency	PARSE_ERROR	harness issue; expect consistent
+hermit	WebOnt-description-logic-208	entailment	TIMEOUT	HermiT upstream known failure
+hermit	WebOnt-description-logic-209	non-entailment	TIMEOUT	HermiT upstream known failure
