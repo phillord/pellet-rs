@@ -1,0 +1,213 @@
+//! Role chains reduced to binary inclusions (Pellet `RoleChainCache`).
+//!
+//! A chain `r1 o r2 o ... o rn <= s` is split into steps `r1 o r2 <= x1`,
+//! `x1 o r3 <= x2`, ..., `x(n-2) o rn <= s`, where the `x` are fresh
+//! anonymous roles. Each step is stored for every pair of sub-roles of its
+//! two sides, so a lookup by the roles actually found on edges gives all the
+//! roles that their composition entails.
+//!
+//! Pellet names anonymous roles `anonRoleN` and detects them by prefix; here
+//! they are [`RoleId`]s numbered from the box's role count upwards.
+
+use std::collections::{BTreeSet, HashMap};
+
+use crate::kb::rbox::RoleBox;
+use crate::terms::{RoleExpr, RoleId};
+
+#[derive(Clone, Debug)]
+pub struct RoleChainCache {
+    /// First id handed out to anonymous roles.
+    first_anon: u32,
+    anon_count: u32,
+    inclusions: HashMap<(RoleExpr, RoleExpr), BTreeSet<RoleExpr>>,
+}
+
+impl RoleChainCache {
+    pub fn new(roles: &RoleBox) -> Self {
+        let first_anon = u32::try_from(roles.role_count()).expect("more than u32::MAX roles");
+        let mut cache = RoleChainCache {
+            first_anon,
+            anon_count: 0,
+            inclusions: HashMap::new(),
+        };
+        for id in 0..first_anon {
+            for sup in [RoleExpr::Named(RoleId(id)), RoleExpr::Inverse(RoleId(id))] {
+                for chain in roles.sub_role_chains(sup) {
+                    cache.add_chain(roles, chain, sup);
+                }
+            }
+        }
+        cache
+    }
+
+    /// Whether `r` was invented by this cache rather than named in the box.
+    pub fn is_anon(&self, r: RoleExpr) -> bool {
+        r.role().0 >= self.first_anon
+    }
+
+    /// Number of anonymous roles invented.
+    pub fn anon_count(&self) -> usize {
+        self.anon_count as usize
+    }
+
+    /// Every role entailed by `r1 o r2`, sorted. Includes anonymous roles.
+    pub fn super_roles(&self, r1: RoleExpr, r2: RoleExpr) -> impl Iterator<Item = RoleExpr> + '_ {
+        self.inclusions
+            .get(&(r1, r2))
+            .into_iter()
+            .flatten()
+            .copied()
+    }
+
+    fn add_chain(&mut self, roles: &RoleBox, chain: &[RoleExpr], sup: RoleExpr) {
+        let Some((&last, init)) = chain.split_last() else {
+            return;
+        };
+        let Some((&first, middle)) = init.split_first() else {
+            return;
+        };
+        // Fold the chain left to right: `acc` stands for the prefix so far.
+        let mut acc = first;
+        for &next in middle {
+            let step = self.super_role_for(acc, next);
+            self.add(roles, acc, next, step);
+            acc = step;
+        }
+        self.add(roles, acc, last, sup);
+    }
+
+    /// A role standing for `r1 o r2`: one already entailed by it (the
+    /// smallest, to be deterministic), else a fresh anonymous role.
+    fn super_role_for(&mut self, r1: RoleExpr, r2: RoleExpr) -> RoleExpr {
+        if let Some(&r) = self.inclusions.get(&(r1, r2)).and_then(BTreeSet::first) {
+            return r;
+        }
+        let id = self.first_anon + self.anon_count;
+        self.anon_count += 1;
+        RoleExpr::Named(RoleId(id))
+    }
+
+    /// Record `sub1 o sub2 <= sup` for all sub-roles of `r1` and `r2`.
+    /// Anonymous roles have no hierarchy of their own.
+    fn add(&mut self, roles: &RoleBox, r1: RoleExpr, r2: RoleExpr, sup: RoleExpr) {
+        let subs1 = self.sub_roles(roles, r1);
+        let subs2 = self.sub_roles(roles, r2);
+        for &s1 in &subs1 {
+            for &s2 in &subs2 {
+                self.inclusions.entry((s1, s2)).or_default().insert(sup);
+            }
+        }
+    }
+
+    fn sub_roles(&self, roles: &RoleBox, r: RoleExpr) -> Vec<RoleExpr> {
+        if self.is_anon(r) {
+            vec![r]
+        } else {
+            roles.sub_roles(r).to_vec()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kb::rbox::{RoleAxiom, RoleAxioms};
+
+    fn n(i: u32) -> RoleExpr {
+        RoleExpr::Named(RoleId(i))
+    }
+
+    fn cache(count: usize, axs: Vec<RoleAxiom>) -> RoleChainCache {
+        let mut a = RoleAxioms::default();
+        for x in axs {
+            a.add(x);
+        }
+        RoleChainCache::new(&RoleBox::prepare(&a, count))
+    }
+
+    fn chain(chain: Vec<RoleExpr>, sup: RoleExpr) -> RoleAxiom {
+        RoleAxiom::SubRoleChain { chain, sup }
+    }
+
+    fn supers(c: &RoleChainCache, a: RoleExpr, b: RoleExpr) -> Vec<RoleExpr> {
+        c.super_roles(a, b).collect()
+    }
+
+    #[test]
+    fn binary_chain_is_stored_directly() {
+        let c = cache(3, vec![chain(vec![n(0), n(1)], n(2))]);
+        assert_eq!(supers(&c, n(0), n(1)), [n(2)]);
+        assert!(supers(&c, n(1), n(0)).is_empty());
+        assert_eq!(c.anon_count(), 0);
+    }
+
+    #[test]
+    fn longer_chain_goes_through_anonymous_roles() {
+        let c = cache(5, vec![chain(vec![n(0), n(1), n(2), n(3)], n(4))]);
+        // Two steps for the chain and two more for its inverse chain.
+        assert_eq!(c.anon_count(), 4);
+        let (x0, x1) = (n(5), n(6));
+        assert!(c.is_anon(x0) && c.is_anon(x1) && !c.is_anon(n(4)));
+        assert_eq!(supers(&c, n(0), n(1)), [x0]);
+        assert_eq!(supers(&c, x0, n(2)), [x1]);
+        assert_eq!(supers(&c, x1, n(3)), [n(4)]);
+    }
+
+    #[test]
+    fn sub_roles_of_both_sides_are_covered() {
+        // a o b <= c, with a2 <= a and b2 <= b.
+        let sub = |sub, sup| RoleAxiom::SubRole { sub, sup };
+        let c = cache(
+            5,
+            vec![
+                chain(vec![n(0), n(1)], n(4)),
+                sub(n(2), n(0)),
+                sub(n(3), n(1)),
+            ],
+        );
+        for (x, y) in [(0, 1), (2, 1), (0, 3), (2, 3)] {
+            assert_eq!(supers(&c, n(x), n(y)), [n(4)], "({x}, {y})");
+        }
+    }
+
+    #[test]
+    fn transitive_role_composes_with_itself() {
+        let c = cache(
+            2,
+            vec![RoleAxiom::Transitive(n(0)), RoleAxiom::Transitive(n(1))],
+        );
+        assert_eq!(supers(&c, n(0), n(0)), [n(0)]);
+        assert_eq!(supers(&c, n(1), n(1)), [n(1)]);
+        assert!(supers(&c, n(0), n(1)).is_empty());
+        assert_eq!(c.anon_count(), 0);
+    }
+
+    #[test]
+    fn shared_prefix_reuses_the_super_role() {
+        // a o b <= c and a o b o d <= e: the second chain reuses c for a o b.
+        let c = cache(
+            5,
+            vec![
+                chain(vec![n(0), n(1)], n(2)),
+                chain(vec![n(0), n(1), n(3)], n(4)),
+            ],
+        );
+        // Only the inverse chains need a fresh role (d- o b- has no entry).
+        assert_eq!(c.anon_count(), 1);
+        assert_eq!(supers(&c, n(0), n(1)), [n(2)]);
+        assert_eq!(supers(&c, n(2), n(3)), [n(4)]);
+    }
+
+    #[test]
+    fn inverse_chains_are_mirrored() {
+        let c = cache(3, vec![chain(vec![n(0), n(1)], n(2))]);
+        assert_eq!(supers(&c, n(1).inverse(), n(0).inverse()), [n(2).inverse()]);
+    }
+
+    #[test]
+    fn no_chains_no_entries() {
+        let c = cache(2, vec![]);
+        assert!(supers(&c, n(0), n(1)).is_empty());
+        assert!(!c.is_anon(n(1)));
+    }
+}

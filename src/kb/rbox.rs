@@ -223,6 +223,11 @@ impl RoleBox {
         }
     }
 
+    /// Number of named roles this box was prepared for.
+    pub fn role_count(&self) -> usize {
+        self.subs.len() / 2
+    }
+
     /// `r` and everything below it, by reflexive transitive closure.
     fn sub_closure(direct: &[Vec<RoleExpr>], r: RoleExpr) -> Vec<RoleExpr> {
         let mut seen = vec![r];
