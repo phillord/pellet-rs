@@ -1,0 +1,524 @@
+//! Queue-based saturation for EL (Pellet `SimplifiedELClassifier`).
+//!
+//! Every class expression that occurs in the TBox gets a concept. Each
+//! asserted `sub SubClassOf sup` queues the pair of concepts, and processing
+//! a queued pair `(sub, sup)` applies the completion rules:
+//!
+//! - the super classes of `sup` become super classes of `sub`;
+//! - an intersection `sup` gives each conjunct, and `sup` being a conjunct
+//!   of an intersection whose other conjuncts `sub` already has gives that
+//!   intersection;
+//! - an existential `sup = some(p, q)` gives the edge `sub -p-> q`;
+//! - a new super class `sup` of `sub` gives every `p`-predecessor of `sub`
+//!   the existential `some(r, sup)` for each super-role `r` of `p`;
+//! - a new edge `pred -p-> succ` is also made to every super class of
+//!   `succ`, gives `pred` the existentials over `succ` of the super-roles
+//!   of `p`, and gives `pred` the domain of `p`.
+//!
+//! Anything that becomes a subclass of `Bottom` is unsatisfiable, and so is
+//! every predecessor of it.
+//!
+//! Not here yet (TASK-66): role chains and transitivity (Pellet's
+//! `hasComplexRoles` branch of `addSuccessor`), nominals, and the wiring
+//! into a reasoner. Pellet's flags `PREPROCESS_DOMAINS` and
+//! `MATERIALIZE_SUPER_PROPERTIES` are fixed to false there, so only that
+//! behaviour is ported.
+//!
+//! Differences from Pellet, none visible in the result: `addSuccessor` uses
+//! a work list rather than recursion, so deep role/subclass chains cannot
+//! overflow the stack; the saturation is a function returning its result
+//! rather than state kept in the classifier.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use super::concept::{ConceptId, Concepts};
+use super::role_restrictions::RoleRestrictionCache;
+use crate::kb::rbox::RoleBox;
+use crate::tbox::{Axiom, Axioms};
+use crate::terms::{ClassId, RoleExpr, Term, TermId, Terms};
+
+/// An expression outside plain EL was found in the TBox.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotEl(pub String);
+
+/// The result of saturating: every concept with all its super classes.
+#[derive(Debug)]
+pub struct Saturation {
+    pub concepts: Concepts,
+    pub top: ConceptId,
+    pub bottom: ConceptId,
+}
+
+impl Saturation {
+    /// Whether `c` is a subclass of `Bottom`.
+    pub fn is_unsatisfiable(&self, c: ConceptId) -> bool {
+        self.concepts.has_super_class(c, self.bottom)
+    }
+}
+
+/// Saturate the asserted `tbox` over the roles of `roles`. `classes` are the
+/// named classes of the knowledge base; each gets a concept even if no axiom
+/// mentions it.
+pub fn saturate(
+    terms: &mut Terms,
+    tbox: &Axioms,
+    roles: &RoleBox,
+    classes: impl IntoIterator<Item = ClassId>,
+) -> Result<Saturation, NotEl> {
+    let restrictions = RoleRestrictionCache::new(terms, roles);
+    let mut concepts = Concepts::new(false);
+    let top = concepts.intern(terms.top());
+    let bottom = concepts.intern(terms.bottom());
+    let mut c = Classifier {
+        terms,
+        roles,
+        restrictions,
+        concepts,
+        top,
+        bottom,
+        queue: VecDeque::new(),
+        existentials: HashSet::new(),
+        conjunctions: HashMap::new(),
+    };
+    c.create_concepts(tbox, classes)?;
+    c.process_queue();
+    Ok(Saturation {
+        concepts: c.concepts,
+        top,
+        bottom,
+    })
+}
+
+struct Classifier<'a> {
+    terms: &'a mut Terms,
+    roles: &'a RoleBox,
+    restrictions: RoleRestrictionCache,
+    concepts: Concepts,
+    top: ConceptId,
+    bottom: ConceptId,
+    /// Pairs `(sub, sup)` waiting for the completion rules.
+    queue: VecDeque<(ConceptId, ConceptId)>,
+    /// `(p, q)` for every existential `some(p, q)` that has a concept.
+    existentials: HashSet<(RoleExpr, ConceptId)>,
+    /// Concept to the intersections it is a conjunct of.
+    conjunctions: HashMap<ConceptId, Vec<ConceptId>>,
+}
+
+impl Classifier<'_> {
+    // ---- Setting up concepts and the initial queue ----
+
+    fn create_concepts(
+        &mut self,
+        tbox: &Axioms,
+        classes: impl IntoIterator<Item = ClassId>,
+    ) -> Result<(), NotEl> {
+        // Top and Bottom already exist; give them their own rules.
+        self.add_to_queue(self.bottom, self.top);
+        self.concepts.add_super_class(self.top, self.top);
+        self.concepts.add_super_class(self.bottom, self.bottom);
+        for class in classes {
+            let t = self.terms.class(class);
+            self.create_concept(t)?;
+        }
+        for axiom in tbox.iter() {
+            self.process_axiom(axiom)?;
+        }
+        // Everything reflexive roles say about their range holds of Top.
+        let reflexive: Vec<_> = self.roles.reflexive_roles().collect();
+        for r in reflexive {
+            if let Some(range) = self.restrictions.range(RoleExpr::Named(r)) {
+                self.axiom(self.terms.top(), range)?;
+            }
+        }
+        // Domains and ranges are looked up by term while saturating.
+        let restricted: Vec<_> = self
+            .restrictions
+            .domains()
+            .chain(self.restrictions.ranges())
+            .map(|(_, t)| t)
+            .collect();
+        for t in restricted {
+            self.create_concept(t)?;
+        }
+        Ok(())
+    }
+
+    fn process_axiom(&mut self, axiom: &Axiom) -> Result<(), NotEl> {
+        match axiom {
+            Axiom::SubClassOf { sub, sup } => self.axiom(*sub, *sup),
+            Axiom::EquivalentClasses(a, b) => {
+                self.axiom(*a, *b)?;
+                self.axiom(*b, *a)
+            }
+            Axiom::DisjointClasses(cs) => {
+                for (i, &a) in cs.iter().enumerate() {
+                    for &b in &cs[i + 1..] {
+                        let both = self.terms.and([a, b]);
+                        self.axiom(both, self.terms.bottom())?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Queue `sub SubClassOf sup`, creating the concepts it needs.
+    fn axiom(&mut self, sub: TermId, sup: TermId) -> Result<(), NotEl> {
+        let sub = self.create_concept(sub)?;
+        let sup = self.create_concept(sup)?;
+        self.add_to_queue(sub, sup);
+        Ok(())
+    }
+
+    /// The concept for `t` and, first, for everything inside it.
+    fn create_concept(&mut self, t: TermId) -> Result<ConceptId, NotEl> {
+        if let Some(c) = self.concepts.find(t) {
+            return Ok(c);
+        }
+        let term = self.terms.get(t).clone();
+        let id = match term {
+            Term::Top | Term::Bottom => unreachable!("created up front"),
+            Term::Class(_) => self.concepts.intern(t),
+            Term::And(operands) => {
+                let id = self.concepts.intern(t);
+                for &operand in operands.iter() {
+                    let conjunct = self.create_concept(operand)?;
+                    self.add_to_queue(id, conjunct);
+                    self.conjunctions.entry(conjunct).or_default().push(id);
+                }
+                id
+            }
+            Term::Some(p, filler) => {
+                if matches!(p, RoleExpr::Inverse(_)) {
+                    return Err(NotEl(format!("inverse role in restriction {term:?}")));
+                }
+                // The range of p is part of every filler: rewrite to that.
+                if let Some(range) = self.restrictions.range(p) {
+                    let ranged = self.terms.and([range, filler]);
+                    if ranged != filler {
+                        let rewritten = self.terms.some(p, ranged);
+                        let id = self.create_concept(rewritten)?;
+                        self.concepts.alias(t, id);
+                        return Ok(id);
+                    }
+                }
+                let id = self.concepts.intern(t);
+                let succ = self.create_concept(filler)?;
+                self.existentials.insert((p, succ));
+                // Queue (id, id) so the edge id -p-> succ is made when the
+                // pair is processed. Adding it here would miss inferences
+                // through sub-roles. This is before id is its own super
+                // class (below), so the queueing has an effect.
+                self.add_to_queue(id, id);
+                id
+            }
+            _ => return Err(NotEl(format!("{term:?} is not an EL expression"))),
+        };
+        self.concepts.add_super_class(id, id);
+        self.add_to_queue(id, self.top);
+        Ok(id)
+    }
+
+    // ---- Completion rules ----
+
+    fn process_queue(&mut self) {
+        while let Some((sub, sup)) = self.queue.pop_front() {
+            self.add_super_class(sub, sup);
+        }
+    }
+
+    /// Record `sup` as a super class of `sub`, and queue it if new.
+    fn add_to_queue(&mut self, sub: ConceptId, sup: ConceptId) {
+        if self.concepts.add_super_class(sub, sup) {
+            self.queue.push_back((sub, sup));
+        }
+    }
+
+    /// Apply the rules for the new fact `sub` is a subclass of `sup`.
+    fn add_super_class(&mut self, sub: ConceptId, sup: ConceptId) {
+        if sup == self.bottom {
+            let preds = self.all_predecessors(sub);
+            for pred in preds {
+                self.add_to_queue(pred, sup);
+            }
+            return;
+        }
+
+        let supers: Vec<_> = self.concepts.super_classes(sup).collect();
+        for sup_of_sup in supers {
+            if sup_of_sup != sup {
+                self.add_to_queue(sub, sup_of_sup);
+            }
+        }
+
+        match self.terms.get(self.concepts.term(sup)).clone() {
+            Term::And(operands) => {
+                for operand in operands.iter() {
+                    let conjunct = self.known(*operand);
+                    self.add_to_queue(sub, conjunct);
+                }
+            }
+            Term::Some(p, filler) => {
+                let succ = self.known(filler);
+                self.add_successor(sub, p, succ);
+            }
+            _ => {}
+        }
+
+        let conjunctions = self.conjunctions.get(&sup).cloned().unwrap_or_default();
+        for conjunction in conjunctions {
+            if self.has_all_conjuncts(sub, conjunction) {
+                self.add_to_queue(sub, conjunction);
+            }
+        }
+
+        let preds: Vec<_> = self
+            .concepts
+            .predecessor_roles(sub)
+            .map(|p| (p, self.concepts.predecessors(sub, p).collect::<Vec<_>>()))
+            .collect();
+        for (p, preds) in preds {
+            self.add_existentials(&preds, p, sup);
+        }
+    }
+
+    /// Whether `c` has every conjunct of the intersection `conjunction`.
+    fn has_all_conjuncts(&self, c: ConceptId, conjunction: ConceptId) -> bool {
+        let Term::And(operands) = self.terms.get(self.concepts.term(conjunction)) else {
+            unreachable!("only intersections are recorded as conjunctions");
+        };
+        operands
+            .iter()
+            .all(|&o| self.concepts.has_super_class(c, self.known(o)))
+    }
+
+    /// Give each of `preds` the existential `some(r, sup)`, for every
+    /// super-role `r` of `p` for which one has a concept.
+    fn add_existentials(&mut self, preds: &[ConceptId], p: RoleExpr, sup: ConceptId) {
+        for &r in self.roles.super_roles(p) {
+            if self.existentials.contains(&(r, sup)) {
+                let some = self.terms.some(r, self.concepts.term(sup));
+                let some = self.known(some);
+                for &pred in preds {
+                    self.add_to_queue(pred, some);
+                }
+            }
+        }
+    }
+
+    /// Make the edge `pred -p-> succ`, and what follows from a new edge.
+    fn add_successor(&mut self, pred: ConceptId, p: RoleExpr, succ: ConceptId) {
+        let mut work = vec![(pred, p, succ)];
+        while let Some((pred, p, succ)) = work.pop() {
+            if !self.concepts.add_successor(pred, p, succ) {
+                continue;
+            }
+            if succ == self.bottom {
+                self.add_to_queue(pred, self.bottom);
+                continue;
+            }
+            // An edge to a concept is an edge to all its super classes.
+            work.extend(self.concepts.super_classes(succ).map(|s| (pred, p, s)));
+            self.add_existentials(&[pred], p, succ);
+            if let Some(domain) = self.restrictions.domain(p) {
+                let domain = self.known(domain);
+                self.add_to_queue(pred, domain);
+            }
+        }
+    }
+
+    // ---- Helpers ----
+
+    /// The concept for a term that has been created.
+    fn known(&self, t: TermId) -> ConceptId {
+        self.concepts
+            .find(t)
+            .expect("every sub-term of a concept has a concept")
+    }
+
+    fn all_predecessors(&self, c: ConceptId) -> Vec<ConceptId> {
+        self.concepts
+            .predecessor_roles(c)
+            .flat_map(|p| self.concepts.predecessors(c, p))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use horned_owl::io::{ofn, ParserConfiguration};
+    use horned_owl::model::RcStr;
+
+    use super::*;
+    use crate::kb::load::load;
+    use crate::reasoner::{Classification, Ontology, OWL_THING};
+
+    /// Saturate an ontology given in functional syntax and read the result
+    /// as the oracle would report it (classes and subsumption only).
+    fn classify(body: &str) -> Result<Classification, NotEl> {
+        let text = format!(
+            "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{body}\n)"
+        );
+        let cfg = ParserConfiguration::<RcStr>::default();
+        let (ontology, _): (Ontology, _) = ofn::reader::read(&mut text.as_bytes(), cfg).unwrap();
+        let mut kb = load(&ontology).kb;
+        let roles = kb.prepare_roles();
+        let classes: Vec<_> = kb.classes().map(|(c, iri)| (c, iri.to_string())).collect();
+        let sat = saturate(
+            &mut kb.terms,
+            &kb.tbox,
+            &roles,
+            classes.iter().map(|(c, _)| *c),
+        )?;
+        let mut concept = |c: ClassId| {
+            let t = kb.terms.class(c);
+            sat.concepts.find(t).unwrap()
+        };
+        let mut out = Classification {
+            consistent: true,
+            ..Classification::default()
+        };
+        for (a, a_iri) in &classes {
+            let ca = concept(*a);
+            if sat.is_unsatisfiable(ca) {
+                out.unsat.insert(a_iri.clone());
+                continue;
+            }
+            out.subs.insert((a_iri.clone(), OWL_THING.to_string()));
+            for (b, b_iri) in &classes {
+                if a != b && sat.concepts.has_super_class(ca, concept(*b)) {
+                    out.subs.insert((a_iri.clone(), b_iri.clone()));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn supers(body: &str, class: &str) -> BTreeSet<String> {
+        let c = classify(body).unwrap();
+        let name = format!("http://example.org/t#{class}");
+        c.subs
+            .iter()
+            .filter(|(s, t)| *s == name && t != OWL_THING)
+            .map(|(_, t)| t.rsplit('#').next().unwrap().to_string())
+            .collect()
+    }
+
+    fn names(xs: &[&str]) -> BTreeSet<String> {
+        xs.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn unsat(body: &str) -> BTreeSet<String> {
+        let c = classify(body).unwrap();
+        c.unsat
+            .iter()
+            .map(|t| t.rsplit('#').next().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn matches_the_oracle_samples() {
+        for (ofn_text, tsv) in [
+            (
+                include_str!("../../oracle/samples/small.ofn"),
+                include_str!("../../oracle/samples/small.tsv"),
+            ),
+            (
+                include_str!("../../oracle/samples/unsat.ofn"),
+                include_str!("../../oracle/samples/unsat.tsv"),
+            ),
+        ] {
+            // classify() adds its own prefix and ontology header.
+            let body: String = ofn_text
+                .lines()
+                .filter(|l| !l.starts_with("Prefix(") && !l.starts_with("Ontology(") && *l != ")")
+                .collect::<Vec<_>>()
+                .join("\n");
+            let expected = Classification::from_tsv(tsv).unwrap();
+            let got = classify(&body).unwrap();
+            // The samples use other namespaces; compare by local name.
+            let local = |c: &Classification| {
+                let l = |s: &String| s.rsplit(['#', '/']).next().unwrap().to_string();
+                (
+                    c.unsat.iter().map(l).collect::<BTreeSet<_>>(),
+                    c.subs
+                        .iter()
+                        .map(|(a, b)| (l(a), l(b)))
+                        .collect::<BTreeSet<_>>(),
+                )
+            };
+            assert_eq!(local(&got), local(&expected));
+        }
+    }
+
+    #[test]
+    fn subclass_chain_and_equivalence() {
+        let body = "SubClassOf(:A :B) SubClassOf(:B :C) EquivalentClasses(:C :D)";
+        assert_eq!(supers(body, "A"), names(&["B", "C", "D"]));
+        assert_eq!(supers(body, "D"), names(&["C"]));
+        assert_eq!(supers(body, "C"), names(&["D"]));
+    }
+
+    #[test]
+    fn conjunction_in_both_directions() {
+        let body = "SubClassOf(:A :B) SubClassOf(:A :C) \
+                    SubClassOf(ObjectIntersectionOf(:B :C) :D) SubClassOf(:E :B)";
+        assert_eq!(supers(body, "A"), names(&["B", "C", "D"]));
+        assert_eq!(supers(body, "E"), names(&["B"]));
+        let body = "SubClassOf(:A ObjectIntersectionOf(:B :C))";
+        assert_eq!(supers(body, "A"), names(&["B", "C"]));
+    }
+
+    #[test]
+    fn existentials_are_inherited_and_matched() {
+        // A has an r-successor in B, which is a Y, so A is an X.
+        let body = "SubClassOf(:A ObjectSomeValuesFrom(:r :B)) SubClassOf(:B :Y) \
+                    EquivalentClasses(:X ObjectSomeValuesFrom(:r :Y))";
+        assert_eq!(supers(body, "A"), names(&["X"]));
+        assert_eq!(supers(body, "B"), names(&["Y"]));
+    }
+
+    #[test]
+    fn existentials_follow_the_role_hierarchy() {
+        let body = "SubObjectPropertyOf(:s :r) SubClassOf(:A ObjectSomeValuesFrom(:s :B)) \
+                    EquivalentClasses(:X ObjectSomeValuesFrom(:r :B)) \
+                    EquivalentClasses(:Z ObjectSomeValuesFrom(:s :B))";
+        assert_eq!(supers(body, "A"), names(&["X", "Z"]));
+        assert_eq!(supers(body, "Z"), names(&["X"]));
+        assert!(supers(body, "X").is_empty());
+    }
+
+    #[test]
+    fn domain_and_range_apply() {
+        let body = "ObjectPropertyDomain(:r :D) ObjectPropertyRange(:r :R) \
+                    SubClassOf(:A ObjectSomeValuesFrom(:r :B)) \
+                    EquivalentClasses(:X ObjectSomeValuesFrom(:r :R))";
+        // The domain makes A a D, and the range makes its filler an R.
+        assert_eq!(supers(body, "A"), names(&["D", "X"]));
+    }
+
+    #[test]
+    fn bottom_flows_back_along_edges() {
+        let body = "DisjointClasses(:B :C) SubClassOf(:D :B) SubClassOf(:D :C) \
+                    SubClassOf(:A ObjectSomeValuesFrom(:r :D)) SubClassOf(:E :A) \
+                    SubClassOf(:F ObjectSomeValuesFrom(:r :B))";
+        assert_eq!(unsat(body), names(&["A", "D", "E"]));
+        assert!(supers(body, "F").is_empty());
+    }
+
+    #[test]
+    fn reflexive_role_puts_its_range_on_top() {
+        let body = "ReflexiveObjectProperty(:r) ObjectPropertyRange(:r :R) SubClassOf(:A :B)";
+        assert_eq!(supers(body, "A"), names(&["B", "R"]));
+    }
+
+    #[test]
+    fn non_el_expressions_are_refused() {
+        let err = classify("SubClassOf(:A ObjectUnionOf(:B :C))").unwrap_err();
+        assert!(err.0.contains("not an EL expression"), "{err:?}");
+        let err = classify("SubClassOf(:A ObjectSomeValuesFrom(ObjectInverseOf(:r) :B))");
+        assert!(err.unwrap_err().0.contains("inverse"));
+    }
+}

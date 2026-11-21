@@ -70,6 +70,13 @@ impl Concepts {
         id
     }
 
+    /// Make `term` another name for the existing concept `c`. Pellet does
+    /// this when it rewrites an existential with its role's range: the
+    /// original term and the rewritten one share one concept.
+    pub fn alias(&mut self, term: TermId, c: ConceptId) {
+        self.index.insert(term, c);
+    }
+
     /// The concept for `term`, if one was created.
     pub fn find(&self, term: TermId) -> Option<ConceptId> {
         self.index.get(&term).copied()
