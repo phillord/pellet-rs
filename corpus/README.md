@@ -19,7 +19,7 @@ Regenerate: `corpus/build_manifest.py` (env: `WHELK_RS`, `PELLET_JAVA`, `ONT_COR
   `profile`. `status` is the WG status (Approved, Proposed, None); `alternative_semantics` and
   `needs_import` flag tests the runner may need to treat specially.
 - corpus: `kind = "oracle", status = "pending"`: Pellet is the ground truth, so the expected
-  result is its output from `oracle/run.sh`, to be filled in by the runner task. `crosscheck`
+  result is its output from `oracle/run.sh` (`oracle/run_corpus.sh` for the whole corpus). `crosscheck`
   holds the ELK and HermiT outcomes from the earlier horned-corpus `reason` sweep, for sanity only.
 
 Test `tests/corpus_manifest.rs` checks that everything loads with horned-owl 5.0.0
@@ -29,8 +29,9 @@ incompletely (OWL 1 style, undeclared entities); the test notes them but does no
 ## Conformance runner
 
 `tests/conformance.rs` runs a `pellet::reasoner::Reasoner` over every manifest entry
-(`cargo test --test conformance -- --nocapture` prints the per-case report). Today it
-runs the `NullReasoner`. Oracle results are read from `data/oracle/<id>.tsv` (so
+(`cargo test --test conformance -- --nocapture` prints the per-case report). One test runs
+the `NullReasoner` (harness check), the other `PelletReasoner` (pellet-rs; non-EL cases are
+skipped as unsupported). Oracle results are read from `data/oracle/<id>.tsv` (so
 `data/oracle/corpus/<name>.tsv`, made by `oracle/run.sh`); entries without one are skipped.
 `known_failures.txt` lists ids expected to fail. Cases checked by named-class subsumption
 only skip conclusions with other axiom types.
@@ -53,10 +54,11 @@ sides read only that copy.
   and the containers run with `--network none`. An import that is not in the catalog makes the load fail,
   so an ontology with a dead import has no oracle result (it is in `failures.tsv`) rather than a result
   computed from a different closure.
-- pellet-rs: `tests/common::load_with_imports` loads a document and its closure through horned-owl 5.0.0's
-  public API (`closure_reader::read_to_closure` with `ParserConfiguration::catalog` and `local_only`, the
-  catalog from the `horned-catalog` dev-dependency) and merges the closure into one ontology. It is not yet
-  used by the conformance runner (see TASK-88 notes).
+- pellet-rs: `pellet::imports::load_with_imports` (`src/imports.rs`) loads a document and its closure through
+  horned-owl 5.0.0's public API (`closure_reader::read_to_closure` with `ParserConfiguration::catalog` and
+  `local_only`, the catalog from the `horned-catalog` dependency) and merges the closure into one ontology.
+  The CLI (`--catalog`), `tests/common::load_with_imports` and so the conformance and BioPortal runners use it
+  for the documents that declare imports (`first_seen_in` in `imports.lock.tsv`).
 
 ## Oracle gaps (TASK-84)
 

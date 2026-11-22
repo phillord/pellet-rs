@@ -2,10 +2,15 @@
 
 A port of the [Pellet](https://github.com/stardog-union/pellet) OWL 2 reasoner
 (Java) to Rust, built on [horned-owl](https://github.com/phillord/horned-owl)
-5.0.0. Status: scaffold only; no reasoning yet.
+5.0.0. Status: the EL fast path works end to end (`pellet::classify`,
+`pellet::ElReasoner`, and the `pellet-rs classify` and `consistency` commands);
+ontologies outside EL are declined, not answered. The DL tableau is not
+written yet.
 
-Layout: library crate `pellet` (`src/`), binary `pellet-rs`, module skeleton
-mirroring the Pellet packages (see `docs/plan.md`).
+Layout: library crate `pellet` (`src/`), binary `pellet-rs`, modules mirroring
+the Pellet packages (see `docs/plan.md` and `docs/architecture.md`). Tests,
+the conformance runner and the oracle are described in `corpus/README.md`,
+`conformance/README.md` and `docs/oracle.md`.
 
 ## Licence
 
