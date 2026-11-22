@@ -23,3 +23,5 @@ horned-owl = { version = "5.0.0", default-features = false }
 
 [dev-dependencies]
 serde_json = "1"
+# Only for examples/profile_compare.rs (TASK-87), which compares its EL verdicts with the EL gate.
+horned-profile = "5.0.0"

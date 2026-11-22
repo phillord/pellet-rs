@@ -1,0 +1,7 @@
+Prefix(:=<http://example.org/>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/thing-equivalent-nominal>
+Declaration(NamedIndividual(:s))
+EquivalentClasses(owl:Thing ObjectOneOf(:s))
+)

@@ -1,0 +1,5 @@
+Prefix(:=<http://example.org/>)
+Ontology(<http://example.org/anonymous-individual>
+Declaration(Class(:A))
+ClassAssertion(:A _:x)
+)

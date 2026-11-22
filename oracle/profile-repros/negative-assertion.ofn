@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/negative-assertion>
+Declaration(ObjectProperty(:p))
+Declaration(NamedIndividual(:a))
+Declaration(NamedIndividual(:b))
+NegativeObjectPropertyAssertion(:p :a :b)
+)

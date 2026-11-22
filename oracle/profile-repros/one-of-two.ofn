@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/one-of-two>
+Declaration(Class(:A))
+Declaration(NamedIndividual(:a))
+Declaration(NamedIndividual(:b))
+SubClassOf(:A ObjectOneOf(:a :b))
+)
