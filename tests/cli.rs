@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const EL: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
                   SubClassOf(:A :B) SubClassOf(:B :C) EquivalentClasses(:C :D) \
@@ -11,12 +12,14 @@ const NON_EL: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://exampl
 const INCONSISTENT: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
                             SubClassOf(<http://www.w3.org/2002/07/owl#Thing> <http://www.w3.org/2002/07/owl#Nothing>))\n";
 
-/// Write `text` as `name` in a fresh directory and return its path.
+/// Write `text` as `name` in a fresh directory and return its path. Every call gets its own
+/// directory, since the tests run in parallel and a rewrite would truncate a file in use.
 fn fixture(name: &str, text: &str) -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "cli-{}-{}",
         std::process::id(),
-        name.replace('.', "-")
+        NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(name);
