@@ -39,7 +39,19 @@ import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-ROOT = os.path.abspath(os.path.join(REPO, "..", "..", ".."))  # reasoners/ (pellet-rs/<worktree>/..)
+
+
+def find_root(start):
+    """The `reasoners/` directory: the nearest ancestor of `start` that holds `pellet-rs/`
+    (worktrees are `pellet-rs/main` and `pellet-rs/feature/NAME`)."""
+    d = start
+    while not os.path.isdir(os.path.join(d, "pellet-rs")):
+        if os.path.dirname(d) == d:
+            raise SystemExit("cannot find the reasoners/ directory above %s" % start)
+        d = os.path.dirname(d)
+    return d
+
+ROOT = find_root(REPO)
 THING = "http://www.w3.org/2002/07/owl#Thing"
 NOTHING = "http://www.w3.org/2002/07/owl#Nothing"
 
@@ -161,12 +173,13 @@ def from_direct_axioms(equiv_groups, direct_subs):
     up = {}
     for a, b in direct_subs:
         up.setdefault(find(a), set()).add(find(b))
-    def ancestors(r, seen=None):
-        seen = set() if seen is None else seen
-        for s in up.get(r, ()):
-            if s not in seen:
-                seen.add(s)
-                ancestors(s, seen)
+    def ancestors(r):
+        seen, stack = set(), [r]
+        while stack:
+            for s in up.get(stack.pop(), ()):
+                if s not in seen:
+                    seen.add(s)
+                    stack.append(s)
         return seen
     unsat_rep = find(NOTHING)
     if find(THING) == unsat_rep:
@@ -268,6 +281,10 @@ def pellet_rs_sanity(timeout):
                 raise Skip("ERROR", "%s failed the sanity check on oracle/samples/small.ofn (%s); %s"
                            % (exe, last_line(p.stderr or p.stdout), BUILD_HINT))
         except Skip as s:
+            # A timeout may be transient (a busy machine): let the next ontology try again.
+            if s.status == "TIMEOUT":
+                del _sanity[exe]
+                raise
             _sanity[exe] = s
     if _sanity[exe]:
         raise Skip(_sanity[exe].status, str(_sanity[exe]))

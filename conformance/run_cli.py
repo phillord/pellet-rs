@@ -14,7 +14,20 @@ Both CLIs only answer named-class questions, so the adapter is deliberately thin
 import os, subprocess, sys, time, csv
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))  # reasoners/
+
+
+def find_root(start):
+    """The `reasoners/` directory: the nearest ancestor of `start` that holds `pellet-rs/`
+    (worktrees are `pellet-rs/main` and `pellet-rs/feature/NAME`)."""
+    d = start
+    while not os.path.isdir(os.path.join(d, "pellet-rs")):
+        if os.path.dirname(d) == d:
+            raise SystemExit("cannot find the reasoners/ directory above %s" % start)
+        d = os.path.dirname(d)
+    return d
+
+
+ROOT = find_root(HERE)
 BIN = {
     "rustdl": os.environ.get("RUSTDL", os.path.join(ROOT, "rustdl/target/release/rustdl")),
     "whelk": os.environ.get("WHELK", os.path.join(ROOT, "whelk-rs/master/target/release/whelk")),

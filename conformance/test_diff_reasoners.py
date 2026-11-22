@@ -165,7 +165,19 @@ class Imports(Base):
         self.assertEqual(d.as_format("/x/other.owl", self.tmp.name, ("owl",), "whelk"), "/x/other.owl")
 
 
+class Hierarchy(unittest.TestCase):
+    def test_deep_chain_does_not_overflow_the_stack(self):
+        c = d.from_direct_axioms([], [("C%d" % i, "C%d" % (i + 1)) for i in range(3000)])
+        self.assertIn(("C0", "C2999"), c.sub)
+
+
 class BinaryLocation(unittest.TestCase):
+    def test_root_is_the_directory_holding_pellet_rs(self):
+        with tempfile.TemporaryDirectory() as t:
+            for wt in ("pellet-rs/main", "pellet-rs/feature/x"):
+                os.makedirs(os.path.join(t, wt, "conformance"))
+                self.assertEqual(d.find_root(os.path.join(t, wt, "conformance")), t)
+
     def test_newest_existing_prefers_fresher(self):
         with tempfile.TemporaryDirectory() as t:
             old, new = os.path.join(t, "old"), os.path.join(t, "new")
