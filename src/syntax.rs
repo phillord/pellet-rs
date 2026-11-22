@@ -66,34 +66,23 @@ pub struct Read {
 pub fn read_file(path: &Path, syntax: Syntax) -> Result<Read, String> {
     let mut input = BufReader::new(File::open(path).map_err(|e| e.to_string())?);
     let config = ParserConfiguration::default();
-    let complete = |ontology| {
-        Ok(Read {
-            ontology,
-            complete: true,
-        })
-    };
-    match syntax {
-        Syntax::Ofn => ofn::reader::read(&mut input, config)
-            .map_err(|e| e.to_string())
-            .and_then(|o| complete(o.0)),
-        Syntax::Owx => owx::reader::read(&mut input, config)
-            .map_err(|e| e.to_string())
-            .and_then(|o| complete(o.0)),
-        Syntax::Omn => omn::reader::read(input, config)
-            .map_err(|e| e.to_string())
-            .and_then(|o| complete(o.0)),
+    let (ontology, complete) = match syntax {
+        Syntax::Ofn => (ofn::reader::read(&mut input, config).map(|o| o.0), true),
+        Syntax::Owx => (owx::reader::read(&mut input, config).map(|o| o.0), true),
+        Syntax::Omn => (omn::reader::read(input, config).map(|o| o.0), true),
         Syntax::Rdf => {
             let (o, incomplete) = rdf::reader::read::<_, RcAnnotatedComponent, _, _>(
                 &mut input,
                 RDFParserConfiguration::default(),
             )
             .map_err(|e| e.to_string())?;
-            Ok(Read {
-                ontology: o.into(),
-                complete: incomplete.is_complete(),
-            })
+            (Ok(o.into()), incomplete.is_complete())
         }
-    }
+    };
+    Ok(Read {
+        ontology: ontology.map_err(|e| e.to_string())?,
+        complete,
+    })
 }
 
 #[cfg(test)]
