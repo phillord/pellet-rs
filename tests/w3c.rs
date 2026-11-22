@@ -23,8 +23,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::corpus_dir;
 use common::runner::{known_failures, regressions, report, run_all, Case, Status};
+use common::{corpus_dir, env_u64};
 use pellet::reasoner::PelletReasoner;
 use serde_json::{json, Value};
 
@@ -98,8 +98,7 @@ fn read_entries(tsv: &Path) -> (Arc<Value>, Vec<Value>) {
 }
 
 fn time_limit() -> Duration {
-    let secs = std::env::var("W3C_TIMEOUT_SECS").ok();
-    Duration::from_secs(secs.and_then(|s| s.parse().ok()).unwrap_or(10))
+    Duration::from_secs(env_u64("W3C_TIMEOUT_SECS", 10))
 }
 
 fn bless(path: &Path, known: &BTreeMap<String, String>, groups: &[&[Case]]) {

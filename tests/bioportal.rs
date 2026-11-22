@@ -35,20 +35,13 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use common::runner::{
-    known_failures, load_entry_file, oracle_result, CaseLimits, IMPORT_GAPS, SLOW_CASES,
+    declared_skip, known_failures, load_entry_file, oracle_result, CaseLimits, SLOW_CASES,
 };
-use common::{corpus_dir, read_manifest, resolve};
+use common::{corpus_dir, env_u64, read_manifest, resolve, selected};
 use pellet::reasoner::{PelletReasoner, Reasoner};
 use serde_json::Value;
 
 const CHILD_ENV: &str = "BIOPORTAL_CHILD";
-
-fn env_u64(name: &str, default: u64) -> u64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(default)
-}
 
 /// What the child found, from its `KEY\tvalue...` stdout lines.
 #[derive(Default, Debug)]
@@ -280,16 +273,10 @@ impl Row {
 }
 
 fn skip_reason(entry: &Value, id: &str) -> Option<String> {
-    if let Some(why) = entry["skip"].as_str() {
-        return Some(why.into());
-    }
-    if let Some((_, why)) = IMPORT_GAPS.iter().find(|(i, _)| *i == id) {
-        return Some((*why).into());
-    }
-    match oracle_result(id) {
+    declared_skip(entry).or_else(|| match oracle_result(id) {
         Ok(None) => Some("no oracle result".into()),
         _ => None,
-    }
+    })
 }
 
 #[test]
@@ -300,7 +287,6 @@ fn pellet_rs_over_bioportal_with_time_limits() {
     }
     let default = Duration::from_secs(env_u64("BIOPORTAL_TIMEOUT_SECS", 60));
     let max_bytes = env_u64("BIOPORTAL_MAX_MB", 0) << 20;
-    let only = std::env::var("BIOPORTAL_ONLY").ok();
     let limits = CaseLimits {
         default,
         overrides: SLOW_CASES,
@@ -311,11 +297,7 @@ fn pellet_rs_over_bioportal_with_time_limits() {
     let mut rows: Vec<Row> = Vec::new();
     for e in manifest["entries"].as_array().unwrap() {
         let id = e["id"].as_str().unwrap().to_string();
-        if !id.starts_with("corpus/")
-            || only
-                .as_ref()
-                .is_some_and(|o| !o.split(',').any(|i| i == id))
-        {
+        if !id.starts_with("corpus/") || !selected("BIOPORTAL_ONLY", &id) {
             continue;
         }
         let file = resolve(

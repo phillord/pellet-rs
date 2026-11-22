@@ -103,6 +103,17 @@ pub const IMPORT_GAPS: &[(&str, &str)] = &[
     ("corpus/OCDM", "known gap: dead imports (13 unavailable), no local closure"),
 ];
 
+/// Why the manifest or `IMPORT_GAPS` says to skip `entry`, if it does.
+pub fn declared_skip(entry: &Value) -> Option<String> {
+    if let Some(why) = entry["skip"].as_str() {
+        return Some(why.into());
+    }
+    IMPORT_GAPS
+        .iter()
+        .find(|(id, _)| Some(*id) == entry["id"].as_str())
+        .map(|(_, why)| (*why).into())
+}
+
 /// File names of the documents that declare imports (`corpus/imports.lock.tsv`, column
 /// `first_seen_in`); these are loaded with their closure.
 fn importing_documents() -> Vec<String> {
@@ -167,14 +178,8 @@ impl Runner {
     }
 
     pub fn run_entry(&mut self, e: &Value) -> Verdict {
-        if let Some(why) = e["skip"].as_str() {
-            return Verdict::Skip(why.into());
-        }
-        if let Some((_, why)) = IMPORT_GAPS
-            .iter()
-            .find(|(id, _)| Some(*id) == e["id"].as_str())
-        {
-            return Verdict::Skip((*why).into());
+        if let Some(why) = declared_skip(e) {
+            return Verdict::Skip(why);
         }
         if e["needs_import"].as_bool() == Some(true) {
             return Verdict::Skip("needs import resolution".into());

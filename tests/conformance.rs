@@ -15,7 +15,7 @@ use common::runner::{
     known_failures, regressions, report, run_all, run_all_limited, Case, CaseLimits, Status,
     SLOW_CASES,
 };
-use common::{corpus_dir, read_manifest};
+use common::{corpus_dir, env_u64, read_manifest, selected};
 use pellet::reasoner::{NullReasoner, PelletReasoner};
 
 #[test]
@@ -49,12 +49,8 @@ fn runs_end_to_end_with_null_reasoner() {
 /// The default per-case limit is 60s, or `CONFORMANCE_TIMEOUT_SECS`. `SLOW_CASES` overrides
 /// it for named cases, so the env var does not shorten those.
 fn case_limits() -> CaseLimits<'static> {
-    let default = std::env::var("CONFORMANCE_TIMEOUT_SECS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(60);
     CaseLimits {
-        default: Duration::from_secs(default),
+        default: Duration::from_secs(env_u64("CONFORMANCE_TIMEOUT_SECS", 60)),
         overrides: SLOW_CASES,
     }
 }
@@ -62,16 +58,12 @@ fn case_limits() -> CaseLimits<'static> {
 /// Entries to run, and a `Skip` case for each left out. `CONFORMANCE_ONLY=id,id` restricts
 /// the run to those ids; slow cases are left out of debug builds unless `CONFORMANCE_SLOW` is set.
 fn select(entries: Vec<Value>) -> (Vec<Value>, Vec<Case>) {
-    let only = std::env::var("CONFORMANCE_ONLY").ok();
     let slow_ok = !cfg!(debug_assertions) || std::env::var("CONFORMANCE_SLOW").is_ok();
     let (mut run, mut skipped) = (vec![], vec![]);
     for e in entries {
         let id = e["id"].as_str().unwrap().to_string();
         let slow = SLOW_CASES.iter().any(|(i, _, _)| *i == id);
-        if only
-            .as_ref()
-            .is_some_and(|o| !o.split(',').any(|i| i == id))
-        {
+        if !selected("CONFORMANCE_ONLY", &id) {
             continue;
         }
         if slow && !slow_ok {

@@ -9,6 +9,20 @@ use pellet::reasoner::Ontology;
 use pellet::syntax::{read_file, Read, Syntax};
 use serde_json::Value;
 
+/// A number from the environment variable `name`, or `default` if unset or not a number.
+pub fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default)
+}
+
+/// Whether `id` is selected by the comma-separated list in environment variable `var`
+/// (everything is, if it is unset).
+pub fn selected(var: &str, id: &str) -> bool {
+    std::env::var(var).map_or(true, |only| only.split(',').any(|i| i == id))
+}
+
 pub fn corpus_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus")
 }
