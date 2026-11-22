@@ -20,9 +20,15 @@ Options:
   --out DIR              also keep each reasoner's normalised TSV as DIR/<stem>.<reasoner>.tsv
   --fail-on LIST         reasoners whose mismatch gives exit status 1 (default pellet-rs)
 Binaries: $PELLET_RS, $WHELK, $ROBOT, $HERMIT override the default locations (see BIN below).
+Default pellet-rs: the newest of target/release/pellet-rs here and in ../main; a warning is
+printed if sources are newer than it. Build with `cargo build --release` in the worktree.
+Before the first pellet-rs run the binary must pass a sanity check (`--version`, and classifying
+oracle/samples/small.ofn to the expected TSV), else pellet-rs is reported ERROR for every ontology.
+Output an adapter cannot recognise (no `consistent` line, no recognisable table) is ERROR, never
+an empty hierarchy.
 Outcomes per reasoner: OK, DIFF (n mismatching lines), DECLINED (outside what it supports),
 UNAVAILABLE (adapter not implemented or binary missing), ERROR, TIMEOUT.
-Exit status: 0 no mismatch among --fail-on, 1 a mismatch, 2 usage or missing oracle.
+Exit status: 0 no mismatch among --fail-on, 1 a mismatch, ERROR or UNAVAILABLE there, 2 usage or missing oracle.
 """
 import argparse, html, json, os, re, shutil, subprocess, sys, tempfile
 import xml.etree.ElementTree as ET
@@ -34,12 +40,25 @@ THING = "http://www.w3.org/2002/07/owl#Thing"
 NOTHING = "http://www.w3.org/2002/07/owl#Nothing"
 
 
-def first_existing(*paths):
-    return next((p for p in paths if os.path.exists(p)), paths[0])
+BUILD_HINT = "build it with: cargo build --release   (in %s), or set $PELLET_RS" % REPO
+
+
+def newest_existing(*paths):
+    """The most recently modified existing path (the first one if none exists)."""
+    found = [p for p in paths if os.path.exists(p)]
+    return max(found, key=os.path.getmtime) if found else paths[0]
+
+
+def source_mtime():
+    """Latest modification time among this worktree's Rust sources and manifest."""
+    times = [os.path.getmtime(os.path.join(REPO, "Cargo.toml"))] if os.path.exists(os.path.join(REPO, "Cargo.toml")) else []
+    for d, _, files in os.walk(os.path.join(REPO, "src")):
+        times += [os.path.getmtime(os.path.join(d, f)) for f in files if f.endswith(".rs")]
+    return max(times, default=0)
 
 
 BIN = {
-    "pellet-rs": os.environ.get("PELLET_RS") or first_existing(
+    "pellet-rs": os.environ.get("PELLET_RS") or newest_existing(
         os.path.join(REPO, "target/release/pellet-rs"),
         os.path.join(ROOT, "pellet-rs/main/target/release/pellet-rs")),
     "whelk": os.environ.get("WHELK") or os.path.join(ROOT, "whelk-rs/master/target/release/whelk"),
@@ -66,17 +85,29 @@ class Classification:
 
     @staticmethod
     def from_tsv(text, types=True):
+        """Parse oracle TSV. Raises ValueError unless it has a `consistent` line and every
+        non-blank line is a well-formed consistent/unsat/sub/type line."""
         c = Classification(types=set() if types else None)
+        arity = {"consistent": 2, "unsat": 2, "sub": 3, "type": 3}
+        seen = False
         for line in text.splitlines():
+            if not line.strip():
+                continue
             f = line.split("\t")
+            if arity.get(f[0]) != len(f):
+                raise ValueError("unrecognised line %r" % line[:80])
             if f[0] == "consistent":
-                c.consistent = f[1] == "true"
+                if f[1] not in ("true", "false"):
+                    raise ValueError("bad consistent line %r" % line[:80])
+                seen, c.consistent = True, f[1] == "true"
             elif f[0] == "unsat":
                 c.unsat.add(f[1])
             elif f[0] == "sub":
                 c.sub.add((f[1], f[2]))
             elif f[0] == "type" and types:
                 c.types.add((f[1], f[2]))
+        if not seen:
+            raise ValueError("no `consistent` line")
         return c
 
     def to_tsv(self):
@@ -178,13 +209,54 @@ def last_line(s):
     return (s.strip().splitlines() or ["(no output)"])[-1][:200]
 
 
+SAMPLE = os.path.join(REPO, "oracle", "samples", "small")  # .ofn ontology, .tsv expected result
+_sanity = {}
+
+
+def pellet_rs_sanity(timeout):
+    """Raise Skip unless the pellet-rs binary is a real, current classifier (checked once per
+    binary): `--version` answers, and small.ofn classifies to exactly small.tsv."""
+    exe = BIN["pellet-rs"]
+    if exe not in _sanity:
+        _sanity[exe] = None
+        try:
+            if not os.path.exists(exe):
+                raise Skip("UNAVAILABLE", "pellet-rs not found at %s; %s" % (exe, BUILD_HINT))
+            if os.path.getmtime(exe) < source_mtime() and not os.environ.get("PELLET_RS"):
+                print("warning: %s is older than the sources in %s/src; %s" % (exe, REPO, BUILD_HINT),
+                      file=sys.stderr)
+            v = run([exe, "--version"], timeout, "pellet-rs --version")
+            if v.returncode != 0 or not re.match(r"pellet-rs \S+", v.stdout):
+                raise Skip("ERROR", "%s is not a working pellet-rs (--version gave %r); %s"
+                           % (exe, last_line(v.stdout or v.stderr), BUILD_HINT))
+            p = run([exe, "classify", "--format", "tsv", SAMPLE + ".ofn"], timeout, "pellet-rs sample")
+            try:
+                got = Classification.from_tsv(p.stdout, types=False)
+                with open(SAMPLE + ".tsv") as f:
+                    want = Classification.from_tsv(f.read())
+                bad = p.returncode != 0 or got.diff(want)
+            except ValueError as e:
+                bad = e
+            if bad:
+                raise Skip("ERROR", "%s failed the sanity check on oracle/samples/small.ofn (%s); %s"
+                           % (exe, last_line(p.stderr or p.stdout), BUILD_HINT))
+        except Skip as s:
+            _sanity[exe] = s
+    if _sanity[exe]:
+        raise Skip(_sanity[exe].status, str(_sanity[exe]))
+
+
 def pellet_rs(path, timeout, work):
+    pellet_rs_sanity(timeout)
     p = run([BIN["pellet-rs"], "classify", "--format", "tsv", path], timeout, "pellet-rs")
     if p.returncode == 2:
         raise Skip("DECLINED", last_line(p.stderr))
     if p.returncode != 0:
         raise Skip("ERROR", last_line(p.stderr))
-    return Classification.from_tsv(p.stdout, types=False)
+    try:
+        return Classification.from_tsv(p.stdout, types=False)
+    except ValueError as e:
+        raise Skip("ERROR", "pellet-rs output not recognised: %s" % e)
 
 
 def whelk(path, timeout, work):
@@ -194,7 +266,10 @@ def whelk(path, timeout, work):
     if p.returncode != 0:
         raise Skip("ERROR", last_line(p.stderr))
     # whelk prints IRIs with XML entities still in them (`&apos;`); undo that, it is not a reasoning result
-    table = {tuple(l.split("\t")) for l in html.unescape(p.stdout).splitlines() if l.count("\t") == 1}
+    lines = [l for l in html.unescape(p.stdout).splitlines() if l.strip()]
+    if not lines or any(l.count("\t") != 1 for l in lines):
+        raise Skip("ERROR", "whelk output not recognised: " + last_line(p.stdout))
+    table = {tuple(l.split("\t")) for l in lines}
     if (THING, NOTHING) in table:
         return Classification(consistent=False)
     unsat = {a for a, b in table if b == NOTHING and a != NOTHING}
@@ -215,7 +290,12 @@ def elk(path, timeout, work):
         # ROBOT refuses incoherent ontologies (unsatisfiable classes) outright
         raise Skip("DECLINED" if "unsatisfiable" in msg or "nconsistent" in msg else "ERROR", msg)
     ns = "{http://www.w3.org/2002/07/owl#}"
-    root = ET.parse(out).getroot()
+    try:
+        root = ET.parse(out).getroot()
+    except (ET.ParseError, OSError) as e:
+        raise Skip("ERROR", "robot output not recognised: %s" % e)
+    if root.tag != "{http://www.w3.org/2002/07/owl#}Ontology":
+        raise Skip("ERROR", "robot output not recognised: root is %s" % root.tag)
     base = root.get("{http://www.w3.org/XML/1998/namespace}base", "")
     prefixes = {p.get("name"): p.get("IRI") for p in root.findall(ns + "Prefix")}
     def iri(e):
@@ -254,6 +334,8 @@ def hermit_rs(path, timeout, work):
         if m:
             args = re.findall(r"<([^>]+)>", m.group(2))
             (equiv.append(args) if m.group(1) == "EquivalentClasses" else subs.append(tuple(args)))
+    if not equiv and not subs:
+        raise Skip("ERROR", "hermit-rs output not recognised: " + last_line(p.stdout))
     return from_direct_axioms(equiv, subs)
 
 
@@ -329,15 +411,19 @@ def main():
     tally = {n: {} for n in names}
     failed = False
     for tid, path, oracle in targets:
-        with open(oracle) as f:
-            truth = Classification.from_tsv(f.read())
+        try:
+            with open(oracle) as f:
+                truth = Classification.from_tsv(f.read())
+        except ValueError as e:
+            print("%s: bad oracle TSV %s: %s" % (tid, oracle, e), file=sys.stderr)
+            return 2
         print("%s (%d sub, %d unsat)" % (tid, len(truth.sub), len(truth.unsat)))
         with tempfile.TemporaryDirectory() as work:
             for n in names:
                 keep = os.path.join(args.out, tid.replace("/", "_")) if args.out else None
                 status, lines = check(n, path, truth, args, work, keep)
                 tally[n][status] = tally[n].get(status, 0) + 1
-                failed |= status == "DIFF" and n in args.fail_on.split(",")
+                failed |= status in ("DIFF", "ERROR", "UNAVAILABLE") and n in args.fail_on.split(",")
                 print("  %-10s %s%s" % (n, status, " (%d)" % len(lines) if status == "DIFF" else
                                         (": " + lines[0] if lines else "")))
                 for l in lines[:args.limit] if status == "DIFF" else []:

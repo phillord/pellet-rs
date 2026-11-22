@@ -1,0 +1,150 @@
+"""Tests for diff_reasoners.py with fake reasoner binaries: python3 conformance/test_diff_reasoners.py"""
+import argparse, os, stat, sys, tempfile, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import diff_reasoners as d  # noqa: E402
+
+SMALL_OFN = d.SAMPLE + ".ofn"
+SMALL_TSV = d.SAMPLE + ".tsv"
+ARGS = argparse.Namespace(timeout=30)
+
+
+def fake(directory, name, body):
+    path = os.path.join(directory, name)
+    with open(path, "w") as f:
+        f.write("#!/bin/sh\n" + body)
+    os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+    return path
+
+
+def truth():
+    with open(SMALL_TSV) as f:
+        return d.Classification.from_tsv(f.read())
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        saved, saved_sanity = dict(d.BIN), dict(d._sanity)
+        d._sanity.clear()
+        self.addCleanup(lambda: (d.BIN.update(saved), d._sanity.clear(), d._sanity.update(saved_sanity)))
+        os.environ["PELLET_RS"] = "1"  # silence the stale-source warning
+        self.addCleanup(os.environ.pop, "PELLET_RS", None)
+
+    def run_check(self, name, bin_path):
+        d.BIN["pellet-rs" if name == "pellet-rs" else name] = bin_path
+        return d.check(name, SMALL_OFN, truth(), ARGS, self.tmp.name, None)
+
+
+class TsvParsing(unittest.TestCase):
+    def test_empty_and_stub_text_rejected(self):
+        for text in ["", "not implemented yet\n", "sub\ta\tb\n", "consistent\tmaybe\n"]:
+            with self.assertRaises(ValueError, msg=text):
+                d.Classification.from_tsv(text)
+
+    def test_valid(self):
+        c = d.Classification.from_tsv("consistent\ttrue\nsub\ta\tb\n")
+        self.assertEqual(c.sub, {("a", "b")})
+
+
+class PelletRs(Base):
+    def test_stub_binary_is_error_not_empty_hierarchy(self):
+        stub = fake(self.tmp.name, "stub", "echo 'not implemented yet'\nexit 0\n")
+        status, lines = self.run_check("pellet-rs", stub)
+        self.assertEqual(status, "ERROR")
+        self.assertIn("cargo build", lines[0])
+
+    def test_missing_binary_is_unavailable_with_hint(self):
+        status, lines = self.run_check("pellet-rs", os.path.join(self.tmp.name, "nope"))
+        self.assertEqual(status, "UNAVAILABLE")
+        self.assertIn("cargo build", lines[0])
+
+    def test_good_binary_ok(self):
+        good = fake(self.tmp.name, "good",
+                    'case "$1" in --version) echo "pellet-rs 0.1.0";; *) cat %s;; esac\n' % SMALL_TSV)
+        self.assertEqual(self.run_check("pellet-rs", good), ("OK", []))
+
+    def test_wrong_answer_is_diff_not_ok(self):
+        # passes --version, answers the sanity sample correctly, but drops everything elsewhere
+        bad = fake(self.tmp.name, "wrong",
+                   'case "$1" in --version) echo "pellet-rs 0.1.0";; *) '
+                   'case "$4" in *small.ofn) cat %s;; *) echo "consistent\ttrue";; esac;; esac\n' % SMALL_TSV)
+        other = os.path.join(self.tmp.name, "other.ofn")
+        open(other, "w").close()
+        d.BIN["pellet-rs"] = bad
+        status, _ = d.check("pellet-rs", other, truth(), ARGS, self.tmp.name, None)
+        self.assertEqual(status, "DIFF")
+
+    def test_garbage_on_real_run_is_error(self):
+        bad = fake(self.tmp.name, "garbage",
+                   'case "$1" in --version) echo "pellet-rs 0.1.0";; *) '
+                   'case "$4" in *small.ofn) cat %s;; *) echo "hello";; esac;; esac\n' % SMALL_TSV)
+        other = os.path.join(self.tmp.name, "other.ofn")
+        open(other, "w").close()
+        d.BIN["pellet-rs"] = bad
+        status, lines = d.check("pellet-rs", other, truth(), ARGS, self.tmp.name, None)
+        self.assertEqual(status, "ERROR")
+        self.assertIn("not recognised", lines[0])
+
+    def test_exit_2_is_declined(self):
+        dec = fake(self.tmp.name, "decl",
+                   'case "$1" in --version) echo "pellet-rs 0.1.0";; *) '
+                   'case "$4" in *small.ofn) cat %s;; *) echo "outside EL" >&2; exit 2;; esac;; esac\n' % SMALL_TSV)
+        other = os.path.join(self.tmp.name, "other.ofn")
+        open(other, "w").close()
+        d.BIN["pellet-rs"] = dec
+        self.assertEqual(d.check("pellet-rs", other, truth(), ARGS, self.tmp.name, None)[0], "DECLINED")
+
+
+class OtherAdapters(Base):
+    def test_whelk_bad_output_is_error(self):
+        for body in ["echo 'not implemented yet'\n", "exit 0\n"]:
+            bad = fake(self.tmp.name, "whelk", body)
+            self.assertEqual(self.run_check("whelk", bad)[0], "ERROR", body)
+
+    def test_hermit_bad_output_is_error(self):
+        bad = fake(self.tmp.name, "hermit", "echo 'nothing useful'\n")
+        d.BIN["hermit"] = bad
+        status, _ = d.check("hermit-rs", SMALL_OFN, truth(), ARGS, self.tmp.name, None)
+        self.assertEqual(status, "ERROR")
+
+    def test_elk_bad_output_is_error(self):
+        bad = fake(self.tmp.name, "robot", "exit 0\n")  # writes no output file
+        d.BIN["robot"] = bad
+        status, _ = d.check("elk", SMALL_OFN, truth(), ARGS, self.tmp.name, None)
+        self.assertEqual(status, "ERROR")
+
+
+class ExitStatus(Base):
+    def test_stub_pellet_rs_gives_exit_1(self):
+        stub = fake(self.tmp.name, "stub", "echo 'not implemented yet'\n")
+        old = sys.argv
+        sys.argv = ["diff_reasoners.py", "-r", "pellet-rs", SMALL_OFN]
+        d.BIN["pellet-rs"] = stub
+        try:
+            with open(os.devnull, "w") as null:
+                saved, sys.stdout = sys.stdout, null
+                try:
+                    rc = d.main()
+                finally:
+                    sys.stdout = saved
+        finally:
+            sys.argv = old
+        self.assertEqual(rc, 1)
+
+
+class BinaryLocation(unittest.TestCase):
+    def test_newest_existing_prefers_fresher(self):
+        with tempfile.TemporaryDirectory() as t:
+            old, new = os.path.join(t, "old"), os.path.join(t, "new")
+            for p, m in ((old, 1000), (new, 2000)):
+                open(p, "w").close()
+                os.utime(p, (m, m))
+            self.assertEqual(d.newest_existing(old, new), new)
+            self.assertEqual(d.newest_existing(os.path.join(t, "x"), old), old)
+
+
+if __name__ == "__main__":
+    unittest.main()
