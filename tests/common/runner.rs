@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use super::{corpus_dir, format_of, load, resolve};
+use super::{corpus_dir, format_of, load, load_with_imports, resolve};
 use horned_owl::model::{ClassExpression, Component};
 use pellet::reasoner::{Classification, Ontology, Reasoner};
 use serde_json::Value;
@@ -88,6 +88,31 @@ fn subsumptions(o: &Ontology) -> Option<Pairs> {
     Some(out)
 }
 
+/// Corpus ontologies whose import closure cannot be loaded locally, with why. They are skipped
+/// rather than loaded without their imports, because the oracle sees the closure.
+const IMPORT_GAPS: &[(&str, &str)] = &[
+    (
+        "corpus/FNS-H",
+        "import closure: imported bioactives has IRI 'CHEBI_26195 ' (trailing space), rejected by horned-owl's strict IRI parser, accepted by OWL API",
+    ),
+    ("corpus/FDSAJFAHSJK", "known gap: dead imports (familyImport 404), no local closure"),
+    ("corpus/HPIO", "known gap: dead imports (404), no local closure"),
+    ("corpus/ISO-ANNOTATIONS", "known gap: dead import (ISO-15926-2 unavailable), no local closure"),
+    ("corpus/NEUMORE", "known gap: dead imports, no local closure"),
+    ("corpus/PVONTO", "known gap: dead imports, no local closure"),
+    ("corpus/OCDM", "known gap: dead imports (13 unavailable), no local closure"),
+];
+
+/// File names of the documents that declare imports (`corpus/imports.lock.tsv`, column
+/// `first_seen_in`); these are loaded with their closure.
+fn importing_documents() -> Vec<String> {
+    let text = std::fs::read_to_string(corpus_dir().join("imports.lock.tsv")).unwrap_or_default();
+    text.lines()
+        .skip(1)
+        .filter_map(|l| l.split('\t').nth(6).map(str::to_string))
+        .collect()
+}
+
 pub struct Runner {
     pub manifest: Arc<Value>,
     pub reasoner: Box<dyn Reasoner + Send>,
@@ -96,7 +121,16 @@ pub struct Runner {
 impl Runner {
     fn load_file(&self, entry: &Value, path: &str, format: &str) -> Result<Ontology, String> {
         let file = resolve(&self.manifest, entry["root"].as_str().unwrap(), path);
-        load(&file, format).map_err(|e| format!("{path}: {e}"))
+        let imports = file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| importing_documents().iter().any(|d| d == n));
+        if imports {
+            load_with_imports(&file)
+        } else {
+            load(&file, format)
+        }
+        .map_err(|e| format!("{path}: {e}"))
     }
 
     fn named_subsumptions(&self, entry: &Value, key: &str) -> Result<Option<Pairs>, String> {
@@ -107,6 +141,12 @@ impl Runner {
     pub fn run_entry(&mut self, e: &Value) -> Verdict {
         if let Some(why) = e["skip"].as_str() {
             return Verdict::Skip(why.into());
+        }
+        if let Some((_, why)) = IMPORT_GAPS
+            .iter()
+            .find(|(id, _)| Some(*id) == e["id"].as_str())
+        {
+            return Verdict::Skip((*why).into());
         }
         if e["needs_import"].as_bool() == Some(true) {
             return Verdict::Skip("needs import resolution".into());
