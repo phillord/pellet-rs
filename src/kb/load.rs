@@ -122,7 +122,12 @@ pub fn load<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Loaded<A> {
         kb: KnowledgeBase::new(),
         warnings: Vec::new(),
     };
-    for ac in ontology.iter() {
+    // An ontology is a set, so its iteration order is hash order and differs from run to run.
+    // Term ids are handed out in order of first appearance and some results (role chain prefix
+    // reuse) depend on them, so load in a fixed order.
+    let mut components: Vec<_> = ontology.iter().collect();
+    components.sort();
+    for ac in components {
         loader.component(ac);
     }
     Loaded {
