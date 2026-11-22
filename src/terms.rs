@@ -89,8 +89,10 @@ impl Default for Terms {
 }
 
 impl Terms {
-    const TOP: TermId = TermId(0);
-    const BOTTOM: TermId = TermId(1);
+    /// `Top` is always the first term of an arena.
+    pub const TOP: TermId = TermId(0);
+    /// `Bottom` is always the second term of an arena.
+    pub const BOTTOM: TermId = TermId(1);
 
     pub fn new() -> Self {
         let mut t = Terms {
@@ -152,6 +154,17 @@ impl Terms {
             Term::Bottom => Self::TOP,
             Term::Not(inner) => inner,
             _ => self.intern(Term::Not(t)),
+        }
+    }
+
+    /// The negation of `t` if it already exists in the arena (it is then the only thing
+    /// that can be in a label as the complement of `t`); never interns.
+    pub fn find_not(&self, t: TermId) -> Option<TermId> {
+        match *self.get(t) {
+            Term::Top => Some(Self::BOTTOM),
+            Term::Bottom => Some(Self::TOP),
+            Term::Not(inner) => Some(inner),
+            _ => self.index.get(&Term::Not(t)).copied(),
         }
     }
 
