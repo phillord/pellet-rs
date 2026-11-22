@@ -57,3 +57,23 @@ sides read only that copy.
   public API (`closure_reader::read_to_closure` with `ParserConfiguration::catalog` and `local_only`, the
   catalog from the `horned-catalog` dev-dependency) and merges the closure into one ontology. It is not yet
   used by the conformance runner (see TASK-88 notes).
+
+## Oracle gaps (TASK-84)
+
+132 of the 141 corpus ontologies had an oracle TSV after TASK-73; FTC and FYPO were then retried with a
+larger limit, so 134 now do. The 7 without one stay skipped by the conformance runner, with the reason in
+`data/oracle/failures.tsv` (gitignored) and, for the dead imports, in `IMPORT_GAPS` in `tests/common/runner.rs`.
+
+- FTC and FYPO: Pellet needs 494 s and 534 s (`TIMEOUT=1800 MEM=8g XMX=6g oracle/run_corpus.sh corpus/FTC`,
+  one at a time, `FORCE_RETRY=1`), so they time out at the default 300 s / 4 GB and are no longer gaps.
+- TCO: known Pellet timeout, no TSV. PelletTsv did not finish in 1800 s with `--memory=8g -Xmx6g`
+  (stopped there as hopeless). `PelletProfile` fails differently: Pellet's own EL classifier throws
+  `ConcurrentModificationException` in `SimplifiedELClassifier.addSuccessor` (recursive, `HashMap`
+  iterator), a Pellet bug on this ontology, not a loading problem.
+- FDSAJFAHSJK, ISO-ANNOTATIONS, NEUMORE, OCDM, PVONTO: imports that are dead (404, reset, 403) and so
+  not in the local closure (`imports.lock.tsv`). Phil decided they stay skipped: no `MISSING_IMPORTS=silent`
+  mode, since a result computed from a partial closure would not be a trustworthy comparison.
+- HPIO: the "malformed XML, unterminated `hr` element" error was not in `HPIO.owl` (it is well formed). It
+  came from the dead import `http://purl.org/obo/owl/relationship`, whose URL returned an HTML page when
+  the oracle still fetched over the network. With the local closure it is a dead import like the others
+  (`relationship` is `unavailable` in `imports.lock.tsv`).

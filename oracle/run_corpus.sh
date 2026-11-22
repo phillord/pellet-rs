@@ -2,17 +2,20 @@
 # Usage: oracle/run_corpus.sh [ID_PREFIX]
 # Runs the Pellet oracle over every `kind = "oracle"` manifest entry lacking a TSV, writing
 # corpus/data/oracle/<id>.tsv (the path the conformance runner reads). Resumable (skips existing
-# TSVs), strictly serial, one capped JVM at a time (java -Xmx4g inside docker --memory=6g, no swap).
+# TSVs), strictly serial, one capped JVM at a time (java -Xmx$XMX inside docker --memory=6g, no swap).
 # Failures go to corpus/data/oracle/failures.tsv (id, status, seconds, detail); no TSV is left for
 # them. Entries already listed there are retried only if FORCE_RETRY=1. Summary: oracle/summary.txt.
 # Imports resolve only from corpus/data/imports/catalog.xml (corpus/fetch_imports.py); no network.
-# Env: TIMEOUT (default 300 s), MIN_AVAIL_MB (default 6144), PELLET_JAVA.
+# Env: TIMEOUT (default 300 s), MEM (docker cap, default 6g), XMX (default 4g), MIN_AVAIL_MB (default 6144),
+# PELLET_JAVA. With FORCE_RETRY=1 a retried id's old failures.tsv line is replaced.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 CORPUS=$HERE/../corpus
 PJ=${PELLET_JAVA:-$HOME/src/rust/reasoners/pellet-java}
 TIMEOUT=${TIMEOUT:-300}
 MIN_AVAIL_MB=${MIN_AVAIL_MB:-6144}
+MEM=${MEM:-6g}
+XMX=${XMX:-4g}
 OUT=$CORPUS/data/oracle
 DATA=$(readlink -f "$CORPUS/data")
 CLS=$OUT/.cls
@@ -22,7 +25,7 @@ SUMMARY=$OUT/summary.txt
 mkdir -p "$OUT/corpus" "$CLS"; touch "$FAIL"
 
 avail() { awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo; }
-dk() { docker run --rm --network none --name "$NAME" --memory=6g --memory-swap=6g -u "$(id -u):$(id -g)" -e HOME=/tmp \
+dk() { docker run --rm --network none --name "$NAME" --memory=$MEM --memory-swap=$MEM -u "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "$PJ":/pj -v "$HERE":/h -v "$DATA":/d:ro -v "$CLS":/cls -w /tmp --entrypoint sh maven:3.6-jdk-8 -c "$1"; }
 
 NAME=pellet-oracle-compile
@@ -44,11 +47,12 @@ while read -r id path; do
   a=$(avail)
   if [ "$a" -lt "$MIN_AVAIL_MB" ]; then stopped="available ${a} MB < $MIN_AVAIL_MB before $id"; break; fi
   NAME=pellet-oracle-run
+  if [ "${FORCE_RETRY:-0}" = 1 ]; then grep -vP "^\Q$id\E\t" "$FAIL" >"$FAIL.new"; mv "$FAIL.new" "$FAIL"; fi
   t0=$(date +%s)
   mkdir -p "$(dirname "$tsv")"
-  timeout -k 10 "$TIMEOUT" docker run --rm --network none --name "$NAME" --memory=6g --memory-swap=6g -u "$(id -u):$(id -g)" -e HOME=/tmp \
+  timeout -k 10 "$TIMEOUT" docker run --rm --network none --name "$NAME" --memory=$MEM --memory-swap=$MEM -u "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$PJ":/pj -v "$DATA":/d:ro -v "$CLS":/cls -w /tmp --entrypoint sh maven:3.6-jdk-8 \
-    -c "java -Xmx4g -Dimports.catalog=/d/imports/catalog.xml -cp '/cls:$LIB/*' PelletTsv '/d/$path'" >"$tsv.part" 2>"$tsv.err"
+    -c "java -Xmx$XMX -Dimports.catalog=/d/imports/catalog.xml -cp '/cls:$LIB/*' PelletTsv '/d/$path'" >"$tsv.part" 2>"$tsv.err"
   rc=$?; dt=$(( $(date +%s) - t0 ))
   if [ $rc -eq 0 ] && [ -s "$tsv.part" ]; then
     mv "$tsv.part" "$tsv"; rm -f "$tsv.err"; ok=$((ok+1))

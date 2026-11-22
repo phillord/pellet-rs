@@ -96,7 +96,7 @@ const IMPORT_GAPS: &[(&str, &str)] = &[
         "import closure: imported bioactives has IRI 'CHEBI_26195 ' (trailing space), rejected by horned-owl's strict IRI parser, accepted by OWL API",
     ),
     ("corpus/FDSAJFAHSJK", "known gap: dead imports (familyImport 404), no local closure"),
-    ("corpus/HPIO", "known gap: dead imports (404), no local closure"),
+    ("corpus/HPIO", "known gap: dead import (obo/owl/relationship 404; the oracle's 'malformed XML' was that HTML page), no local closure"),
     ("corpus/ISO-ANNOTATIONS", "known gap: dead import (ISO-15926-2 unavailable), no local closure"),
     ("corpus/NEUMORE", "known gap: dead imports, no local closure"),
     ("corpus/PVONTO", "known gap: dead imports, no local closure"),
