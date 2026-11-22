@@ -15,7 +15,7 @@ use super::hierarchy;
 use super::saturation::{saturate, NotEl, Saturation};
 use crate::kb::abox::{Assertion, Identities};
 use crate::kb::rbox::RoleAxiom;
-use crate::kb::KnowledgeBase;
+use crate::kb::{KnowledgeBase, TOP_OBJECT_PROPERTY};
 use crate::taxonomy::Taxonomy;
 use crate::tbox::{Axiom, Axioms};
 use crate::terms::{IndividualId, RoleExpr, TermId};
@@ -46,10 +46,28 @@ fn has_inverse(axiom: &RoleAxiom) -> bool {
     }
 }
 
-const BUILTIN_ROLES: [&str; 2] = [
-    "http://www.w3.org/2002/07/owl#topObjectProperty",
-    "http://www.w3.org/2002/07/owl#bottomObjectProperty",
-];
+/// Refuse the uses of `owl:topObjectProperty` where Pellet's EL classifier
+/// gives answers this one does not reproduce (found with the gold standard,
+/// TASK-110): the role in an existential restriction, where Pellet loses
+/// subsumptions or makes classes unsatisfiable (`A SubClassOf some(r, B)`,
+/// `B SubClassOf C`, `some(top, C) SubClassOf X` makes `A` unsatisfiable), and
+/// a domain on it, which Pellet does not pass on to sub-roles. Being a
+/// super-role of the other roles, and having a range, are handled.
+fn check_top_role<A: ForIRI>(kb: &KnowledgeBase<A>) -> Result<(), NotEl> {
+    let Some(top) = kb.role_named(TOP_OBJECT_PROPERTY) else {
+        return Ok(());
+    };
+    let top_domain = kb
+        .rbox
+        .iter()
+        .any(|a| matches!(a, RoleAxiom::Domain { role: RoleExpr::Named(r), .. } if *r == top));
+    if top_domain || kb.terms.has_some_over(top) {
+        return Err(NotEl(
+            "owl:topObjectProperty in a restriction or with a domain is not handled".into(),
+        ));
+    }
+    Ok(())
+}
 
 /// Refuse what Pellet's EL expressivity check refuses and the saturation
 /// would not notice: nominals in class expressions and inverse roles,
@@ -63,13 +81,7 @@ fn check_profile<A: ForIRI>(kb: &KnowledgeBase<A>) -> Result<(), NotEl> {
     if kb.has_nominal_expressions {
         return Err(NotEl("nominals are not EL".into()));
     }
-    // The built-in roles need rules of their own (`some(bottom, C)` is empty).
-    if let Some((_, iri)) = kb
-        .roles()
-        .find(|(_, iri)| BUILTIN_ROLES.contains(&iri.as_ref()))
-    {
-        return Err(NotEl(format!("built-in role {iri} is not handled yet")));
-    }
+    check_top_role(kb)?;
     let inverse_assertion = kb.abox.iter().any(|a| {
         matches!(
             a,

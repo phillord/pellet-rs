@@ -95,13 +95,60 @@ fn classify_declines_what_is_not_el() {
         "SubClassOf(:A ObjectUnionOf(:B :C))",
         "ClassAssertion(ObjectOneOf(:j) :i)",
         "ObjectPropertyAssertion(ObjectInverseOf(:r) :i :j)",
-        "ClassAssertion(ObjectSomeValuesFrom(<http://www.w3.org/2002/07/owl#bottomObjectProperty> owl:Thing) :i)",
+        "SubClassOf(:A ObjectSomeValuesFrom(<http://www.w3.org/2002/07/owl#topObjectProperty> :B))",
+        "ObjectPropertyDomain(<http://www.w3.org/2002/07/owl#topObjectProperty> :A)",
         "SubObjectPropertyOf(:r ObjectInverseOf(:s))",
     ] {
         let body = body.replace("owl:Thing", "<http://www.w3.org/2002/07/owl#Thing>");
         let err = classify(&parse::<RcStr>(&body)).unwrap_err();
         assert!(err.to_string().starts_with("unsupported: "), "{body}");
     }
+}
+
+const BOTTOM: &str = "<http://www.w3.org/2002/07/owl#bottomObjectProperty>";
+const TOP: &str = "<http://www.w3.org/2002/07/owl#topObjectProperty>";
+
+#[test]
+fn the_bottom_role_has_no_edges() {
+    // As Pellet (gold standard): `A` and the sub-role's users are empty.
+    let h = classify(&parse::<RcStr>(&format!(
+        "SubClassOf(:A ObjectSomeValuesFrom({BOTTOM} <http://www.w3.org/2002/07/owl#Thing>))
+         SubObjectPropertyOf(:r {BOTTOM}) SubClassOf(:C ObjectSomeValuesFrom(:r :B))
+         SubObjectPropertyOf({BOTTOM} :s) SubClassOf(:D ObjectSomeValuesFrom(:s :B))"
+    )))
+    .unwrap();
+    assert!(h.is_unsatisfiable(&iri("A")));
+    assert!(h.is_unsatisfiable(&iri("C")));
+    assert!(!h.is_unsatisfiable(&iri("D")));
+    assert!(!h.is_unsatisfiable(&iri("B")));
+}
+
+#[test]
+fn an_individual_with_a_bottom_role_edge_is_inconsistent() {
+    // W3C New-Feature-BottomObjectProperty-001.
+    let h = classify(&parse::<RcStr>(&format!(
+        "ClassAssertion(ObjectSomeValuesFrom({BOTTOM} <http://www.w3.org/2002/07/owl#Thing>) :i)"
+    )))
+    .unwrap();
+    assert!(!h.is_consistent());
+}
+
+#[test]
+fn the_top_role_is_above_the_other_roles() {
+    // Gold standard: `r` is a sub-role of the top role, which has a range;
+    // the range holds of Top (reflexivity), and the sub-role gets no
+    // domain from the top role because there is none.
+    let h = classify(&parse::<RcStr>(&format!(
+        "SubObjectPropertyOf(:r {TOP}) ObjectPropertyRange({TOP} :Z)
+         SubClassOf(:A ObjectSomeValuesFrom(:r :B))
+         SubClassOf(ObjectSomeValuesFrom(:r :C) :X) SubClassOf(:B :C)"
+    )))
+    .unwrap();
+    assert!(h.is_consistent());
+    assert!(h.is_subclass_of(&iri("A"), &iri("X")));
+    assert!(h.is_subclass_of(&iri("B"), &iri("Z")));
+    assert!(h.is_subclass_of(&iri("A"), &iri("Z")));
+    assert!(!h.is_subclass_of(&iri("A"), &iri("B")));
 }
 
 #[test]

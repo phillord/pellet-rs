@@ -11,13 +11,16 @@ use std::hash::Hash;
 use horned_owl::model::{ForIRI, Individual, IRI};
 
 use crate::tbox::Axioms;
-use crate::terms::{ClassId, IndividualId, RoleId, Terms};
+use crate::terms::{ClassId, IndividualId, RoleExpr, RoleId, Terms};
 use abox::Assertions;
-use rbox::{RoleAxioms, RoleBox};
+use rbox::{RoleAxiom, RoleAxioms, RoleBox};
 
 pub mod abox;
 pub mod load;
 pub mod rbox;
+
+pub const TOP_OBJECT_PROPERTY: &str = "http://www.w3.org/2002/07/owl#topObjectProperty";
+pub const BOTTOM_OBJECT_PROPERTY: &str = "http://www.w3.org/2002/07/owl#bottomObjectProperty";
 
 /// Hands out dense `u32` ids to keys, in first-seen order.
 #[derive(Debug)]
@@ -111,13 +114,55 @@ impl<A: ForIRI> KnowledgeBase<A> {
         (0..).map(RoleId).zip(&self.roles.keys)
     }
 
+    /// The named role with this IRI, if the ontology mentions it.
+    pub fn role_named(&self, iri: &str) -> Option<RoleId> {
+        self.roles()
+            .find(|(_, i)| i.as_ref() == iri)
+            .map(|(r, _)| r)
+    }
+
     pub fn role_count(&self) -> usize {
         self.roles.keys.len()
     }
 
-    /// Role closure over the asserted role axioms (Pellet `rbox.prepare()`).
+    /// Role closure over the asserted role axioms (Pellet `rbox.prepare()`),
+    /// plus what Pellet's `RBox` says of the built-in object properties
+    /// (see [`Self::built_in_role_axioms`]).
     pub fn prepare_roles(&self) -> RoleBox {
-        RoleBox::prepare(&self.rbox, self.role_count())
+        RoleBox::prepare(&self.built_in_role_axioms(), self.role_count())
+    }
+
+    /// The asserted role axioms with those Pellet's `RBox` gives the built-in
+    /// roles when they occur: `owl:topObjectProperty` is reflexive and above
+    /// every role; `owl:bottomObjectProperty` is below every role and has
+    /// range `Nothing`, so it has no edges. (Pellet also makes the top role
+    /// transitive, but its EL classifier ignores that unless the ontology has
+    /// complex roles of its own, and the EL classifier declines the top role
+    /// in restrictions, where it would matter.)
+    fn built_in_role_axioms(&self) -> RoleAxioms {
+        let mut axioms = self.rbox.clone();
+        let top = self.role_named(TOP_OBJECT_PROPERTY).map(RoleExpr::Named);
+        let bottom = self.role_named(BOTTOM_OBJECT_PROPERTY).map(RoleExpr::Named);
+        for (r, _) in self.roles() {
+            let r = RoleExpr::Named(r);
+            if let Some(top) = top.filter(|&t| t != r) {
+                axioms.add(RoleAxiom::SubRole { sub: r, sup: top });
+            }
+            if let Some(bottom) = bottom.filter(|&b| b != r) {
+                axioms.add(RoleAxiom::SubRole {
+                    sub: bottom,
+                    sup: r,
+                });
+            }
+        }
+        if let Some(top) = top {
+            axioms.add(RoleAxiom::Reflexive(top));
+        }
+        if let Some(role) = bottom {
+            let class = self.terms.bottom();
+            axioms.add(RoleAxiom::Range { role, class });
+        }
+        axioms
     }
 
     /// Individuals in registration order, named and anonymous.

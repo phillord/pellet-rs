@@ -110,6 +110,13 @@ impl Terms {
         self.terms.len()
     }
 
+    /// Whether some existential restriction is over the named role `r`.
+    pub fn has_some_over(&self, r: RoleId) -> bool {
+        self.terms
+            .iter()
+            .any(|t| matches!(t, Term::Some(RoleExpr::Named(p), _) if *p == r))
+    }
+
     /// Always false: `Top` and `Bottom` exist from the start.
     pub fn is_empty(&self) -> bool {
         self.terms.is_empty()
