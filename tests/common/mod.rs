@@ -67,19 +67,25 @@ pub fn load_checked(path: &Path, format: &str) -> Result<Read, String> {
         f => return Err(format!("unsupported format {f}")),
     };
     let read = read_file(path, syntax)?;
+    note_if_incomplete(path, &read);
+    Ok(read)
+}
+
+fn note_if_incomplete(path: &Path, read: &Read) {
     if !read.complete {
         eprintln!(
             "note: {}: incomplete RDF parse (some triples not mapped to axioms)",
             path.display()
         );
     }
-    Ok(read)
 }
 
 /// Load `path` together with its `owl:imports` closure (the view the Pellet oracle has). Imports resolve
 /// only through `data/imports/catalog.xml`, made by `corpus/fetch_imports.py`; nothing is fetched.
 pub fn load_with_imports(path: &Path) -> Result<Ontology, String> {
     let catalog = corpus_dir().join("data/imports/catalog.xml");
-    pellet::imports::load_with_imports(path, &catalog)
-        .map_err(|e| format!("{e} (run corpus/fetch_imports.py)"))
+    let read = pellet::imports::load_with_imports(path, &catalog)
+        .map_err(|e| format!("{e} (run corpus/fetch_imports.py)"))?;
+    note_if_incomplete(path, &read);
+    Ok(read.ontology)
 }

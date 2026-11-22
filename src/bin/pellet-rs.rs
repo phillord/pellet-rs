@@ -68,17 +68,19 @@ struct Failure(u8, String);
 
 impl Input {
     fn load(&self) -> Result<Ontology, Failure> {
-        if let Some(catalog) = &self.catalog {
-            return load_with_imports(&self.file, catalog)
-                .map_err(|e| Failure(1, format!("{}: {e}", self.file.display())));
+        let fail = |e: String| Failure(1, format!("{}: {e}", self.file.display()));
+        let read = match &self.catalog {
+            Some(catalog) => load_with_imports(&self.file, catalog),
+            None => {
+                let syntax = match self.syntax {
+                    Some(s) => s,
+                    None => Syntax::from_path(&self.file)
+                        .map_err(|m| Failure(1, format!("{m}; use --input-format")))?,
+                };
+                read_file(&self.file, syntax)
+            }
         }
-        let syntax = match self.syntax {
-            Some(s) => s,
-            None => Syntax::from_path(&self.file)
-                .map_err(|m| Failure(1, format!("{m}; use --input-format")))?,
-        };
-        let read = read_file(&self.file, syntax)
-            .map_err(|e| Failure(1, format!("{}: {e}", self.file.display())))?;
+        .map_err(fail)?;
         if !read.complete {
             eprintln!("warning: incomplete RDF parse (some triples not mapped to axioms)");
         }

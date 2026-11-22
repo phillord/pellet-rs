@@ -16,10 +16,12 @@ use horned_owl::ontology::set::SetOntology;
 use horned_owl::resolve::path_to_file_iri;
 
 use crate::reasoner::Ontology;
+use crate::syntax::Read;
 
 /// Load `path` with its import closure, resolved through the catalog file `catalog`, into one
 /// ontology. The syntax of each document is chosen by horned-owl's closure reader.
-pub fn load_with_imports(path: &Path, catalog: &Path) -> Result<Ontology, String> {
+/// The result is incomplete if the RDF parse of any document left triples unmapped.
+pub fn load_with_imports(path: &Path, catalog: &Path) -> Result<Read, String> {
     let catalog = Catalog::from_path(catalog)
         .map_err(|e| format!("import catalog {}: {e}", catalog.display()))?;
     let build = Build::new_rc();
@@ -30,7 +32,9 @@ pub fn load_with_imports(path: &Path, catalog: &Path) -> Result<Ontology, String
     let closure: Vec<(ConcreteRcRDFOntology, _)> =
         closure_reader::read_to_closure(&root, common.into()).map_err(|e| e.to_string())?;
     let mut merged = Ontology::default();
-    for (o, _incomplete) in closure {
+    let mut complete = true;
+    for (o, incomplete) in closure {
+        complete &= incomplete.is_complete();
         for ac in SetOntology::from(o) {
             // Each document's own identity is not part of the merged ontology's content.
             if !matches!(
@@ -41,5 +45,8 @@ pub fn load_with_imports(path: &Path, catalog: &Path) -> Result<Ontology, String
             }
         }
     }
-    Ok(merged)
+    Ok(Read {
+        ontology: merged,
+        complete,
+    })
 }
