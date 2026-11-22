@@ -20,6 +20,8 @@ path = "src/bin/pellet-rs.rs"
 # this crate can later move into the horned-owl workspace unchanged.
 # `remote` (HTTP import resolver) is not needed.
 horned-owl = { version = "5.0.0", default-features = false }
+# Command line parsing for the pellet-rs binary (MIT OR Apache-2.0).
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 
 [dev-dependencies]
 serde_json = "1"

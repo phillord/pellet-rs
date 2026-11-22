@@ -143,11 +143,22 @@ impl<A: ForIRI> ClassHierarchy<A> {
 
     /// The hierarchy as the oracle-shaped result the conformance runner compares.
     pub fn to_classification(&self) -> Result<Classification, Unsupported> {
-        let Some(taxonomy) = &self.taxonomy else {
-            return Ok(Classification::default());
-        };
-        let tsv = printer::tsv(taxonomy, |t| self.names[t].to_string());
-        Classification::from_tsv(&tsv).map_err(Unsupported)
+        Classification::from_tsv(&self.to_tsv()).map_err(Unsupported)
+    }
+
+    /// The normalised oracle TSV (`oracle/PelletTsv.java`) without `type` lines, for
+    /// diffing with Pellet's. Just `consistent<TAB>false` if inconsistent.
+    pub fn to_tsv(&self) -> String {
+        match &self.taxonomy {
+            None => "consistent\tfalse\n".to_string(),
+            Some(t) => printer::tsv(t, |x| self.names[x].to_string()),
+        }
+    }
+
+    /// Pellet's indented class tree, or `None` if the ontology is inconsistent.
+    pub fn to_tree(&self) -> Option<String> {
+        let t = self.taxonomy.as_ref()?;
+        Some(printer::tree_with(t, |x| self.names[x].to_string()))
     }
 
     /// Every class but `except`.

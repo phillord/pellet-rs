@@ -1,0 +1,139 @@
+//! The `pellet-rs` binary on small fixtures: output, formats and exit codes.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+const EL: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
+                  SubClassOf(:A :B) SubClassOf(:B :C) EquivalentClasses(:C :D) \
+                  SubClassOf(:U :A) SubClassOf(:U :Z) DisjointClasses(:A :Z))\n";
+const NON_EL: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
+                      SubClassOf(:A ObjectUnionOf(:B :C)))\n";
+const INCONSISTENT: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
+                            SubClassOf(<http://www.w3.org/2002/07/owl#Thing> <http://www.w3.org/2002/07/owl#Nothing>))\n";
+
+/// Write `text` as `name` in a fresh directory and return its path.
+fn fixture(name: &str, text: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "cli-{}-{}",
+        std::process::id(),
+        name.replace('.', "-")
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+fn run(args: &[&str], file: &PathBuf) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_pellet-rs"))
+        .args(args)
+        .arg(file)
+        .output()
+        .unwrap()
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8(o.stdout.clone()).unwrap()
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8(o.stderr.clone()).unwrap()
+}
+
+#[test]
+fn classify_prints_the_tree() {
+    let o = run(&["classify"], &fixture("el.ofn", EL));
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let (t, owl) = ("http://example.org/t#", "http://www.w3.org/2002/07/owl#");
+    let expected = format!(
+        "\n {owl}Thing\n    {t}C = {t}D\n       {t}B\n          {t}A\n    {t}Z\n \
+         {t}U = {owl}Nothing\n\n"
+    );
+    assert_eq!(stdout(&o), expected);
+}
+
+#[test]
+fn classify_tsv_matches_the_oracle_shape() {
+    let o = run(&["classify", "--format", "tsv"], &fixture("el.ofn", EL));
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let out = stdout(&o);
+    let t = "http://example.org/t#";
+    assert!(out.starts_with("consistent\ttrue\n"));
+    assert!(out.contains(&format!("unsat\t{t}U\n")));
+    assert!(out.contains(&format!("sub\t{t}A\t{t}D\n")));
+    assert!(out.contains(&format!("sub\t{t}C\t{t}D\n")));
+    assert!(!out.contains(&format!("sub\t{t}U")));
+}
+
+#[test]
+fn consistency_reports_yes_and_no() {
+    let o = run(&["consistency"], &fixture("el.ofn", EL));
+    assert_eq!(stdout(&o), "Consistent: Yes\n");
+    let o = run(&["consistency"], &fixture("bad.ofn", INCONSISTENT));
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(stdout(&o), "Consistent: No\n");
+}
+
+#[test]
+fn inconsistent_classify_is_an_error_in_tree_form_only() {
+    let f = fixture("bad.ofn", INCONSISTENT);
+    let o = run(&["classify"], &f);
+    assert_eq!(o.status.code(), Some(3));
+    assert!(stderr(&o).contains("inconsistent"));
+    let o = run(&["classify", "--format", "tsv"], &f);
+    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(stdout(&o), "consistent\tfalse\n");
+}
+
+#[test]
+fn non_el_input_is_declined() {
+    let o = run(&["classify"], &fixture("nonel.ofn", NON_EL));
+    assert_eq!(o.status.code(), Some(2));
+    assert!(stderr(&o).contains("unsupported"), "{}", stderr(&o));
+    assert!(stdout(&o).is_empty());
+}
+
+#[test]
+fn parse_missing_and_unknown_syntax_errors() {
+    let o = run(&["classify"], &fixture("junk.ofn", "this is not OWL"));
+    assert_eq!(o.status.code(), Some(1));
+    assert!(!stderr(&o).is_empty());
+    let o = run(&["classify"], &PathBuf::from("/nonexistent/x.ofn"));
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("/nonexistent/x.ofn"));
+    let o = run(&["classify"], &fixture("el.txt", EL));
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("--input-format"));
+}
+
+#[test]
+fn input_format_overrides_the_extension() {
+    let f = fixture("el.txt", EL);
+    let o = run(
+        &["classify", "--format", "tsv", "--input-format", "ofn"],
+        &f,
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(stdout(&o).contains("consistent\ttrue"));
+}
+
+#[test]
+fn rdf_xml_and_owl_xml_inputs_load() {
+    let rdf = r#"<?xml version="1.0"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:owl="http://www.w3.org/2002/07/owl#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+<owl:Ontology rdf:about="http://example.org/t"/>
+<owl:Class rdf:about="http://example.org/t#A"><rdfs:subClassOf rdf:resource="http://example.org/t#B"/></owl:Class>
+<owl:Class rdf:about="http://example.org/t#B"/>
+</rdf:RDF>"#;
+    let o = run(&["classify", "--format", "tsv"], &fixture("a.owl", rdf));
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(stdout(&o).contains("sub\thttp://example.org/t#A\thttp://example.org/t#B\n"));
+    let owx = r#"<?xml version="1.0"?>
+<Ontology xmlns="http://www.w3.org/2002/07/owl#" ontologyIRI="http://example.org/t">
+<Declaration><Class IRI="http://example.org/t#A"/></Declaration>
+<SubClassOf><Class IRI="http://example.org/t#A"/><Class IRI="http://example.org/t#B"/></SubClassOf>
+</Ontology>"#;
+    let o = run(&["classify", "--format", "tsv"], &fixture("a.owx", owx));
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(stdout(&o).contains("sub\thttp://example.org/t#A\thttp://example.org/t#B\n"));
+}

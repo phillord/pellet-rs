@@ -5,7 +5,6 @@
 //! the oracle's output.
 
 use super::Taxonomy;
-use std::collections::BTreeSet;
 use std::fmt::{Display, Write};
 use std::hash::Hash;
 
@@ -15,24 +14,38 @@ use std::hash::Hash;
 /// under each. The bottom node is printed last, only if it has equivalents
 /// (unsatisfiable classes).
 pub fn tree<T: Clone + Eq + Hash + Ord + Display>(taxonomy: &Taxonomy<T>) -> String {
+    tree_with(taxonomy, |t| t.to_string())
+}
+
+/// [`tree`] for elements that render through `name` (and are ordered by their rendering).
+pub fn tree_with<T: Clone + Eq + Hash + Ord>(
+    taxonomy: &Taxonomy<T>,
+    name: impl Fn(&T) -> String,
+) -> String {
     let mut out = String::from("\n");
-    tree_node(taxonomy, taxonomy.top(), " ", &mut out);
+    tree_node(taxonomy, &name, taxonomy.top(), " ", &mut out);
     let bottom = taxonomy.node(taxonomy.bottom());
     if bottom.equivalents().len() > 1 {
-        print_line(&mut out, " ", bottom.equivalents());
+        print_line(&mut out, " ", &sorted_names(bottom.equivalents(), &name));
     }
     out.push('\n');
     out
 }
 
-fn print_line<T: Ord + Display>(out: &mut String, indent: &str, elements: &[T]) {
-    let sorted: BTreeSet<&T> = elements.iter().collect();
-    let names: Vec<String> = sorted.iter().map(|t| t.to_string()).collect();
+fn sorted_names<T>(elements: &[T], name: &impl Fn(&T) -> String) -> Vec<String> {
+    let mut names: Vec<String> = elements.iter().map(name).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn print_line(out: &mut String, indent: &str, names: &[String]) {
     writeln!(out, "{indent}{}", names.join(" = ")).unwrap();
 }
 
-fn tree_node<T: Clone + Eq + Hash + Ord + Display>(
+fn tree_node<T: Clone + Eq + Hash + Ord>(
     taxonomy: &Taxonomy<T>,
+    name: &impl Fn(&T) -> String,
     id: super::NodeId,
     indent: &str,
     out: &mut String,
@@ -41,21 +54,17 @@ fn tree_node<T: Clone + Eq + Hash + Ord + Display>(
         return;
     }
     let node = taxonomy.node(id);
-    print_line(out, indent, node.equivalents());
-    // Children ordered by their sorted element sets, as Pellet does.
-    let mut by_set: Vec<(Vec<&T>, super::NodeId)> = taxonomy
+    print_line(out, indent, &sorted_names(node.equivalents(), name));
+    // Children ordered by their sorted element names, as Pellet does.
+    let mut by_names: Vec<(Vec<String>, super::NodeId)> = taxonomy
         .subs(node.name(), true)
         .into_iter()
-        .map(|sub| {
-            let mut elements: Vec<&T> = taxonomy.node(sub).equivalents().iter().collect();
-            elements.sort();
-            (elements, sub)
-        })
+        .map(|sub| (sorted_names(taxonomy.node(sub).equivalents(), name), sub))
         .collect();
-    by_set.sort();
+    by_names.sort();
     let child_indent = format!("{indent}   ");
-    for (_, sub) in by_set {
-        tree_node(taxonomy, sub, &child_indent, out);
+    for (_, sub) in by_names {
+        tree_node(taxonomy, name, sub, &child_indent, out);
     }
 }
 
