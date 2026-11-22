@@ -243,6 +243,11 @@ def hermit_rs(path, timeout, work):
     p = run([BIN["hermit"], "-c", path], timeout, "hermit-rs")
     if p.returncode != 0:
         raise Skip("ERROR", last_line(p.stderr))
+    # hermit-rs exits 0 after reporting failures: "It all went pear-shaped: <ExceptionName>: ..." on stderr
+    if "InconsistentOntologyException" in p.stderr:
+        return Classification(consistent=False)
+    if "pear-shaped" in p.stderr:
+        raise Skip("ERROR", last_line(p.stderr))
     equiv, subs = [], []
     for line in p.stdout.splitlines():
         m = re.match(r"\s*(EquivalentClasses|SubClassOf)\(\s*(.*?)\s*\)\s*$", line)

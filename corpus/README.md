@@ -112,3 +112,29 @@ and 4.6 million predecessor edges (one concept has 189,933 predecessors). Likely
 the super classes of `sup` and every predecessor list of `sub` for each new pair, and `composed_edges` builds a
 vector over all predecessors for each new edge. No sampling profiler was available (perf is blocked by
 `perf_event_paranoid=4`, gdb could not attach), so this is from phase timing and the size counts, not a profile.
+
+## Inconsistent oracle entries (TASK-92)
+
+Of the 134 oracle TSVs exactly two say `consistent false`: `CSTD` and `MRO`. Both verdicts are right; the
+oracle harness is not at fault, and no TSV was regenerated. Method: `oracle/explain.sh FILE` (Pellet's own
+explanation, falling back to delta debugging over the axioms when Pellet cannot explain), plus ROBOT with
+HermiT and ELK and the hermit-rs / whelk-rs binaries on minimal repros.
+
+- `CSTD` is genuinely inconsistent (a real ABox clash, no imports, no datatypes). `liver_disease` is asserted
+  to be a `medical_condition` and a `Taste_disorders`; `medical_condition` is a subclass of
+  `past_history_and_chronic_diseases`, which is a subclass of `Chemosensory_phenotyping`, and
+  `DisjointClasses(Chemosensory_phenotyping, Smell_disorders, Subjects, Taste_disorders)`. Five axioms.
+  Java HermiT (ROBOT), ELK (ROBOT) and hermit-rs agree it is inconsistent. whelk-rs reports it consistent:
+  it does not check ABox clashes (even a five-axiom repro with one individual in two disjoint classes
+  classifies without complaint), so that is a whelk-rs limitation, not a corpus or oracle problem.
+- `MRO` is inconsistent only because of an ill-typed literal: `started_on "26 april 2015"^^xsd:dateTime` (and
+  `"26 dec 2014"`) on two individuals; the single axiom `DataPropertyAssertion(started_on Operation_Maitri
+  "26 april 2015"^^xsd:dateTime)` is already an inconsistent set for Pellet. By OWL 2 an ill-typed literal
+  denotes nothing, so the ontology has no model (strictly it is not a valid OWL 2 DL ontology). Java HermiT
+  and hermit-rs refuse to load it (malformed literal); ELK ignores datatype assertions outside EL and says
+  consistent; whelk-rs ignores the literal. pellet-rs should follow Pellet here once it handles data
+  properties (until then it declines both).
+- Reasoner caveat in `conformance/diff_reasoners.py`: hermit-rs exits 0 after printing
+  `It all went pear-shaped: InconsistentOntologyException` on stderr, which the adapter used to read as
+  "consistent" with an empty hierarchy (the original TASK-5 observation); it now reports inconsistent
+  (CSTD agrees with the oracle) or ERROR (MRO, malformed literal).
