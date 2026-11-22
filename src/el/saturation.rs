@@ -390,21 +390,15 @@ impl Classifier<'_> {
 mod tests {
     use std::collections::BTreeSet;
 
-    use horned_owl::io::{ofn, ParserConfiguration};
-    use horned_owl::model::RcStr;
-
     use super::*;
     use crate::kb::load::load;
-    use crate::reasoner::{Classification, Ontology, OWL_THING};
+    use crate::reasoner::{Classification, OWL_THING};
+    use crate::test_support::parse_ofn;
 
     /// Saturate an ontology given in functional syntax and read the result
     /// as the oracle would report it (classes and subsumption only).
     fn classify(body: &str) -> Result<Classification, NotEl> {
-        let text = format!(
-            "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{body}\n)"
-        );
-        let cfg = ParserConfiguration::<RcStr>::default();
-        let (ontology, _): (Ontology, _) = ofn::reader::read(&mut text.as_bytes(), cfg).unwrap();
+        let ontology = parse_ofn(body);
         let mut kb = load(&ontology).kb;
         let roles = kb.prepare_roles();
         let classes: Vec<_> = kb.classes().map(|(c, iri)| (c, iri.to_string())).collect();
