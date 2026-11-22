@@ -24,6 +24,16 @@ pub fn build(terms: &Terms, sat: &Saturation) -> Taxonomy<TermId> {
     builder.taxonomy
 }
 
+/// A class being placed: its named super classes, apart from itself, split
+/// into those equivalent to it and the strict ones.
+struct Frame {
+    c: ConceptId,
+    equivalents: Vec<ConceptId>,
+    supers: Vec<ConceptId>,
+    /// How many of `supers` have been looked at.
+    next: usize,
+}
+
 struct Builder<'a> {
     terms: &'a Terms,
     sat: &'a Saturation,
@@ -56,33 +66,61 @@ impl Builder<'_> {
         self.terms.is_class(t)
     }
 
-    /// The node of `c`, placing it (and, first, its super classes) if new.
-    fn classify(&mut self, c: ConceptId) -> NodeId {
-        let name = self.sat.concepts.term(c);
-        if let Some(node) = self.taxonomy.node_of(&name) {
-            return node;
-        }
-        let concepts = &self.sat.concepts;
-        let mut equivalents = Vec::new();
-        let mut subsumers = BTreeSet::new();
-        let supers: Vec<_> = concepts.super_classes(c).collect();
-        for sup in supers {
-            if sup == c || !self.is_named(concepts.term(sup)) {
+    /// Place `c`, first its not yet placed super classes, below their nodes.
+    ///
+    /// A depth-first walk with an explicit stack: a subclass chain may be
+    /// far deeper than the thread stack allows recursion.
+    fn classify(&mut self, c: ConceptId) {
+        let mut stack = vec![self.frame(c)];
+        while let Some(top) = stack.last_mut() {
+            let unplaced = top.supers[top.next..]
+                .iter()
+                .position(|&s| !self.taxonomy.contains(&self.sat.concepts.term(s)));
+            let Some(offset) = unplaced else {
+                let frame = stack.pop().expect("a frame was last");
+                self.place(frame);
                 continue;
-            }
-            if concepts.has_super_class(sup, c) {
-                equivalents.push(concepts.term(sup));
-            } else {
-                subsumers.insert(self.classify(sup));
-            }
+            };
+            top.next += offset + 1;
+            let sup = top.supers[top.next - 1];
+            stack.push(self.frame(sup));
         }
-        let node = self.add(name, &subsumers);
-        for eq in equivalents {
+    }
+
+    fn frame(&self, c: ConceptId) -> Frame {
+        let concepts = &self.sat.concepts;
+        let (equivalents, supers) = concepts
+            .super_classes(c)
+            .filter(|&s| s != c && self.is_named(concepts.term(s)))
+            .partition(|&s| concepts.has_super_class(s, c));
+        Frame {
+            c,
+            supers,
+            equivalents,
+            next: 0,
+        }
+    }
+
+    /// Add the class of `frame`, whose super classes are all placed, with
+    /// the classes equivalent to it.
+    fn place(&mut self, frame: Frame) {
+        let concepts = &self.sat.concepts;
+        let name = concepts.term(frame.c);
+        if self.taxonomy.contains(&name) {
+            return;
+        }
+        let subsumers = frame
+            .supers
+            .iter()
+            .filter_map(|&s| self.taxonomy.node_of(&concepts.term(s)))
+            .collect();
+        self.add(name, &subsumers);
+        for eq in frame.equivalents {
+            let eq = concepts.term(eq);
             if !self.taxonomy.contains(&eq) {
                 self.taxonomy.add_equivalent(&name, eq);
             }
         }
-        node
     }
 
     /// Add `name` below the most specific of `subsumers`.
@@ -106,8 +144,11 @@ impl Builder<'_> {
 mod tests {
     use std::collections::BTreeSet;
 
+    use super::*;
     use crate::el::classifier::{classify, Classified};
+    use crate::el::concept::Concepts;
     use crate::kb::load::load;
+    use crate::terms::ClassId;
     use crate::test_support::parse_ofn;
 
     /// Direct super classes, direct sub classes and equivalents of `class`
@@ -182,5 +223,36 @@ mod tests {
         assert_eq!((sup, eq), (set(&["C", "D"]), set(&["Nothing"])));
         let [sup, sub, _] = neighbours(body, "B");
         assert_eq!((sup, sub), (set(&["Thing"]), set(&["D"])));
+    }
+
+    #[test]
+    fn a_deep_chain_is_classified_without_recursion() {
+        let n = 5_000;
+        let direct_supers = crate::test_support::on_small_stack(move || {
+            let mut terms = Terms::new();
+            let mut concepts = Concepts::new(false);
+            let ids: Vec<_> = (0..n)
+                .map(|i| concepts.intern(terms.class(ClassId(i))))
+                .collect();
+            // `C0 < C1 < ...`, with only the direct super classes, so that placing
+            // a class needs its super class placed first, down the whole chain.
+            for (i, &c) in ids.iter().enumerate() {
+                concepts.add_super_class(c, c);
+                if let Some(&next) = ids.get(i + 1) {
+                    concepts.add_super_class(c, next);
+                }
+            }
+            let top = concepts.intern(terms.top());
+            let bottom = concepts.intern(terms.bottom());
+            let sat = Saturation {
+                concepts,
+                top,
+                bottom,
+            };
+            let tax = build(&terms, &sat);
+            let first = terms.class(ClassId(0));
+            tax.supers(&first, true).len()
+        });
+        assert_eq!(direct_supers, 1);
     }
 }

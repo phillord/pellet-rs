@@ -23,7 +23,7 @@ pub fn tree_with<T: Clone + Eq + Hash + Ord>(
     name: impl Fn(&T) -> String,
 ) -> String {
     let mut out = String::from("\n");
-    tree_node(taxonomy, &name, taxonomy.top(), " ", &mut out);
+    tree_nodes(taxonomy, &name, taxonomy.top(), &mut out);
     let bottom = taxonomy.node(taxonomy.bottom());
     if bottom.equivalents().len() > 1 {
         print_line(&mut out, " ", &sorted_names(bottom.equivalents(), &name));
@@ -43,28 +43,31 @@ fn print_line(out: &mut String, indent: &str, names: &[String]) {
     writeln!(out, "{indent}{}", names.join(" = ")).unwrap();
 }
 
-fn tree_node<T: Clone + Eq + Hash + Ord>(
+/// Print the tree below `top` depth first, with an explicit stack: a chain of
+/// subclasses may be far deeper than the thread stack allows recursion.
+fn tree_nodes<T: Clone + Eq + Hash + Ord>(
     taxonomy: &Taxonomy<T>,
     name: &impl Fn(&T) -> String,
-    id: super::NodeId,
-    indent: &str,
+    top: super::NodeId,
     out: &mut String,
 ) {
-    if id == taxonomy.bottom() {
-        return;
-    }
-    let node = taxonomy.node(id);
-    print_line(out, indent, &sorted_names(node.equivalents(), name));
-    // Children ordered by their sorted element names, as Pellet does.
-    let mut by_names: Vec<(Vec<String>, super::NodeId)> = taxonomy
-        .subs(node.name(), true)
-        .into_iter()
-        .map(|sub| (sorted_names(taxonomy.node(sub).equivalents(), name), sub))
-        .collect();
-    by_names.sort();
-    let child_indent = format!("{indent}   ");
-    for (_, sub) in by_names {
-        tree_node(taxonomy, name, sub, &child_indent, out);
+    let mut pending = vec![(top, 0)];
+    while let Some((id, depth)) = pending.pop() {
+        if id == taxonomy.bottom() {
+            continue;
+        }
+        let node = taxonomy.node(id);
+        let indent = " ".repeat(1 + 3 * depth);
+        print_line(out, &indent, &sorted_names(node.equivalents(), name));
+        // Children ordered by their sorted element names, as Pellet does.
+        let mut by_names: Vec<(Vec<String>, super::NodeId)> = taxonomy
+            .subs(node.name(), true)
+            .into_iter()
+            .map(|sub| (sorted_names(taxonomy.node(sub).equivalents(), name), sub))
+            .collect();
+        by_names.sort();
+        // Popped last-first, so the first child is printed first.
+        pending.extend(by_names.into_iter().rev().map(|(_, sub)| (sub, depth + 1)));
     }
 }
 

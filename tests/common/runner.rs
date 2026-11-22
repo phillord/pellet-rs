@@ -322,11 +322,9 @@ fn run_limited(
         reasoner: make(),
     };
     let entry = entry.clone();
-    let spawned = std::thread::Builder::new()
-        .stack_size(64 << 20)
-        .spawn(move || {
-            let _ = tx.send(runner.run_entry(&entry));
-        });
+    let spawned = std::thread::Builder::new().spawn(move || {
+        let _ = tx.send(runner.run_entry(&entry));
+    });
     if let Err(e) = spawned {
         return fail(format!("cannot spawn case thread: {e}"));
     }

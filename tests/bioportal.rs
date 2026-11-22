@@ -61,13 +61,7 @@ fn bioportal_child() {
     let Ok(id) = std::env::var(CHILD_ENV) else {
         return;
     };
-    // Classification recurses; give it a big stack like the conformance runner does.
-    std::thread::Builder::new()
-        .stack_size(64 << 20)
-        .spawn(move || child(&id))
-        .unwrap()
-        .join()
-        .unwrap();
+    child(&id);
 }
 
 fn child(id: &str) {

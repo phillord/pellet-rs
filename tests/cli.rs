@@ -1,5 +1,7 @@
 //! The `pellet-rs` binary on small fixtures: output, formats and exit codes.
 
+mod common;
+
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -53,6 +55,22 @@ fn classify_prints_the_tree() {
          {t}U = {owl}Nothing\n\n"
     );
     assert_eq!(stdout(&o), expected);
+}
+
+#[test]
+fn classify_prints_the_tree_of_a_long_chain() {
+    let n = 300;
+    let text = format!(
+        "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{}\n)\n",
+        common::chain_axioms(n)
+    );
+    let o = run(&["classify"], &fixture("chain.ofn", &text));
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let out = stdout(&o);
+    // Blank, Thing, the n classes, Nothing's equivalents are absent, blank.
+    assert_eq!(out.lines().count(), n + 3);
+    let last = format!("{}http://example.org/t#C0", " ".repeat(3 * n + 1));
+    assert_eq!(out.lines().nth(n + 1), Some(last.as_str()));
 }
 
 #[test]

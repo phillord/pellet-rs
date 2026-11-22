@@ -9,6 +9,14 @@ use pellet::reasoner::Ontology;
 use pellet::syntax::{read_file, Read, Syntax};
 use serde_json::Value;
 
+/// `SubClassOf(:C0 :C1) SubClassOf(:C1 :C2) ...` in functional syntax: a chain of `n` classes.
+pub fn chain_axioms(n: usize) -> String {
+    (1..n)
+        .map(|i| format!("SubClassOf(:C{} :C{i})", i - 1))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// A number from the environment variable `name`, or `default` if unset or not a number.
 pub fn env_u64(name: &str, default: u64) -> u64 {
     std::env::var(name)

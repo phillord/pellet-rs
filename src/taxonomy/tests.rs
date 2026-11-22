@@ -228,3 +228,24 @@ fn tsv_unsat_matches_oracle_sample() {
     .unwrap();
     assert_eq!(got, want);
 }
+
+#[test]
+fn the_tree_of_a_deep_chain_is_printed_without_recursion() {
+    let n: usize = 2_000;
+    let tree = crate::test_support::on_small_stack(move || {
+        let mut t: Taxonomy<String> = Taxonomy::new("Thing".into(), "Nothing".into());
+        for i in 0..n {
+            let sups: Vec<String> = i
+                .checked_sub(1)
+                .map(|j| format!("C{j}"))
+                .into_iter()
+                .collect();
+            t.add_node(vec![format!("C{i}")], &sups, &[], false);
+        }
+        printer::tree(&t)
+    });
+    let lines: Vec<&str> = tree.lines().collect();
+    assert_eq!(lines.len(), n + 3);
+    assert_eq!(lines[1], " Thing");
+    assert_eq!(lines[n + 1], format!("{}C{}", " ".repeat(3 * n + 1), n - 1));
+}

@@ -6,6 +6,8 @@ use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{AnnotatedComponent, ArcStr, Build, ForIRI, RcStr, SubClassOf, IRI};
 use horned_owl::model::{ClassExpression, Component};
 use horned_owl::ontology::set::SetOntology;
+mod common;
+use common::chain_axioms;
 use pellet::reasoner::{OWL_NOTHING as NOTHING, OWL_THING as THING};
 use pellet::{classify, ElReasoner};
 
@@ -130,4 +132,19 @@ fn the_reasoner_declines_and_recovers() {
         r.remove(&ax);
     }
     assert!(r.is_consistent().unwrap());
+}
+
+/// A chain of classes, classified on the test thread. How deep it can be made is limited by
+/// the saturation, which is cubic in the length of a chain; the recursion limits are tested
+/// in the unit tests of the taxonomy builder and printer.
+#[test]
+fn a_long_chain_classifies() {
+    let n = 300;
+    let h = classify(&parse::<RcStr>(&chain_axioms(n))).unwrap();
+    let (bottom, top) = (iri("C0"), iri(&format!("C{}", n - 1)));
+    assert!(h.is_subclass_of(&bottom, &top));
+    assert!(!h.is_subclass_of(&top, &bottom));
+    assert_eq!(h.subsumers(&bottom, true), set(&["C1"]));
+    assert_eq!(h.subsumers(&top, true), set(&[THING]));
+    assert_eq!(h.subsumers(&bottom, false).unwrap().len(), n);
 }
