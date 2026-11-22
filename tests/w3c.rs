@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use common::runner::{known_failures, regressions, report, run_all, Case, Status};
 use common::{corpus_dir, env_u64};
-use pellet::reasoner::PelletReasoner;
+use pellet::reasoner::GoldStandardAdapter;
 use serde_json::{json, Value};
 
 fn export_dir() -> PathBuf {
@@ -142,7 +142,7 @@ fn w3c_gate_el_then_dl() {
     let limit = time_limit();
     let (el, dl): (Vec<Value>, Vec<Value>) =
         entries.into_iter().partition(|e| has_profile(e, "EL"));
-    let make = || -> Box<dyn pellet::reasoner::Reasoner + Send> { Box::new(PelletReasoner) };
+    let make = || -> Box<dyn pellet::reasoner::Reasoner + Send> { Box::new(GoldStandardAdapter) };
 
     let blessing = std::env::var("W3C_BLESS").is_ok();
     let el_cases = run_all(&manifest, &el, &known, &make, limit);

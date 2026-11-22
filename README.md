@@ -3,7 +3,7 @@
 A port of the [Pellet](https://github.com/stardog-union/pellet) OWL 2 reasoner
 (Java) to Rust, built on [horned-owl](https://github.com/phillord/horned-owl)
 5.0.0. Status: the EL fast path works end to end (`pellet::classify`,
-`pellet::ElReasoner`, and the `pellet-rs classify` and `consistency` commands);
+`pellet::PelletReasoner`, and the `pellet-rs classify` and `consistency` commands);
 ontologies outside EL are declined, not answered. The DL tableau is not
 written yet.
 

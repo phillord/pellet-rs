@@ -1,7 +1,7 @@
 //! The public reasoning API on horned-owl ontologies.
 //!
 //! [`classify`] is the stateless batch entry point: it takes any horned-owl
-//! [`Ontology`] and returns a [`ClassHierarchy`] to query. [`ElReasoner`] is
+//! [`Ontology`] and returns a [`ClassHierarchy`] to query. [`PelletReasoner`] is
 //! the stateful form: it owns an ontology, accepts axiom changes and
 //! classifies again on demand.
 //!
@@ -198,18 +198,18 @@ impl<A: ForIRI> ClassHierarchy<A> {
 /// changed ontology afresh (there is no incremental reasoning yet) and
 /// keeps the result until the next change.
 #[derive(Debug)]
-pub struct ElReasoner<A: ForIRI> {
+pub struct PelletReasoner<A: ForIRI> {
     ontology: SetOntology<A>,
     hierarchy: Option<ClassHierarchy<A>>,
 }
 
-impl<A: ForIRI> Default for ElReasoner<A> {
+impl<A: ForIRI> Default for PelletReasoner<A> {
     fn default() -> Self {
         Self::new(SetOntology::default())
     }
 }
 
-impl<A: ForIRI> ElReasoner<A> {
+impl<A: ForIRI> PelletReasoner<A> {
     /// A reasoner over `ontology`; nothing is classified until asked.
     pub fn new(ontology: SetOntology<A>) -> Self {
         Self {

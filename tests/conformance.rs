@@ -16,7 +16,7 @@ use common::runner::{
     SLOW_CASES,
 };
 use common::{corpus_dir, env_u64, read_manifest, selected};
-use pellet::reasoner::{NullReasoner, PelletReasoner};
+use pellet::reasoner::{NullReasoner, GoldStandardAdapter};
 
 #[test]
 fn runs_end_to_end_with_null_reasoner() {
@@ -96,7 +96,7 @@ fn pellet_rs_over_the_el_corpus() {
         &Arc::new(manifest),
         &entries,
         &known,
-        &|| Box::new(PelletReasoner),
+        &|| Box::new(GoldStandardAdapter),
         &case_limits(),
     );
     cases.extend(skipped);

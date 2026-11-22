@@ -30,7 +30,7 @@ incompletely (OWL 1 style, undeclared entities); the test notes them but does no
 
 `tests/conformance.rs` runs a `pellet::reasoner::Reasoner` over every manifest entry
 (`cargo test --test conformance -- --nocapture` prints the per-case report). One test runs
-the `NullReasoner` (harness check), the other `PelletReasoner` (pellet-rs; non-EL cases are
+the `NullReasoner` (harness check), the other `GoldStandardAdapter` (pellet-rs; non-EL cases are
 skipped as unsupported). Oracle results are read from `data/oracle/<id>.tsv` (so
 `data/oracle/corpus/<name>.tsv`, made by `oracle/run.sh`); entries without one are skipped.
 `known_failures.txt` lists ids expected to fail. Cases checked by named-class subsumption

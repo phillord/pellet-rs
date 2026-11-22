@@ -10,7 +10,7 @@ mod common;
 use common::{format_of, read_manifest, resolve};
 use horned_owl::model::RcStr;
 use horned_profile::{check, Profile};
-use pellet::reasoner::{PelletReasoner, Reasoner};
+use pellet::reasoner::{GoldStandardAdapter, Reasoner};
 use std::path::Path;
 
 /// One line, at most 300 characters.
@@ -77,8 +77,8 @@ fn main() {
                     v(Profile::QL),
                     v(Profile::RL),
                 );
-                // The gate is whatever makes PelletReasoner decline: load warnings or the classifier.
-                let (gate, why) = match PelletReasoner.classify(&o) {
+                // The gate is whatever makes GoldStandardAdapter decline: load warnings or the classifier.
+                let (gate, why) = match GoldStandardAdapter.classify(&o) {
                     Ok(_) => (1, String::new()),
                     Err(u) => (0, u.0),
                 };

@@ -148,9 +148,9 @@ impl Reasoner for NullReasoner {
 /// is exactly what `oracle/PelletTsv.java` would print. Anything outside EL is
 /// [`Unsupported`] until the DL tableau exists.
 #[derive(Debug, Default)]
-pub struct PelletReasoner;
+pub struct GoldStandardAdapter;
 
-impl Reasoner for PelletReasoner {
+impl Reasoner for GoldStandardAdapter {
     fn name(&self) -> &str {
         "pellet-rs"
     }
@@ -196,7 +196,7 @@ mod tests {
     }
 
     fn pellet(body: &str) -> Result<Classification, Unsupported> {
-        PelletReasoner.classify(&parse_ofn(body))
+        GoldStandardAdapter.classify(&parse_ofn(body))
     }
 
     fn sub(c: &Classification, a: &str, b: &str) -> bool {

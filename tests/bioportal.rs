@@ -38,7 +38,7 @@ use common::runner::{
     declared_skip, known_failures, load_entry_file, oracle_result, CaseLimits, SLOW_CASES,
 };
 use common::{corpus_dir, env_u64, read_manifest, resolve, selected};
-use pellet::reasoner::{PelletReasoner, Reasoner};
+use pellet::reasoner::{GoldStandardAdapter, Reasoner};
 use pellet::syntax::is_incomplete_parse;
 use serde_json::Value;
 
@@ -99,7 +99,7 @@ fn child(id: &str) {
     };
     say("LOAD_SECS", &format!("{:.3}", t.elapsed().as_secs_f64()));
     let t = Instant::now();
-    let got = match PelletReasoner.classify(&ont) {
+    let got = match GoldStandardAdapter.classify(&ont) {
         Ok(c) => c,
         Err(u) => {
             say(

@@ -1,4 +1,4 @@
-//! The public API (`pellet::classify`, `pellet::ElReasoner`) on small ontologies.
+//! The public API (`pellet::classify`, `pellet::PelletReasoner`) on small ontologies.
 
 use std::collections::BTreeSet;
 
@@ -9,7 +9,7 @@ use horned_owl::ontology::set::SetOntology;
 mod common;
 use common::chain_axioms;
 use pellet::reasoner::{OWL_NOTHING as NOTHING, OWL_THING as THING};
-use pellet::{classify, ElReasoner};
+use pellet::{classify, PelletReasoner};
 
 fn parse<A: ForIRI>(body: &str) -> SetOntology<A> {
     let text =
@@ -103,7 +103,7 @@ fn classify_declines_what_is_not_el() {
 
 #[test]
 fn the_reasoner_reclassifies_after_changes() {
-    let mut r = ElReasoner::new(parse::<RcStr>("SubClassOf(:A :B) SubClassOf(:C :D)"));
+    let mut r = PelletReasoner::new(parse::<RcStr>("SubClassOf(:A :B) SubClassOf(:C :D)"));
     assert!(r.is_consistent().unwrap());
     assert!(!r.is_subclass_of(&iri("B"), &iri("C")).unwrap());
 
@@ -123,7 +123,7 @@ fn the_reasoner_reclassifies_after_changes() {
 
 #[test]
 fn the_reasoner_declines_and_recovers() {
-    let mut r = ElReasoner::new(parse::<RcStr>("SubClassOf(:A ObjectUnionOf(:B :C))"));
+    let mut r = PelletReasoner::new(parse::<RcStr>("SubClassOf(:A ObjectUnionOf(:B :C))"));
     assert!(r.is_consistent().is_err());
     assert!(r.hierarchy().is_err());
     // Removing the declined axiom leaves an EL ontology.
