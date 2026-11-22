@@ -106,21 +106,14 @@ impl Builder<'_> {
 mod tests {
     use std::collections::BTreeSet;
 
-    use horned_owl::io::{ofn, ParserConfiguration};
-    use horned_owl::model::RcStr;
-
     use crate::el::classifier::{classify, Classified};
     use crate::kb::load::load;
-    use crate::reasoner::Ontology;
+    use crate::test_support::parse_ofn;
 
     /// Direct super classes, direct sub classes and equivalents of `class`
     /// in the taxonomy of `body`, by local name.
     fn neighbours(body: &str, class: &str) -> [BTreeSet<String>; 3] {
-        let text = format!(
-            "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{body}\n)"
-        );
-        let cfg = ParserConfiguration::<RcStr>::default();
-        let (ontology, _): (Ontology, _) = ofn::reader::read(&mut text.as_bytes(), cfg).unwrap();
+        let ontology = parse_ofn(body);
         let mut kb = load(&ontology).kb;
         let Ok(Classified::Taxonomy(tax)) = classify(&mut kb) else {
             panic!("expected a taxonomy");

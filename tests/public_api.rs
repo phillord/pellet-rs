@@ -6,10 +6,9 @@ use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{AnnotatedComponent, ArcStr, Build, ForIRI, RcStr, SubClassOf, IRI};
 use horned_owl::model::{ClassExpression, Component};
 use horned_owl::ontology::set::SetOntology;
+use pellet::reasoner::{OWL_NOTHING as NOTHING, OWL_THING as THING};
 use pellet::{classify, ElReasoner};
 
-const THING: &str = "http://www.w3.org/2002/07/owl#Thing";
-const NOTHING: &str = "http://www.w3.org/2002/07/owl#Nothing";
 
 fn parse<A: ForIRI>(body: &str) -> SetOntology<A> {
     let text =

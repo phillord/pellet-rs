@@ -15,5 +15,8 @@ pub mod taxonomy;
 pub mod tbox;
 pub mod terms;
 
+#[cfg(test)]
+mod test_support;
+
 pub use api::{classify, ClassHierarchy, ElReasoner};
 pub use reasoner::Unsupported;

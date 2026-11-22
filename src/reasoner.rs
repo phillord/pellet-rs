@@ -13,6 +13,7 @@ use horned_owl::ontology::set::SetOntology;
 use crate::api;
 
 pub const OWL_THING: &str = "http://www.w3.org/2002/07/owl#Thing";
+pub const OWL_NOTHING: &str = "http://www.w3.org/2002/07/owl#Nothing";
 
 /// The ontology type reasoners are given (the corpus loaders produce this).
 pub type Ontology = SetOntology<RcStr>;
@@ -154,6 +155,7 @@ impl Reasoner for PelletReasoner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::parse_ofn;
 
     const SAMPLE: &str = include_str!("../oracle/samples/unsat.tsv");
 
@@ -184,13 +186,7 @@ mod tests {
     }
 
     fn pellet(body: &str) -> Result<Classification, Unsupported> {
-        use horned_owl::io::{ofn, ParserConfiguration};
-        let text = format!(
-            "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{body}\n)"
-        );
-        let cfg = ParserConfiguration::<RcStr>::default();
-        let (ontology, _): (Ontology, _) = ofn::reader::read(&mut text.as_bytes(), cfg).unwrap();
-        PelletReasoner.classify(&ontology)
+        PelletReasoner.classify(&parse_ofn(body))
     }
 
     fn sub(c: &Classification, a: &str, b: &str) -> bool {

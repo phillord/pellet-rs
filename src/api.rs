@@ -18,11 +18,9 @@ use horned_owl::ontology::set::SetOntology;
 
 use crate::el::classifier::{self, Classified};
 use crate::kb::load::load;
-use crate::reasoner::{Classification, Unsupported, OWL_THING};
+use crate::reasoner::{Classification, Unsupported, OWL_NOTHING, OWL_THING};
 use crate::taxonomy::{printer, Taxonomy};
 use crate::terms::TermId;
-
-const OWL_NOTHING: &str = "http://www.w3.org/2002/07/owl#Nothing";
 
 /// Classify `ontology`: the named classes arranged by entailed subsumption.
 ///
