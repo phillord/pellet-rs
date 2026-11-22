@@ -1,0 +1,349 @@
+#!/usr/bin/env -S python3 -I
+"""Differential test: classify ontologies with several reasoners and diff against Pellet.
+
+Pellet (the oracle TSV, oracle/PelletTsv.java) is the ground truth. pellet-rs is the system
+under test; whelk-rs, ELK (via ROBOT), hermit-rs and rustdl are cross-checks. Every reasoner
+is normalised to the oracle TSV conventions (full IRIs; lines `consistent`, `unsat`, `sub`,
+`type`; `sub` = all entailed named superclasses incl. equivalents and owl:Thing, for
+satisfiable classes only, never reflexive) and compared section by section. A reasoner is
+only judged on the sections it provides (whelk, ELK and hermit-rs give no `type` lines).
+
+Usage:
+  diff_reasoners.py [options] ONTOLOGY...      files; oracle TSV from --oracle-dir/STEM.tsv
+                                               or ONTOLOGY with .tsv extension beside it
+  diff_reasoners.py [options] --corpus [ID_SUBSTR]   manifest entries that have an oracle TSV
+Options:
+  -r, --reasoners LIST   comma list of pellet-rs,whelk,elk,hermit-rs,rustdl (default pellet-rs,whelk)
+  --oracle-dir DIR       default corpus/data/oracle (ids `corpus/X` -> DIR/corpus/X.tsv)
+  --timeout S            per reasoner run (default 120)
+  --limit N              mismatch lines shown per reasoner and ontology (default 10)
+  --out DIR              also keep each reasoner's normalised TSV as DIR/<stem>.<reasoner>.tsv
+  --fail-on LIST         reasoners whose mismatch gives exit status 1 (default pellet-rs)
+Binaries: $PELLET_RS, $WHELK, $ROBOT, $HERMIT override the default locations (see BIN below).
+Outcomes per reasoner: OK, DIFF (n mismatching lines), DECLINED (outside what it supports),
+UNAVAILABLE (adapter not implemented or binary missing), ERROR, TIMEOUT.
+Exit status: 0 no mismatch among --fail-on, 1 a mismatch, 2 usage or missing oracle.
+"""
+import argparse, html, json, os, re, shutil, subprocess, sys, tempfile
+import xml.etree.ElementTree as ET
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+ROOT = os.path.abspath(os.path.join(REPO, "..", "..", ".."))  # reasoners/ (pellet-rs/<worktree>/..)
+THING = "http://www.w3.org/2002/07/owl#Thing"
+NOTHING = "http://www.w3.org/2002/07/owl#Nothing"
+
+
+def first_existing(*paths):
+    return next((p for p in paths if os.path.exists(p)), paths[0])
+
+
+BIN = {
+    "pellet-rs": os.environ.get("PELLET_RS") or first_existing(
+        os.path.join(REPO, "target/release/pellet-rs"),
+        os.path.join(ROOT, "pellet-rs/main/target/release/pellet-rs")),
+    "whelk": os.environ.get("WHELK") or os.path.join(ROOT, "whelk-rs/master/target/release/whelk"),
+    "robot": os.environ.get("ROBOT") or shutil.which("robot") or os.path.expanduser("~/bin/robot"),
+    "hermit": os.environ.get("HERMIT") or os.path.join(ROOT, "hermit-rs/target/release/hermit"),
+}
+
+
+class Skip(Exception):
+    """The reasoner did not answer; `status` is the outcome to report."""
+    def __init__(self, status, msg=""):
+        super().__init__(msg)
+        self.status = status
+
+
+# ---------------------------------------------------------------- normalised result
+
+class Classification:
+    """consistent flag, unsat/sub sets, optional type set, optional vocabulary."""
+
+    def __init__(self, consistent=True, unsat=(), sub=(), types=None, vocab=None):
+        self.consistent, self.unsat, self.sub = consistent, set(unsat), set(sub)
+        self.types, self.vocab = (None if types is None else set(types)), vocab
+
+    @staticmethod
+    def from_tsv(text, types=True):
+        c = Classification(types=set() if types else None)
+        for line in text.splitlines():
+            f = line.split("\t")
+            if f[0] == "consistent":
+                c.consistent = f[1] == "true"
+            elif f[0] == "unsat":
+                c.unsat.add(f[1])
+            elif f[0] == "sub":
+                c.sub.add((f[1], f[2]))
+            elif f[0] == "type" and types:
+                c.types.add((f[1], f[2]))
+        return c
+
+    def to_tsv(self):
+        out = ["consistent\t%s" % str(self.consistent).lower()]
+        if self.consistent:
+            out += ["unsat\t" + x for x in sorted(self.unsat)]
+            out += ["sub\t%s\t%s" % p for p in sorted(self.sub)]
+            out += ["type\t%s\t%s" % p for p in sorted(self.types or ())]
+        return "\n".join(out) + "\n"
+
+    def diff(self, truth):
+        """Lines for what differs from `truth`, judged on the sections self provides.
+        If self has a vocabulary, truth's pairs about classes outside it are not expected."""
+        out = []
+        if self.consistent != truth.consistent:
+            out.append("consistent: got %s, Pellet %s" % (self.consistent, truth.consistent))
+        if not (self.consistent and truth.consistent):
+            return out
+        known = (lambda x: True) if self.vocab is None else (lambda x: x in self.vocab)
+        sections = [("unsat", self.unsat, {x for x in truth.unsat if known(x)}),
+                    ("sub", self.sub, {p for p in truth.sub if known(p[0]) and known(p[1])})]
+        if self.types is not None:
+            sections.append(("type", self.types, truth.types))
+        for name, got, want in sections:
+            show = lambda x: x if isinstance(x, str) else " ".join(x)
+            out += ["%s: missing %s" % (name, show(x)) for x in sorted(want - got)]
+            out += ["%s: unexpected %s" % (name, show(x)) for x in sorted(got - want)]
+        return out
+
+
+def from_direct_axioms(equiv_groups, direct_subs):
+    """Build the oracle-shaped result from a direct hierarchy: equivalence groups and
+    (sub, super) pairs. Takes the transitive closure; classes equivalent to owl:Nothing are
+    unsatisfiable and get no `sub` lines; every satisfiable class gets a `sub` to owl:Thing."""
+    rep = {}
+    def find(x):
+        while rep.get(x, x) != x:
+            x = rep[x]
+        return x
+    for g in equiv_groups:
+        for x in g[1:]:
+            rep[find(x)] = find(g[0])
+    classes = {x for g in equiv_groups for x in g} | {x for p in direct_subs for x in p} | {THING, NOTHING}
+    members = {}
+    for x in classes:
+        members.setdefault(find(x), set()).add(x)
+    up = {}
+    for a, b in direct_subs:
+        up.setdefault(find(a), set()).add(find(b))
+    def ancestors(r, seen=None):
+        seen = set() if seen is None else seen
+        for s in up.get(r, ()):
+            if s not in seen:
+                seen.add(s)
+                ancestors(s, seen)
+        return seen
+    unsat_rep = find(NOTHING)
+    if find(THING) == unsat_rep:
+        return Classification(consistent=False)
+    unsat = {x for x in members[unsat_rep] if x != NOTHING}
+    sub = set()
+    for r, ms in members.items():
+        if r == unsat_rep:
+            continue
+        sups = ancestors(r) | {r, find(THING)}
+        for a in ms:
+            for s in sups:
+                sub |= {(a, b) for b in members[s] if b != a and b != NOTHING}
+    sub = {(a, b) for a, b in sub if a != THING or b != THING}
+    return Classification(True, unsat, sub, None, vocab=classes)
+
+
+# ---------------------------------------------------------------- adapters
+# Each adapter: (path, timeout, workdir) -> Classification, or raises Skip.
+
+def run(cmd, timeout, name):
+    if not os.path.exists(cmd[0]) and shutil.which(cmd[0]) is None:
+        raise Skip("UNAVAILABLE", "%s not found (set its environment variable)" % cmd[0])
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise Skip("TIMEOUT", "%s after %gs" % (name, timeout))
+    return p
+
+
+def as_format(path, work, wanted, name):
+    """`path` itself if its extension is in `wanted`, else a ROBOT conversion to wanted[0]."""
+    ext = os.path.splitext(path)[1].lstrip(".").lower()
+    if ext in wanted:
+        return path
+    out = os.path.join(work, "%s-input.%s" % (name, wanted[0]))
+    p = run([BIN["robot"], "convert", "--input", path, "--output", out], 300, "robot convert")
+    if p.returncode != 0:
+        raise Skip("ERROR", "robot convert: " + last_line(p.stderr or p.stdout))
+    return out
+
+
+def last_line(s):
+    return (s.strip().splitlines() or ["(no output)"])[-1][:200]
+
+
+def pellet_rs(path, timeout, work):
+    p = run([BIN["pellet-rs"], "classify", "--format", "tsv", path], timeout, "pellet-rs")
+    if p.returncode == 2:
+        raise Skip("DECLINED", last_line(p.stderr))
+    if p.returncode != 0:
+        raise Skip("ERROR", last_line(p.stderr))
+    return Classification.from_tsv(p.stdout, types=False)
+
+
+def whelk(path, timeout, work):
+    path = as_format(path, work, ("owl", "owx", "rdf"), "whelk")
+    p = run([BIN["whelk"], "-i", path, "--subsumptions", "--include-tautologies", "--include-owl-thing"],
+            timeout, "whelk")
+    if p.returncode != 0:
+        raise Skip("ERROR", last_line(p.stderr))
+    # whelk prints IRIs with XML entities still in them (`&apos;`); undo that, it is not a reasoning result
+    table = {tuple(l.split("\t")) for l in html.unescape(p.stdout).splitlines() if l.count("\t") == 1}
+    if (THING, NOTHING) in table:
+        return Classification(consistent=False)
+    unsat = {a for a, b in table if b == NOTHING and a != NOTHING}
+    sub = {(a, b) for a, b in table if a != b and a not in unsat and a != NOTHING and b != NOTHING
+           and (a != THING or b != THING)}
+    return Classification(True, unsat, sub, None, vocab={x for p in table for x in p} | {THING, NOTHING})
+
+
+def elk(path, timeout, work):
+    """ROBOT's ELK writes the direct inferred hierarchy (SubClassOf and EquivalentClasses
+    between named classes, as OWL/XML); closed here."""
+    out = os.path.join(work, "elk-inferred.owx")
+    p = run([BIN["robot"], "reason", "--reasoner", "ELK", "--input", path, "--axiom-generators",
+             "SubClass EquivalentClass", "--exclude-tautologies", "true", "--equivalent-classes-allowed", "all",
+             "--output", out], timeout, "robot")
+    if p.returncode != 0:
+        msg = last_line(p.stderr + p.stdout)
+        # ROBOT refuses incoherent ontologies (unsatisfiable classes) outright
+        raise Skip("DECLINED" if "unsatisfiable" in msg or "nconsistent" in msg else "ERROR", msg)
+    ns = "{http://www.w3.org/2002/07/owl#}"
+    root = ET.parse(out).getroot()
+    base = root.get("{http://www.w3.org/XML/1998/namespace}base", "")
+    prefixes = {p.get("name"): p.get("IRI") for p in root.findall(ns + "Prefix")}
+    def iri(e):
+        if e.get("abbreviatedIRI"):
+            pre, _, local = e.get("abbreviatedIRI").partition(":")
+            return prefixes[pre] + local
+        full = e.get("IRI")
+        return base + full if full.startswith("#") else full
+    named = lambda es: [iri(e) for e in es]
+    equiv, subs = [], []
+    for ax in root.findall(ns + "EquivalentClasses"):
+        cs = ax.findall(ns + "Class")
+        if len(cs) == len(list(ax)) and cs:
+            equiv.append(named(cs))
+    for ax in root.findall(ns + "SubClassOf"):
+        cs = list(ax)
+        if len(cs) == 2 and all(c.tag == ns + "Class" for c in cs):
+            subs.append((iri(cs[0]), iri(cs[1])))
+    return from_direct_axioms(equiv, subs)
+
+
+def hermit_rs(path, timeout, work):
+    """`hermit -c` prints the direct hierarchy as functional syntax with full IRIs."""
+    path = as_format(path, work, ("ofn",), "hermit")
+    p = run([BIN["hermit"], "-c", path], timeout, "hermit-rs")
+    if p.returncode != 0:
+        raise Skip("ERROR", last_line(p.stderr))
+    equiv, subs = [], []
+    for line in p.stdout.splitlines():
+        m = re.match(r"\s*(EquivalentClasses|SubClassOf)\(\s*(.*?)\s*\)\s*$", line)
+        if m:
+            args = re.findall(r"<([^>]+)>", m.group(2))
+            (equiv.append(args) if m.group(1) == "EquivalentClasses" else subs.append(tuple(args)))
+    return from_direct_axioms(equiv, subs)
+
+
+def rustdl(path, timeout, work):
+    raise Skip("UNAVAILABLE", "rustdl has no classification command (only `consistent` and `subclass A B`); "
+                              "needs a classification front end, see backlog")
+
+
+ADAPTERS = {"pellet-rs": pellet_rs, "whelk": whelk, "elk": elk, "hermit-rs": hermit_rs, "rustdl": rustdl}
+
+
+# ---------------------------------------------------------------- driver
+
+def find_oracle(path, oracle_dir, entry_id=None):
+    stem = os.path.splitext(os.path.basename(path))[0]
+    cands = ([os.path.join(oracle_dir, entry_id + ".tsv")] if entry_id else []) + [
+        os.path.join(oracle_dir, stem + ".tsv"), os.path.join(oracle_dir, "corpus", stem + ".tsv"),
+        os.path.splitext(path)[0] + ".tsv"]
+    return next((c for c in cands if os.path.isfile(c) and c != path), None)
+
+
+def corpus_targets(substr, oracle_dir):
+    """(id, ontology path, oracle path) for manifest entries that have an oracle TSV."""
+    with open(os.path.join(REPO, "corpus", "manifest.json")) as f:
+        manifest = json.load(f)
+    for e in manifest["entries"]:
+        if e["root"] != "data" or substr not in e["id"]:
+            continue
+        oracle = find_oracle(e["path"], oracle_dir, e["id"])
+        if oracle:
+            yield e["id"], os.path.join(REPO, "corpus", "data", e["path"]), oracle
+
+
+def check(name, path, truth, args, work, keep):
+    try:
+        got = ADAPTERS[name](path, args.timeout, work)
+    except Skip as s:
+        return s.status, [str(s)] if str(s) else []
+    if keep:
+        with open("%s.%s.tsv" % (keep, name), "w") as f:
+            f.write(got.to_tsv())
+    lines = got.diff(truth)
+    return ("DIFF" if lines else "OK"), lines
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("ontologies", nargs="*")
+    ap.add_argument("--corpus", nargs="?", const="", metavar="ID_SUBSTR")
+    ap.add_argument("-r", "--reasoners", default="pellet-rs,whelk")
+    ap.add_argument("--oracle-dir", default=os.path.join(REPO, "corpus", "data", "oracle"))
+    ap.add_argument("--timeout", type=float, default=120)
+    ap.add_argument("--limit", type=int, default=10)
+    ap.add_argument("--out")
+    ap.add_argument("--fail-on", default="pellet-rs")
+    args = ap.parse_args()
+    names = args.reasoners.split(",")
+    bad = [n for n in names + args.fail_on.split(",") if n not in ADAPTERS]
+    if bad or (not args.ontologies and args.corpus is None):
+        ap.error("unknown reasoner %s" % bad if bad else "give ONTOLOGY files or --corpus")
+    targets = []
+    for o in args.ontologies:
+        oracle = find_oracle(o, args.oracle_dir)
+        if not oracle:
+            print("%s: no oracle TSV (looked in %s and beside it); run oracle/run.sh" % (o, args.oracle_dir),
+                  file=sys.stderr)
+            return 2
+        targets.append((os.path.basename(o), o, oracle))
+    if args.corpus is not None:
+        targets += list(corpus_targets(args.corpus, args.oracle_dir))
+    if args.out:
+        os.makedirs(args.out, exist_ok=True)
+    tally = {n: {} for n in names}
+    failed = False
+    for tid, path, oracle in targets:
+        with open(oracle) as f:
+            truth = Classification.from_tsv(f.read())
+        print("%s (%d sub, %d unsat)" % (tid, len(truth.sub), len(truth.unsat)))
+        with tempfile.TemporaryDirectory() as work:
+            for n in names:
+                keep = os.path.join(args.out, tid.replace("/", "_")) if args.out else None
+                status, lines = check(n, path, truth, args, work, keep)
+                tally[n][status] = tally[n].get(status, 0) + 1
+                failed |= status == "DIFF" and n in args.fail_on.split(",")
+                print("  %-10s %s%s" % (n, status, " (%d)" % len(lines) if status == "DIFF" else
+                                        (": " + lines[0] if lines else "")))
+                for l in lines[:args.limit] if status == "DIFF" else []:
+                    print("      " + l)
+                if status == "DIFF" and len(lines) > args.limit:
+                    print("      ... and %d more" % (len(lines) - args.limit))
+    print("\nSummary over %d ontologies" % len(targets))
+    for n in names:
+        print("  %-10s %s" % (n, ", ".join("%s %d" % kv for kv in sorted(tally[n].items())) or "-"))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

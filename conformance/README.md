@@ -55,3 +55,35 @@ on its own thread; a case that overruns is a failure and its thread is left runn
 Regressions fail the test: a failure not in `pellet_rs_known_failures.txt`, or a listed case
 that now passes. `W3C_BLESS=1` rewrites that file from the current results. It currently holds
 every failure of the stub `NullReasoner`.
+
+## Differential comparison with Pellet and other reasoners (TASK-5)
+
+`diff_reasoners.py` classifies an ontology with several reasoners, normalises every result to the
+oracle TSV conventions (`oracle/PelletTsv.java`: `consistent`, `unsat`, `sub`, `type`) and reports
+the lines that differ from the Pellet oracle TSV. Pellet is the ground truth, pellet-rs the system
+under test, the rest are cross-checks. A reasoner is judged only on the sections it provides, so
+nobody is compared on `type` lines yet (pellet-rs, whelk, ELK and `hermit -c` give classes only).
+
+```
+conformance/diff_reasoners.py -r pellet-rs,whelk oracle/samples/small.ofn            # one file, oracle/samples/small.tsv
+conformance/diff_reasoners.py -r pellet-rs,whelk,elk,hermit-rs --corpus AD-CDO        # manifest ids containing AD-CDO
+conformance/diff_reasoners.py --corpus --out /tmp/diff                                # every corpus ontology with an oracle TSV
+```
+
+`--help` lists the options. Oracle TSVs come from `corpus/data/oracle/` (`oracle/run_corpus.sh`)
+or beside the file; the script never runs Pellet itself (it needs docker and a JVM). Per reasoner
+and ontology the outcome is `OK`, `DIFF`, `DECLINED` (outside what it supports, e.g. pellet-rs on
+non-EL, ELK on incoherent ontologies), `UNAVAILABLE`, `ERROR` or `TIMEOUT`; exit status 1 when a
+reasoner named by `--fail-on` (default pellet-rs) has a `DIFF`. Binaries: `$PELLET_RS` (default
+`target/release/pellet-rs`, build with `cargo build --release`), `$WHELK`, `$ROBOT`, `$HERMIT`.
+
+| reasoner | how | notes |
+|---|---|---|
+| pellet-rs | `pellet-rs classify --format tsv` | exit 2 (not EL) is `DECLINED` |
+| whelk | `whelk -i F --subsumptions --include-tautologies --include-owl-thing` | reads RDF/XML or OWL/XML only; other syntaxes are converted with ROBOT; its output has XML entities in IRIs, undone before comparing |
+| elk | `robot reason --reasoner ELK`, inferred SubClassOf/EquivalentClasses read back from OWL/XML and closed transitively | ROBOT refuses incoherent ontologies, so those are `DECLINED` |
+| hermit-rs | `hermit -c` (direct hierarchy, functional syntax), closed transitively | classes mentioned nowhere in its output are not judged |
+| rustdl | not implemented | no classify command (TASK-90) |
+
+Follow-ups: TASK-90 (rustdl), TASK-91 (ELK on incoherent ontologies, type cross-checks, W3C oracles,
+a full triage run).
