@@ -7,6 +7,7 @@
 
 pub mod classifier;
 pub mod concept;
+mod conjunctions;
 pub mod hierarchy;
 pub mod role_chains;
 pub mod role_restrictions;

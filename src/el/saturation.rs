@@ -31,9 +31,10 @@
 //! overflow the stack; the saturation is a function returning its result
 //! rather than state kept in the classifier.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 
 use super::concept::{ConceptId, Concepts};
+use super::conjunctions::Conjunctions;
 use super::role_chains::RoleChainCache;
 use super::role_restrictions::RoleRestrictionCache;
 use crate::kb::rbox::RoleBox;
@@ -84,7 +85,7 @@ pub fn saturate(
         bottom,
         queue: VecDeque::new(),
         existentials: HashSet::new(),
-        conjunctions: HashMap::new(),
+        conjunctions: Conjunctions::default(),
     };
     c.create_concepts(tbox, classes)?;
     c.process_queue();
@@ -109,8 +110,8 @@ struct Classifier<'a> {
     queue: VecDeque<(ConceptId, ConceptId)>,
     /// `(p, q)` for every existential `some(p, q)` that has a concept.
     existentials: HashSet<(RoleExpr, ConceptId)>,
-    /// Concept to the intersections it is a conjunct of.
-    conjunctions: HashMap<ConceptId, Vec<ConceptId>>,
+    /// The intersections each concept is a conjunct of.
+    conjunctions: Conjunctions,
 }
 
 impl Classifier<'_> {
@@ -190,11 +191,13 @@ impl Classifier<'_> {
             Term::Class(_) => self.concepts.intern(t),
             Term::And(operands) => {
                 let id = self.concepts.intern(t);
+                let mut conjuncts = Vec::with_capacity(operands.len());
                 for &operand in operands.iter() {
                     let conjunct = self.create_concept(operand)?;
                     self.add_to_queue(id, conjunct);
-                    self.conjunctions.entry(conjunct).or_default().push(id);
+                    conjuncts.push(conjunct);
                 }
+                self.conjunctions.add(id, &conjuncts);
                 id
             }
             Term::Some(p, filler) => {
@@ -274,45 +277,44 @@ impl Classifier<'_> {
             _ => {}
         }
 
-        let conjunctions = self.conjunctions.get(&sup).cloned().unwrap_or_default();
-        for conjunction in conjunctions {
-            if self.has_all_conjuncts(sub, conjunction) {
-                self.add_to_queue(sub, conjunction);
+        // Not add_to_queue: `conjunctions` stays borrowed in the loop.
+        for conjunction in self.conjunctions.containing(sup) {
+            let has = |c: ConceptId| self.concepts.has_super_class(sub, c);
+            if conjunction.others.iter().all(|&c| has(c))
+                && self.concepts.add_super_class(sub, conjunction.whole)
+            {
+                self.queue.push_back((sub, conjunction.whole));
             }
         }
 
-        let preds: Vec<_> = self
-            .concepts
-            .predecessor_roles(sub)
-            .map(|p| (p, self.concepts.predecessors(sub, p).collect::<Vec<_>>()))
-            .collect();
-        for (p, preds) in preds {
-            self.add_existentials(&preds, p, sup);
-        }
-    }
-
-    /// Whether `c` has every conjunct of the intersection `conjunction`.
-    fn has_all_conjuncts(&self, c: ConceptId, conjunction: ConceptId) -> bool {
-        let Term::And(operands) = self.terms.get(self.concepts.term(conjunction)) else {
-            unreachable!("only intersections are recorded as conjunctions");
-        };
-        operands
-            .iter()
-            .all(|&o| self.concepts.has_super_class(c, self.known(o)))
-    }
-
-    /// Give each of `preds` the existential `some(r, sup)`, for every
-    /// super-role `r` of `p` for which one has a concept.
-    fn add_existentials(&mut self, preds: &[ConceptId], p: RoleExpr, sup: ConceptId) {
-        for &r in self.roles.super_roles(p) {
-            if self.existentials.contains(&(r, sup)) {
-                let some = self.terms.some(r, self.concepts.term(sup));
-                let some = self.known(some);
-                for &pred in preds {
+        // Most concepts have few existentials over `sup`, but a hub concept
+        // can have very many predecessors: only collect those when needed.
+        let roles: Vec<_> = self.concepts.predecessor_roles(sub).collect();
+        for p in roles {
+            let somes = self.existentials_over(p, sup);
+            if somes.is_empty() {
+                continue;
+            }
+            let preds: Vec<_> = self.concepts.predecessors(sub, p).collect();
+            for pred in preds {
+                for &some in &somes {
                     self.add_to_queue(pred, some);
                 }
             }
         }
+    }
+
+    /// The existentials `some(r, sup)` that have a concept, for every
+    /// super-role `r` of `p`: what a `p`-predecessor of a `sup` gets.
+    fn existentials_over(&mut self, p: RoleExpr, sup: ConceptId) -> Vec<ConceptId> {
+        let mut found = Vec::new();
+        for &r in self.roles.super_roles(p) {
+            if self.existentials.contains(&(r, sup)) {
+                let some = self.terms.some(r, self.concepts.term(sup));
+                found.push(self.known(some));
+            }
+        }
+        found
     }
 
     /// Make the edge `pred -p-> succ`, and what follows from a new edge.
@@ -328,7 +330,9 @@ impl Classifier<'_> {
             }
             // An edge to a concept is an edge to all its super classes.
             work.extend(self.concepts.super_classes(succ).map(|s| (pred, p, s)));
-            self.add_existentials(&[pred], p, succ);
+            for some in self.existentials_over(p, succ) {
+                self.add_to_queue(pred, some);
+            }
             if let Some(domain) = self.restrictions.domain(p) {
                 let domain = self.known(domain);
                 self.add_to_queue(pred, domain);
