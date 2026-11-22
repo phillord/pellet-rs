@@ -7,14 +7,13 @@
 # Env: TIMEOUT (per ontology, default 60), PELLET_JAVA, WHELK_RS_FIXTURES.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/lib.sh"
 CORPUS=$HERE/../corpus
-PJ=${PELLET_JAVA:-$HOME/src/rust/reasoners/pellet-java}
 TIMEOUT=${TIMEOUT:-60}
 OUT=$CORPUS/data/oracle
 DATA=$(readlink -f "$CORPUS/data")
 ROOT=$HERE; while [ ! -d "$ROOT/whelk-rs" ] && [ "$ROOT" != / ]; do ROOT=$(dirname "$ROOT"); done   # worktrees are at varying depths
 WHELK=$(readlink -f "${WHELK_RS_FIXTURES:-$ROOT/whelk-rs/master/src/data/inference-tests}")
-LIB=/pj/src/cli/target/pelletcli/lib
 FAIL=$OUT/fixture-failures.tsv
 mkdir -p "$OUT/wg" "$OUT/whelk" "$OUT/.cls"; : >"$FAIL"
 # "id<TAB>path inside the container" for entries that still lack a TSV
@@ -31,15 +30,15 @@ P
 )
 [ -z "$todo" ] && { echo "nothing to do"; exit 0; }
 printf '%s\n' "$todo" >"$OUT/.todo"
-docker run --rm --network none --name pellet-oracle-fixtures --memory=6g --memory-swap=6g -u "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$PJ":/pj -v "$HERE":/h -v "$DATA":/d:ro -v "$WHELK":/w:ro -v "$OUT":/o -w /tmp --entrypoint sh maven:3.6-jdk-8 -c "
-  mkdir -p /tmp/cls && javac -nowarn -cp '$LIB/*' -d /tmp/cls /h/LocalImports.java /h/PelletTsv.java || exit 1
+pj_docker 0 "
+  mkdir -p /tmp/cls && $(pj_javac_cmd /tmp/cls PelletTsv) || exit 1
   while IFS=\$(printf '\t') read -r id path; do
     if timeout -k 5 $TIMEOUT java -Xmx2g -Dimports.catalog=/d/imports/catalog.xml -cp '/tmp/cls:$LIB/*' PelletTsv \"\$path\" >\"/o/\$id.tsv.part\" 2>/tmp/err && [ -s \"/o/\$id.tsv.part\" ]; then
       mv \"/o/\$id.tsv.part\" \"/o/\$id.tsv\"
     else
       rm -f \"/o/\$id.tsv.part\"; printf '%s\t%s\n' \"\$id\" \"\$(grep -iE 'exception|error' /tmp/err | head -1 | tr '\t' ' ')\" >>/o/fixture-failures.tsv
     fi
-  done </o/.todo"
+  done </o/.todo" \
+  --name pellet-oracle-fixtures -v "$HERE":/h -v "$DATA":/d:ro -v "$WHELK":/w:ro -v "$OUT":/o
 rm -f "$OUT/.todo"
 echo "TSVs: $(find "$OUT/wg" "$OUT/whelk" -name '*.tsv' | wc -l); failures: $(wc -l <"$FAIL") (see $FAIL)"

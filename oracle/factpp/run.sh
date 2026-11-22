@@ -2,8 +2,7 @@
 # Usage: oracle/factpp/run.sh ONTOLOGY_FILE   (env TIMEOUT=seconds, default 300; REASONER=factpp|jfact)
 # Prints FaCT++'s normalised TSV (same format as oracle/run.sh) on stdout, one JVM per ontology.
 # Exit: 0 ok, 124 timeout, else error (message on stderr). Needs oracle/factpp/build.sh first.
-FACT=${FACT_DIR:-$HOME/src/rust/reasoners/fact-plus-plus}
-J11=${JAVA11_HOME:-/usr/lib/jvm/java-11-openjdk-amd64}
+. "$(dirname "$0")/../lib.sh"
 R=${REASONER:-factpp}
 ONT=$(readlink -f "$1")
 CP="$FACT/harness:$FACT/src/FaCT++.Java/target/factplusplus-1.7.0-SNAPSHOT.jar:$(cat "$FACT/cp.txt")"

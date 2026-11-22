@@ -2,8 +2,8 @@
 # Build FaCT++ (native JNI + OWL API 4 wrapper) and the TSV harness. See docs/factpp.md.
 # Everything goes under $FACT_DIR (default ~/src/rust/reasoners/fact-plus-plus), outside git.
 set -e
-FACT=${FACT_DIR:-$HOME/src/rust/reasoners/fact-plus-plus}
 HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/../lib.sh"
 PIN=650a50ce78a2f9c7fd609a2ee82b72b6e25f34ee   # master, 2017-12-05 (post Release-1.6.5)
 mkdir -p "$FACT"
 [ -d "$FACT/src/.git" ] || git clone https://bitbucket.org/dtsarkov/factplusplus "$FACT/src"
@@ -19,7 +19,6 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$FACT":/w -w /w/src/FaCT
    mvn -q -Dmaven.repo.local=/w/m2 dependency:build-classpath -Dmdep.outputFile=/w/cp.txt"
 sed -i "s|/w/|$FACT/|g" "$FACT/cp.txt"
 # Harness: compile with host JDK 11 (the wrapper's OWL API 4.3.1 does not run on JDK 17+).
-J11=${JAVA11_HOME:-/usr/lib/jvm/java-11-openjdk-amd64}
 mkdir -p "$FACT/harness"
 "$J11/bin/javac" -nowarn -cp "$(cat "$FACT/cp.txt")" -d "$FACT/harness" "$HERE/FactTsv.java"
 # JFact (pure Java, OWL API 4 build), optional second cross-check.

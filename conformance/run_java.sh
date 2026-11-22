@@ -6,8 +6,7 @@
 set -e
 R=$1; TMO=${2:-30000}; ONLY=$3
 C=$(cd "$(dirname "$0")" && pwd)
-PJ=${PELLET_JAVA:-$HOME/src/rust/reasoners/pellet-java}
-PLIB=/pj/src/cli/target/pelletcli/lib
+. "$C/../oracle/lib.sh"
 TESTJAR=/pj/src/owlapi/target/pellet-owlapi-2.4.0-SNAPSHOT-tests.jar
 ONTS=/pj/src/owlapi/src/test/resources/test_data/owlwg/ontologies
 case $R in

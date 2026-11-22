@@ -6,9 +6,7 @@
 set -e
 R=${1:-factpp}; TMO=${2:-30000}; ONLY=$3
 C=$(cd "$(dirname "$0")" && pwd)
-PJ=${PELLET_JAVA:-$HOME/src/rust/reasoners/pellet-java}
-FACT=${FACT_DIR:-$HOME/src/rust/reasoners/fact-plus-plus}
-J11=${JAVA11_HOME:-/usr/lib/jvm/java-11-openjdk-amd64}
+. "$C/../oracle/lib.sh"
 TESTJAR=$PJ/src/owlapi/target/pellet-owlapi-2.4.0-SNAPSHOT-tests.jar
 ONTS=$PJ/src/owlapi/src/test/resources/test_data/owlwg/ontologies
 PL=$(ls "$PJ"/src/cli/target/pelletcli/lib/*.jar | grep -v owlapi-distribution | tr '\n' ':')
