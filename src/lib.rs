@@ -6,6 +6,7 @@
 pub mod api;
 pub mod datatypes;
 pub mod el;
+pub mod expressivity;
 pub mod fsm;
 pub mod imports;
 pub mod kb;

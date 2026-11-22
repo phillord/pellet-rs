@@ -43,9 +43,7 @@ use crate::kb::rbox::RoleBox;
 use crate::tbox::{Axiom, Axioms};
 use crate::terms::{ClassId, RoleExpr, Term, TermId, Terms};
 
-/// An expression outside plain EL was found in the TBox.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NotEl(pub String);
+pub use crate::expressivity::NotEl;
 
 /// The result of saturating: every concept with all its super classes.
 #[derive(Debug)]
@@ -191,7 +189,7 @@ impl Classifier<'_> {
         let id = match term {
             Term::Top | Term::Bottom => unreachable!("created up front"),
             // The classifier only sees nominals that stand for individuals
-            // (see `classifier::check_profile`): they behave as named classes.
+            // (see `expressivity::el_expressivity`): they behave as named classes.
             Term::Class(_) | Term::Nominal(_) => self.concepts.intern(t),
             Term::And(operands) => {
                 let id = self.concepts.intern(t);
