@@ -151,7 +151,8 @@ pub fn oracle_result(id: &str) -> Result<Option<Classification>, String> {
         Ok(t) => Classification::from_tsv(&t)
             .map(Some)
             .map_err(|e| format!("{}: {e}", path.display())),
-        Err(_) => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }
 

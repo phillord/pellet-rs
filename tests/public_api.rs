@@ -83,6 +83,7 @@ fn an_inconsistent_ontology_entails_everything() {
     assert!(h.is_subclass_of(&iri("B"), &iri("A")));
     assert_eq!(h.subsumers(&iri("A"), false), set(&["B", THING, NOTHING]));
     assert_eq!(h.unsatisfiable(), set(&["A", "B", THING]).unwrap());
+    assert!(h.is_unsatisfiable(&iri("B")));
     assert_eq!(h.to_classification().unwrap(), Default::default());
 }
 

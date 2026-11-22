@@ -87,10 +87,13 @@ impl<A: ForIRI> ClassHierarchy<A> {
         self.terms.keys()
     }
 
-    /// Is the class unsatisfiable? Classes absent from the ontology are satisfiable.
+    /// Is the class unsatisfiable? Classes absent from the ontology are satisfiable,
+    /// unless the ontology is inconsistent, when every class is.
     pub fn is_unsatisfiable(&self, class: &IRI<A>) -> bool {
-        self.relative(class, |t, x| t.node_of(&x) == Some(t.bottom()))
-            .unwrap_or(false)
+        !self.is_consistent()
+            || self
+                .relative(class, |t, x| t.node_of(&x) == Some(t.bottom()))
+                .unwrap_or(false)
     }
 
     /// The unsatisfiable classes, not counting `owl:Nothing`. Every class if inconsistent.
@@ -114,7 +117,6 @@ impl<A: ForIRI> ClassHierarchy<A> {
     pub fn is_subclass_of(&self, sub: &IRI<A>, sup: &IRI<A>) -> bool {
         sub == sup
             || *sup == self.thing
-            || !self.is_consistent()
             || self.is_unsatisfiable(sub)
             || self.subsumers(sub, false).is_some_and(|s| s.contains(sup))
             || self.equivalents(sub).is_some_and(|s| s.contains(sup))

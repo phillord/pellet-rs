@@ -33,14 +33,19 @@ pub struct Classification {
 }
 
 impl Classification {
-    /// Parse the oracle TSV. An inconsistent ontology has only the `consistent` line.
+    /// Parse the oracle TSV, which must have a `consistent` line (an inconsistent
+    /// ontology has only that line), so an empty or truncated file is an error.
     pub fn from_tsv(text: &str) -> Result<Self, String> {
         let mut c = Self::default();
+        let mut seen = false;
         for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.is_empty()) {
             let f: Vec<&str> = line.split('\t').collect();
             let pair = || (f[1].to_string(), f[2].to_string());
             match (f[0], f.len()) {
-                ("consistent", 2) => c.consistent = f[1] == "true",
+                ("consistent", 2) => {
+                    seen = true;
+                    c.consistent = f[1] == "true";
+                }
                 ("unsat", 2) => {
                     c.unsat.insert(f[1].to_string());
                 }
@@ -52,6 +57,9 @@ impl Classification {
                 }
                 _ => return Err(format!("line {}: bad TSV record {line:?}", n + 1)),
             }
+        }
+        if !seen {
+            return Err("no `consistent` line".into());
         }
         Ok(c)
     }
@@ -173,6 +181,8 @@ mod tests {
     #[test]
     fn rejects_bad_tsv() {
         assert!(Classification::from_tsv("sub\tonly-one\n").is_err());
+        assert!(Classification::from_tsv("").is_err());
+        assert!(Classification::from_tsv("unsat\thttp://e.org/a\n").is_err());
     }
 
     #[test]
