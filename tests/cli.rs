@@ -137,3 +137,90 @@ fn rdf_xml_and_owl_xml_inputs_load() {
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert!(stdout(&o).contains("sub\thttp://example.org/t#A\thttp://example.org/t#B\n"));
 }
+
+const T: &str = "http://example.org/t#";
+
+fn rdf_with_import(about: &str, import: Option<&str>, a: &str, b: &str) -> String {
+    let import = import
+        .map(|i| format!("<owl:imports rdf:resource=\"{i}\"/>"))
+        .unwrap_or_default();
+    format!(
+        "<?xml version=\"1.0\"?>\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" \
+         xmlns:owl=\"http://www.w3.org/2002/07/owl#\" xmlns:rdfs=\"http://www.w3.org/2000/01/rdf-schema#\">\n\
+         <owl:Ontology rdf:about=\"{about}\">{import}</owl:Ontology>\n\
+         <owl:Class rdf:about=\"{T}{a}\"><rdfs:subClassOf rdf:resource=\"{T}{b}\"/></owl:Class>\n\
+         <owl:Class rdf:about=\"{T}{b}\"/>\n</rdf:RDF>"
+    )
+}
+
+/// A directory with the main document `name` (A below B) importing `http://example.org/imp`, held in `imported-doc.owl` (named so that horned-owl does not find it by guessing paths next to the main document)
+/// (B below C), and a catalog mapping the import IRI to it. Returns `(main, catalog)`.
+fn import_fixture(name: &str, catalog_maps_import: bool) -> (PathBuf, PathBuf) {
+    let main = fixture(
+        name,
+        &rdf_with_import(
+            "http://example.org/main",
+            Some("http://example.org/imp"),
+            "A",
+            "B",
+        ),
+    );
+    let dir = main.parent().unwrap();
+    std::fs::write(
+        dir.join("imported-doc.owl"),
+        rdf_with_import("http://example.org/imp", None, "B", "C"),
+    )
+    .unwrap();
+    let uri = if catalog_maps_import {
+        "<uri name=\"http://example.org/imp\" uri=\"imported-doc.owl\"/>"
+    } else {
+        ""
+    };
+    let catalog = dir.join("catalog.xml");
+    std::fs::write(
+        &catalog,
+        format!("<?xml version=\"1.0\"?>\n<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">{uri}</catalog>"),
+    )
+    .unwrap();
+    (main, catalog)
+}
+
+#[test]
+fn catalog_loads_the_import_closure_and_without_it_imports_are_ignored() {
+    let (main, catalog) = import_fixture("mapped.owl", true);
+    let with = run(
+        &[
+            "classify",
+            "--format",
+            "tsv",
+            "--catalog",
+            catalog.to_str().unwrap(),
+        ],
+        &main,
+    );
+    assert_eq!(with.status.code(), Some(0), "{}", stderr(&with));
+    // A below C holds only through the imported B below C.
+    assert!(stdout(&with).contains(&format!("sub\t{T}A\t{T}C\n")));
+    let without = run(&["classify", "--format", "tsv"], &main);
+    assert_eq!(without.status.code(), Some(0), "{}", stderr(&without));
+    assert!(stdout(&without).contains(&format!("sub\t{T}A\t{T}B\n")));
+    assert!(!stdout(&without).contains(&format!("{T}C")));
+}
+
+#[test]
+fn import_missing_from_the_catalog_is_an_error() {
+    let (main, catalog) = import_fixture("unmapped.owl", false);
+    let o = run(&["classify", "--catalog", catalog.to_str().unwrap()], &main);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(!stderr(&o).is_empty());
+}
+
+#[test]
+fn unreadable_catalog_is_an_error() {
+    let o = run(
+        &["classify", "--catalog", "/nonexistent/catalog.xml"],
+        &fixture("el-for-catalog.ofn", EL),
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("/nonexistent/catalog.xml"));
+}

@@ -69,7 +69,7 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         | AnnotationPropertyRange => Ignored("annotations do not affect reasoning"),
 
         // The loader sees one ontology: the caller merges the import closure first
-        // (`tests/common::load_with_imports`), as Pellet's OWL API loader does, so the
+        // (`imports::load_with_imports`), as Pellet's OWL API loader does, so the
         // gate checks the imported axioms and the Import component carries nothing more.
         Import => Ignored("imports are resolved before loading; the closure is merged"),
 

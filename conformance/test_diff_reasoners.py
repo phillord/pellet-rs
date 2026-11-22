@@ -135,6 +135,36 @@ class ExitStatus(Base):
         self.assertEqual(rc, 1)
 
 
+class Imports(Base):
+    def test_catalog_only_for_ontologies_that_declare_imports(self):
+        self.assertEqual(d.imports_catalog("/x/corpus/FAO.owl"), d.IMPORTS_CATALOG)
+        self.assertIsNone(d.imports_catalog(SMALL_OFN))
+
+    def test_pellet_rs_gets_the_catalog_only_with_imports(self):
+        log = os.path.join(self.tmp.name, "args.log")
+        rec = fake(self.tmp.name, "rec",
+                   'case "$1" in --version) echo "pellet-rs 0.1.0";; *) echo "$@" >> %s; cat %s;; esac\n'
+                   % (log, SMALL_TSV))
+        d.BIN["pellet-rs"] = rec
+        for name in ("FAO.owl", "other.ofn"):
+            d.check("pellet-rs", os.path.join(self.tmp.name, name), truth(), ARGS, self.tmp.name, None)
+        with open(log) as f:
+            calls = [l for l in f.read().splitlines() if "small" not in l]
+        self.assertEqual(calls[0].split()[:4], ["classify", "--format", "tsv", "--catalog"])
+        self.assertIn(d.IMPORTS_CATALOG, calls[0])
+        self.assertNotIn("--catalog", calls[1])
+
+    def test_whelk_reads_a_robot_merge_of_the_closure(self):
+        log = os.path.join(self.tmp.name, "robot.log")
+        robot = fake(self.tmp.name, "robot", 'echo "$@" > %s\nexit 1\n' % log)
+        d.BIN["robot"] = robot
+        with self.assertRaises(d.Skip):
+            d.as_format("/x/FAO.owl", self.tmp.name, ("owl",), "whelk")
+        with open(log) as f:
+            self.assertTrue(f.read().startswith("--catalog %s merge" % d.IMPORTS_CATALOG))
+        self.assertEqual(d.as_format("/x/other.owl", self.tmp.name, ("owl",), "whelk"), "/x/other.owl")
+
+
 class BinaryLocation(unittest.TestCase):
     def test_newest_existing_prefers_fresher(self):
         with tempfile.TemporaryDirectory() as t:

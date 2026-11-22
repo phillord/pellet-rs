@@ -79,7 +79,7 @@ reasoner named by `--fail-on` (default pellet-rs) has a `DIFF`. Binaries: `$PELL
 
 | reasoner | how | notes |
 |---|---|---|
-| pellet-rs | `pellet-rs classify --format tsv` | exit 2 (not EL) is `DECLINED` |
+| pellet-rs | `pellet-rs classify --format tsv [--catalog C]` (`--catalog` for ontologies with imports) | exit 2 (not EL) is `DECLINED` |
 | whelk | `whelk -i F --subsumptions --include-tautologies --include-owl-thing` | reads RDF/XML or OWL/XML only; other syntaxes are converted with ROBOT; its output has XML entities in IRIs, undone before comparing |
 | elk | `robot reason --reasoner ELK`, inferred SubClassOf/EquivalentClasses read back from OWL/XML and closed transitively | ROBOT refuses incoherent ontologies, so those are `DECLINED` |
 | hermit-rs | `hermit -c` (direct hierarchy, functional syntax), closed transitively | classes mentioned nowhere in its output are not judged |

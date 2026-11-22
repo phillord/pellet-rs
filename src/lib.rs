@@ -7,6 +7,7 @@ pub mod api;
 pub mod datatypes;
 pub mod el;
 pub mod fsm;
+pub mod imports;
 pub mod kb;
 pub mod reasoner;
 pub mod tableau;

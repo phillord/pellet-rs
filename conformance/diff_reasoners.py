@@ -19,6 +19,10 @@ Options:
   --limit N              mismatch lines shown per reasoner and ontology (default 10)
   --out DIR              also keep each reasoner's normalised TSV as DIR/<stem>.<reasoner>.tsv
   --fail-on LIST         reasoners whose mismatch gives exit status 1 (default pellet-rs)
+Imports: Pellet's oracle TSV reads the local import closure (corpus/data/imports/catalog.xml, made by
+corpus/fetch_imports.py). Ontologies that declare imports (corpus/imports.lock.tsv, first_seen_in) are given
+the same closure for every reasoner: pellet-rs gets `--catalog`, ELK runs `robot --catalog`, and whelk and
+hermit-rs read a ROBOT merge of the closure (they do not follow imports themselves). rustdl is unavailable.
 Binaries: $PELLET_RS, $WHELK, $ROBOT, $HERMIT override the default locations (see BIN below).
 Default pellet-rs: the newest of target/release/pellet-rs here and in ../main; a warning is
 printed if sources are newer than it. Build with `cargo build --release` in the worktree.
@@ -30,7 +34,7 @@ Outcomes per reasoner: OK, DIFF (n mismatching lines), DECLINED (outside what it
 UNAVAILABLE (adapter not implemented or binary missing), ERROR, TIMEOUT.
 Exit status: 0 no mismatch among --fail-on, 1 a mismatch, ERROR or UNAVAILABLE there, 2 usage or missing oracle.
 """
-import argparse, html, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, csv, html, json, os, re, shutil, subprocess, sys, tempfile
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -194,15 +198,36 @@ def run(cmd, timeout, name):
 
 
 def as_format(path, work, wanted, name):
-    """`path` itself if its extension is in `wanted`, else a ROBOT conversion to wanted[0]."""
+    """`path` itself if its extension is in `wanted` and it has no imports, else a ROBOT conversion to
+    wanted[0], merging the local import closure in if it has imports."""
     ext = os.path.splitext(path)[1].lstrip(".").lower()
-    if ext in wanted:
+    catalog = imports_catalog(path)
+    if ext in wanted and not catalog:
         return path
     out = os.path.join(work, "%s-input.%s" % (name, wanted[0]))
-    p = run([BIN["robot"], "convert", "--input", path, "--output", out], 300, "robot convert")
+    verb = ["--catalog", catalog, "merge"] if catalog else ["convert"]
+    p = run([BIN["robot"]] + verb + ["--input", path, "--output", out], 300, "robot " + verb[-1])
     if p.returncode != 0:
-        raise Skip("ERROR", "robot convert: " + last_line(p.stderr or p.stdout))
+        raise Skip("ERROR", "robot: " + last_line(p.stderr or p.stdout))
     return out
+
+
+IMPORTS_LOCK = os.path.join(REPO, "corpus", "imports.lock.tsv")
+IMPORTS_CATALOG = os.path.join(REPO, "corpus", "data", "imports", "catalog.xml")
+_with_imports = []
+
+
+def imports_catalog(path):
+    """The local import catalog if the ontology at `path` declares imports (is a `first_seen_in`
+    document in corpus/imports.lock.tsv, matched by file name), else None."""
+    if not _with_imports:
+        try:
+            with open(IMPORTS_LOCK) as f:
+                rows = csv.DictReader(f, delimiter="\t")
+                _with_imports.append({r["first_seen_in"] for r in rows if r["first_seen_in"]})
+        except OSError:
+            _with_imports.append(set())
+    return IMPORTS_CATALOG if os.path.basename(path) in _with_imports[0] else None
 
 
 def last_line(s):
@@ -248,7 +273,9 @@ def pellet_rs_sanity(timeout):
 
 def pellet_rs(path, timeout, work):
     pellet_rs_sanity(timeout)
-    p = run([BIN["pellet-rs"], "classify", "--format", "tsv", path], timeout, "pellet-rs")
+    catalog = imports_catalog(path)
+    p = run([BIN["pellet-rs"], "classify", "--format", "tsv"] + (["--catalog", catalog] if catalog else []) + [path],
+            timeout, "pellet-rs")
     if p.returncode == 2:
         raise Skip("DECLINED", last_line(p.stderr))
     if p.returncode != 0:
@@ -282,9 +309,11 @@ def elk(path, timeout, work):
     """ROBOT's ELK writes the direct inferred hierarchy (SubClassOf and EquivalentClasses
     between named classes, as OWL/XML); closed here."""
     out = os.path.join(work, "elk-inferred.owx")
-    p = run([BIN["robot"], "reason", "--reasoner", "ELK", "--input", path, "--axiom-generators",
-             "SubClass EquivalentClass", "--exclude-tautologies", "true", "--equivalent-classes-allowed", "all",
-             "--output", out], timeout, "robot")
+    catalog = imports_catalog(path)
+    p = run([BIN["robot"]] + (["--catalog", catalog] if catalog else []) +
+            ["reason", "--reasoner", "ELK", "--input", path, "--axiom-generators", "SubClass EquivalentClass",
+             "--exclude-tautologies", "true", "--equivalent-classes-allowed", "all", "--output", out],
+            timeout, "robot")
     if p.returncode != 0:
         msg = last_line(p.stderr + p.stdout)
         # ROBOT refuses incoherent ontologies (unsatisfiable classes) outright

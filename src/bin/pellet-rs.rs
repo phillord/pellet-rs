@@ -15,6 +15,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use horned_owl::io::{ofn, omn, owx, rdf, ParserConfiguration, RDFParserConfiguration};
 use horned_owl::model::RcAnnotatedComponent;
+use pellet::imports::load_with_imports;
 use pellet::reasoner::Ontology;
 use pellet::{classify, ClassHierarchy};
 
@@ -52,6 +53,11 @@ struct Input {
     /// Input syntax; by default chosen from the file extension
     #[arg(long = "input-format", value_enum)]
     syntax: Option<Syntax>,
+    /// OASIS XML catalog: also load the `owl:imports` closure from the files it maps, offline,
+    /// merged into one ontology (nothing is fetched; an unmapped import is an error). Without
+    /// it imports are ignored. The syntax of each document is then detected, not `--input-format`.
+    #[arg(long, value_name = "PATH", conflicts_with = "syntax")]
+    catalog: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -93,6 +99,10 @@ struct Failure(u8, String);
 
 impl Input {
     fn load(&self) -> Result<Ontology, Failure> {
+        if let Some(catalog) = &self.catalog {
+            return load_with_imports(&self.file, catalog)
+                .map_err(|e| Failure(1, format!("{}: {e}", self.file.display())));
+        }
         let syntax = match self.syntax {
             Some(s) => s,
             None => Syntax::from_path(&self.file).map_err(|m| Failure(1, m))?,
@@ -105,8 +115,7 @@ impl Input {
 
     /// Load and classify, declining what is not EL.
     fn classify(&self) -> Result<ClassHierarchy<horned_owl::model::RcStr>, Failure> {
-        classify(&self.load()?)
-            .map_err(|e| Failure(2, format!("{}: {e}", self.file.display())))
+        classify(&self.load()?).map_err(|e| Failure(2, format!("{}: {e}", self.file.display())))
     }
 }
 
