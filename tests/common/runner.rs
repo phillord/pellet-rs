@@ -313,6 +313,23 @@ fn run_limited(
     }
 }
 
+/// Per-case time limits: `default`, with `overrides` (`(id, seconds, reason)`) for cases
+/// known to be slow. An override replaces the limit outright, so it is a deliberate
+/// statement about that one case, not a way to loosen everything.
+pub struct CaseLimits<'a> {
+    pub default: Duration,
+    pub overrides: &'a [(&'a str, u64, &'a str)],
+}
+
+impl CaseLimits<'_> {
+    pub fn for_case(&self, id: &str) -> Duration {
+        self.overrides
+            .iter()
+            .find(|(i, _, _)| *i == id)
+            .map_or(self.default, |(_, secs, _)| Duration::from_secs(*secs))
+    }
+}
+
 /// Run every entry, each within `limit`, and classify the outcome against `known`.
 pub fn run_all(
     manifest: &Arc<Value>,
@@ -321,12 +338,27 @@ pub fn run_all(
     make: MakeReasoner,
     limit: Duration,
 ) -> Vec<Case> {
+    let limits = CaseLimits {
+        default: limit,
+        overrides: &[],
+    };
+    run_all_limited(manifest, entries, known, make, &limits)
+}
+
+/// As [`run_all`], with a limit per case.
+pub fn run_all_limited(
+    manifest: &Arc<Value>,
+    entries: &[Value],
+    known: &BTreeMap<String, String>,
+    make: MakeReasoner,
+    limits: &CaseLimits,
+) -> Vec<Case> {
     entries
         .iter()
         .map(|e| {
             let id = e["id"].as_str().unwrap().to_string();
             let (status, detail) = match (
-                run_limited(manifest, make, e, limit),
+                run_limited(manifest, make, e, limits.for_case(&id)),
                 known.contains_key(&id),
             ) {
                 (Verdict::Pass, false) => (Status::Pass, vec![]),
