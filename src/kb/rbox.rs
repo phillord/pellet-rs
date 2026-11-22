@@ -140,6 +140,12 @@ impl RoleBox {
                 RoleAxiom::SubRoleChain { chain, sup } => {
                     direct_chains[index(*sup)].push(chain.clone());
                     direct_chains[index(sup.inverse())].push(inverse_chain(chain));
+                    // `r o r <= r` is transitivity, however it was written (the W3C case
+                    // chain2trans1; Pellet classifies it so).
+                    if chain[..] == [*sup, *sup] {
+                        transitive[index(*sup)] = true;
+                        transitive[index(sup.inverse())] = true;
+                    }
                 }
                 RoleAxiom::Transitive(r) => {
                     for r in [*r, r.inverse()] {

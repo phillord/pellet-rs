@@ -1,6 +1,7 @@
 //! Corpus manifest access shared by the integration tests.
 #![allow(dead_code)]
 
+pub mod conclusion;
 pub mod runner;
 
 use std::path::{Path, PathBuf};

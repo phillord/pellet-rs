@@ -4,8 +4,9 @@
 //! Expected results by manifest `expected.kind`:
 //! - `oracle`: Pellet's TSV in `corpus/data/oracle/<id>.tsv` (made with `oracle/run.sh`);
 //!   skipped while that file is missing. The whole classification must match.
-//! - `subsumptions` (whelk fixtures), `entails`, `not_entails`: checked on named-class
-//!   subsumptions only; skipped if the conclusion has other axioms.
+//! - `subsumptions` (whelk fixtures), `entails`, `not_entails`: the conclusion's axioms are
+//!   checked one by one (see `conclusion.rs`); skipped, with the reason, if it has axioms the
+//!   reasoner cannot decide.
 //! - `consistent`, `inconsistent`: the consistency verdict.
 //! - `profile`: skipped (profile checking is not a reasoner task).
 //!
@@ -17,9 +18,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
+use super::conclusion::{checks, Check};
 use super::{corpus_dir, format_of, load, load_with_imports, resolve};
-use horned_owl::model::{ClassExpression, Component};
-use pellet::reasoner::{Classification, Ontology, Reasoner};
+use pellet::reasoner::{Classification, Ontology, Reasoner, Unsupported};
 use pellet::syntax::is_incomplete_parse;
 use serde_json::Value;
 
@@ -44,8 +45,6 @@ pub struct Case {
     pub detail: Vec<String>,
 }
 
-pub type Pairs = Vec<(String, String)>;
-
 fn fail(msg: impl Into<String>) -> Verdict {
     Verdict::Fail(vec![msg.into()])
 }
@@ -58,45 +57,6 @@ fn load_failure(msg: String) -> Verdict {
     } else {
         fail(msg)
     }
-}
-
-fn class_name(ce: &ClassExpression<horned_owl::model::RcStr>) -> Option<String> {
-    match ce {
-        ClassExpression::Class(c) => Some(c.0.to_string()),
-        _ => None,
-    }
-}
-
-/// The named-class subsumptions an ontology asserts, or `None` if it asserts anything else.
-fn subsumptions(o: &Ontology) -> Option<Pairs> {
-    let mut out = Vec::new();
-    for ac in o.iter() {
-        match &ac.component {
-            Component::SubClassOf(s) => out.push((class_name(&s.sub)?, class_name(&s.sup)?)),
-            Component::EquivalentClasses(e) => {
-                let names: Option<Vec<_>> = e.0.iter().map(class_name).collect();
-                let names = names?;
-                for a in &names {
-                    out.extend(
-                        names
-                            .iter()
-                            .filter(|b| *b != a)
-                            .map(|b| (a.clone(), b.clone())),
-                    );
-                }
-            }
-            // Declarations carry no content; skip them.
-            Component::DeclareClass(_)
-            | Component::DeclareObjectProperty(_)
-            | Component::DeclareDataProperty(_)
-            | Component::DeclareAnnotationProperty(_)
-            | Component::DeclareNamedIndividual(_)
-            | Component::DeclareDatatype(_)
-            | Component::OntologyID(_) => {}
-            _ => return None,
-        }
-    }
-    Some(out)
 }
 
 /// Corpus ontologies whose import closure cannot be loaded locally, with why. They are skipped
@@ -184,9 +144,10 @@ impl Runner {
     fn load_file(&self, entry: &Value, path: &str, format: &str) -> Result<Ontology, String> {
         load_entry_file(&self.manifest, entry, path, format)
     }
-    fn named_subsumptions(&self, entry: &Value, key: &str) -> Result<Option<Pairs>, String> {
+    /// The checks of the conclusion file under `key`, or the reason it cannot be checked.
+    fn conclusion(&self, entry: &Value, key: &str) -> Result<Result<Vec<Check>, String>, String> {
         let p = entry["expected"][key].as_str().unwrap();
-        Ok(subsumptions(&self.load_file(entry, p, format_of(p))?))
+        Ok(checks(&self.load_file(entry, p, format_of(p))?))
     }
 
     pub fn run_entry(&mut self, e: &Value) -> Verdict {
@@ -223,38 +184,29 @@ impl Runner {
             Ok(c) => c,
             Err(u) => return Verdict::Skip(format!("unsupported: {}", u.0)),
         };
-        match self.compare(e, kind, &got, oracle) {
+        match self.compare(e, kind, &ont, &got, oracle) {
             Ok(v) => v,
             Err(m) => load_failure(m),
         }
     }
 
+    fn entails(
+        &mut self,
+        premise: &Ontology,
+        base: &Classification,
+        check: &Check,
+    ) -> Result<bool, Unsupported> {
+        check.entailed(&mut *self.reasoner, premise, base)
+    }
+
     fn compare(
-        &self,
+        &mut self,
         e: &Value,
         kind: &str,
+        premise: &Ontology,
         got: &Classification,
         oracle: Option<Classification>,
     ) -> Result<Verdict, String> {
-        let check = |pairs: &Pairs| -> Vec<bool> {
-            pairs
-                .iter()
-                .map(|(a, b)| got.entails_subclass(a, b))
-                .collect()
-        };
-        let describe = |pairs: &Pairs, want: bool| -> Vec<String> {
-            pairs
-                .iter()
-                .zip(check(pairs))
-                .filter(|(_, ent)| *ent != want)
-                .map(|((a, b), _)| {
-                    format!(
-                        "{a} SubClassOf {b}: {}entailed",
-                        if want { "not " } else { "" }
-                    )
-                })
-                .collect()
-        };
         let verdict = |problems: Vec<String>| match problems.is_empty() {
             true => Verdict::Pass,
             false => Verdict::Fail(problems),
@@ -279,20 +231,33 @@ impl Runner {
                 };
                 let mut problems = Vec::new();
                 if !pos.is_empty() {
-                    let Some(p) = self.named_subsumptions(e, pos)? else {
-                        return Ok(Verdict::Skip("conclusion is not named subsumptions".into()));
+                    let cs = match self.conclusion(e, pos)? {
+                        Ok(cs) => cs,
+                        Err(why) => return Ok(Verdict::Skip(why)),
                     };
-                    problems.extend(describe(&p, true));
+                    for c in &cs {
+                        match self.entails(premise, got, c) {
+                            Ok(true) => {}
+                            Ok(false) => problems.push(format!("{}: not entailed", c.describe())),
+                            Err(u) => return Ok(Verdict::Skip(format!("unsupported: {}", u.0))),
+                        }
+                    }
                 }
                 if e["expected"][neg].is_string() {
-                    let Some(n) = self.named_subsumptions(e, neg)? else {
-                        return Ok(Verdict::Skip(
-                            "non-conclusion is not named subsumptions".into(),
-                        ));
+                    let cs = match self.conclusion(e, neg)? {
+                        Ok(cs) => cs,
+                        Err(why) => return Ok(Verdict::Skip(why)),
                     };
+                    let mut entailed = Vec::new();
+                    for c in &cs {
+                        match self.entails(premise, got, c) {
+                            Ok(true) => entailed.push(format!("{}: entailed", c.describe())),
+                            Ok(false) => {}
+                            Err(u) => return Ok(Verdict::Skip(format!("unsupported: {}", u.0))),
+                        }
+                    }
                     // WG non-conclusions need only one axiom to fail; whelk's "invalid" set, all.
-                    let entailed = describe(&n, false);
-                    let one_failed = kind == "not_entails" && entailed.len() < n.len();
+                    let one_failed = kind == "not_entails" && entailed.len() < cs.len();
                     if !one_failed {
                         problems.extend(entailed);
                     }

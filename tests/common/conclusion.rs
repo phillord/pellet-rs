@@ -1,0 +1,213 @@
+//! Conclusions of entailment tests, and how to decide them with a `Reasoner` that only
+//! classifies.
+//!
+//! A conclusion is a set of axioms; each becomes a [`Check`]. A check on named classes is read
+//! off the classification of the premise. Any other check is reduced to one on named classes by
+//! extending the premise with fresh names, which is conservative, so the reasoner's verdict on
+//! the extension is the verdict on the original:
+//!
+//! - `C SubClassOf D`: fresh `X`, `Y` with `X EquivalentTo C`, `Y EquivalentTo D`; is `X SubClassOf Y`?
+//! - `DisjointClasses(C D)`: fresh `X EquivalentTo (C and D)`; is `X` unsatisfiable?
+//! - `r1 o ... o rn SubPropertyOf s`: fresh `A0 .. An`, with `Ai-1 SubClassOf r_i some Ai` and
+//!   fresh `X EquivalentTo s some An`; is `A0 SubClassOf X`? A role chain is entailed exactly when
+//!   it holds along a path of fresh nodes, so this is sound and complete for EL role axioms.
+//!
+//! Anything else (annotations, assertions, inverse roles, ...) is reported as not checkable, and
+//! the case is a counted skip.
+use horned_owl::model::{
+    AnnotatedComponent, Build, ClassExpression, Component, Kinded, MutableOntology,
+    ObjectPropertyExpression, RcStr, SubObjectPropertyExpression,
+};
+use pellet::reasoner::{Classification, Ontology, Reasoner, Unsupported};
+
+type Ce = ClassExpression<RcStr>;
+type Ope = ObjectPropertyExpression<RcStr>;
+
+/// One axiom of a conclusion, split into elementary claims.
+#[derive(Debug, Clone)]
+pub enum Check {
+    Sub(Ce, Ce),
+    Disjoint(Ce, Ce),
+    /// `chain SubPropertyOf sup`; a plain sub-property is a chain of one.
+    RoleSub(Vec<Ope>, Ope),
+}
+
+fn named(ce: &Ce) -> Option<&str> {
+    match ce {
+        ClassExpression::Class(c) => Some(&c.0),
+        _ => None,
+    }
+}
+
+/// The checks that make up the conclusion `o`, or why it cannot be checked.
+pub fn checks(o: &Ontology) -> Result<Vec<Check>, String> {
+    let mut out = Vec::new();
+    for ac in o.iter() {
+        match &ac.component {
+            Component::SubClassOf(s) => out.push(Check::Sub(s.sub.clone(), s.sup.clone())),
+            Component::EquivalentClasses(e) => {
+                for (a, b) in ordered_pairs(&e.0) {
+                    out.push(Check::Sub(a.clone(), b.clone()));
+                }
+            }
+            Component::DisjointClasses(d) => {
+                for (i, a) in d.0.iter().enumerate() {
+                    out.extend(
+                        d.0[i + 1..]
+                            .iter()
+                            .map(|b| Check::Disjoint(a.clone(), b.clone())),
+                    );
+                }
+            }
+            Component::SubObjectPropertyOf(s) => {
+                let chain = match &s.sub {
+                    SubObjectPropertyExpression::ObjectPropertyChain(c) => c.clone(),
+                    SubObjectPropertyExpression::ObjectPropertyExpression(p) => vec![p.clone()],
+                };
+                out.push(Check::RoleSub(chain, s.sup.clone()));
+            }
+            Component::EquivalentObjectProperties(e) => {
+                for (a, b) in ordered_pairs(&e.0) {
+                    out.push(Check::RoleSub(vec![a.clone()], b.clone()));
+                }
+            }
+            Component::TransitiveObjectProperty(t) => {
+                out.push(Check::RoleSub(vec![t.0.clone(), t.0.clone()], t.0.clone()))
+            }
+            // Declarations carry no content.
+            Component::DeclareClass(_)
+            | Component::DeclareObjectProperty(_)
+            | Component::DeclareDataProperty(_)
+            | Component::DeclareAnnotationProperty(_)
+            | Component::DeclareNamedIndividual(_)
+            | Component::DeclareDatatype(_)
+            | Component::OntologyID(_) => {}
+            other => return Err(format!("conclusion has a {:?} axiom", other.kind())),
+        }
+    }
+    if out.is_empty() {
+        return Err("conclusion has no logical axioms".into());
+    }
+    Ok(out)
+}
+
+/// Every ordered pair of distinct positions.
+fn ordered_pairs<T>(xs: &[T]) -> impl Iterator<Item = (&T, &T)> {
+    xs.iter().enumerate().flat_map(move |(i, a)| {
+        xs.iter()
+            .enumerate()
+            .filter(move |(j, _)| *j != i)
+            .map(move |(_, b)| (a, b))
+    })
+}
+
+impl Check {
+    /// A readable form for failure messages.
+    pub fn describe(&self) -> String {
+        match self {
+            Check::Sub(a, b) => format!("SubClassOf({a:?} {b:?})"),
+            Check::Disjoint(a, b) => format!("DisjointClasses({a:?} {b:?})"),
+            Check::RoleSub(c, s) => format!("SubObjectPropertyOf({c:?} {s:?})"),
+        }
+    }
+
+    /// Is this check entailed by `premise`, whose classification is `base`?
+    pub fn entailed(
+        &self,
+        reasoner: &mut dyn Reasoner,
+        premise: &Ontology,
+        base: &Classification,
+    ) -> Result<bool, Unsupported> {
+        if let Check::Sub(a, b) = self {
+            if let (Some(a), Some(b)) = (named(a), named(b)) {
+                return Ok(base.entails_subclass(a, b));
+            }
+        }
+        let mut ext = Extension::new(premise);
+        let probe = match self {
+            Check::Sub(a, b) => {
+                let (x, y) = (ext.define(a), ext.define(b));
+                Probe::Sub(x, y)
+            }
+            Check::Disjoint(a, b) => {
+                Probe::Unsat(ext.define(&ClassExpression::ObjectIntersectionOf(vec![
+                    a.clone(),
+                    b.clone(),
+                ])))
+            }
+            Check::RoleSub(chain, sup) => {
+                let nodes: Vec<Ce> = (0..=chain.len()).map(|_| ext.fresh()).collect();
+                for (i, r) in chain.iter().enumerate() {
+                    ext.sub(nodes[i].clone(), some(r, &nodes[i + 1]));
+                }
+                let x = ext.define(&some(sup, nodes.last().unwrap()));
+                Probe::Sub(named_iri(&nodes[0]), x)
+            }
+        };
+        let c = reasoner.classify(&ext.ontology)?;
+        Ok(match probe {
+            Probe::Sub(a, b) => c.entails_subclass(&a, &b),
+            Probe::Unsat(x) => !c.consistent || c.unsat.contains(&x),
+        })
+    }
+}
+
+enum Probe {
+    Sub(String, String),
+    Unsat(String),
+}
+
+fn some(r: &Ope, filler: &Ce) -> Ce {
+    ClassExpression::ObjectSomeValuesFrom {
+        ope: r.clone(),
+        bce: Box::new(filler.clone()),
+    }
+}
+
+fn named_iri(ce: &Ce) -> String {
+    named(ce).unwrap().to_string()
+}
+
+/// A copy of the premise being extended with fresh class names.
+struct Extension {
+    ontology: Ontology,
+    build: Build<RcStr>,
+    next: usize,
+}
+
+impl Extension {
+    fn new(premise: &Ontology) -> Self {
+        let mut ontology = Ontology::default();
+        for ac in premise.iter() {
+            ontology.insert(ac.clone());
+        }
+        Self {
+            ontology,
+            build: Build::new_rc(),
+            next: 0,
+        }
+    }
+
+    fn fresh(&mut self) -> Ce {
+        self.next += 1;
+        let iri = format!("urn:pellet-rs:w3c-check#F{}", self.next);
+        ClassExpression::Class(self.build.class(iri))
+    }
+
+    fn sub(&mut self, sub: Ce, sup: Ce) {
+        self.ontology
+            .insert(AnnotatedComponent::from(Component::from(
+                horned_owl::model::SubClassOf { sub, sup },
+            )));
+    }
+
+    /// A fresh class equivalent to `ce`; its IRI.
+    fn define(&mut self, ce: &Ce) -> String {
+        let x = self.fresh();
+        self.ontology
+            .insert(AnnotatedComponent::from(Component::from(
+                horned_owl::model::EquivalentClasses(vec![x.clone(), ce.clone()]),
+            )));
+        named_iri(&x)
+    }
+}

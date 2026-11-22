@@ -600,6 +600,16 @@ mod tests {
     }
 
     #[test]
+    fn a_role_chain_of_a_role_with_itself_is_transitivity() {
+        // W3C chain2trans1: `r o r <= r` is stated as a chain, not as TransitiveObjectProperty.
+        let body = "SubObjectPropertyOf(ObjectPropertyChain(:r :r) :r) \
+                    SubClassOf(:A ObjectSomeValuesFrom(:r :B)) \
+                    SubClassOf(:B ObjectSomeValuesFrom(:r :C)) \
+                    EquivalentClasses(:X ObjectSomeValuesFrom(:r :C))";
+        assert_eq!(supers(body, "A"), names(&["X"]));
+    }
+
+    #[test]
     fn role_chain_composes_edges() {
         let body = "SubObjectPropertyOf(ObjectPropertyChain(:r :s) :t) \
                     SubClassOf(:A ObjectSomeValuesFrom(:r :B)) \
