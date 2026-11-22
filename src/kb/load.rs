@@ -73,9 +73,12 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         // gate checks the imported axioms and the Import component carries nothing more.
         Import => Ignored("imports are resolved before loading; the closure is merged"),
 
-        // Pellet's isEL accepts a declared datatype (no flag is set), but a declared data
-        // property makes `hasDatatype` true even when unused, so that one stays deferred.
+        // A declaration carries no logical content. Pellet's isEL accepts a declared datatype,
+        // and a declared data property only sets its `datatype` flag, which sends Pellet to the
+        // tableau; that gives the same answers as EL saturation when no data restriction or
+        // data axiom occurs. Those axioms stay deferred below, so the gate still declines them.
         DeclareDatatype => Ignored("a declared datatype has no logical content"),
+        DeclareDataProperty => Ignored("a declared data property has no logical content"),
 
         DisjointObjectProperties
         | InverseObjectProperties
@@ -87,8 +90,7 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
 
         NegativeObjectPropertyAssertion | HasKey => Deferred(ABOX),
 
-        DeclareDataProperty
-        | SubDataPropertyOf
+        SubDataPropertyOf
         | EquivalentDataProperties
         | DisjointDataProperties
         | DataPropertyDomain
@@ -860,7 +862,7 @@ mod tests {
             .iter()
             .filter(|&&k| matches!(coverage(k), Coverage::Ignored(_)))
             .count();
-        assert_eq!(ignored, 10);
+        assert_eq!(ignored, 11);
         // Non-EL role and ABox axioms are deferred, never loaded or ignored.
         assert!(matches!(
             coverage(ComponentKind::SymmetricObjectProperty),
