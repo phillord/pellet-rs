@@ -78,6 +78,11 @@ impl RoleChainCache {
 
     /// A role standing for `r1 o r2`: one already entailed by it (the
     /// smallest, to be deterministic), else a fresh anonymous role.
+    ///
+    /// Reusing an entailed role is what Pellet does (`createSuperRoleFor`) and is not sound in
+    /// general: with `a o b <= c`, `a o b o d <= e` and `c2 <= c`, the cache records
+    /// `c2 o d <= e`, which the axioms do not entail. Pellet gives the same answer (TASK-100),
+    /// so the behaviour is kept; see `prefix_reuse_overgeneralises_like_pellet`.
     fn super_role_for(&mut self, r1: RoleExpr, r2: RoleExpr) -> RoleExpr {
         if let Some(&r) = self.inclusions.get(&(r1, r2)).and_then(BTreeSet::first) {
             return r;
@@ -196,6 +201,24 @@ mod tests {
         assert_eq!(c.anon_count(), 1);
         assert_eq!(supers(&c, n(0), n(1)), [n(2)]);
         assert_eq!(supers(&c, n(2), n(3)), [n(4)]);
+    }
+
+    #[test]
+    fn prefix_reuse_overgeneralises_like_pellet() {
+        // a o b <= c, a o b o d <= e, c2 <= c: the stand-in for a o b is c, whose sub-role c2
+        // then composes with d into e. Not entailed, but Pellet's cache does the same.
+        let c = cache(
+            6,
+            vec![
+                chain(vec![n(0), n(1)], n(2)),
+                chain(vec![n(0), n(1), n(3)], n(4)),
+                RoleAxiom::SubRole {
+                    sub: n(5),
+                    sup: n(2),
+                },
+            ],
+        );
+        assert_eq!(supers(&c, n(5), n(3)), [n(4)]);
     }
 
     #[test]

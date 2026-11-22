@@ -148,3 +148,22 @@ fn a_long_chain_classifies() {
     assert_eq!(h.subsumers(&top, true), set(&[THING]));
     assert_eq!(h.subsumers(&bottom, false).unwrap().len(), n);
 }
+
+/// Pellet's `RoleChainCache.createSuperRoleFor` reuses an existing super role as the stand-in for a
+/// chain prefix, which is unsound here: `a o b <= c` and `c2 <= c` make the cache believe
+/// `c2 o d <= e`, so `A <= D` is derived although the axioms do not entail it. Pellet 2.4 gives
+/// the same answer (checked with oracle/run.sh, TASK-100), so pellet-rs keeps it. If this test
+/// fails, pellet-rs has started to differ from Pellet; check against the oracle before changing it.
+#[test]
+fn role_chain_prefix_reuse_matches_pellet_unsound_answer() {
+    let h = classify(&parse::<RcStr>(
+        "SubObjectPropertyOf(ObjectPropertyChain(:a :b) :c) \
+         SubObjectPropertyOf(ObjectPropertyChain(:a :b :d) :e) \
+         SubObjectPropertyOf(:c2 :c) \
+         SubClassOf(:A ObjectSomeValuesFrom(:c2 :B)) \
+         SubClassOf(:B ObjectSomeValuesFrom(:d :C)) \
+         EquivalentClasses(:D ObjectSomeValuesFrom(:e :C))",
+    ))
+    .unwrap();
+    assert!(h.is_subclass_of(&iri("A"), &iri("D")));
+}
