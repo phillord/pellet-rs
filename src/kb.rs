@@ -169,11 +169,11 @@ impl<A: ForIRI> KnowledgeBase<A> {
     }
 
     /// Is the class expression `c` satisfiable with respect to the TBox? Builds the unfolding
-    /// TBox on each call; caching it waits for the DL reasoner object. The ranges it absorbs
-    /// are not given to the role box yet (TASK-112), which no supported concept can notice.
+    /// TBox on each call; caching it waits for the DL reasoner object. The ranges and domains it absorbs
+    /// are not given to the role box yet (TASK-112), and domain absorption is off, so no axiom is lost.
     /// `Err` while the tableau lacks rules for `c` (TASK-68).
     pub fn is_satisfiable(&mut self, c: TermId) -> Result<bool, Unsupported> {
-        let (unfolder, _ranges) = Unfolder::from_axioms(&mut self.terms, &self.tbox);
+        let (unfolder, _ranges) = Unfolder::from_axioms(&mut self.terms, &self.tbox, None);
         let c = self.terms.nnf(c);
         session::is_satisfiable(&self.terms, &unfolder, c)
     }

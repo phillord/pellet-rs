@@ -68,7 +68,7 @@ mod tests {
             self.axioms.add(Axiom::SubClassOf { sub: a, sup: b });
         }
         fn sat(&mut self, c: TermId) -> Result<bool, Unsupported> {
-            let (u, _) = Unfolder::from_axioms(&mut self.t, &self.axioms);
+            let (u, _) = Unfolder::from_axioms(&mut self.t, &self.axioms, None);
             let c = self.t.nnf(c);
             is_satisfiable(&self.t, &u, c)
         }
@@ -114,8 +114,8 @@ mod tests {
         let cb = f.t.and([c, b]);
         assert_eq!(f.sat(cb), Ok(false));
         // Disjointness of two names is cyclic (A in not B, B in not A), so the second
-        // direction is a general axiom `not(B) or not(A)`, as in Pellet: a disjunction.
-        assert!(f.sat(c).is_err());
+        // direction is a general axiom; absorption makes it a definition `B in not A`.
+        assert_eq!(f.sat(c), Ok(true));
     }
 
     #[test]
@@ -146,8 +146,9 @@ mod tests {
 
     /// Cross-check against the EL classifier on EL ontologies, where it is the reference for
     /// which classes are unsatisfiable (it is itself checked against the gold standard by the
-    /// conformance suite). The tableau may decline (`Err`) only when disjointness made a
-    /// general axiom (a disjunction at every node); otherwise it must decide, and agree.
+    /// conformance suite). The tableau may decline (`Err`) only when the TBox has a general axiom
+    /// or an unfolding that is a disjunction (equivalences that absorb into one); otherwise it
+    /// must decide, and agree.
     #[test]
     fn agrees_with_the_el_classifier() {
         use crate::api::classify;
@@ -182,10 +183,18 @@ mod tests {
             let ontology = parse_ofn(&body);
             let hierarchy = classify(&ontology).unwrap();
             let mut kb = load(&ontology).kb;
-            let general = Unfolder::from_axioms(&mut kb.terms, &kb.tbox)
-                .0
-                .general_len();
+            let (unfolder, _) = Unfolder::from_axioms(&mut kb.terms, &kb.tbox, None);
             let classes: Vec<_> = kb.classes().map(|(id, iri)| (id, iri.clone())).collect();
+            let disjunctive = unfolder.general_len() > 0
+                || classes.iter().any(|&(id, _)| {
+                    let name = kb.terms.class(id);
+                    let not_name = kb.terms.not(name);
+                    [name, not_name].into_iter().any(|t| {
+                        unfolder
+                            .unfold(&kb.terms, t)
+                            .any(|b| matches!(kb.terms.get(b), crate::terms::Term::Or(_)))
+                    })
+                });
             for (id, iri) in classes {
                 let term = kb.terms.class(id);
                 let expected = !hierarchy.is_unsatisfiable(&iri);
@@ -195,7 +204,7 @@ mod tests {
                         decided += 1;
                         unsat += usize::from(!got);
                     }
-                    Err(_) => assert!(general > 0, "{iri:?} undecided in\n{body}"),
+                    Err(_) => assert!(disjunctive, "{iri:?} undecided in\n{body}"),
                 }
             }
         }

@@ -82,6 +82,11 @@ impl TuBox {
         self.defs.get(&name).is_none_or(|d| d.eq.is_empty())
     }
 
+    /// The first equivalence definition of `name`, if it has one.
+    pub fn equivalent_body(&self, name: TermId) -> Option<TermId> {
+        self.defs.get(&name)?.eq.first().copied()
+    }
+
     /// Add the definition without any check (Pellet `addDef`; the absorption steps use this
     /// for definitions they know are safe). False if it was already present.
     pub fn add_def(&mut self, terms: &Terms, kind: DefKind, name: TermId, body: TermId) -> bool {
@@ -224,7 +229,7 @@ impl TuBox {
 }
 
 /// Names Pellet counts as primitive (arity 0 terms): classes and `Top`.
-fn is_name(terms: &Terms, t: TermId) -> bool {
+pub(super) fn is_name(terms: &Terms, t: TermId) -> bool {
     matches!(terms.get(t), Term::Class(_) | Term::Top)
 }
 

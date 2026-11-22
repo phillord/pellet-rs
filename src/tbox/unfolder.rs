@@ -1,40 +1,56 @@
 //! The DL TBox: unfoldable definitions plus leftover general axioms (Pellet `TBoxExpImpl`,
-//! the default `USE_LEGACY_TBOX` path, with `TuBox` and a minimal `TgBox`).
+//! the default `USE_LEGACY_TBOX` path, with [`TuBox`] and [`TgBox`]).
 //!
 //! [`Unfolder::add_axiom`] routes each class axiom: disjointness becomes subclass-of-negation,
-//! then the axiom goes to the [`TuBox`] if it is an acyclic definition, else it is kept as a
-//! general concept inclusion. [`Unfolder::prepare`] normalises the unfolding map. The tableau
-//! then asks [`Unfolder::unfold`] what to add for a term, where `Top` also yields one
-//! disjunction `not(C) or D` per general axiom (Pellet's `UC`).
+//! then the axiom goes to the `TuBox` if it is an acyclic definition, else to the `TgBox` as a
+//! general concept inclusion. [`Unfolder::prepare`] absorbs the general axioms (mostly into
+//! the `TuBox`), builds the universal concept from what is left, and normalises the unfolding
+//! map. The tableau then asks [`Unfolder::unfold`] what to add for a term, where `Top` also
+//! yields one disjunction `not(C) or D` per axiom that stayed general (Pellet's `UC`).
 //!
-//! Not here yet: GCI absorption (`TgBox.absorb`, TASK-67) and nominal absorption, so every
-//! non-definition stays in `UC`; and told subsumers, which Pellet computes in the classifier
-//! (`CDOptimizedTaxonomyBuilder`, TASK-24).
+//! Not here yet: nominal and has-value absorption (they need the ABox, see [`super::tg`]),
+//! and told subsumers, which Pellet computes in the classifier (`CDOptimizedTaxonomyBuilder`,
+//! TASK-24).
 
 use std::collections::HashSet;
 
+use super::tg::{Domain, DomainRoles, TgBox};
 use super::tu::{DefKind, Range, TuBox};
 use super::{Axiom, Axioms};
 use crate::terms::{TermId, Terms};
 
+/// What preparing the TBox moved into the role box.
+#[derive(Debug, Default)]
+pub struct Absorbed {
+    /// Ranges from `Top subClassOf all(r, C)`.
+    pub ranges: Vec<Range>,
+    /// Domains from general axioms with a `some` or `min 1` on the left; only when the
+    /// caller allowed domain absorption.
+    pub domains: Vec<Domain>,
+}
+
 #[derive(Debug, Default)]
 pub struct Unfolder {
     tu: TuBox,
-    /// `not(C) or D` for each general axiom `C subClassOf D`, in negation normal form.
-    uc: Vec<TermId>,
+    tg: TgBox,
     /// Axioms already added, after disjointness expansion; Pellet ignores repeats.
     seen: HashSet<Axiom>,
 }
 
 impl Unfolder {
-    /// A prepared unfolder for `axioms`, and the ranges absorbed from them.
-    pub fn from_axioms(terms: &mut Terms, axioms: &Axioms) -> (Self, Vec<Range>) {
+    /// A prepared unfolder for `axioms`, and what was absorbed into the role box. Domain
+    /// absorption happens only if `domain_roles` is given (see [`DomainRoles`]).
+    pub fn from_axioms(
+        terms: &mut Terms,
+        axioms: &Axioms,
+        domain_roles: DomainRoles,
+    ) -> (Self, Absorbed) {
         let mut unfolder = Unfolder::default();
         for axiom in axioms.iter() {
             unfolder.add_axiom(terms, axiom);
         }
-        let ranges = unfolder.prepare(terms);
-        (unfolder, ranges)
+        let absorbed = unfolder.prepare(terms, domain_roles);
+        (unfolder, absorbed)
     }
 
     /// The definitions.
@@ -42,9 +58,14 @@ impl Unfolder {
         &self.tu
     }
 
-    /// Number of general axioms left over.
+    /// The general axioms, absorbed or not.
+    pub fn tg(&self) -> &TgBox {
+        &self.tg
+    }
+
+    /// Number of general axioms left after absorption (the size of `UC`), once prepared.
     pub fn general_len(&self) -> usize {
-        self.uc.len()
+        self.tg.uc().len()
     }
 
     /// Add a class axiom; false if it (or all its expansions) was already present.
@@ -99,7 +120,7 @@ impl Unfolder {
                     .tu
                     .add_if_unfoldable(terms, DefKind::SubClassOf, sub, sup)
                 {
-                    self.add_general(terms, sub, sup);
+                    self.tg.add_sub(sub, sup);
                 }
             }
             Axiom::EquivalentClasses(c1, c2) => {
@@ -114,8 +135,7 @@ impl Unfolder {
                     {
                         self.seen.insert(Axiom::EquivalentClasses(c2, c1));
                     } else {
-                        self.add_general(terms, c1, c2);
-                        self.add_general(terms, c2, c1);
+                        self.tg.add_equivalent(c1, c2);
                     }
                 }
             }
@@ -124,22 +144,18 @@ impl Unfolder {
         true
     }
 
-    fn add_general(&mut self, terms: &mut Terms, sub: TermId, sup: TermId) {
-        let not_sub = terms.not(sub);
-        let gci = terms.or([not_sub, sup]);
-        let gci = terms.nnf(gci);
-        self.uc.push(gci);
-    }
-
-    /// Normalise the unfolding map (Pellet `prepare`); returns the ranges absorbed from
-    /// `Top subClassOf all(r, C)`, which the caller adds to the role box.
-    pub fn prepare(&mut self, terms: &mut Terms) -> Vec<Range> {
-        self.tu.normalize(terms)
+    /// Absorb the general axioms, build `UC` and normalise the unfolding map (Pellet
+    /// `prepare`). Returns what the caller must add to the role box.
+    pub fn prepare(&mut self, terms: &mut Terms, domain_roles: DomainRoles) -> Absorbed {
+        let domains = self.tg.absorb(terms, &mut self.tu, domain_roles);
+        self.tg.internalize(terms);
+        let ranges = self.tu.normalize(terms);
+        Absorbed { ranges, domains }
     }
 
     /// What to add to a node that gets `c`: its definitions, and for `Top` the general axioms.
     pub fn unfold(&self, terms: &Terms, c: TermId) -> impl Iterator<Item = TermId> + '_ {
-        let general: &[TermId] = if c == terms.top() { &self.uc } else { &[] };
+        let general: &[TermId] = if c == terms.top() { self.tg.uc() } else { &[] };
         self.tu.unfold(c).iter().chain(general).copied()
     }
 
@@ -182,8 +198,8 @@ mod tests {
                 .add_axiom(&mut self.t, &Axiom::EquivalentClasses(a, b))
         }
         fn prepare(&mut self) {
-            let r = self.u.prepare(&mut self.t);
-            self.ranges.extend(r);
+            let absorbed = self.u.prepare(&mut self.t, None);
+            self.ranges.extend(absorbed.ranges);
         }
         fn unfold(&self, c: TermId) -> Vec<TermId> {
             self.u.unfold(&self.t, c).collect()
@@ -206,33 +222,152 @@ mod tests {
     }
 
     #[test]
-    fn self_reference_is_general() {
+    fn self_reference_is_absorbed_without_the_cycle_check() {
         let mut f = Fx::new();
         let a = f.c(0);
         let some = f.t.some(R, a);
         f.sub(a, some);
+        assert_eq!(f.u.tg().len(), 1);
         f.prepare();
-        assert!(f.u.tu().is_empty());
+        // Not a definition at first (A depends on itself), but absorption (step II) puts it
+        // in the Tu anyway, as Pellet does.
+        assert_eq!(f.u.general_len(), 0);
+        assert_eq!(f.unfold(a), [some]);
+        assert!(f.unfold(f.t.top()).is_empty());
+    }
+
+    #[test]
+    fn axiom_with_no_name_or_domain_stays_general() {
+        let mut f = Fx::new();
+        let (a, b) = (f.c(0), f.c(1));
+        let (some_a, some_b) = (f.t.some(R, a), f.t.some(R, b));
+        f.sub(some_a, some_b);
+        f.prepare();
         assert_eq!(f.u.general_len(), 1);
-        // not(A) or some(R, A) unfolds from Top.
-        let not_a = f.t.not(a);
-        let gci = f.t.or([not_a, some]);
+        // not(some(R, A)) or some(R, B), in negation normal form.
+        let all_not_a = {
+            let na = f.t.not(a);
+            f.t.all(R, na)
+        };
+        let gci = f.t.or([all_not_a, some_b]);
         assert_eq!(f.unfold(f.t.top()), [gci]);
     }
 
     #[test]
-    fn indirect_cycle_is_cut_at_the_closing_axiom() {
+    fn domain_absorption_needs_permission_and_a_simple_role() {
+        let (mut t, mut u) = (Terms::new(), Unfolder::default());
+        let (a, b) = (t.class(ClassId(0)), t.class(ClassId(1)));
+        let (some_a, some_b) = (t.some(R, a), t.some(R, b));
+        u.add_axiom(
+            &mut t,
+            &Axiom::SubClassOf {
+                sub: some_a,
+                sup: some_b,
+            },
+        );
+        let complex = |_: RoleExpr| false;
+        let absorbed = u.prepare(&mut t, Some(&complex));
+        assert!(absorbed.domains.is_empty());
+        assert_eq!(u.general_len(), 1);
+
+        let (mut t, mut u) = (Terms::new(), Unfolder::default());
+        let (a, b) = (t.class(ClassId(0)), t.class(ClassId(1)));
+        let (some_a, some_b) = (t.some(R, a), t.some(R, b));
+        u.add_axiom(
+            &mut t,
+            &Axiom::SubClassOf {
+                sub: some_a,
+                sup: some_b,
+            },
+        );
+        let simple = |_: RoleExpr| true;
+        let absorbed = u.prepare(&mut t, Some(&simple));
+        assert_eq!(u.general_len(), 0);
+        // Pellet keeps the `some` in the set it negates: domain not(some(R, A) and all(R, not B)).
+        let all_not_a = {
+            let na = t.not(a);
+            t.all(R, na)
+        };
+        let expected = t.or([all_not_a, some_b]);
+        assert_eq!(absorbed.domains, [(R, expected)]);
+    }
+
+    #[test]
+    fn min_one_on_the_left_is_a_domain() {
+        let mut f = Fx::new();
+        let (a, b) = (f.c(0), f.c(1));
+        let top = f.t.top();
+        let min1 = f.t.min(1, R, top);
+        let min2 = f.t.min(2, R, top);
+        f.sub(min1, a);
+        f.sub(min2, b);
+        let simple = |_: RoleExpr| true;
+        let absorbed = f.u.prepare(&mut f.t, Some(&simple));
+        assert_eq!(absorbed.domains, [(R, a)]);
+        // min 2 is not a domain; no name either, so it stays general.
+        assert_eq!(f.u.general_len(), 1);
+    }
+
+    #[test]
+    fn defined_name_on_the_left_is_replaced_by_its_definition() {
+        // D = and(A, B) is a definition. `D and E subClassOf not(E)`-style axioms absorb
+        // into E after D is expanded (step III) and the conjunction split (step V).
+        let mut f = Fx::new();
+        let (a, b, d, e) = (f.c(0), f.c(1), f.c(2), f.c(3));
+        let ab = f.t.and([a, b]);
+        f.eq(d, ab);
+        let some_e = f.t.some(R, e);
+        let lhs = f.t.and([d, some_e]);
+        let c = f.c(4);
+        f.sub(lhs, c);
+        f.prepare();
+        assert_eq!(f.u.general_len(), 0);
+        // First name in the set wins: A gets `not(B and all(R, not E) and not(C))`-ish; the
+        // point is that the axiom is no longer general and D's own unfolding is unchanged.
+        assert_eq!(f.unfold(d), [ab]);
+        assert!(!f.unfold(a).is_empty());
+    }
+
+    #[test]
+    fn disjunction_on_the_left_absorbs_each_disjunct() {
+        let mut f = Fx::new();
+        let (a, b, c) = (f.c(0), f.c(1), f.c(2));
+        let or = f.t.or([a, b]);
+        f.sub(or, c);
+        f.prepare();
+        assert_eq!(f.u.general_len(), 0);
+        assert_eq!(f.unfold(a), [c]);
+        assert_eq!(f.unfold(b), [c]);
+    }
+
+    #[test]
+    fn top_on_the_left_defines_top() {
+        let mut f = Fx::new();
+        let (a, b) = (f.c(0), f.c(1));
+        let top = f.t.top();
+        let some_a = f.t.some(R, a);
+        let some_b = f.t.some(R, b);
+        // A top definition with a general body: Top subClassOf (some(R, A) or some(R, B)).
+        let body = f.t.or([some_a, some_b]);
+        f.sub(top, body);
+        f.prepare();
+        assert_eq!(f.unfold(top), [body]);
+        assert_eq!(f.u.general_len(), 0);
+    }
+
+    #[test]
+    fn indirect_cycle_is_absorbed_into_the_tu() {
         let mut f = Fx::new();
         let (a, b, c) = (f.c(0), f.c(1), f.c(2));
         f.sub(a, b);
         f.sub(b, c);
         f.sub(c, a);
         f.prepare();
-        assert_eq!(f.u.tu().len(), 2);
-        assert!(!f.u.tu().contains(c));
-        assert_eq!(f.u.general_len(), 1);
-        // Order matters: the first two win.
+        // The checked adds stop at C subClassOf A; absorption then puts it in the Tu anyway.
+        assert_eq!(f.u.tu().len(), 3);
+        assert_eq!(f.u.general_len(), 0);
         assert_eq!(f.unfold(a), [b]);
+        assert_eq!(f.unfold(c), [a]);
     }
 
     #[test]
@@ -242,8 +377,10 @@ mod tests {
         let some_a = f.t.some(R, a);
         f.sub(b, some_a);
         f.sub(a, b);
-        assert_eq!(f.u.general_len(), 1);
-        assert!(f.u.tu().contains(b) && !f.u.tu().contains(a));
+        assert_eq!(f.u.tg().len(), 1);
+        f.prepare();
+        assert_eq!(f.u.general_len(), 0);
+        assert!(f.u.tu().contains(b) && f.u.tu().contains(a));
     }
 
     #[test]
@@ -299,12 +436,17 @@ mod tests {
     }
 
     #[test]
-    fn complex_equivalence_that_cannot_define_is_two_gcis() {
+    fn complex_equivalence_that_cannot_define_is_partly_absorbed() {
         let mut f = Fx::new();
         let (a, b, c) = (f.c(0), f.c(1), f.c(2));
         let (l, r) = (f.t.and([a, b]), f.t.some(R, c));
         f.eq(l, r);
+        assert_eq!(f.u.tg().len(), 1);
+        f.prepare();
+        // A and B (the left side) absorb in one direction; in the other, the disjunction
+        // not(A) or not(B) is split into two general axioms.
         assert_eq!(f.u.general_len(), 2);
+        assert!(f.u.tu().contains(a));
     }
 
     #[test]
@@ -317,10 +459,10 @@ mod tests {
         f.prepare();
         let (nb, nc) = (f.t.not(b), f.t.not(c));
         // A depends on B and C, so B subClassOf not(A) would close a cycle; so would the
-        // converses for C. Three of the six expansions stay general.
+        // converses for C. Three of the six expansions go to the Tg, and are absorbed.
         assert_eq!(f.unfold(a), [nb, nc]);
-        assert_eq!(f.u.tu().len(), 2);
-        assert_eq!(f.u.general_len(), 3);
+        assert_eq!(f.u.tu().len(), 3);
+        assert_eq!(f.u.general_len(), 0);
     }
 
     #[test]
@@ -417,44 +559,181 @@ mod tests {
     /// Pellet's `Tu` for `oracle/tbox-repros/acyclic.ofn` (`oracle/tbox_dump.sh`), where no
     /// axiom is a cycle or a general axiom, so absorption changes nothing. The ontology has
     /// no order-dependent choices; `Top subClassOf all(s, Q)` is absorbed into a range.
-    #[test]
-    fn matches_pellet_on_an_acyclic_tbox() {
-        let src = include_str!("../../oracle/tbox-repros/acyclic.ofn");
+    /// Our prepared Tu (sorted lines like Pellet's dump, operands sorted), the number of
+    /// general axioms left, and the absorbed ranges, for an `.ofn` ontology.
+    fn prepared(src: &str) -> (Vec<String>, usize, Vec<String>) {
         let cfg = horned_owl::io::ParserConfiguration::<horned_owl::model::RcStr>::default();
         let (ont, _): (crate::reasoner::Ontology, _) =
             horned_owl::io::ofn::reader::read(&mut src.as_bytes(), cfg).unwrap();
         let mut kb = crate::kb::load::load(&ont).kb;
         let axioms = kb.tbox.clone();
-        let (u, ranges) = Unfolder::from_axioms(&mut kb.terms, &axioms);
-        assert_eq!(u.general_len(), 0);
-        let mut got: Vec<String> = Vec::new();
-        let names: Vec<TermId> = {
-            let ids: Vec<_> = kb.classes().map(|(c, _)| c).collect();
-            let mut v: Vec<TermId> = ids.into_iter().map(|c| kb.terms.class(c)).collect();
-            let nots: Vec<TermId> = v.iter().map(|&c| kb.terms.not(c)).collect();
-            v.extend(nots);
-            v
-        };
+        let (u, absorbed) = Unfolder::from_axioms(&mut kb.terms, &axioms, None);
+        let ids: Vec<_> = kb.classes().map(|(c, _)| c).collect();
+        let mut names: Vec<TermId> = ids.into_iter().map(|c| kb.terms.class(c)).collect();
+        let nots: Vec<TermId> = names.iter().map(|&c| kb.terms.not(c)).collect();
+        names.extend(nots);
+        let mut tu = Vec::new();
         for n in names {
             let mut bodies: Vec<_> = u.unfold(&kb.terms, n).map(|b| render(&kb, b)).collect();
             if !bodies.is_empty() {
                 bodies.sort();
-                got.push(format!("{} -> {}", render(&kb, n), bodies.join("; ")));
+                tu.push(format!("{} -> {}", render(&kb, n), bodies.join("; ")));
             }
         }
-        got.sort();
-        let expected = [
-            "A -> B; max(r, 2, C); or([D, E])",
-            "B -> some(r, C)",
-            "F -> and([A, D])",
-            "G -> and([B, C])",
-            "H -> all(r, not(C))",
+        tu.sort();
+        let ranges = absorbed.ranges.iter().map(|r| render(&kb, r.1)).collect();
+        (tu, u.general_len(), ranges)
+    }
+
+    /// Pellet's `Tu` for `oracle/tbox-repros/acyclic.ofn` (`oracle/tbox_dump.sh`), where no
+    /// axiom is a cycle or a general axiom, so absorption changes nothing. The ontology has
+    /// no order-dependent choices; `Top subClassOf all(s, Q)` is absorbed into a range.
+    #[test]
+    fn matches_pellet_on_an_acyclic_tbox() {
+        let (tu, general, ranges) = prepared(include_str!("../../oracle/tbox-repros/acyclic.ofn"));
+        assert_eq!(general, 0);
+        assert_eq!(
+            tu,
+            [
+                "A -> B; max(r, 2, C); or([D, E])",
+                "B -> some(r, C)",
+                "F -> and([A, D])",
+                "G -> and([B, C])",
+                "H -> all(r, not(C))",
+                "S -> owl:Nothing",
+                "not(F) -> or([not(A), not(D)])",
+                "not(G) -> or([not(B), not(C)])",
+            ]
+        );
+        assert_eq!(ranges, ["Q"]);
+    }
+
+    /// Pellet's prepared `Tu` for `oracle/tbox-repros/mixed.ofn`, which has cyclic definitions
+    /// (`C -> A`, `D -> some(r, D)`) that only absorption puts in the Tu, equivalences that
+    /// cannot be definitions, and disjointness. Pellet picks the name to absorb into by hash
+    /// order; the first name in the set is used here, so the lines for `B`, `F`, `G`, `H`,
+    /// `K`, `L` and `M` differ in where a conjunct lands (the absorbed axioms are equivalent;
+    /// [`absorption_preserves_the_models`] checks that). Pellet's lines, for comparison:
+    ///
+    /// ```text
+    /// B -> C                  F -> G; E; or([not(B), G, H])
+    /// G -> and([B, F])        H -> and([B, F])
+    /// K -> not(L); not(M)     L -> not(K); not(M)     M -> not(L)
+    /// ```
+    ///
+    /// All the other lines, an empty `Tg` and the range list are identical.
+    #[test]
+    fn mixed_tbox_matches_pellet_up_to_the_choice_of_name() {
+        let (tu, general, ranges) = prepared(include_str!("../../oracle/tbox-repros/mixed.ofn"));
+        assert_eq!(general, 0);
+        assert_eq!(ranges, ["Q"]);
+        let identical = [
+            "A -> B",
+            "C -> A",
+            "D -> some(r, D)",
+            "E -> or([G, H])",
+            "J -> and([H, I])",
+            "N -> or([P, not(O)])",
             "S -> owl:Nothing",
-            "not(F) -> or([not(A), not(D)])",
-            "not(G) -> or([not(B), not(C)])",
+            "not(E) -> and([not(G), not(H)])",
+            "not(J) -> or([not(H), not(I)])",
         ];
-        assert_eq!(got, expected);
-        assert_eq!(ranges.len(), 1);
-        assert_eq!(render(&kb, ranges[0].1), "Q");
+        for line in identical {
+            assert!(tu.iter().any(|l| l == line), "missing {line}");
+        }
+        assert_eq!(tu.len(), 16);
+    }
+
+    fn eval(terms: &Terms, v: u32, t: TermId) -> bool {
+        use crate::terms::Term;
+        match terms.get(t) {
+            Term::Top => true,
+            Term::Bottom => false,
+            Term::Class(c) => v >> c.0 & 1 == 1,
+            Term::Not(c) => !eval(terms, v, *c),
+            Term::And(ops) => ops.iter().all(|&o| eval(terms, v, o)),
+            Term::Or(ops) => ops.iter().any(|&o| eval(terms, v, o)),
+            other => unreachable!("propositional terms only: {other:?}"),
+        }
+    }
+
+    /// A random propositional formula over classes `C0..C4`, `Top`, and/or/not.
+    fn build(f: &mut Fx, next: &mut dyn FnMut(u64) -> u64, depth: u32) -> TermId {
+        match if depth == 0 { 0 } else { next(5) } {
+            0 | 1 => {
+                let c = f.c(next(5) as u32);
+                if next(3) == 0 {
+                    f.t.not(c)
+                } else {
+                    c
+                }
+            }
+            2 => f.t.top(),
+            3 => {
+                let (a, b) = (build(f, next, depth - 1), build(f, next, depth - 1));
+                f.t.and([a, b])
+            }
+            _ => {
+                let (a, b) = (build(f, next, depth - 1), build(f, next, depth - 1));
+                f.t.or([a, b])
+            }
+        }
+    }
+
+    /// Absorption must not change the models. With no roles, a model is a truth assignment
+    /// to the class names; the Tu holds in it if every true name has its unfoldings true,
+    /// and every false name has the unfoldings of its negation true (equivalences), and `Top`'s
+    /// unfoldings are true. Compared with the axioms themselves on random propositional
+    /// TBoxes with cycles, equivalences, disjointness and axioms on the left that are
+    /// conjunctions and disjunctions.
+    #[test]
+    fn absorption_preserves_the_models() {
+        const N: u32 = 5;
+        let mut seed = 99u64;
+        let mut next = move |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let mut general_seen = 0;
+        for _ in 0..3000 {
+            let mut f = Fx::new();
+            let mut axioms = Vec::new();
+            for _ in 0..1 + next(5) {
+                let (l, r) = (build(&mut f, &mut next, 2), build(&mut f, &mut next, 2));
+                axioms.push(match next(4) {
+                    0 | 1 => Axiom::SubClassOf { sub: l, sup: r },
+                    2 => Axiom::EquivalentClasses(l, r),
+                    _ => Axiom::DisjointClasses(vec![l, r]),
+                });
+            }
+            for a in &axioms {
+                f.u.add_axiom(&mut f.t, a);
+            }
+            f.prepare();
+            general_seen += f.u.general_len();
+            let literals: Vec<(TermId, TermId)> = (0..N)
+                .map(|n| {
+                    let c = f.c(n);
+                    (c, f.t.not(c))
+                })
+                .collect();
+            for v in 0..1 << N {
+                let ev = |t| eval(&f.t, v, t);
+                let original = axioms.iter().all(|a| match a {
+                    Axiom::SubClassOf { sub, sup } => !ev(*sub) || ev(*sup),
+                    Axiom::EquivalentClasses(l, r) => ev(*l) == ev(*r),
+                    Axiom::DisjointClasses(cs) => cs.iter().filter(|&&c| ev(c)).count() <= 1,
+                });
+                let mut ok = f.unfold(f.t.top()).into_iter().all(ev);
+                for (n, &(c, not_c)) in literals.iter().enumerate() {
+                    let lit = if v >> n & 1 == 1 { c } else { not_c };
+                    ok &= f.unfold(lit).into_iter().all(ev);
+                }
+                assert_eq!(ok, original, "assignment {v:b} for {axioms:?}");
+            }
+        }
+        assert!(general_seen > 0);
     }
 }
