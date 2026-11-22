@@ -68,7 +68,14 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         | AnnotationPropertyDomain
         | AnnotationPropertyRange => Ignored("annotations do not affect reasoning"),
 
-        Import => Deferred("imports are not resolved by the loader"),
+        // The loader sees one ontology: the caller merges the import closure first
+        // (`tests/common::load_with_imports`), as Pellet's OWL API loader does, so the
+        // gate checks the imported axioms and the Import component carries nothing more.
+        Import => Ignored("imports are resolved before loading; the closure is merged"),
+
+        // Pellet's isEL accepts a declared datatype (no flag is set), but a declared data
+        // property makes `hasDatatype` true even when unused, so that one stays deferred.
+        DeclareDatatype => Ignored("a declared datatype has no logical content"),
 
         DisjointObjectProperties
         | InverseObjectProperties
@@ -81,7 +88,6 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         NegativeObjectPropertyAssertion | HasKey => Deferred(ABOX),
 
         DeclareDataProperty
-        | DeclareDatatype
         | SubDataPropertyOf
         | EquivalentDataProperties
         | DisjointDataProperties
@@ -848,7 +854,7 @@ mod tests {
             .iter()
             .filter(|&&k| matches!(coverage(k), Coverage::Ignored(_)))
             .count();
-        assert_eq!(ignored, 8);
+        assert_eq!(ignored, 10);
         // Non-EL role and ABox axioms are deferred, never loaded or ignored.
         assert!(matches!(
             coverage(ComponentKind::SymmetricObjectProperty),

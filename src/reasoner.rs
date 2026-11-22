@@ -247,8 +247,24 @@ mod tests {
             "SubClassOf(:A ObjectSomeValuesFrom(:r ObjectOneOf(:i)))",
             "SubObjectPropertyOf(:r ObjectInverseOf(:s))",
             "FunctionalObjectProperty(:r)",
+            // Pellet's isEL sets `datatype` for a declared data property, used or not.
+            "Declaration(DataProperty(:d))",
+            "SubClassOf(:A DataSomeValuesFrom(:d DataOneOf(\"x\")))",
         ] {
             assert!(pellet(body).is_err(), "{body}");
+        }
+    }
+
+    #[test]
+    fn pellet_accepts_what_has_no_logical_content() {
+        // A declared datatype and an import set no flag in Pellet's isEL; the imported
+        // axioms are the caller's to merge and are checked like any others.
+        for body in [
+            "Declaration(Datatype(:dt)) SubClassOf(:A :B)",
+            "Import(<http://example.org/other>) SubClassOf(:A :B)",
+        ] {
+            let c = pellet(body).unwrap_or_else(|e| panic!("{body}: {e:?}"));
+            assert!(sub(&c, "A", "B"), "{body}");
         }
     }
 }
