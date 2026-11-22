@@ -3,6 +3,7 @@
 //! Modules mirror the Pellet Java packages (see `docs/plan.md`, section 1).
 //! Everything is generic over horned-owl's `ForIRI`.
 
+pub mod api;
 pub mod datatypes;
 pub mod el;
 pub mod fsm;
@@ -12,3 +13,6 @@ pub mod tableau;
 pub mod taxonomy;
 pub mod tbox;
 pub mod terms;
+
+pub use api::{classify, ClassHierarchy, ElReasoner};
+pub use reasoner::Unsupported;

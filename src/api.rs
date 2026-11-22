@@ -1,0 +1,254 @@
+//! The public reasoning API on horned-owl ontologies.
+//!
+//! [`classify`] is the stateless batch entry point: it takes any horned-owl
+//! [`Ontology`] and returns a [`ClassHierarchy`] to query. [`ElReasoner`] is
+//! the stateful form: it owns an ontology, accepts axiom changes and
+//! classifies again on demand.
+//!
+//! This milestone covers EL ontologies, classified with the EL classifier
+//! (Pellet's choice for EL). Input outside EL is declined with
+//! [`Unsupported`], never answered wrongly. Everything is generic over
+//! horned-owl's [`ForIRI`].
+
+use std::collections::{BTreeSet, HashMap};
+
+use horned_owl::model::{AnnotatedComponent, Build, ForIRI, IRI};
+use horned_owl::model::{MutableOntology, Ontology};
+use horned_owl::ontology::set::SetOntology;
+
+use crate::el::classifier::{self, Classified};
+use crate::kb::load::load;
+use crate::reasoner::{Classification, Unsupported, OWL_THING};
+use crate::taxonomy::{printer, Taxonomy};
+use crate::terms::TermId;
+
+const OWL_NOTHING: &str = "http://www.w3.org/2002/07/owl#Nothing";
+
+/// Classify `ontology`: the named classes arranged by entailed subsumption.
+///
+/// Returns [`Unsupported`] if the ontology has an axiom outside EL.
+pub fn classify<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Result<ClassHierarchy<A>, Unsupported> {
+    let loaded = load(ontology);
+    if let Some(w) = loaded.warnings.first() {
+        return Err(Unsupported(format!("{:?}: {}", w.kind, w.message)));
+    }
+    let mut kb = loaded.kb;
+    let classified = classifier::classify(&mut kb).map_err(|e| Unsupported(e.0))?;
+
+    let build = Build::<A>::new();
+    let thing = build.iri(OWL_THING);
+    let nothing = build.iri(OWL_NOTHING);
+    let mut terms = HashMap::from([
+        (thing.clone(), kb.terms.top()),
+        (nothing.clone(), kb.terms.bottom()),
+    ]);
+    let class_ids: Vec<_> = kb.classes().map(|(c, i)| (c, i.clone())).collect();
+    for (c, iri) in class_ids {
+        terms.insert(iri, kb.terms.class(c));
+    }
+    let names = terms.iter().map(|(i, &t)| (t, i.clone())).collect();
+    let taxonomy = match classified {
+        Classified::Inconsistent => None,
+        Classified::Taxonomy(t) => Some(t),
+    };
+    Ok(ClassHierarchy {
+        taxonomy,
+        terms,
+        names,
+        thing,
+        nothing,
+    })
+}
+
+/// The classification of an ontology: its named classes and their entailed
+/// subsumption relations.
+///
+/// `owl:Thing` and `owl:Nothing` are always classes of the hierarchy. If the
+/// ontology is inconsistent everything is entailed: [`is_subclass_of`]
+/// holds for every pair, and the set queries return every other class.
+///
+/// [`is_subclass_of`]: ClassHierarchy::is_subclass_of
+#[derive(Debug)]
+pub struct ClassHierarchy<A: ForIRI> {
+    /// `None` when the ontology is inconsistent.
+    taxonomy: Option<Taxonomy<TermId>>,
+    terms: HashMap<IRI<A>, TermId>,
+    names: HashMap<TermId, IRI<A>>,
+    thing: IRI<A>,
+    nothing: IRI<A>,
+}
+
+impl<A: ForIRI> ClassHierarchy<A> {
+    /// Does the ontology have a model?
+    pub fn is_consistent(&self) -> bool {
+        self.taxonomy.is_some()
+    }
+
+    /// The classes of the ontology, with `owl:Thing` and `owl:Nothing`.
+    pub fn classes(&self) -> impl Iterator<Item = &IRI<A>> {
+        self.terms.keys()
+    }
+
+    /// Is the class unsatisfiable? Classes absent from the ontology are satisfiable.
+    pub fn is_unsatisfiable(&self, class: &IRI<A>) -> bool {
+        self.relative(class, |t, x| t.node_of(&x) == Some(t.bottom()))
+            .unwrap_or(false)
+    }
+
+    /// The unsatisfiable classes, not counting `owl:Nothing`. Every class if inconsistent.
+    pub fn unsatisfiable(&self) -> BTreeSet<IRI<A>> {
+        match &self.taxonomy {
+            None => self.others(Some(&self.nothing)),
+            Some(t) => {
+                let bottom = t.node(t.bottom());
+                bottom
+                    .equivalents()
+                    .iter()
+                    .filter(|&x| x != bottom.name())
+                    .map(|x| self.names[x].clone())
+                    .collect()
+            }
+        }
+    }
+
+    /// Is `sub SubClassOf sup` entailed, for named classes? Classes absent
+    /// from the ontology are unconstrained (below only `owl:Thing` and themselves).
+    pub fn is_subclass_of(&self, sub: &IRI<A>, sup: &IRI<A>) -> bool {
+        sub == sup
+            || *sup == self.thing
+            || !self.is_consistent()
+            || self.is_unsatisfiable(sub)
+            || self.subsumers(sub, false).is_some_and(|s| s.contains(sup))
+            || self.equivalents(sub).is_some_and(|s| s.contains(sup))
+    }
+
+    /// The strict superclasses of `class`, or only the direct ones. `None`
+    /// if `class` is not in the ontology. Classes equivalent to `class` are
+    /// not included (see [`equivalents`](Self::equivalents)).
+    pub fn subsumers(&self, class: &IRI<A>, direct: bool) -> Option<BTreeSet<IRI<A>>> {
+        self.related(class, |t, x| t.flattened_supers(x, direct))
+    }
+
+    /// The strict subclasses of `class`, or only the direct ones. `None` if
+    /// `class` is not in the ontology.
+    pub fn subclasses(&self, class: &IRI<A>, direct: bool) -> Option<BTreeSet<IRI<A>>> {
+        self.related(class, |t, x| t.flattened_subs(x, direct))
+    }
+
+    /// The classes equivalent to `class`, not including it. `None` if
+    /// `class` is not in the ontology.
+    pub fn equivalents(&self, class: &IRI<A>) -> Option<BTreeSet<IRI<A>>> {
+        self.related(class, |t, x| t.equivalents(x))
+    }
+
+    /// The hierarchy as the oracle-shaped result the conformance runner compares.
+    pub fn to_classification(&self) -> Result<Classification, Unsupported> {
+        let Some(taxonomy) = &self.taxonomy else {
+            return Ok(Classification::default());
+        };
+        let tsv = printer::tsv(taxonomy, |t| self.names[t].to_string());
+        Classification::from_tsv(&tsv).map_err(Unsupported)
+    }
+
+    /// Every class but `except`.
+    fn others(&self, except: Option<&IRI<A>>) -> BTreeSet<IRI<A>> {
+        self.terms
+            .keys()
+            .filter(|&c| Some(c) != except)
+            .cloned()
+            .collect()
+    }
+
+    fn relative<T>(
+        &self,
+        class: &IRI<A>,
+        f: impl FnOnce(&Taxonomy<TermId>, TermId) -> T,
+    ) -> Option<T> {
+        Some(f(self.taxonomy.as_ref()?, *self.terms.get(class)?))
+    }
+
+    /// Run a taxonomy query for `class` and name the resulting terms.
+    fn related(
+        &self,
+        class: &IRI<A>,
+        f: impl FnOnce(&Taxonomy<TermId>, &TermId) -> BTreeSet<TermId>,
+    ) -> Option<BTreeSet<IRI<A>>> {
+        let term = self.terms.get(class)?;
+        match &self.taxonomy {
+            None => Some(self.others(Some(class))),
+            Some(t) => Some(f(t, term).iter().map(|x| self.names[x].clone()).collect()),
+        }
+    }
+}
+
+/// A stateful EL reasoner over an ontology it owns.
+///
+/// Axioms can be inserted and removed; the next query classifies the
+/// changed ontology afresh (there is no incremental reasoning yet) and
+/// keeps the result until the next change.
+#[derive(Debug)]
+pub struct ElReasoner<A: ForIRI> {
+    ontology: SetOntology<A>,
+    hierarchy: Option<ClassHierarchy<A>>,
+}
+
+impl<A: ForIRI> Default for ElReasoner<A> {
+    fn default() -> Self {
+        Self::new(SetOntology::default())
+    }
+}
+
+impl<A: ForIRI> ElReasoner<A> {
+    /// A reasoner over `ontology`; nothing is classified until asked.
+    pub fn new(ontology: SetOntology<A>) -> Self {
+        Self {
+            ontology,
+            hierarchy: None,
+        }
+    }
+
+    /// The ontology as it stands.
+    pub fn ontology(&self) -> &SetOntology<A> {
+        &self.ontology
+    }
+
+    /// Add an axiom; returns whether it was new.
+    pub fn insert(&mut self, axiom: impl Into<AnnotatedComponent<A>>) -> bool {
+        self.hierarchy = None;
+        self.ontology.insert(axiom)
+    }
+
+    /// Remove an axiom; returns whether it was present.
+    pub fn remove(&mut self, axiom: &AnnotatedComponent<A>) -> bool {
+        self.hierarchy = None;
+        self.ontology.remove(axiom)
+    }
+
+    /// The classification of the current ontology, computed if out of date.
+    /// A failure to classify (non-EL input) is not cached.
+    pub fn hierarchy(&mut self) -> Result<&ClassHierarchy<A>, Unsupported> {
+        if self.hierarchy.is_none() {
+            self.hierarchy = Some(classify(&self.ontology)?);
+        }
+        Ok(self.hierarchy.as_ref().expect("set just above"))
+    }
+
+    /// Does the ontology have a model?
+    pub fn is_consistent(&mut self) -> Result<bool, Unsupported> {
+        Ok(self.hierarchy()?.is_consistent())
+    }
+
+    /// Is `sub SubClassOf sup` entailed, for named classes?
+    pub fn is_subclass_of(&mut self, sub: &IRI<A>, sup: &IRI<A>) -> Result<bool, Unsupported> {
+        Ok(self.hierarchy()?.is_subclass_of(sub, sup))
+    }
+
+    /// The strict superclasses of `class` (see [`ClassHierarchy::subsumers`]).
+    pub fn subsumers(
+        &mut self,
+        class: &IRI<A>,
+        direct: bool,
+    ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
+        Ok(self.hierarchy()?.subsumers(class, direct))
+    }
+}

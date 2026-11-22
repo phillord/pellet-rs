@@ -1,0 +1,134 @@
+//! The public API (`pellet::classify`, `pellet::ElReasoner`) on small ontologies.
+
+use std::collections::BTreeSet;
+
+use horned_owl::io::{ofn, ParserConfiguration};
+use horned_owl::model::{AnnotatedComponent, ArcStr, Build, ForIRI, RcStr, SubClassOf, IRI};
+use horned_owl::model::{ClassExpression, Component};
+use horned_owl::ontology::set::SetOntology;
+use pellet::{classify, ElReasoner};
+
+const THING: &str = "http://www.w3.org/2002/07/owl#Thing";
+const NOTHING: &str = "http://www.w3.org/2002/07/owl#Nothing";
+
+fn parse<A: ForIRI>(body: &str) -> SetOntology<A> {
+    let text =
+        format!("Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{body}\n)");
+    ofn::reader::read(
+        &mut text.as_bytes(),
+        ParserConfiguration::new(Build::<A>::new()),
+    )
+    .unwrap()
+    .0
+}
+
+fn iri<A: ForIRI>(name: &str) -> IRI<A> {
+    let full = if name.starts_with("http") {
+        name.to_string()
+    } else {
+        format!("http://example.org/t#{name}")
+    };
+    Build::<A>::new().iri(full)
+}
+
+fn set<A: ForIRI>(names: &[&str]) -> Option<BTreeSet<IRI<A>>> {
+    Some(names.iter().map(|n| iri(n)).collect())
+}
+
+const CHAIN: &str = "SubClassOf(:A :B) SubClassOf(:B :C) EquivalentClasses(:C :D) \
+                     SubClassOf(:U :A) SubClassOf(:U :Z) DisjointClasses(:A :Z)";
+
+fn queries<A: ForIRI>() {
+    let h = classify(&parse::<A>(CHAIN)).unwrap();
+    assert!(h.is_consistent());
+    assert_eq!(h.subsumers(&iri("A"), false), set(&["B", "C", "D", THING]));
+    assert_eq!(h.subsumers(&iri("A"), true), set(&["B"]));
+    assert_eq!(h.subsumers(&iri("B"), true), set(&["C", "D"]));
+    assert_eq!(h.subclasses(&iri("C"), true), set(&["B"]));
+    assert_eq!(
+        h.subclasses(&iri("C"), false),
+        set(&["A", "B", "U", NOTHING])
+    );
+    assert_eq!(h.equivalents(&iri("C")), set(&["D"]));
+    assert_eq!(h.subsumers(&iri("Nope"), false), None);
+    assert!(h.is_subclass_of(&iri("A"), &iri("D")));
+    assert!(!h.is_subclass_of(&iri("D"), &iri("A")));
+    assert!(h.is_subclass_of(&iri("A"), &iri(THING)));
+    // U is unsatisfiable, so below everything.
+    assert!(h.is_unsatisfiable(&iri("U")));
+    assert!(!h.is_unsatisfiable(&iri("A")));
+    assert!(h.is_subclass_of(&iri("U"), &iri("Z")));
+    assert_eq!(h.unsatisfiable(), set(&["U"]).unwrap());
+    // A class the ontology does not mention is unconstrained.
+    assert!(h.is_subclass_of(&iri("Nope"), &iri(THING)));
+    assert!(!h.is_subclass_of(&iri("Nope"), &iri("A")));
+}
+
+#[test]
+fn classify_answers_queries_over_rc_iris() {
+    queries::<RcStr>();
+}
+
+#[test]
+fn classify_is_generic_over_the_iri_type() {
+    queries::<ArcStr>();
+    queries::<String>();
+}
+
+#[test]
+fn an_inconsistent_ontology_entails_everything() {
+    let h = classify(&parse::<RcStr>(
+        "SubClassOf(<http://www.w3.org/2002/07/owl#Thing> :A) SubClassOf(:A :B) DisjointClasses(:A :B)",
+    ))
+    .unwrap();
+    assert!(!h.is_consistent());
+    assert!(h.is_subclass_of(&iri("B"), &iri("A")));
+    assert_eq!(h.subsumers(&iri("A"), false), set(&["B", THING, NOTHING]));
+    assert_eq!(h.unsatisfiable(), set(&["A", "B", THING]).unwrap());
+    assert_eq!(h.to_classification().unwrap(), Default::default());
+}
+
+#[test]
+fn classify_declines_what_is_not_el() {
+    for body in [
+        "SubClassOf(:A ObjectUnionOf(:B :C))",
+        "ClassAssertion(:A :i)",
+        "SubObjectPropertyOf(:r ObjectInverseOf(:s))",
+    ] {
+        let err = classify(&parse::<RcStr>(body)).unwrap_err();
+        assert!(err.to_string().starts_with("unsupported: "), "{body}");
+    }
+}
+
+#[test]
+fn the_reasoner_reclassifies_after_changes() {
+    let mut r = ElReasoner::new(parse::<RcStr>("SubClassOf(:A :B) SubClassOf(:C :D)"));
+    assert!(r.is_consistent().unwrap());
+    assert!(!r.is_subclass_of(&iri("B"), &iri("C")).unwrap());
+
+    let bridge: AnnotatedComponent<RcStr> = Component::SubClassOf(SubClassOf {
+        sub: ClassExpression::Class(Build::new().class("http://example.org/t#B")),
+        sup: ClassExpression::Class(Build::new().class("http://example.org/t#C")),
+    })
+    .into();
+    assert!(r.insert(bridge.clone()));
+    assert!(!r.insert(bridge.clone()));
+    assert!(r.is_subclass_of(&iri("A"), &iri("D")).unwrap());
+    assert_eq!(r.subsumers(&iri("A"), true).unwrap(), set(&["B"]));
+
+    assert!(r.remove(&bridge));
+    assert!(!r.is_subclass_of(&iri("A"), &iri("D")).unwrap());
+}
+
+#[test]
+fn the_reasoner_declines_and_recovers() {
+    let mut r = ElReasoner::new(parse::<RcStr>("SubClassOf(:A ObjectUnionOf(:B :C))"));
+    assert!(r.is_consistent().is_err());
+    assert!(r.hierarchy().is_err());
+    // Removing the declined axiom leaves an EL ontology.
+    let all: Vec<_> = r.ontology().iter().cloned().collect();
+    for ax in all {
+        r.remove(&ax);
+    }
+    assert!(r.is_consistent().unwrap());
+}

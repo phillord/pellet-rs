@@ -10,10 +10,7 @@ use std::fmt;
 use horned_owl::model::RcStr;
 use horned_owl::ontology::set::SetOntology;
 
-use crate::el::classifier::{self, Classified};
-use crate::kb::load::load;
-use crate::taxonomy::printer;
-use crate::terms::Term;
+use crate::api;
 
 pub const OWL_THING: &str = "http://www.w3.org/2002/07/owl#Thing";
 
@@ -105,6 +102,14 @@ impl Classification {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unsupported(pub String);
 
+impl fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unsupported: {}", self.0)
+    }
+}
+
+impl std::error::Error for Unsupported {}
+
 /// What the conformance runner drives. One call classifies one ontology.
 pub trait Reasoner {
     fn name(&self) -> &str;
@@ -129,12 +134,10 @@ impl Reasoner for NullReasoner {
     }
 }
 
-/// pellet-rs. Classifies with the EL classifier, Pellet's choice for EL
-/// ontologies; anything else is [`Unsupported`] until the DL tableau exists.
-///
-/// The ontology is loaded into a knowledge base, the role box prepared,
-/// the TBox saturated, and the taxonomy printed as the oracle TSV and parsed
-/// back, so the result is exactly what `oracle/PelletTsv.java` would print.
+/// pellet-rs as the conformance runner's [`Reasoner`]: [`api::classify`]
+/// with the hierarchy printed as the oracle TSV and parsed back, so the result
+/// is exactly what `oracle/PelletTsv.java` would print. Anything outside EL is
+/// [`Unsupported`] until the DL tableau exists.
 #[derive(Debug, Default)]
 pub struct PelletReasoner;
 
@@ -144,20 +147,7 @@ impl Reasoner for PelletReasoner {
     }
 
     fn classify(&mut self, ontology: &Ontology) -> Result<Classification, Unsupported> {
-        let loaded = load(ontology);
-        if let Some(w) = loaded.warnings.first() {
-            return Err(Unsupported(format!("{:?}: {}", w.kind, w.message)));
-        }
-        let mut kb = loaded.kb;
-        let taxonomy = match classifier::classify(&mut kb).map_err(|e| Unsupported(e.0))? {
-            Classified::Inconsistent => return Ok(Classification::default()),
-            Classified::Taxonomy(t) => t,
-        };
-        let tsv = printer::tsv(&taxonomy, |&t| match kb.terms.get(t) {
-            Term::Class(c) => kb.class_iri(*c).to_string(),
-            _ => OWL_THING.to_string(),
-        });
-        Classification::from_tsv(&tsv).map_err(Unsupported)
+        api::classify(ontology)?.to_classification()
     }
 }
 
