@@ -80,7 +80,7 @@ reasoner named by `--fail-on` (default pellet-rs) has a `DIFF`. Binaries: `$PELL
 
 | reasoner | how | notes |
 |---|---|---|
-| pellet-rs | `pellet-rs classify --format tsv [--catalog C]` (`--catalog` for ontologies with imports) | exit 2 (not EL) is `DECLINED`; exit 1, e.g. a refused incomplete RDF parse (horned-owl left triples unmapped), is `ERROR`, never a result |
+| pellet-rs | `pellet-rs classify --format tsv [--catalog C]` (`--catalog` for ontologies with imports) | exit 2 is `DECLINED`: not EL, or a refused incomplete RDF parse (horned-owl left triples unmapped); other non-zero exits are `ERROR`. A declined case is never counted as agreement, nor fails `--fail-on` |
 | whelk | `whelk -i F --subsumptions --include-tautologies --include-owl-thing` | reads RDF/XML or OWL/XML only; other syntaxes are converted with ROBOT; its output has XML entities in IRIs, undone before comparing |
 | elk | `oracle/ElkTsv.java` (ELK through the OWL API, on the jar next to `robot`; compiled with `javac` on first use; `$ROBOT_JAR`), same TSV as the Pellet oracle, with `type` lines | works on incoherent ontologies (unsatisfiable classes reported), which `robot reason` refuses; imports via a ROBOT merge |
 | hermit-rs | `hermit -c` (direct hierarchy, functional syntax), closed transitively | classes mentioned nowhere in its output are not judged |

@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use pellet::imports::load_with_imports;
 use pellet::reasoner::Ontology;
-use pellet::syntax::{read_file, Syntax};
+use pellet::syntax::{is_incomplete_parse, read_file, Syntax};
 use pellet::{classify, ClassHierarchy};
 
 #[derive(Parser)]
@@ -68,7 +68,8 @@ struct Failure(u8, String);
 
 impl Input {
     fn load(&self) -> Result<Ontology, Failure> {
-        let fail = |e: String| Failure(1, e);
+        // an incomplete RDF parse is declined (2) like a non-EL ontology: no answer is given
+        let fail = |e: String| Failure(if is_incomplete_parse(&e) { 2 } else { 1 }, e);
         match &self.catalog {
             Some(catalog) => load_with_imports(&self.file, catalog),
             None => {

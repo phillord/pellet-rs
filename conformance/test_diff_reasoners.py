@@ -61,16 +61,16 @@ class PelletRs(Base):
         self.assertEqual(status, "UNAVAILABLE")
         self.assertIn("cargo build", lines[0])
 
-    def test_refused_incomplete_parse_is_error_not_ok(self):
-        # as pellet-rs: exit 1 naming the file, nothing on stdout, for the sanity sample and the rest
+    def test_refused_incomplete_parse_is_declined_not_ok(self):
+        # as pellet-rs: exit 2 naming the file, nothing on stdout, for the sanity sample and the rest
         refuses = fake(self.tmp.name, "refuses",
                        'case "$1" in --version) echo "pellet-rs 0.1.0";; *) case "$4" in *small.ofn) cat %s;; '
-                       '*) echo "pellet-rs: $4: incomplete RDF parse" >&2; exit 1;; esac;; esac\n' % SMALL_TSV)
+                       '*) echo "pellet-rs: $4: incomplete RDF parse" >&2; exit 2;; esac;; esac\n' % SMALL_TSV)
         other = os.path.join(self.tmp.name, "partial.owl")
         open(other, "w").close()
         d.BIN["pellet-rs"] = refuses
         status, lines = d.check("pellet-rs", other, truth(), ARGS, self.tmp.name, None)
-        self.assertEqual(status, "ERROR")
+        self.assertEqual(status, "DECLINED")
         self.assertIn("incomplete RDF parse", lines[0])
 
     def test_good_binary_ok(self):
