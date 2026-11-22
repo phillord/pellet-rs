@@ -63,18 +63,18 @@ failure of the corpus runner only: `corpus/known_failures.txt`.)
 oracle TSV conventions (`oracle/PelletTsv.java`: `consistent`, `unsat`, `sub`, `type`) and reports
 the lines that differ from the Pellet oracle TSV. Pellet is the ground truth, pellet-rs the system
 under test, the rest are cross-checks. A reasoner is judged only on the sections it provides, so
-nobody is compared on `type` lines yet (pellet-rs, whelk, ELK and `hermit -c` give classes only).
+`type` lines are compared against Pellet only: ELK (`oracle/ElkTsv.java`) is the one cross-check that gives them; pellet-rs, whelk and `hermit -c` give classes only (pellet-rs types wait for realisation, TASK-26).
 
 ```
 conformance/diff_reasoners.py -r pellet-rs,whelk oracle/samples/small.ofn            # one file, oracle/samples/small.tsv
 conformance/diff_reasoners.py -r pellet-rs,whelk,elk,hermit-rs --corpus AD-CDO        # manifest ids containing AD-CDO
-conformance/diff_reasoners.py --corpus --out /tmp/diff                                # every corpus ontology with an oracle TSV
+conformance/diff_reasoners.py --corpus --out /tmp/diff                                # every manifest entry with an oracle TSV: corpus, W3C wg cases, whelk fixtures
 ```
 
 `--help` lists the options. Oracle TSVs come from `corpus/data/oracle/` (`oracle/run_corpus.sh`)
 or beside the file; the script never runs Pellet itself (it needs docker and a JVM). Per reasoner
 and ontology the outcome is `OK`, `DIFF`, `DECLINED` (outside what it supports, e.g. pellet-rs on
-non-EL, ELK on incoherent ontologies), `UNAVAILABLE`, `ERROR` or `TIMEOUT`; exit status 1 when a
+non-EL), `UNAVAILABLE`, `ERROR` or `TIMEOUT`; exit status 1 when a
 reasoner named by `--fail-on` (default pellet-rs) has a `DIFF`. Binaries: `$PELLET_RS` (default
 `target/release/pellet-rs`, build with `cargo build --release`), `$WHELK`, `$ROBOT`, `$HERMIT`.
 
@@ -82,9 +82,10 @@ reasoner named by `--fail-on` (default pellet-rs) has a `DIFF`. Binaries: `$PELL
 |---|---|---|
 | pellet-rs | `pellet-rs classify --format tsv [--catalog C]` (`--catalog` for ontologies with imports) | exit 2 (not EL) is `DECLINED` |
 | whelk | `whelk -i F --subsumptions --include-tautologies --include-owl-thing` | reads RDF/XML or OWL/XML only; other syntaxes are converted with ROBOT; its output has XML entities in IRIs, undone before comparing |
-| elk | `robot reason --reasoner ELK`, inferred SubClassOf/EquivalentClasses read back from OWL/XML and closed transitively | ROBOT refuses incoherent ontologies, so those are `DECLINED` |
+| elk | `oracle/ElkTsv.java` (ELK through the OWL API, on the jar next to `robot`; compiled with `javac` on first use; `$ROBOT_JAR`), same TSV as the Pellet oracle, with `type` lines | works on incoherent ontologies (unsatisfiable classes reported), which `robot reason` refuses; imports via a ROBOT merge |
 | hermit-rs | `hermit -c` (direct hierarchy, functional syntax), closed transitively | classes mentioned nowhere in its output are not judged |
 | rustdl | not implemented | no classify command (TASK-90) |
 
-Follow-ups: TASK-90 (rustdl), TASK-91 (ELK on incoherent ontologies, type cross-checks, W3C oracles,
-a full triage run).
+Oracle TSVs for the W3C wg cases and whelk fixtures come from `oracle/run_fixtures.sh` (one docker container,
+`--memory=6g`, one java at a time); `whelk/go-extract` has none (Pellet runs out of memory). The full run and its
+triage are in `docs/reports/differential-triage.md`. Follow-ups: TASK-90 (rustdl).

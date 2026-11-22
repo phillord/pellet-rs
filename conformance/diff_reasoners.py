@@ -2,11 +2,12 @@
 """Differential test: classify ontologies with several reasoners and diff against Pellet.
 
 Pellet (the oracle TSV, oracle/PelletTsv.java) is the ground truth. pellet-rs is the system
-under test; whelk-rs, ELK (via ROBOT), hermit-rs and rustdl are cross-checks. Every reasoner
+under test; whelk-rs, ELK (oracle/ElkTsv.java on ROBOT's jar), hermit-rs and rustdl are cross-checks. Every reasoner
 is normalised to the oracle TSV conventions (full IRIs; lines `consistent`, `unsat`, `sub`,
 `type`; `sub` = all entailed named superclasses incl. equivalents and owl:Thing, for
 satisfiable classes only, never reflexive) and compared section by section. A reasoner is
-only judged on the sections it provides (whelk, ELK and hermit-rs give no `type` lines).
+only judged on the sections it provides (whelk and hermit-rs give no `type` lines; pellet-rs none yet).
+`type` lines are compared against Pellet only: ELK (oracle/ElkTsv.java) is the one cross-check that gives them.
 
 Usage:
   diff_reasoners.py [options] ONTOLOGY...      files; oracle TSV from --oracle-dir/STEM.tsv
@@ -21,9 +22,9 @@ Options:
   --fail-on LIST         reasoners whose mismatch gives exit status 1 (default pellet-rs)
 Imports: Pellet's oracle TSV reads the local import closure (corpus/data/imports/catalog.xml, made by
 corpus/fetch_imports.py). Ontologies that declare imports (corpus/imports.lock.tsv, first_seen_in) are given
-the same closure for every reasoner: pellet-rs gets `--catalog`, ELK runs `robot --catalog`, and whelk and
+the same closure for every reasoner: pellet-rs gets `--catalog`, and ELK, whelk and
 hermit-rs read a ROBOT merge of the closure (they do not follow imports themselves). rustdl is unavailable.
-Binaries: $PELLET_RS, $WHELK, $ROBOT, $HERMIT override the default locations (see BIN below).
+Binaries: $PELLET_RS, $WHELK, $ROBOT (also $ROBOT_JAR), $HERMIT override the default locations (see BIN below).
 Default pellet-rs: the newest of target/release/pellet-rs here and in ../main; a warning is
 printed if sources are newer than it. Build with `cargo build --release` in the worktree.
 Before the first pellet-rs run the binary must pass a sanity check (`--version`, and classifying
@@ -34,8 +35,7 @@ Outcomes per reasoner: OK, DIFF (n mismatching lines), DECLINED (outside what it
 UNAVAILABLE (adapter not implemented or binary missing), ERROR, TIMEOUT.
 Exit status: 0 no mismatch among --fail-on, 1 a mismatch, ERROR or UNAVAILABLE there, 2 usage or missing oracle.
 """
-import argparse, csv, functools, html, json, os, re, shutil, subprocess, sys, tempfile
-import xml.etree.ElementTree as ET
+import argparse, atexit, csv, functools, html, json, os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -95,8 +95,11 @@ class Skip(Exception):
 class Classification:
     """consistent flag, unsat/sub sets, optional type set, optional vocabulary."""
 
-    def __init__(self, consistent=True, unsat=(), sub=(), types=None, vocab=None):
-        self.consistent, self.unsat, self.sub = consistent, set(unsat), set(sub)
+    def __init__(self, consistent=True, unsat=(), sub=(), types=None, vocab=None, empty=False):
+        """`empty`: the reasoner printed nothing at all, which is the right answer only for a flat
+        hierarchy (no classes, or every class directly under owl:Thing, nothing unsatisfiable or
+        equivalent); `diff` then demands that of Pellet's answer too."""
+        self.consistent, self.unsat, self.sub, self.empty = consistent, set(unsat), set(sub), empty
         self.types, self.vocab = (None if types is None else set(types)), vocab
 
     @staticmethod
@@ -142,6 +145,9 @@ class Classification:
             out.append("consistent: got %s, Pellet %s" % (self.consistent, truth.consistent))
         if not (self.consistent and truth.consistent):
             return out
+        nonflat = [p for p in truth.sub if p[1] != THING]
+        if self.empty and (truth.unsat or nonflat):
+            out.append("no output, but Pellet has %d unsat and %d non-owl:Thing sub lines" % (len(truth.unsat), len(nonflat)))
         known = (lambda x: True) if self.vocab is None else (lambda x: x in self.vocab)
         sections = [("unsat", self.unsat, {x for x in truth.unsat if known(x)}),
                     ("sub", self.sub, {p for p in truth.sub if known(p[0]) and known(p[1])})]
@@ -306,13 +312,17 @@ def pellet_rs(path, timeout, work):
 
 
 def whelk(path, timeout, work):
-    path = as_format(path, work, ("owl", "owx", "rdf"), "whelk")
+    # OWL/XML goes through ROBOT too: whelk resolves relative IRIs against xml:base differently from the
+    # OWL API (Pellet's reader): base `...#` + `#X` gives `##X`, base `.../` + `#X` gives `.../#X`.
+    path = as_format(path, work, ("owl", "rdf"), "whelk")
     p = run([BIN["whelk"], "-i", path, "--subsumptions", "--include-tautologies", "--include-owl-thing"],
             timeout, "whelk")
     if p.returncode != 0:
         raise Skip("ERROR", last_line(p.stderr))
     # whelk prints IRIs with XML entities still in them (`&apos;`); undo that, it is not a reasoning result
     lines = [l for l in html.unescape(p.stdout).splitlines() if l.strip()]
+    if not lines and not p.stderr.strip():
+        return Classification(vocab={THING, NOTHING}, empty=True)  # flat hierarchy: nothing to print
     if not lines or any(l.count("\t") != 1 for l in lines):
         raise Skip("ERROR", "whelk output not recognised: " + last_line(p.stdout))
     table = {tuple(l.split("\t")) for l in lines}
@@ -324,45 +334,40 @@ def whelk(path, timeout, work):
     return Classification(True, unsat, sub, None, vocab={x for p in table for x in p} | {THING, NOTHING})
 
 
+_elk_classes = {}
+
+
+def elk_command():
+    """Command prefix that runs oracle/ElkTsv.java against the ELK inside ROBOT's jar (compiled once per
+    run into a temporary directory). Raises Skip if there is no jar or no javac."""
+    if "cmd" not in _elk_classes:
+        robot = shutil.which(BIN["robot"]) or BIN["robot"]
+        jar = os.environ.get("ROBOT_JAR") or os.path.join(os.path.dirname(os.path.realpath(robot)), "robot.jar")
+        if not os.path.exists(jar):
+            raise Skip("UNAVAILABLE", "robot.jar not found at %s (set $ROBOT_JAR)" % jar)
+        if shutil.which("javac") is None:
+            raise Skip("UNAVAILABLE", "javac not found (needed to build oracle/ElkTsv.java)")
+        classes = tempfile.mkdtemp(prefix="elktsv-")
+        atexit.register(shutil.rmtree, classes, True)
+        p = run(["javac", "-nowarn", "-cp", jar, "-d", classes, os.path.join(REPO, "oracle", "ElkTsv.java")], 300, "javac")
+        if p.returncode != 0:
+            raise Skip("ERROR", "cannot build ElkTsv: " + last_line(p.stderr))
+        _elk_classes["cmd"] = ["java", "-Xmx3g", "-cp", jar + os.pathsep + classes, "ElkTsv"]
+    return _elk_classes["cmd"]
+
+
 def elk(path, timeout, work):
-    """ROBOT's ELK writes the direct inferred hierarchy (SubClassOf and EquivalentClasses
-    between named classes, as OWL/XML); closed here."""
-    out = os.path.join(work, "elk-inferred.owx")
-    catalog = imports_catalog(path)
-    p = run([BIN["robot"]] + (["--catalog", catalog] if catalog else []) +
-            ["reason", "--reasoner", "ELK", "--input", path, "--axiom-generators", "SubClass EquivalentClass",
-             "--exclude-tautologies", "true", "--equivalent-classes-allowed", "all", "--output", out],
-            timeout, "robot")
+    """ELK through the OWL API (oracle/ElkTsv.java, same TSV as the Pellet oracle). Not `robot reason`,
+    which refuses incoherent ontologies. ELK also gives `type` lines, judged against Pellet's."""
+    cmd = elk_command()
+    path = as_format(path, work, ("owx", "owl", "ofn", "rdf"), "elk")
+    p = run(cmd + [path], timeout, "ELK")
     if p.returncode != 0:
-        msg = last_line(p.stderr + p.stdout)
-        # ROBOT refuses incoherent ontologies (unsatisfiable classes) outright
-        raise Skip("DECLINED" if "unsatisfiable" in msg or "nconsistent" in msg else "ERROR", msg)
-    ns = "{http://www.w3.org/2002/07/owl#}"
+        raise Skip("ERROR", next((l[:200] for l in p.stderr.splitlines() if "Exception" in l), last_line(p.stderr)))
     try:
-        root = ET.parse(out).getroot()
-    except (ET.ParseError, OSError) as e:
-        raise Skip("ERROR", "robot output not recognised: %s" % e)
-    if root.tag != "{http://www.w3.org/2002/07/owl#}Ontology":
-        raise Skip("ERROR", "robot output not recognised: root is %s" % root.tag)
-    base = root.get("{http://www.w3.org/XML/1998/namespace}base", "")
-    prefixes = {p.get("name"): p.get("IRI") for p in root.findall(ns + "Prefix")}
-    def iri(e):
-        if e.get("abbreviatedIRI"):
-            pre, _, local = e.get("abbreviatedIRI").partition(":")
-            return prefixes[pre] + local
-        full = e.get("IRI")
-        return base + full if full.startswith("#") else full
-    named = lambda es: [iri(e) for e in es]
-    equiv, subs = [], []
-    for ax in root.findall(ns + "EquivalentClasses"):
-        cs = ax.findall(ns + "Class")
-        if len(cs) == len(list(ax)) and cs:
-            equiv.append(named(cs))
-    for ax in root.findall(ns + "SubClassOf"):
-        cs = list(ax)
-        if len(cs) == 2 and all(c.tag == ns + "Class" for c in cs):
-            subs.append((iri(cs[0]), iri(cs[1])))
-    return from_direct_axioms(equiv, subs)
+        return Classification.from_tsv(p.stdout)
+    except ValueError as e:
+        raise Skip("ERROR", "ELK output not recognised: %s" % e)
 
 
 def hermit_rs(path, timeout, work):
@@ -383,6 +388,8 @@ def hermit_rs(path, timeout, work):
             args = re.findall(r"<([^>]+)>", m.group(2))
             (equiv.append(args) if m.group(1) == "EquivalentClasses" else subs.append(tuple(args)))
     if not equiv and not subs:
+        if not p.stdout.strip() and not p.stderr.strip():
+            return Classification(vocab={THING, NOTHING}, empty=True)  # flat hierarchy: nothing to print
         raise Skip("ERROR", "hermit-rs output not recognised: " + last_line(p.stdout))
     return from_direct_axioms(equiv, subs)
 
@@ -405,16 +412,21 @@ def find_oracle(path, oracle_dir, entry_id=None):
     return next((c for c in cands if os.path.isfile(c) and c != path), None)
 
 
+ROOTS = {"data": os.path.join(REPO, "corpus", "data"),   # manifest roots; whelk-rs fixtures live in the workspace
+         "whelk": os.environ.get("WHELK_RS_FIXTURES") or os.path.join(ROOT, "whelk-rs/master/src/data/inference-tests")}
+
+
 def corpus_targets(substr, oracle_dir):
     """(id, ontology path, oracle path) for manifest entries that have an oracle TSV."""
     with open(os.path.join(REPO, "corpus", "manifest.json")) as f:
         manifest = json.load(f)
     for e in manifest["entries"]:
-        if e["root"] != "data" or substr not in e["id"]:
+        base = ROOTS.get(e["root"])
+        if base is None or substr not in e["id"]:
             continue
         oracle = find_oracle(e["path"], oracle_dir, e["id"])
         if oracle:
-            yield e["id"], os.path.join(REPO, "corpus", "data", e["path"]), oracle
+            yield e["id"], os.path.join(base, e["path"]), oracle
 
 
 def check(name, path, truth, args, work, keep):

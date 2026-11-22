@@ -100,9 +100,22 @@ class PelletRs(Base):
 
 class OtherAdapters(Base):
     def test_whelk_bad_output_is_error(self):
-        for body in ["echo 'not implemented yet'\n", "exit 0\n"]:
-            bad = fake(self.tmp.name, "whelk", body)
-            self.assertEqual(self.run_check("whelk", bad)[0], "ERROR", body)
+        bad = fake(self.tmp.name, "whelk", "echo 'not implemented yet'\n")
+        self.assertEqual(self.run_check("whelk", bad)[0], "ERROR")
+
+    def test_empty_output_is_right_only_for_a_flat_hierarchy(self):
+        silent = fake(self.tmp.name, "whelk", "exit 0\n")
+        status, lines = self.run_check("whelk", silent)  # small.ofn has classes and subsumptions
+        self.assertEqual(status, "DIFF")
+        self.assertIn("no output", lines[0])
+        flat = d.Classification(sub={("http://x/A", d.THING)})
+        self.assertEqual(d.Classification(vocab=set(), empty=True).diff(flat), [])
+        deep = d.Classification(sub={("http://x/A", "http://x/B")})
+        self.assertEqual(len(d.Classification(vocab=set(), empty=True).diff(deep)), 1)
+
+    def test_hermit_empty_output_is_judged_the_same_way(self):
+        d.BIN["hermit"] = fake(self.tmp.name, "hermit", "exit 0\n")
+        self.assertEqual(d.check("hermit-rs", SMALL_OFN, truth(), ARGS, self.tmp.name, None)[0], "DIFF")
 
     def test_hermit_bad_output_is_error(self):
         bad = fake(self.tmp.name, "hermit", "echo 'nothing useful'\n")
@@ -110,11 +123,33 @@ class OtherAdapters(Base):
         status, _ = d.check("hermit-rs", SMALL_OFN, truth(), ARGS, self.tmp.name, None)
         self.assertEqual(status, "ERROR")
 
+    def fake_elk(self, body):
+        """Run ELK as `fake <file>` instead of java -cp ... ElkTsv."""
+        d._elk_classes["cmd"] = [fake(self.tmp.name, "elk", body)]
+        self.addCleanup(d._elk_classes.clear)
+
     def test_elk_bad_output_is_error(self):
-        bad = fake(self.tmp.name, "robot", "exit 0\n")  # writes no output file
-        d.BIN["robot"] = bad
+        self.fake_elk("echo 'nothing useful'\n")
         status, _ = d.check("elk", SMALL_OFN, truth(), ARGS, self.tmp.name, None)
         self.assertEqual(status, "ERROR")
+
+    def test_elk_tsv_is_compared_including_types(self):
+        indiv = os.path.join(os.path.dirname(SMALL_TSV), "indiv.tsv")
+        with open(indiv) as f:
+            want = d.Classification.from_tsv(f.read())
+        self.fake_elk("cat %s\n" % indiv)
+        self.assertEqual(d.check("elk", SMALL_OFN, want, ARGS, self.tmp.name, None)[0], "OK")
+        # ELK judged on `type`: dropping the type lines is a DIFF
+        self.fake_elk("grep -v '^type' %s\n" % indiv)
+        status, lines = d.check("elk", SMALL_OFN, want, ARGS, self.tmp.name, None)
+        self.assertEqual(status, "DIFF")
+        self.assertTrue(all(l.startswith("type: missing") for l in lines))
+
+    def test_elk_reports_unsatisfiable_classes_instead_of_declining(self):
+        self.fake_elk("printf 'consistent\\ttrue\\nunsat\\thttp://x/A\\n'\n")
+        status, lines = d.check("elk", SMALL_OFN, truth(), ARGS, self.tmp.name, None)
+        self.assertEqual(status, "DIFF")
+        self.assertIn("unsat: unexpected http://x/A", lines)
 
 
 class ExitStatus(Base):
