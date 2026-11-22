@@ -1,4 +1,5 @@
-//! Asserted class axioms (Pellet `tbox`; absorption and unfolding come later).
+//! Asserted class axioms (Pellet `tbox`) and, in [`unfolder`], the DL phase's unfolding
+//! TBox (Pellet's `TBoxExpImpl` with `TuBox`; GCI absorption is TASK-67).
 //!
 //! The EL classifier reads the raw asserted axioms (architecture, section 2),
 //! so this stores them as loaded, after Pellet's load-time normalisation
@@ -6,8 +7,11 @@
 
 use crate::terms::TermId;
 
+pub mod tu;
+pub mod unfolder;
+
 /// One asserted class axiom over terms of the owning knowledge base.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Axiom {
     SubClassOf {
         sub: TermId,

@@ -1,0 +1,249 @@
+//! The unfoldable part of the TBox (Pellet `TuBox` and `TermDefinition`).
+//!
+//! A definition `A subClassOf D` or `A equivalentTo D` whose name `A` has no cyclic
+//! dependency on itself can be applied lazily: when `A` (or, for an equivalence, `not A`)
+//! appears in a node label, the tableau adds the unfolded body. A definition that would
+//! make `A` depend on itself is refused, and the caller keeps it as a general axiom.
+//!
+//! Names are `Class` terms or `Top` (Pellet treats `owl:Thing` as a primitive name, which
+//! is how `Top subClassOf all(r, C)` reaches range absorption). Bodies are stored and
+//! unfolded in negation normal form ([`Terms::nnf`]), where Pellet uses its own
+//! `normalize` (`some` as `not all not`, `or` as `not and not`).
+
+use std::collections::{HashMap, HashSet};
+
+use crate::terms::{RoleExpr, Term, TermId, Terms};
+
+/// Which kind of definition an axiom is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefKind {
+    SubClassOf,
+    Equivalent,
+}
+
+/// All the definitions of one name (Pellet `TermDefinition`).
+#[derive(Debug, Default)]
+struct TermDefinition {
+    sub: Vec<TermId>,
+    eq: Vec<TermId>,
+    /// Every name mentioned in any body, under restrictions too.
+    dependencies: HashSet<TermId>,
+}
+
+impl TermDefinition {
+    /// A new definition of kind `kind` is acceptable only while the name is primitive, or
+    /// (for a subclass axiom) has only subclass definitions: an equivalence must be the only
+    /// definition.
+    fn accepts(&self, kind: DefKind) -> bool {
+        self.eq.is_empty() && (self.sub.is_empty() || kind == DefKind::SubClassOf)
+    }
+
+    fn add(&mut self, kind: DefKind, body: TermId) -> bool {
+        let list = match kind {
+            DefKind::SubClassOf => &mut self.sub,
+            DefKind::Equivalent => &mut self.eq,
+        };
+        if list.contains(&body) {
+            return false;
+        }
+        list.push(body);
+        true
+    }
+}
+
+/// A range absorbed from `Top subClassOf all(r, C)`; the caller hands it to the role box.
+pub type Range = (RoleExpr, TermId);
+
+/// Unfoldable definitions and their normalised unfolding map (Pellet `TuBox`).
+#[derive(Debug, Default)]
+pub struct TuBox {
+    defs: HashMap<TermId, TermDefinition>,
+    /// Names whose definitions changed since the last [`TuBox::normalize`].
+    dirty: HashSet<TermId>,
+    unfolding: HashMap<TermId, Vec<TermId>>,
+}
+
+impl TuBox {
+    /// Number of names with a definition.
+    pub fn len(&self) -> usize {
+        self.defs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.defs.is_empty()
+    }
+
+    pub fn contains(&self, name: TermId) -> bool {
+        self.defs.contains_key(&name)
+    }
+
+    /// True if `name` has no equivalence definition (Pellet `TermDefinition.isPrimitive`).
+    pub fn is_primitive(&self, name: TermId) -> bool {
+        self.defs.get(&name).is_none_or(|d| d.eq.is_empty())
+    }
+
+    /// Add the definition without any check (Pellet `addDef`; the absorption steps use this
+    /// for definitions they know are safe). False if it was already present.
+    pub fn add_def(&mut self, terms: &Terms, kind: DefKind, name: TermId, body: TermId) -> bool {
+        let td = self.defs.entry(name).or_default();
+        let added = td.add(kind, body);
+        if added {
+            collect_names(terms, body, &mut td.dependencies);
+            self.dirty.insert(name);
+        }
+        added
+    }
+
+    /// Add the definition if `name` is a primitive name that can take it and `name` does not
+    /// end up depending on itself (Pellet `addIfUnfoldable`). Otherwise leave the TBox
+    /// unchanged and return false.
+    pub fn add_if_unfoldable(
+        &mut self,
+        terms: &Terms,
+        kind: DefKind,
+        name: TermId,
+        body: TermId,
+    ) -> bool {
+        if !is_name(terms, name) {
+            return false;
+        }
+        if let Some(td) = self.defs.get(&name) {
+            if !td.accepts(kind) {
+                return false;
+            }
+        }
+        let mut dependencies = HashSet::new();
+        collect_names(terms, body, &mut dependencies);
+        // Fast check: nothing new, and the existing dependencies passed the check already.
+        let known = self.defs.get(&name).map(|d| &d.dependencies);
+        if !known.is_some_and(|k| dependencies.is_subset(k)) {
+            let mut seen = HashSet::new();
+            if dependencies
+                .iter()
+                .any(|&d| self.reaches(d, name, &mut seen))
+            {
+                return false;
+            }
+        }
+        self.add_def(terms, kind, name, body)
+    }
+
+    /// True if `target` is reachable from `start` through definition dependencies
+    /// (Pellet `findTarget`). `seen` is shared between calls for the same target.
+    fn reaches(&self, start: TermId, target: TermId, seen: &mut HashSet<TermId>) -> bool {
+        let mut stack = vec![start];
+        while let Some(current) = stack.pop() {
+            if !seen.insert(current) {
+                continue;
+            }
+            if current == target {
+                return true;
+            }
+            if let Some(td) = self.defs.get(&current) {
+                if td.dependencies.contains(&target) {
+                    return true;
+                }
+                stack.extend(td.dependencies.iter().copied());
+            }
+        }
+        false
+    }
+
+    /// The terms to add to a node containing `c`, after [`TuBox::normalize`].
+    pub fn unfold(&self, c: TermId) -> &[TermId] {
+        self.unfolding.get(&c).map_or(&[], Vec::as_slice)
+    }
+
+    /// Rebuild the unfolding map for the names changed since the last call (Pellet
+    /// `normalize`). For `C equivalentTo D`, `C` unfolds to `D` and `not C` to `not D`; for
+    /// `C subClassOf D`, `C` unfolds to `D`. Then `Top subClassOf all(r, C)` is absorbed into
+    /// ranges: the returned list holds those ranges, and they are removed from the unfolding
+    /// of `Top`.
+    ///
+    /// Pellet (`absorbRanges`) leaves the absorbed `all` in the unfolding of `Top` unless
+    /// nothing else is there; that is redundant, so it is dropped here.
+    pub fn normalize(&mut self, terms: &mut Terms) -> Vec<Range> {
+        let dirty: Vec<TermId> = self.dirty.drain().collect();
+        for name in dirty {
+            let td = &self.defs[&name];
+            let not_name = terms.not(name);
+            let (sub, eq) = (td.sub.clone(), td.eq.clone());
+            let mut unfold = Vec::new();
+            if eq.is_empty() {
+                self.unfolding.remove(&not_name);
+            } else {
+                let mut unfold_not = Vec::new();
+                for body in eq {
+                    let positive = terms.nnf(body);
+                    unfold.push(positive);
+                    let negated = terms.not(positive);
+                    unfold_not.push(terms.nnf(negated));
+                }
+                self.unfolding.insert(not_name, unfold_not);
+            }
+            unfold.extend(sub.into_iter().map(|b| terms.nnf(b)));
+            if unfold.is_empty() {
+                self.unfolding.remove(&name);
+            } else {
+                self.unfolding.insert(name, unfold);
+            }
+        }
+        self.absorb_ranges(terms)
+    }
+
+    fn absorb_ranges(&mut self, terms: &mut Terms) -> Vec<Range> {
+        let top = terms.top();
+        let Some(unfold_top) = self.unfolding.remove(&top) else {
+            return Vec::new();
+        };
+        let mut ranges = Vec::new();
+        let mut kept = Vec::new();
+        for term in unfold_top {
+            match terms.get(term).clone() {
+                Term::All(r, c) => ranges.push((r, c)),
+                Term::And(operands) => {
+                    let mut rest = Vec::new();
+                    for &op in operands.iter() {
+                        match *terms.get(op) {
+                            Term::All(r, c) => ranges.push((r, c)),
+                            _ => rest.push(op),
+                        }
+                    }
+                    if !rest.is_empty() {
+                        kept.push(terms.and(rest));
+                    }
+                }
+                _ => kept.push(term),
+            }
+        }
+        if !kept.is_empty() {
+            self.unfolding.insert(top, kept);
+        }
+        ranges
+    }
+}
+
+/// Names Pellet counts as primitive (arity 0 terms): classes and `Top`.
+fn is_name(terms: &Terms, t: TermId) -> bool {
+    matches!(terms.get(t), Term::Class(_) | Term::Top)
+}
+
+/// Add every name in `t` to `out`, under restrictions too (Pellet `findPrimitives`).
+/// `Bottom` is `not(Top)` in Pellet, so it contributes `Top`. Nominals and `Self` have none.
+fn collect_names(terms: &Terms, t: TermId, out: &mut HashSet<TermId>) {
+    match terms.get(t) {
+        Term::Top | Term::Class(_) => {
+            out.insert(t);
+        }
+        Term::Bottom => {
+            out.insert(terms.top());
+        }
+        Term::Nominal(_) | Term::SelfRestriction(_) => {}
+        Term::Not(c)
+        | Term::Some(_, c)
+        | Term::All(_, c)
+        | Term::Min(_, _, c)
+        | Term::Max(_, _, c) => collect_names(terms, *c, out),
+        Term::And(ops) | Term::Or(ops) => ops.iter().for_each(|&o| collect_names(terms, o, out)),
+    }
+}

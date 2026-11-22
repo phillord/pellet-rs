@@ -1,0 +1,13 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/acyclic>
+SubClassOf(:A :B)
+SubClassOf(:B ObjectSomeValuesFrom(:r :C))
+SubClassOf(:A ObjectUnionOf(:D :E))
+SubClassOf(:A ObjectMaxCardinality(2 :r :C))
+EquivalentClasses(:F ObjectIntersectionOf(:A :D))
+EquivalentClasses(ObjectIntersectionOf(:B :C) :G)
+SubClassOf(:S owl:Nothing)
+SubClassOf(:H ObjectAllValuesFrom(:r ObjectComplementOf(:C)))
+SubClassOf(owl:Thing ObjectAllValuesFrom(:s :Q))
+)
