@@ -256,10 +256,13 @@ impl Classifier<'_> {
             return;
         }
 
-        let supers: Vec<_> = self.concepts.super_classes(sup).collect();
+        // Passing on only the direct super classes of `sup` is enough: each
+        // inherited one is then passed on by the pair that gave it. Passing
+        // on all of them made a chain of n classes cost n^3.
+        let supers: Vec<_> = self.concepts.direct_super_classes(sup).collect();
         for sup_of_sup in supers {
-            if sup_of_sup != sup {
-                self.add_to_queue(sub, sup_of_sup);
+            if sup_of_sup != sup && self.concepts.add_inherited_super_class(sub, sup_of_sup) {
+                self.queue.push_back((sub, sup_of_sup));
             }
         }
 
@@ -495,6 +498,36 @@ mod tests {
         assert_eq!(supers(body, "A"), names(&["B", "C", "D"]));
         assert_eq!(supers(body, "D"), names(&["C"]));
         assert_eq!(supers(body, "C"), names(&["D"]));
+    }
+
+    /// A chain of n classes once cost n^3 (1000 classes took 19 s in a debug
+    /// build); it is now quadratic only in the size of the result. The bound
+    /// is far above the run time (about 1 s) and below what n^3 would take.
+    #[test]
+    fn a_long_subclass_chain_saturates_quickly() {
+        let n = 1500;
+        let body: String = (1..n)
+            .map(|i| format!("SubClassOf(:C{} :C{i}) ", i - 1))
+            .collect();
+        let ontology = parse_ofn(&body);
+        let mut kb = load(&ontology).kb;
+        let roles = kb.prepare_roles();
+        let classes: Vec<_> = kb.classes().map(|(c, _)| c).collect();
+        let start = std::time::Instant::now();
+        let sat = saturate(&mut kb.terms, &kb.tbox, &roles, classes.iter().copied()).unwrap();
+        assert!(start.elapsed().as_secs() < 20, "took {:?}", start.elapsed());
+        let named: Vec<_> = kb.classes().map(|(c, iri)| (c, iri.to_string())).collect();
+        let [first, last] = [0, n - 1].map(|i| {
+            let (class, _) = named
+                .iter()
+                .find(|(_, iri)| iri.ends_with(&format!("#C{i}")))
+                .unwrap();
+            sat.concepts.find(kb.terms.class(*class)).unwrap()
+        });
+        assert!(sat.concepts.has_super_class(first, last));
+        assert!(!sat.concepts.has_super_class(last, first));
+        // Itself, Top and every class after it.
+        assert_eq!(sat.concepts.super_classes(first).count(), n + 1);
     }
 
     #[test]

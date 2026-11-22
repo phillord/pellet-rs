@@ -20,6 +20,9 @@ type Edges = HashMap<RoleExpr, HashSet<ConceptId>>;
 struct ConceptInfo {
     term: TermId,
     super_classes: HashSet<ConceptId>,
+    /// The super classes that were not found by following other super classes
+    /// (the rest of `super_classes` is their transitive closure).
+    direct_super_classes: HashSet<ConceptId>,
     predecessors: Edges,
     /// Only kept when the arena stores successors (complex roles).
     successors: Option<Edges>,
@@ -63,6 +66,7 @@ impl Concepts {
         self.infos.push(ConceptInfo {
             term,
             super_classes: HashSet::new(),
+            direct_super_classes: HashSet::new(),
             predecessors: Edges::new(),
             successors: self.store_successors.then(Edges::new),
         });
@@ -91,9 +95,20 @@ impl Concepts {
         (0..self.infos.len() as u32).map(ConceptId)
     }
 
-    /// Record `sup` as a super class of `c`; false if it already was.
-    pub fn add_super_class(&mut self, c: ConceptId, sup: ConceptId) -> bool {
+    /// Record `sup` as a super class of `c` that follows from the super
+    /// classes of another super class of `c`; false if it already was one.
+    pub fn add_inherited_super_class(&mut self, c: ConceptId, sup: ConceptId) -> bool {
         self.info_mut(c).super_classes.insert(sup)
+    }
+
+    /// Record `sup` as a super class of `c` found by another rule, which the
+    /// concepts below `c` do not yet get through `c`'s other super classes.
+    /// False if it already was a super class (the rules for it have run or
+    /// are queued).
+    pub fn add_super_class(&mut self, c: ConceptId, sup: ConceptId) -> bool {
+        let info = self.info_mut(c);
+        info.direct_super_classes.insert(sup);
+        info.super_classes.insert(sup)
     }
 
     pub fn has_super_class(&self, c: ConceptId, sup: ConceptId) -> bool {
@@ -102,6 +117,13 @@ impl Concepts {
 
     pub fn super_classes(&self, c: ConceptId) -> impl Iterator<Item = ConceptId> + '_ {
         self.info(c).super_classes.iter().copied()
+    }
+
+    /// The super classes of `c` that were added with [`Concepts::add_super_class`]:
+    /// all super classes of `c` follow from them and from the super classes
+    /// of those, so these are all that need passing on to `c`'s subclasses.
+    pub fn direct_super_classes(&self, c: ConceptId) -> impl Iterator<Item = ConceptId> + '_ {
+        self.info(c).direct_super_classes.iter().copied()
     }
 
     /// Record the edge `pred -p-> succ`; false if it already existed.

@@ -135,8 +135,8 @@ fn the_reasoner_declines_and_recovers() {
 }
 
 /// A chain of classes, classified on the test thread. How deep it can be made is limited by
-/// the saturation, which is cubic in the length of a chain; the recursion limits are tested
-/// in the unit tests of the taxonomy builder and printer.
+/// the saturation, which is quadratic in the length of a chain (it stores every subsumer); the
+/// recursion limits are tested in the unit tests of the taxonomy builder and printer.
 #[test]
 fn a_long_chain_classifies() {
     let n = 300;
