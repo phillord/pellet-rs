@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use common::corpus_dir;
 use common::runner::{known_failures, regressions, report, run_all, Case, Status};
-use pellet::reasoner::NullReasoner;
+use pellet::reasoner::PelletReasoner;
 use serde_json::{json, Value};
 
 fn export_dir() -> PathBuf {
@@ -143,16 +143,16 @@ fn w3c_gate_el_then_dl() {
     let limit = time_limit();
     let (el, dl): (Vec<Value>, Vec<Value>) =
         entries.into_iter().partition(|e| has_profile(e, "EL"));
-    let make = || -> Box<dyn pellet::reasoner::Reasoner + Send> { Box::new(NullReasoner) };
+    let make = || -> Box<dyn pellet::reasoner::Reasoner + Send> { Box::new(PelletReasoner) };
 
     let blessing = std::env::var("W3C_BLESS").is_ok();
     let el_cases = run_all(&manifest, &el, &known, &make, limit);
-    report("w3c EL (null)", &el_cases);
+    report("w3c EL (pellet-rs)", &el_cases);
     if !blessing {
         assert_no_regressions("EL profile", &el_cases);
     }
     let dl_cases = run_all(&manifest, &dl, &known, &make, limit);
-    report("w3c other DL (null)", &dl_cases);
+    report("w3c other DL (pellet-rs)", &dl_cases);
     if blessing {
         bless(&known_path(), &known, &[&el_cases, &dl_cases]);
         return;

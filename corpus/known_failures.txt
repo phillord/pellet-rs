@@ -1,2 +1,3 @@
 # Conformance cases expected to fail: one manifest id per line, optional "# reason".
 # Remove a line when its case starts passing (the runner reports "UnexpectedPass").
+wg/WebOnt-Nothing-001 # horned-owl RDF reader drops the <owl:Nothing/> individual (horned-owl backlog TASK-52); recheck when fixed
