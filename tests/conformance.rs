@@ -8,14 +8,15 @@
 mod common;
 
 use serde_json::Value;
-use std::sync::{mpsc, Arc};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use common::runner::{
     known_failures, regressions, report, run_all, run_all_limited, Case, CaseLimits, Status,
+    SLOW_CASES,
 };
-use common::{corpus_dir, load, read_manifest, resolve};
-use pellet::reasoner::{NullReasoner, PelletReasoner, Reasoner};
+use common::{corpus_dir, read_manifest};
+use pellet::reasoner::{NullReasoner, PelletReasoner};
 
 #[test]
 fn runs_end_to_end_with_null_reasoner() {
@@ -44,16 +45,6 @@ fn runs_end_to_end_with_null_reasoner() {
         .collect();
     assert!(bad.is_empty(), "harness load errors: {bad:?}");
 }
-
-/// Cases that legitimately need longer than the default limit: `(id, seconds, reason)`.
-/// Sized for a release build. FTC is over 15 minutes in a debug build (TASK-89), so a debug
-/// run skips these unless `CONFORMANCE_SLOW=1`; a release run always includes them
-/// (`cargo test --release --test conformance`).
-const SLOW_CASES: &[(&str, u64, &str)] = &[(
-    "corpus/FTC",
-    900,
-    "836,341 subsumptions; far too slow for a debug build (TASK-89)",
-)];
 
 /// The default per-case limit is 60s, or `CONFORMANCE_TIMEOUT_SECS`. `SLOW_CASES` overrides
 /// it for named cases, so the env var does not shorten those.
@@ -128,76 +119,4 @@ fn pellet_rs_over_the_el_corpus() {
         bad.len(),
         bad.join("\n")
     );
-}
-
-/// Opt-in (`CORPUS_FULL=1`, the data is big): classify every BioPortal ontology, one at a
-/// time with `CORPUS_TIMEOUT_SECS` (default 60) each, and report how many were classified,
-/// declined as unsupported, or failed. No oracle results are needed, so this only checks that
-/// the reasoner terminates without panicking; the comparison with Pellet is the oracle case
-/// of `pellet_rs_over_the_el_corpus`, which runs once `oracle/run.sh` has made the results.
-#[test]
-fn pellet_rs_terminates_on_the_bioportal_corpus() {
-    if std::env::var("CORPUS_FULL").is_err() || !corpus_dir().join("data").exists() {
-        eprintln!("skipping: set CORPUS_FULL=1 (and build corpus/data)");
-        return;
-    }
-    let limit = Duration::from_secs(
-        std::env::var("CORPUS_TIMEOUT_SECS")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(60),
-    );
-    let manifest = read_manifest();
-    let (mut done, mut declined, mut bad) = (0, 0, Vec::new());
-    for e in manifest["entries"].as_array().unwrap() {
-        let id = e["id"].as_str().unwrap().to_string();
-        if !id.starts_with("corpus/") {
-            continue;
-        }
-        let path = resolve(
-            &manifest,
-            e["root"].as_str().unwrap(),
-            e["path"].as_str().unwrap(),
-        );
-        let format = e["format"].as_str().unwrap().to_string();
-        let (tx, rx) = mpsc::channel();
-        let start = Instant::now();
-        let spawned = std::thread::Builder::new()
-            .stack_size(64 << 20)
-            .spawn(move || {
-                let result = load(&path, &format)
-                    .map_err(|m| format!("load: {m}"))
-                    .map(|o| PelletReasoner.classify(&o));
-                let _ = tx.send(result);
-            });
-        assert!(spawned.is_ok(), "cannot spawn thread");
-        let outcome = match rx.recv_timeout(limit) {
-            Ok(Ok(Ok(c))) => {
-                done += 1;
-                format!(
-                    "classified, {} subsumptions, {} unsat",
-                    c.subs.len(),
-                    c.unsat.len()
-                )
-            }
-            Ok(Ok(Err(u))) => {
-                declined += 1;
-                format!("unsupported: {}", u.0)
-            }
-            Ok(Err(m)) => {
-                bad.push(id.clone());
-                m
-            }
-            Err(e) => {
-                bad.push(id.clone());
-                format!("{e}")
-            }
-        };
-        eprintln!("{id}\t{:.1}s\t{outcome}", start.elapsed().as_secs_f64());
-    }
-    eprintln!(
-        "bioportal: {done} classified, {declined} unsupported, {} failed",
-        bad.len()
-    );
-    assert!(bad.is_empty(), "failed: {bad:?}");
 }

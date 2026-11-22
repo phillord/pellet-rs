@@ -90,7 +90,7 @@ fn subsumptions(o: &Ontology) -> Option<Pairs> {
 
 /// Corpus ontologies whose import closure cannot be loaded locally, with why. They are skipped
 /// rather than loaded without their imports, because the oracle sees the closure.
-const IMPORT_GAPS: &[(&str, &str)] = &[
+pub const IMPORT_GAPS: &[(&str, &str)] = &[
     (
         "corpus/FNS-H",
         "import closure: imported bioactives has IRI 'CHEBI_26195 ' (trailing space), rejected by horned-owl's strict IRI parser, accepted by OWL API",
@@ -113,6 +113,45 @@ fn importing_documents() -> Vec<String> {
         .collect()
 }
 
+/// Load a manifest file with its import closure if the document declares imports.
+pub fn load_entry_file(
+    manifest: &Value,
+    entry: &Value,
+    path: &str,
+    format: &str,
+) -> Result<Ontology, String> {
+    let file = resolve(manifest, entry["root"].as_str().unwrap(), path);
+    let imports = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| importing_documents().iter().any(|d| d == n));
+    if imports {
+        load_with_imports(&file)
+    } else {
+        load(&file, format)
+    }
+    .map_err(|e| format!("{path}: {e}"))
+}
+
+/// The oracle's Pellet result for corpus ontology `id`, if its TSV exists.
+pub fn oracle_result(id: &str) -> Result<Option<Classification>, String> {
+    let path: PathBuf = corpus_dir().join("data/oracle").join(format!("{id}.tsv"));
+    match std::fs::read_to_string(&path) {
+        Ok(t) => Classification::from_tsv(&t)
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", path.display())),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Cases that legitimately need longer than the default limit: `(id, seconds, reason)`.
+/// Sized for a release build. FTC is over 15 minutes in a debug build (TASK-89).
+pub const SLOW_CASES: &[(&str, u64, &str)] = &[(
+    "corpus/FTC",
+    900,
+    "836,341 subsumptions; far too slow for a debug build (TASK-89)",
+)];
+
 pub struct Runner {
     pub manifest: Arc<Value>,
     pub reasoner: Box<dyn Reasoner + Send>,
@@ -120,19 +159,8 @@ pub struct Runner {
 
 impl Runner {
     fn load_file(&self, entry: &Value, path: &str, format: &str) -> Result<Ontology, String> {
-        let file = resolve(&self.manifest, entry["root"].as_str().unwrap(), path);
-        let imports = file
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| importing_documents().iter().any(|d| d == n));
-        if imports {
-            load_with_imports(&file)
-        } else {
-            load(&file, format)
-        }
-        .map_err(|e| format!("{path}: {e}"))
+        load_entry_file(&self.manifest, entry, path, format)
     }
-
     fn named_subsumptions(&self, entry: &Value, key: &str) -> Result<Option<Pairs>, String> {
         let p = entry["expected"][key].as_str().unwrap();
         Ok(subsumptions(&self.load_file(entry, p, format_of(p))?))
@@ -159,7 +187,7 @@ impl Runner {
             return Verdict::Skip("profile identification".into());
         }
         let oracle = match kind {
-            "oracle" => match self.oracle(e["id"].as_str().unwrap()) {
+            "oracle" => match oracle_result(e["id"].as_str().unwrap()) {
                 Ok(Some(c)) => Some(c),
                 Ok(None) => return Verdict::Skip("no oracle result (run oracle/run.sh)".into()),
                 Err(m) => return fail(m),
@@ -256,16 +284,6 @@ impl Runner {
             }
             k => return Err(format!("unknown expected kind {k}")),
         })
-    }
-
-    fn oracle(&self, id: &str) -> Result<Option<Classification>, String> {
-        let path: PathBuf = corpus_dir().join("data/oracle").join(format!("{id}.tsv"));
-        match std::fs::read_to_string(&path) {
-            Ok(t) => Classification::from_tsv(&t)
-                .map(Some)
-                .map_err(|e| format!("{}: {e}", path.display())),
-            Err(_) => Ok(None),
-        }
     }
 }
 

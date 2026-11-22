@@ -77,3 +77,38 @@ larger limit, so 134 now do. The 7 without one stay skipped by the conformance r
   came from the dead import `http://purl.org/obo/owl/relationship`, whose URL returned an HTML page when
   the oracle still fetched over the network. With the local closure it is a dead import like the others
   (`relationship` is `unavailable` in `imports.lock.tsv`).
+
+## Stage 2: BioPortal against the oracle (TASK-76)
+
+`tests/bioportal.rs`, opt-in because it is long:
+
+    BIOPORTAL_FULL=1 BIOPORTAL_TIMEOUT_SECS=120 systemd-run --user --scope -p MemoryMax=6G \
+        cargo test --release --test bioportal -- --nocapture
+
+Each of the 141 `corpus/` ontologies runs in its own child process (the test binary re-run with
+`BIOPORTAL_CHILD=<id>`), so an over-limit case is killed rather than abandoned, peak memory is measured
+(`VmHWM`), and a crash in one ontology does not end the run. Outcomes: `agree` (consistency and the whole
+classification equal the oracle's), `disagree`, `known` (listed in `known_failures.txt`), `timeout`,
+`declined` (the EL gate refuses it), `skipped` (size cap, no oracle TSV, dead imports) and `failed` (load
+error, panic, killed). Timeouts, declines and skips never fail the test; unlisted `disagree`/`failed` and a
+listed case that now agrees do. Consistency is compared first and counted on its own.
+
+Settings (environment): `BIOPORTAL_TIMEOUT_SECS` (default 60; `SLOW_CASES` in `tests/common/runner.rs`
+overrides it for FTC), `BIOPORTAL_MAX_MB` (size cap on the source file; default none), `BIOPORTAL_ONLY=id,id`,
+`BIOPORTAL_REPORT_DIR` (default `target/bioportal`). It writes `bioportal.tsv` (one row per ontology:
+outcome, bytes, wall/load/classify seconds, peak MB, subsumptions, unsat, consistency, note) and
+`bioportal-summary.txt` (counts, slowest ten, lists of timeouts, disagreements and failures).
+
+First full run (release, 2026-11-22, 120 s limit): 141 ontologies in 282 s: 89 agree, 3 known (EPIE, EPIP,
+NPDX, TASK-86), 0 disagree, 0 timeout, 41 declined (not EL, individuals, data properties), 8 skipped (7 oracle
+gaps, plus one `skip` entry), 0 failed; consistency checked on 92, no disagreement. FTC is 266 s of the 282 s
+(257 s classifying, 8 s parsing, 670 MB peak); the next slowest is TTO at 2.7 s, so the stage 2 budget is
+dominated by one ontology. Declined ontologies cost under 2 s each (parsing).
+
+Where FTC's time goes: not loading, taxonomy or TSV (parse 8 s, kb load under 1 s, hierarchy 0.2 s, TSV print
+and parse 0.6 s); 187 to 201 s is `el::saturation::saturate`. FTC has complex roles (transitive or chains), so
+edges are composed; the saturation ends with 175,239 concepts, 5.0 million super-class pairs (largest 1,394)
+and 4.6 million predecessor edges (one concept has 189,933 predecessors). Likely cost: `add_super_class` copies
+the super classes of `sup` and every predecessor list of `sub` for each new pair, and `composed_edges` builds a
+vector over all predecessors for each new edge. No sampling profiler was available (perf is blocked by
+`perf_event_paranoid=4`, gdb could not attach), so this is from phase timing and the size counts, not a profile.
