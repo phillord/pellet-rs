@@ -5,6 +5,7 @@
 # TSVs), strictly serial, one capped JVM at a time (java -Xmx4g inside docker --memory=6g, no swap).
 # Failures go to corpus/data/oracle/failures.tsv (id, status, seconds, detail); no TSV is left for
 # them. Entries already listed there are retried only if FORCE_RETRY=1. Summary: oracle/summary.txt.
+# Imports resolve only from corpus/data/imports/catalog.xml (corpus/fetch_imports.py); no network.
 # Env: TIMEOUT (default 300 s), MIN_AVAIL_MB (default 6144), PELLET_JAVA.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -21,11 +22,11 @@ SUMMARY=$OUT/summary.txt
 mkdir -p "$OUT/corpus" "$CLS"; touch "$FAIL"
 
 avail() { awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo; }
-dk() { docker run --rm --name "$NAME" --memory=6g --memory-swap=6g -u "$(id -u):$(id -g)" -e HOME=/tmp \
+dk() { docker run --rm --network none --name "$NAME" --memory=6g --memory-swap=6g -u "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "$PJ":/pj -v "$HERE":/h -v "$DATA":/d:ro -v "$CLS":/cls -w /tmp --entrypoint sh maven:3.6-jdk-8 -c "$1"; }
 
 NAME=pellet-oracle-compile
-dk "javac -nowarn -cp '$LIB/*' -d /cls /h/PelletTsv.java" || { echo "compile failed" >&2; exit 1; }
+dk "javac -nowarn -cp '$LIB/*' -d /cls /h/LocalImports.java /h/PelletTsv.java" || { echo "compile failed" >&2; exit 1; }
 
 ids=$(python3 - "$CORPUS/manifest.json" "${1:-}" <<'P'
 import json,sys
@@ -45,9 +46,9 @@ while read -r id path; do
   NAME=pellet-oracle-run
   t0=$(date +%s)
   mkdir -p "$(dirname "$tsv")"
-  timeout -k 10 "$TIMEOUT" docker run --rm --name "$NAME" --memory=6g --memory-swap=6g -u "$(id -u):$(id -g)" -e HOME=/tmp \
+  timeout -k 10 "$TIMEOUT" docker run --rm --network none --name "$NAME" --memory=6g --memory-swap=6g -u "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$PJ":/pj -v "$DATA":/d:ro -v "$CLS":/cls -w /tmp --entrypoint sh maven:3.6-jdk-8 \
-    -c "java -Xmx4g -cp '/cls:$LIB/*' PelletTsv '/d/$path'" >"$tsv.part" 2>"$tsv.err"
+    -c "java -Xmx4g -Dimports.catalog=/d/imports/catalog.xml -cp '/cls:$LIB/*' PelletTsv '/d/$path'" >"$tsv.part" 2>"$tsv.err"
   rc=$?; dt=$(( $(date +%s) - t0 ))
   if [ $rc -eq 0 ] && [ -s "$tsv.part" ]; then
     mv "$tsv.part" "$tsv"; rm -f "$tsv.err"; ok=$((ok+1))

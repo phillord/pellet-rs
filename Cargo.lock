@@ -371,6 +371,7 @@ dependencies = [
 name = "pellet-rs"
 version = "0.1.0"
 dependencies = [
+ "horned-catalog",
  "horned-owl",
  "horned-profile",
  "serde_json",

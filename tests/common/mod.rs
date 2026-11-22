@@ -7,8 +7,15 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
+use std::rc::Rc;
+
+use horned_catalog::Catalog;
+use horned_owl::io::closure_reader;
+use horned_owl::io::rdf::reader::ConcreteRcRDFOntology;
 use horned_owl::io::{ofn, omn, owx, rdf, ParserConfiguration, RDFParserConfiguration};
-use horned_owl::model::{RcAnnotatedComponent, RcStr};
+use horned_owl::model::{Build, Component, MutableOntology, RcAnnotatedComponent, RcStr};
+use horned_owl::ontology::set::SetOntology;
+use horned_owl::resolve::path_to_file_iri;
 use pellet::reasoner::Ontology;
 use serde_json::Value;
 
@@ -63,4 +70,32 @@ pub fn load(path: &Path, format: &str) -> Result<Ontology, String> {
         }
         f => return Err(format!("unsupported format {f}")),
     })
+}
+
+/// Load `path` together with its `owl:imports` closure, merged into one ontology (the view the
+/// Pellet oracle has). Imports resolve only through `data/imports/catalog.xml`, made by
+/// `corpus/fetch_imports.py`; nothing is fetched, and an import missing from the catalog is an error.
+pub fn load_with_imports(path: &Path) -> Result<Ontology, String> {
+    let catalog = Catalog::from_path(corpus_dir().join("data/imports/catalog.xml"))
+        .map_err(|e| format!("import catalog (run corpus/fetch_imports.py): {e}"))?;
+    let build = Build::new_rc();
+    let mut common = ParserConfiguration::new(&build);
+    common.local_only = true;
+    common.catalog = Some(Rc::new(catalog));
+    let root = path_to_file_iri(&build, &path.canonicalize().map_err(|e| e.to_string())?);
+    let closure: Vec<(ConcreteRcRDFOntology, _)> =
+        closure_reader::read_to_closure(&root, common.into()).map_err(|e| e.to_string())?;
+    let mut merged = Ontology::default();
+    for (o, _incomplete) in closure {
+        for ac in SetOntology::from(o) {
+            // Each document's own identity is not part of the merged ontology's content.
+            if !matches!(
+                ac.component,
+                Component::OntologyID(_) | Component::DocIRI(_)
+            ) {
+                merged.insert(ac);
+            }
+        }
+    }
+    Ok(merged)
 }

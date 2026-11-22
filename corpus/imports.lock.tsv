@@ -1,0 +1,45 @@
+iri	status	final_url	sha256	bytes	file	first_seen_in	note
+http://ecoinformatics.org/oboe/oboe.1.2/oboe-characteristics.owl	ok	http://ecoinformatics.org/oboe/oboe.1.2/oboe-characteristics.owl	2808b9ec4d1da6d196cbc406941ba756a13795af624631f3bb3077509e262717	20695	files/311cee430c_oboe-characteristics.owl	OBOE.owl	
+http://ecoinformatics.org/oboe/oboe.1.2/oboe-core.owl	ok	http://ecoinformatics.org/oboe/oboe.1.2/oboe-core.owl	f24679c5153e8837326275d829b58cfb89f8749d69f12f679b7d6c8ba7317fb1	69407	files/2344457074_oboe-core.owl	OBOE.owl	
+http://ecoinformatics.org/oboe/oboe.1.2/oboe-standards.owl	ok	http://ecoinformatics.org/oboe/oboe.1.2/oboe-standards.owl	c56edd85dce585bcf85163ac70cc50454372ec768933d87e142a6103f9143005	293793	files/ea9103c6ec_oboe-standards.owl	OBOE.owl	
+http://example.com/owl/families/import/familyImport10	unavailable					FDSAJFAHSJK.owx	HTTP 404
+http://example.com/owl/families/import/familyImport2	unavailable					FDSAJFAHSJK.owx	HTTP 404
+http://protege.stanford.edu/plugins/owl/dc/protege-dc.owl	ok	https://protege.stanford.edu/plugins/owl/dc/protege-dc.owl	940b3992b2255d901e20839e930351b71bb10eef2f1d6550d54cefca28a67194	11430	files/aa4e13fba0_protege-dc.owl	BIN.ttl	
+http://purl.obolibrary.org/obo/fao/imports/ncbitaxon_import.owl	ok	https://raw.githubusercontent.com/obophenotype/fungal-anatomy-ontology/master/imports/ncbitaxon_import.owl	588be4a3ae70c5fc1ecf0ca47ac15bd923a08155549dafb1331864c4eb19c19d	13098	files/04edb605a4_ncbitaxon_import.owl	FAO.owl	
+http://purl.obolibrary.org/obo/iao/ontology-metadata.owl	ok	https://raw.githubusercontent.com/information-artifact-ontology/ontology-metadata/v2019-08-26/ontology-metadata.owl	63c6d8ee767d16a3cddec52fc94beb47836ee682c54ce409652a9f9cfe3c55af	74339	files/e651b69e0f_ontology-metadata.owl	suicideo.owl	
+http://purl.obolibrary.org/obo/ogms.owl	ok	https://raw.githubusercontent.com/OGMS/ogms/2021-08-19/ogms.owl	e602524ec895844ee715334586850ecb77b1d3ed2668cec4b9f1dbc00c25b4c2	298806	files/4be5b092c7_ogms.owl	DDIEM.owl	
+http://purl.obolibrary.org/obo/omo/2020-06-08/omo.owl	ok	https://raw.githubusercontent.com/information-artifact-ontology/ontology-metadata/v2020-06-08/omo.owl	68c22f48c60303c7abab04a19357236dc2a37bdc1b88fc1585d651f3f8849a7b	72439	files/b6703e5a51_omo.owl	import	
+http://purl.obolibrary.org/obo/omo/releases/2023-02-19/omo.owl	ok	https://raw.githubusercontent.com/information-artifact-ontology/ontology-metadata/v2023-02-19/omo.owl	a38bbf0e61109159c895e595a3147da5a06a3ecece7d17231a7e073099d1085c	79166	files/c256a3a246_omo.owl	import	
+http://purl.obolibrary.org/obo/omo/releases/2023-06-09/omo.owl	ok	https://raw.githubusercontent.com/information-artifact-ontology/ontology-metadata/v2023-06-09/omo.owl	a5f1a431a3b8e8b7b59ad41e0fd1ce276f7b4113448a73927dcbdf8cdef92b96	86496	files/aa25f21f32_omo.owl	import	
+http://purl.org/obo/owl/relationship	unavailable					HPIO.owl	HTTP 404
+http://purl.org/sig/ont/ocdm/ocdm.owl	unavailable					OCDM.owl	HTTP 404
+http://purl.org/sig/ont/ocdm/pun_aeo.owl	unavailable					OCDM.owl	HTTP 404
+http://purl.org/sig/ont/ocdm/pun_cet.owl	unavailable					OCDM.owl	HTTP 404
+http://purl.org/sig/ont/ocdm/pun_chm3o.owl	unavailable					OCDM.owl	HTTP 404
+http://purl.org/sig/ont/ocdm/pun_chmmo.owl	unavailable					OCDM.owl	HTTP 404
+http://purl.org/sig/ont/ocdm/pun_chmo.owl	unavailable					OCDM.owl	HTTP 404
+http://purl.org/sig/ont/ocdm/pun_cho.owl	unavailable					OCDM.owl	HTTP 404
+http://purl.org/sig/ont/ocdm/pun_chzmo.owl	unavailable					OCDM.owl	HTTP 404
+http://purl.org/sig/ont/ocdm/pun_cmmo.owl	unavailable					OCDM.owl	HTTP 404
+http://purl.org/sig/ont/ocdm/pun_cmo.owl	unavailable					OCDM.owl	HTTP 404
+http://purl.org/sig/ont/ocdm/pun_cpo.owl	unavailable					OCDM.owl	HTTP 404
+http://purl.org/sig/ont/ocdm/pun_czmo.owl	unavailable					OCDM.owl	HTTP 404
+http://purl.org/sig/ont/ocdm/pun_czo.owl	unavailable					OCDM.owl	HTTP 404
+http://rds.posccaesar.org/2008/02/OWL/ISO-15926-2_2003	unavailable					ISO-ANNOTATIONS.owl	HTTP 404
+http://www.ifomis.org/bfo/1.1	ok	https://raw.githubusercontent.com/BFO-ontology/BFO/releases/1.1.1/bfo.owl	deb8cc897df55549d14b562dbff91ca4ba5fe8e4313c5aac25e3ecb153b10390	45264	files/ba9dfc8804_1.1	HPIO.owl	
+http://www.semanticweb.org/ontologies/2010/2/MiRNA-Ontology.owl	unavailable					NEUMORE.owl	ConnectionResetError: [Errno 104] Connection reset by peer
+http://www.w3.org/2002/03owlt/imports/imports013	ok	https://www.w3.org/2002/03owlt/imports/imports013	3b08fe62401fbaa6867d7b3966eeaa000531028f7a3a7c0845f9d1dd35c5889f	819	files/1542c47909_imports013	WebOnt-imports-013.input.owl	
+http://www.w3.org/2002/03owlt/imports/support011-A	ok	https://www.w3.org/2002/03owlt/imports/support011-A	f92a919635e21ad412662c5544a1a9003652a3c8a09ae25620fc2e29a72a2572	885	files/3ff47de77f_support011-A	WebOnt-imports-011.premise.owl	
+https://purl.org/fns-h/CLAS	ok	https://raw.githubusercontent.com/panovp/FNS-Harmony/master/FNS_H_1.3.0/modules/CLAS_module.owl	dd46d9bba31d48bb66a293de8d43ef033b58ea80650da7892ff2f42fcfe5584a	50996	files/bd5ffa9a14_CLAS	FNS-H.owl	
+https://purl.org/fns-h/GS1Terms	ok	https://raw.githubusercontent.com/panovp/FNS-Harmony/master/FNS_H_1.3.0/modules/GS1_module.owl	7dd0545984855e12a2c8fed4153dcf2766c1a6f13e0ffa7cd3f4fb0c06f0d2cf	21834	files/3d8949a045_GS1Terms	FNS-H.owl	
+https://purl.org/fns-h/GS1gpc	ok	https://raw.githubusercontent.com/panovp/FNS-Harmony/master/FNS_H_1.3.0/modules/GS1_GPC_food_beverages_module.owl	b6d9689fb9ebe6beb735ed857e3d1abb8aaf2473717eed6ce0f8a03f08a8f218	7712986	files/df9792f089_GS1gpc	FNS-H.owl	
+https://purl.org/fns-h/bioactives	ok	https://raw.githubusercontent.com/panovp/FNS-Harmony/master/FNS_H_1.3.0/modules/bioactives_module.owl	df2851f879ca05ceb1082f2441deca5b6f72fb844cbf5f446f47eb642506f892	20300	files/f277cfef31_bioactives	FNS-H.owl	
+https://purl.org/fns-h/external/DOID	ok	https://raw.githubusercontent.com/panovp/FNS-Harmony/master/FNS_H_1.3.0/modules/external/FNS_external_19072021_DOID.owl	7688b5d3adbc22fbbbe077074d9622dad41a2cda18a3b26593d7f68cbbaeb63c	7290613	files/da88dff580_DOID	import	
+https://purl.org/fns-h/external/ENVO	ok	https://raw.githubusercontent.com/panovp/FNS-Harmony/master/FNS_H_1.3.0/modules/external/FNS_external_20072021_ENVO.owl	3e8aafd3d990f2309b9451e14229c757d9dfa447a4de596ee7aacd895d099bea	2573745	files/6766374b2e_ENVO	import	
+https://purl.org/fns-h/external/OBI	ok	https://raw.githubusercontent.com/panovp/FNS-Harmony/master/FNS_H_1.3.0/modules/external/FNS_external_20072021_OBI_material_processing.owl	29a9b5406aa88b38468373c2d12272341835bcd533d76dde8b5afc14f1ac3b7f	112152	files/a701e741e2_OBI	import	
+https://purl.org/fns-h/external/ONS	ok	https://raw.githubusercontent.com/panovp/FNS-Harmony/master/FNS_H_1.3.0/modules/external/FNS_external_19072021_ONS.owl	be0cceb38061800880b40e41f9c11488fa2030d48bd35fe01336cdfaaa747a73	31800	files/a346e8cbe8_ONS	import	
+https://purl.org/fns-h/external/UBERON	ok	https://raw.githubusercontent.com/panovp/FNS-Harmony/master/FNS_H_1.3.0/modules/external/FNS_external_19072021_UBERON.owl	2d241e96af7ed3945bae5f842d8e28c42e87059ba4ada72fcffbb920e8338c00	9610688	files/ac559e1daf_UBERON	import	
+https://purl.org/fns-h/external/UO	ok	https://raw.githubusercontent.com/panovp/FNS-Harmony/master/FNS_H_1.3.0/modules/external/FNS_external_20072021_UO_temperature_unit.owl	39fc4eba36c71a8b16a64951b9181279ed3ec6fd95dc67ac0ef306b514d56e9e	5797	files/021ba77b11_UO	import	
+https://purl.org/fns-h/foodComponents	ok	https://raw.githubusercontent.com/panovp/FNS-Harmony/master/FNS_H_1.3.0/modules/foodComponents_module.owl	f15e2f074b652c638c8c0f07610492c52e05ab109a6477c6b9ef4a1fbe217e9c	980927	files/51731dde07_foodComponents	FNS-H.owl	
+https://purl.org/fns-h/interventions	ok	https://raw.githubusercontent.com/panovp/FNS-Harmony/master/FNS_H_1.3.0/modules/Interventions_module.owl	b556298b1c869e92388adc4cb3a896ae13a6aa8889f9db02bf9645dfe3217b7a	32189	files/55dc19b85b_interventions	FNS-H.owl	
+https://purl.org/fns-h/microbiome	ok	https://raw.githubusercontent.com/panovp/FNS-Harmony/master/FNS_H_1.3.0/modules/microbiome_data_module.owl	a482d849402c0d5553131304d89330022328c5f8fc0dd8368a779f500963c60b	398151	files/dad40f4716_microbiome	FNS-H.owl	

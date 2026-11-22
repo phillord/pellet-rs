@@ -14,20 +14,16 @@ import com.clarkparsia.pellet.expressivity.Expressivity;
  * non-EL-flags lists the Expressivity flags that make isEL() false (comma separated).
  * pellet_el is Expressivity.isEL(), the test Pellet itself uses to choose its EL classifier.
  * The OWL API columns are the OWL2ELProfile etc. verdicts (true/false), as `pellet info` prints.
- * Imports are not followed (missing imports are ignored), as in horned-owl.
+ * Imports are followed, resolved locally (LocalImports); one that is not in the closure is an error.
  * Neither involves classification; the ontology is loaded and the reasoner only prepared.
  */
 public class PelletProfile {
     public static void main(String[] args) throws Exception {
         OWLOntologyManager m = OWLManager.createOWLOntologyManager();
-        // Imports are not followed: horned-owl does not resolve them either, so both see the same axioms.
-        final IRI root = IRI.create(new File(args[0]));
-        m.addIRIMapper(new OWLOntologyIRIMapper() {
-            public IRI getDocumentIRI(IRI iri) { return iri.equals(root) ? iri : IRI.create("file:///nonexistent/" + iri.getFragment()); }
-        });
-        OWLOntologyLoaderConfiguration cfg = new OWLOntologyLoaderConfiguration()
-            .setMissingImportHandlingStrategy(MissingImportHandlingStrategy.SILENT);
-        OWLOntology o = m.loadOntologyFromOntologyDocument(new FileDocumentSource(new File(args[0])), cfg);
+        // Imports come only from the local closure (-Dimports.catalog=..., see LocalImports); none are fetched.
+        m.getIRIMappers().clear();
+        m.getIRIMappers().add(LocalImports.fromProperty());
+        OWLOntology o = m.loadOntologyFromOntologyDocument(new FileDocumentSource(new File(args[0])));
         PrintStream out = new PrintStream(System.out, false, "UTF-8");
         PelletReasoner r = PelletReasonerFactory.getInstance().createReasoner(o);
         r.prepareReasoner();

@@ -15,10 +15,14 @@ import com.clarkparsia.pellet.owlapiv3.PelletReasonerFactory;
  *                                         equivalents both ways and owl:Thing)
  *   type       TAB individual TAB class (all entailed named types, incl. owl:Thing)
  * If inconsistent, only the consistent line is printed.
+ * Imports are followed, resolved locally (LocalImports); one that is not in the closure is an error.
  */
 public class PelletTsv {
     public static void main(String[] args) throws Exception {
         OWLOntologyManager m = OWLManager.createOWLOntologyManager();
+        // Imports come only from the local closure (-Dimports.catalog=..., see LocalImports); none are fetched.
+        m.getIRIMappers().clear();
+        m.getIRIMappers().add(LocalImports.fromProperty());
         OWLOntology o = m.loadOntologyFromOntologyDocument(new File(args[0]));
         OWLDataFactory df = m.getOWLDataFactory();
         OWLReasoner r = PelletReasonerFactory.getInstance().createReasoner(o);
