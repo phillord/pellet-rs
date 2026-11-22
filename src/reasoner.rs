@@ -239,7 +239,7 @@ mod tests {
     fn pellet_declines_what_is_not_el() {
         for body in [
             "SubClassOf(:A ObjectUnionOf(:B :C))",
-            "ClassAssertion(:A :i)",
+            "ClassAssertion(ObjectOneOf(:j) :i)",
             "SubClassOf(:A ObjectSomeValuesFrom(:r ObjectOneOf(:i)))",
             "SubObjectPropertyOf(:r ObjectInverseOf(:s))",
             "FunctionalObjectProperty(:r)",

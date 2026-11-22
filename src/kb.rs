@@ -54,6 +54,9 @@ pub struct KnowledgeBase<A: ForIRI> {
     pub tbox: Axioms,
     pub rbox: RoleAxioms,
     pub abox: Assertions,
+    /// Whether a class expression (not an assertion) mentions an individual,
+    /// as `ObjectOneOf` or `ObjectHasValue` do. Neither is EL.
+    pub has_nominal_expressions: bool,
     classes: Interner<IRI<A>>,
     roles: Interner<IRI<A>>,
     individuals: Interner<Individual<A>>,
@@ -72,6 +75,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             tbox: Axioms::default(),
             rbox: RoleAxioms::default(),
             abox: Assertions::default(),
+            has_nominal_expressions: false,
             classes: Interner::default(),
             roles: Interner::default(),
             individuals: Interner::default(),
@@ -102,6 +106,11 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &self.classes.keys[c.0 as usize]
     }
 
+    /// Named roles in registration order.
+    pub fn roles(&self) -> impl Iterator<Item = (RoleId, &IRI<A>)> {
+        (0..).map(RoleId).zip(&self.roles.keys)
+    }
+
     pub fn role_count(&self) -> usize {
         self.roles.keys.len()
     }
@@ -109,6 +118,11 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// Role closure over the asserted role axioms (Pellet `rbox.prepare()`).
     pub fn prepare_roles(&self) -> RoleBox {
         RoleBox::prepare(&self.rbox, self.role_count())
+    }
+
+    /// Individuals in registration order, named and anonymous.
+    pub fn individuals(&self) -> impl Iterator<Item = (IndividualId, &Individual<A>)> {
+        (0..).map(IndividualId).zip(&self.individuals.keys)
     }
 
     pub fn individual_count(&self) -> usize {

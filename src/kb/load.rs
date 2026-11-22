@@ -387,6 +387,7 @@ impl<A: ForIRI> Loader<A> {
 
     fn nominal(&mut self, i: &Individual<A>) -> TermId {
         let id = self.kb.individual(i);
+        self.kb.has_nominal_expressions = true;
         self.kb.terms.nominal(id)
     }
 }

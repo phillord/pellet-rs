@@ -156,7 +156,7 @@ mod tests {
     fn neighbours(body: &str, class: &str) -> [BTreeSet<String>; 3] {
         let ontology = parse_ofn(body);
         let mut kb = load(&ontology).kb;
-        let Ok(Classified::Taxonomy(tax)) = classify(&mut kb) else {
+        let Ok(Classified::Taxonomy(tax, _)) = classify(&mut kb) else {
             panic!("expected a taxonomy");
         };
         let ids: Vec<_> = kb.classes().map(|(c, _)| c).collect();

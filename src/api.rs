@@ -12,15 +12,16 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use horned_owl::model::{AnnotatedComponent, Build, ForIRI, IRI};
+use horned_owl::model::{AnnotatedComponent, Build, ForIRI, Individual, IRI};
 use horned_owl::model::{MutableOntology, Ontology};
 use horned_owl::ontology::set::SetOntology;
 
-use crate::el::classifier::{self, Classified};
+use crate::el::classifier::{self, Classified, Types};
+use crate::kb::abox::Identities;
 use crate::kb::load::load;
 use crate::reasoner::{Classification, Unsupported, OWL_NOTHING, OWL_THING};
 use crate::taxonomy::{printer, Taxonomy};
-use crate::terms::TermId;
+use crate::terms::{IndividualId, TermId};
 
 /// Classify `ontology`: the named classes arranged by entailed subsumption.
 ///
@@ -45,12 +46,22 @@ pub fn classify<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Result<ClassHierarch
         terms.insert(iri, kb.terms.class(c));
     }
     let names = terms.iter().map(|(i, &t)| (t, i.clone())).collect();
-    let taxonomy = match classified {
-        Classified::Inconsistent => None,
-        Classified::Taxonomy(t) => Some(t),
+    let (taxonomy, types) = match classified {
+        Classified::Inconsistent => (None, Types::new()),
+        Classified::Taxonomy(t, types) => (Some(t), types),
     };
+    let individuals = kb
+        .individuals()
+        .filter_map(|(id, i)| match i {
+            Individual::Named(iri) => Some((iri.0.clone(), id)),
+            Individual::Anonymous(_) => None,
+        })
+        .collect();
     Ok(ClassHierarchy {
         taxonomy,
+        individuals,
+        types,
+        identities: Identities::new(&kb.abox, kb.individual_count()),
         terms,
         names,
         thing,
@@ -72,6 +83,11 @@ pub struct ClassHierarchy<A: ForIRI> {
     taxonomy: Option<Taxonomy<TermId>>,
     terms: HashMap<IRI<A>, TermId>,
     names: HashMap<TermId, IRI<A>>,
+    /// The named individuals; anonymous ones are not reported.
+    individuals: HashMap<IRI<A>, IndividualId>,
+    /// Every individual's named classes, empty if inconsistent.
+    types: Types,
+    identities: Identities,
     thing: IRI<A>,
     nothing: IRI<A>,
 }
@@ -141,17 +157,84 @@ impl<A: ForIRI> ClassHierarchy<A> {
         self.related(class, |t, x| t.equivalents(x))
     }
 
+    /// The named individuals of the ontology.
+    pub fn individuals(&self) -> impl Iterator<Item = &IRI<A>> {
+        self.individuals.keys()
+    }
+
+    /// The named classes `individual` is an instance of, or only the direct
+    /// ones (the most specific; classes equivalent to a direct type are
+    /// all included). `owl:Thing` is a type of every individual. `None` if
+    /// `individual` is not in the ontology. If the ontology is inconsistent
+    /// every class is a type.
+    pub fn types(&self, individual: &IRI<A>, direct: bool) -> Option<BTreeSet<IRI<A>>> {
+        let id = self.individuals.get(individual)?;
+        let Some(taxonomy) = &self.taxonomy else {
+            return Some(self.others(None));
+        };
+        let all = &self.types[id];
+        let kept: BTreeSet<_> = if direct {
+            let below_another: BTreeSet<TermId> = all
+                .iter()
+                .flat_map(|t| taxonomy.flattened_supers(t, false))
+                .collect();
+            all.difference(&below_another).copied().collect()
+        } else {
+            all.clone()
+        };
+        Some(kept.iter().map(|t| self.names[t].clone()).collect())
+    }
+
+    /// The named individuals the ontology says are the same as `individual`,
+    /// not including it. `None` if `individual` is not in the ontology.
+    pub fn same_individuals(&self, individual: &IRI<A>) -> Option<BTreeSet<IRI<A>>> {
+        let id = *self.individuals.get(individual)?;
+        Some(self.named(self.identities.same_as(id)))
+    }
+
+    /// The named individuals the ontology says are different from
+    /// `individual`. `None` if `individual` is not in the ontology.
+    pub fn different_individuals(&self, individual: &IRI<A>) -> Option<BTreeSet<IRI<A>>> {
+        let id = *self.individuals.get(individual)?;
+        Some(self.named(self.identities.different_from(id)))
+    }
+
+    fn named(&self, ids: Vec<IndividualId>) -> BTreeSet<IRI<A>> {
+        self.individuals
+            .iter()
+            .filter(|(_, id)| ids.contains(id))
+            .map(|(iri, _)| iri.clone())
+            .collect()
+    }
+
     /// The hierarchy as the oracle-shaped result the conformance runner compares.
     pub fn to_classification(&self) -> Result<Classification, Unsupported> {
         Classification::from_tsv(&self.to_tsv()).map_err(Unsupported)
     }
 
-    /// The normalised oracle TSV (`oracle/PelletTsv.java`) without `type` lines, for
-    /// diffing with Pellet's. Just `consistent<TAB>false` if inconsistent.
+    /// The normalised oracle TSV (`oracle/PelletTsv.java`), for diffing with
+    /// Pellet's. Just `consistent<TAB>false` if inconsistent.
     pub fn to_tsv(&self) -> String {
         match &self.taxonomy {
             None => "consistent\tfalse\n".to_string(),
-            Some(t) => printer::tsv(t, |x| self.names[x].to_string()),
+            Some(t) => {
+                let mut out = printer::tsv(t, |x| self.names[x].to_string());
+                let mut types: Vec<_> = self
+                    .individuals
+                    .iter()
+                    .flat_map(|(i, id)| {
+                        self.types[id]
+                            .iter()
+                            .map(move |c| format!("type\t{i}\t{}", self.names[c]))
+                    })
+                    .collect();
+                types.sort();
+                for line in types {
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+                out
+            }
         }
     }
 

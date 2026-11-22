@@ -21,7 +21,9 @@
 //! When the roles include transitive roles or role chains (Pellet's
 //! `hasComplexRoles`), a new edge is also composed with the edges around it,
 //! through the [`RoleChainCache`], and successors are stored for that.
-//! Nominals are not EL in Pellet and are refused (see [`super::classifier`]).
+//! Nominals in class expressions are not EL in Pellet and are refused (see
+//! [`super::classifier`]); an individual of the ABox is a nominal concept
+//! that behaves as a named class, with the assertions as axioms about it.
 //! Pellet's flags `PREPROCESS_DOMAINS` and
 //! `MATERIALIZE_SUPER_PROPERTIES` are fixed to false there, so only that
 //! behaviour is ported.
@@ -188,7 +190,9 @@ impl Classifier<'_> {
         let term = self.terms.get(t).clone();
         let id = match term {
             Term::Top | Term::Bottom => unreachable!("created up front"),
-            Term::Class(_) => self.concepts.intern(t),
+            // The classifier only sees nominals that stand for individuals
+            // (see `classifier::check_profile`): they behave as named classes.
+            Term::Class(_) | Term::Nominal(_) => self.concepts.intern(t),
             Term::And(operands) => {
                 let id = self.concepts.intern(t);
                 let mut conjuncts = Vec::with_capacity(operands.len());
@@ -339,6 +343,14 @@ impl Classifier<'_> {
             if let Some(domain) = self.restrictions.domain(p) {
                 let domain = self.known(domain);
                 self.add_to_queue(pred, domain);
+            }
+            // Individuals have no existential to carry a range, so it is
+            // applied to them directly.
+            if matches!(self.terms.get(self.concepts.term(succ)), Term::Nominal(_)) {
+                if let Some(range) = self.restrictions.range(p) {
+                    let range = self.known(range);
+                    self.add_to_queue(succ, range);
+                }
             }
             if self.complex {
                 work.extend(self.composed_edges(pred, p, succ));

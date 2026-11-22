@@ -93,10 +93,13 @@ fn an_inconsistent_ontology_entails_everything() {
 fn classify_declines_what_is_not_el() {
     for body in [
         "SubClassOf(:A ObjectUnionOf(:B :C))",
-        "ClassAssertion(:A :i)",
+        "ClassAssertion(ObjectOneOf(:j) :i)",
+        "ObjectPropertyAssertion(ObjectInverseOf(:r) :i :j)",
+        "ClassAssertion(ObjectSomeValuesFrom(<http://www.w3.org/2002/07/owl#bottomObjectProperty> owl:Thing) :i)",
         "SubObjectPropertyOf(:r ObjectInverseOf(:s))",
     ] {
-        let err = classify(&parse::<RcStr>(body)).unwrap_err();
+        let body = body.replace("owl:Thing", "<http://www.w3.org/2002/07/owl#Thing>");
+        let err = classify(&parse::<RcStr>(&body)).unwrap_err();
         assert!(err.to_string().starts_with("unsupported: "), "{body}");
     }
 }
@@ -171,4 +174,66 @@ fn role_chain_prefix_reuse_matches_pellet_unsound_answer() {
     ))
     .unwrap();
     assert!(h.is_subclass_of(&iri("A"), &iri("D")));
+}
+
+#[test]
+fn individuals_have_types_and_direct_types() {
+    let h = classify(&parse::<RcStr>(
+        "SubClassOf(:A :B) EquivalentClasses(:B :B2) SubClassOf(:B :C) \
+         ClassAssertion(:A :i) ClassAssertion(:C :j) Declaration(NamedIndividual(:k)) \
+         ClassAssertion(ObjectSomeValuesFrom(:r :A) :j) \
+         EquivalentClasses(:HasA ObjectSomeValuesFrom(:r :B))",
+    ))
+    .unwrap();
+    assert_eq!(h.individuals().count(), 3);
+    assert_eq!(
+        h.types(&iri("i"), false),
+        set(&["A", "B", "B2", "C", THING])
+    );
+    assert_eq!(h.types(&iri("i"), true), set(&["A"]));
+    assert_eq!(h.types(&iri("j"), true), set(&["C", "HasA"]));
+    assert_eq!(h.types(&iri("k"), false), set(&[THING]));
+    assert_eq!(h.types(&iri("k"), true), set(&[THING]));
+    assert_eq!(h.types(&iri("absent"), false), None);
+}
+
+#[test]
+fn role_assertions_give_domains_ranges_and_chains() {
+    let h = classify(&parse::<RcStr>(
+        "ObjectPropertyDomain(:r :D) ObjectPropertyRange(:r :R) SubObjectPropertyOf(:r :s) \
+         ObjectPropertyDomain(:t :T) SubObjectPropertyOf(ObjectPropertyChain(:r :r) :t) \
+         ObjectPropertyAssertion(:r :a :b) ObjectPropertyAssertion(:r :b :c)",
+    ))
+    .unwrap();
+    assert_eq!(h.types(&iri("a"), true), set(&["D", "T"]));
+    assert_eq!(h.types(&iri("b"), true), set(&["D", "R"]));
+    assert_eq!(h.types(&iri("c"), true), set(&["R"]));
+}
+
+#[test]
+fn same_individuals_share_types_and_different_ones_are_reported() {
+    let h = classify(&parse::<RcStr>(
+        "SameIndividual(:a :b :c) DifferentIndividuals(:c :d) ClassAssertion(:A :a) \
+         ClassAssertion(:B :c)",
+    ))
+    .unwrap();
+    assert_eq!(h.same_individuals(&iri("a")), set(&["b", "c"]));
+    assert_eq!(h.same_individuals(&iri("d")), set(&[]));
+    assert_eq!(h.different_individuals(&iri("a")), set(&["d"]));
+    assert_eq!(h.different_individuals(&iri("d")), set(&["a", "b", "c"]));
+    assert_eq!(h.types(&iri("b"), true), set(&["A", "B"]));
+}
+
+#[test]
+fn contradictory_individuals_are_inconsistent() {
+    for body in [
+        "SameIndividual(:a :b) DifferentIndividuals(:a :b)",
+        "DisjointClasses(:A :B) ClassAssertion(:A :i) ClassAssertion(:B :i)",
+        "SubClassOf(:A owl:Nothing) ClassAssertion(:A :i)",
+        "SubClassOf(:A ObjectSomeValuesFrom(:r :B)) DisjointClasses(:A :B) ObjectPropertyDomain(:r :A) \
+         ObjectPropertyAssertion(:r :i :j) ClassAssertion(:B :j) ClassAssertion(:A :j)",
+    ] {
+        let h = classify(&parse::<RcStr>(&body.replace("owl:Nothing", "<http://www.w3.org/2002/07/owl#Nothing>"))).unwrap();
+        assert!(!h.is_consistent(), "{body}");
+    }
 }
