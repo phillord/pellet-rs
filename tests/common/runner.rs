@@ -20,6 +20,7 @@ use std::time::Duration;
 use super::{corpus_dir, format_of, load, load_with_imports, resolve};
 use horned_owl::model::{ClassExpression, Component};
 use pellet::reasoner::{Classification, Ontology, Reasoner};
+use pellet::syntax::is_incomplete_parse;
 use serde_json::Value;
 
 pub enum Verdict {
@@ -47,6 +48,16 @@ pub type Pairs = Vec<(String, String)>;
 
 fn fail(msg: impl Into<String>) -> Verdict {
     Verdict::Fail(vec![msg.into()])
+}
+
+/// The verdict for a file that could not be loaded. An incomplete RDF parse is refused, not
+/// answered: the case is declined (a skip), never counted as a pass or a reasoner failure.
+fn load_failure(msg: String) -> Verdict {
+    if is_incomplete_parse(&msg) {
+        Verdict::Skip(format!("unsupported: {msg}"))
+    } else {
+        fail(msg)
+    }
 }
 
 fn class_name(ce: &ClassExpression<horned_owl::model::RcStr>) -> Option<String> {
@@ -206,7 +217,7 @@ impl Runner {
             e["format"].as_str().unwrap(),
         ) {
             Ok(o) => o,
-            Err(m) => return fail(format!("load: {m}")),
+            Err(m) => return load_failure(format!("load: {m}")),
         };
         let got = match self.reasoner.classify(&ont) {
             Ok(c) => c,
@@ -214,7 +225,7 @@ impl Runner {
         };
         match self.compare(e, kind, &got, oracle) {
             Ok(v) => v,
-            Err(m) => fail(m),
+            Err(m) => load_failure(m),
         }
     }
 

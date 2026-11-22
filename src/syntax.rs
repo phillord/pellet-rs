@@ -62,8 +62,43 @@ pub struct Read {
     pub complete: bool,
 }
 
-/// Read the file at `path` in `syntax`.
-pub fn read_file(path: &Path, syntax: Syntax) -> Result<Read, String> {
+/// What an error from [`read_file`] or `load_with_imports` says when the cause is an incomplete
+/// RDF parse; test with [`is_incomplete_parse`].
+const INCOMPLETE_PARSE: &str = "incomplete RDF parse (some triples not mapped to axioms)";
+
+/// Whether `error`, from [`read_file`] or `imports::load_with_imports`, is the refusal of an
+/// incomplete RDF parse, as opposed to a file that could not be read at all.
+pub fn is_incomplete_parse(error: &str) -> bool {
+    error.contains(INCOMPLETE_PARSE)
+}
+
+impl Read {
+    /// The ontology, or an error naming `path` if the RDF parse was incomplete. Classifying a
+    /// partial ontology could give an unsound or incomplete answer, so it is refused.
+    pub fn require_complete(self, path: &Path) -> Result<Ontology, String> {
+        if self.complete {
+            Ok(self.ontology)
+        } else {
+            Err(format!(
+                "{}: {INCOMPLETE_PARSE}; refusing to use a partial ontology",
+                path.display()
+            ))
+        }
+    }
+}
+
+/// Read the file at `path` in `syntax`; an incomplete RDF parse is an error. Errors name the file.
+pub fn read_file(path: &Path, syntax: Syntax) -> Result<Ontology, String> {
+    read_file_lenient(path, syntax)?.require_complete(path)
+}
+
+/// As [`read_file`], but an incomplete RDF parse is reported in [`Read::complete`] instead.
+/// For tools that inspect partial ontologies; do not classify one.
+pub fn read_file_lenient(path: &Path, syntax: Syntax) -> Result<Read, String> {
+    read_unnamed(path, syntax).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn read_unnamed(path: &Path, syntax: Syntax) -> Result<Read, String> {
     let mut input = BufReader::new(File::open(path).map_err(|e| e.to_string())?);
     let config = ParserConfiguration::default();
     let (ontology, complete) = match syntax {

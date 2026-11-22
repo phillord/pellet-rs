@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{corpus_dir, load, load_with_imports};
+use common::{corpus_dir, load_checked, load_with_imports, load_with_imports_checked};
 use horned_owl::model::Component;
 
 fn class_count(o: &pellet::reasoner::Ontology) -> usize {
@@ -22,8 +22,9 @@ fn closure_is_merged_from_the_local_catalog() {
     }
     // OBOE imports three documents, all in the closure.
     let path = data.join("ontology-corpus/OBOE.owl");
-    let alone = load(&path, "rdf_xml").unwrap();
-    let closure = load_with_imports(&path).unwrap();
+    // OBOE itself parses incompletely, which the reasoner refuses; here only the merge matters.
+    let alone = load_checked(&path, "rdf_xml").unwrap().ontology;
+    let closure = load_with_imports_checked(&path).unwrap().ontology;
     assert!(class_count(&closure) > class_count(&alone));
 }
 

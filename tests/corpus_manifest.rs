@@ -1,4 +1,4 @@
-//! Checks that every entry in `corpus/manifest.json` exists and loads with horned-owl.
+//! Checks that every entry in `corpus/manifest.json` exists and loads with horned-owl (an incomplete RDF parse still counts as loaded; the reasoner refuses it).
 //!
 //! The data under `corpus/data/` is derived: run `corpus/build_manifest.py` first
 //! (see `corpus/README.md`). The test is skipped, with a message, if it is missing.
@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{corpus_dir, format_of, load, read_manifest, resolve};
+use common::{corpus_dir, format_of, load_checked, read_manifest, resolve};
 
 #[test]
 fn manifest_entries_load() {
@@ -36,7 +36,7 @@ fn manifest_entries_load() {
             let path = resolve(&manifest, root, p);
             if !path.exists() {
                 failures.push(format!("{id}: missing {}", path.display()));
-            } else if let Err(err) = load(&path, fmt) {
+            } else if let Err(err) = load_checked(&path, fmt) {
                 failures.push(format!("{id}: {p}: {err}"));
             } else {
                 loaded += 1;

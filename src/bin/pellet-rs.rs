@@ -68,8 +68,8 @@ struct Failure(u8, String);
 
 impl Input {
     fn load(&self) -> Result<Ontology, Failure> {
-        let fail = |e: String| Failure(1, format!("{}: {e}", self.file.display()));
-        let read = match &self.catalog {
+        let fail = |e: String| Failure(1, e);
+        match &self.catalog {
             Some(catalog) => load_with_imports(&self.file, catalog),
             None => {
                 let syntax = match self.syntax {
@@ -80,11 +80,7 @@ impl Input {
                 read_file(&self.file, syntax)
             }
         }
-        .map_err(fail)?;
-        if !read.complete {
-            eprintln!("warning: incomplete RDF parse (some triples not mapped to axioms)");
-        }
-        Ok(read.ontology)
+        .map_err(fail)
     }
 
     /// Load and classify, declining what is not EL.

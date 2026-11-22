@@ -20,8 +20,18 @@ use crate::syntax::Read;
 
 /// Load `path` with its import closure, resolved through the catalog file `catalog`, into one
 /// ontology. The syntax of each document is chosen by horned-owl's closure reader.
-/// The result is incomplete if the RDF parse of any document left triples unmapped.
-pub fn load_with_imports(path: &Path, catalog: &Path) -> Result<Read, String> {
+/// An incomplete RDF parse of any document in the closure is an error.
+pub fn load_with_imports(path: &Path, catalog: &Path) -> Result<Ontology, String> {
+    load_with_imports_lenient(path, catalog)?.require_complete(path)
+}
+
+/// As [`load_with_imports`], but an incomplete RDF parse is reported in [`Read::complete`]
+/// instead. For tools that inspect partial ontologies; do not classify one.
+pub fn load_with_imports_lenient(path: &Path, catalog: &Path) -> Result<Read, String> {
+    closure_unnamed(path, catalog).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn closure_unnamed(path: &Path, catalog: &Path) -> Result<Read, String> {
     let catalog = Catalog::from_path(catalog)
         .map_err(|e| format!("import catalog {}: {e}", catalog.display()))?;
     let build = Build::new_rc();

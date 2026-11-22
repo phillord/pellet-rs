@@ -39,6 +39,7 @@ use common::runner::{
 };
 use common::{corpus_dir, env_u64, read_manifest, resolve, selected};
 use pellet::reasoner::{PelletReasoner, Reasoner};
+use pellet::syntax::is_incomplete_parse;
 use serde_json::Value;
 
 const CHILD_ENV: &str = "BIOPORTAL_CHILD";
@@ -84,7 +85,14 @@ fn child(id: &str) {
     ) {
         Ok(o) => o,
         Err(m) => {
-            say("VERDICT", "failed");
+            say(
+                "VERDICT",
+                if is_incomplete_parse(&m) {
+                    "declined"
+                } else {
+                    "failed"
+                },
+            );
             say("DETAIL", &format!("load: {m}"));
             return;
         }

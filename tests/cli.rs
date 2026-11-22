@@ -159,6 +159,24 @@ fn rdf_xml_and_owl_xml_inputs_load() {
     assert!(stdout(&o).contains("sub\thttp://example.org/t#A\thttp://example.org/t#B\n"));
 }
 
+#[test]
+fn incomplete_rdf_parse_is_refused_naming_the_file() {
+    // horned-owl does not map the bare `owl:Nothing` individual (WebOnt-Nothing-001).
+    let rdf = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:owl="http://www.w3.org/2002/07/owl#" xml:base="http://example.org/t">
+<owl:Ontology/><owl:Nothing/></rdf:RDF>"#;
+    let file = fixture("partial.owl", rdf);
+    for command in ["classify", "consistency"] {
+        let o = run(&[command], &file);
+        assert_eq!(o.status.code(), Some(1), "{command}");
+        assert!(stdout(&o).is_empty(), "{command}");
+        let err = stderr(&o);
+        assert!(
+            err.contains("partial.owl") && err.contains("incomplete RDF parse"),
+            "{err}"
+        );
+    }
+}
+
 const T: &str = "http://example.org/t#";
 
 fn rdf_with_import(about: &str, import: Option<&str>, a: &str, b: &str) -> String {
