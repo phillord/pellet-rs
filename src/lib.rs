@@ -10,6 +10,7 @@ pub mod fsm;
 pub mod imports;
 pub mod kb;
 pub mod reasoner;
+pub mod syntax;
 pub mod tableau;
 pub mod taxonomy;
 pub mod tbox;

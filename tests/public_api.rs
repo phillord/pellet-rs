@@ -9,7 +9,6 @@ use horned_owl::ontology::set::SetOntology;
 use pellet::reasoner::{OWL_NOTHING as NOTHING, OWL_THING as THING};
 use pellet::{classify, ElReasoner};
 
-
 fn parse<A: ForIRI>(body: &str) -> SetOntology<A> {
     let text =
         format!("Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{body}\n)");

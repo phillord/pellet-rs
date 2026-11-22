@@ -3,13 +3,10 @@
 
 pub mod runner;
 
-use std::fs::File;
-use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
-use horned_owl::io::{ofn, omn, owx, rdf, ParserConfiguration, RDFParserConfiguration};
-use horned_owl::model::{RcAnnotatedComponent, RcStr};
 use pellet::reasoner::Ontology;
+use pellet::syntax::{read_file, Read, Syntax};
 use serde_json::Value;
 
 pub fn corpus_dir() -> PathBuf {
@@ -43,26 +40,26 @@ pub fn format_of(path: &str) -> &'static str {
 
 /// Load a file in the given manifest format.
 pub fn load(path: &Path, format: &str) -> Result<Ontology, String> {
-    let mut r = BufReader::new(File::open(path).map_err(|e| e.to_string())?);
-    let cfg = ParserConfiguration::<RcStr>::default();
-    Ok(match format {
-        "ofn" => ofn::reader::read(&mut r, cfg).map_err(|e| e.to_string())?.0,
-        "owl_xml" => owx::reader::read(&mut r, cfg).map_err(|e| e.to_string())?.0,
-        "omn" => omn::reader::read(r, cfg).map_err(|e| e.to_string())?.0,
-        "rdf_xml" => {
-            let c = RDFParserConfiguration::<RcStr>::default();
-            let (o, inc) = rdf::reader::read::<_, RcAnnotatedComponent, _, _>(&mut r, c)
-                .map_err(|e| e.to_string())?;
-            if !inc.is_complete() {
-                eprintln!(
-                    "note: {}: incomplete RDF parse (some triples not mapped to axioms)",
-                    path.display()
-                );
-            }
-            o.into()
-        }
+    load_checked(path, format).map(|r| r.ontology)
+}
+
+/// As [`load`], also saying whether an RDF parse was complete; a note is printed if not.
+pub fn load_checked(path: &Path, format: &str) -> Result<Read, String> {
+    let syntax = match format {
+        "ofn" => Syntax::Ofn,
+        "owl_xml" => Syntax::Owx,
+        "omn" => Syntax::Omn,
+        "rdf_xml" => Syntax::Rdf,
         f => return Err(format!("unsupported format {f}")),
-    })
+    };
+    let read = read_file(path, syntax)?;
+    if !read.complete {
+        eprintln!(
+            "note: {}: incomplete RDF parse (some triples not mapped to axioms)",
+            path.display()
+        );
+    }
+    Ok(read)
 }
 
 /// Load `path` together with its `owl:imports` closure (the view the Pellet oracle has). Imports resolve
