@@ -2,6 +2,7 @@ import java.io.File;
 import java.util.HashMap;
 import java.util.Map;
 import javax.xml.parsers.DocumentBuilderFactory;
+import org.semanticweb.owlapi.apibinding.OWLManager;
 import org.semanticweb.owlapi.model.*;
 import org.w3c.dom.*;
 
@@ -28,6 +29,14 @@ public class LocalImports implements OWLOntologyIRIMapper {
             Element e = (Element) l.item(i);
             map.put(e.getAttribute("name"), IRI.create(new File(cat.getParentFile(), e.getAttribute("uri"))));
         }
+    }
+
+    /** A manager that resolves imports only through the catalog named by imports.catalog; nothing is fetched. */
+    public static OWLOntologyManager manager() throws Exception {
+        OWLOntologyManager m = OWLManager.createOWLOntologyManager();
+        m.getIRIMappers().clear();
+        m.getIRIMappers().add(fromProperty());
+        return m;
     }
 
     public static LocalImports fromProperty() throws Exception {

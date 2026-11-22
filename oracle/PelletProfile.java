@@ -1,7 +1,6 @@
 import java.io.File;
 import java.io.PrintStream;
 import org.semanticweb.owlapi.io.FileDocumentSource;
-import org.semanticweb.owlapi.apibinding.OWLManager;
 import org.semanticweb.owlapi.model.*;
 import org.semanticweb.owlapi.profiles.*;
 import com.clarkparsia.pellet.owlapiv3.PelletReasoner;
@@ -19,10 +18,8 @@ import com.clarkparsia.pellet.expressivity.Expressivity;
  */
 public class PelletProfile {
     public static void main(String[] args) throws Exception {
-        OWLOntologyManager m = OWLManager.createOWLOntologyManager();
         // Imports come only from the local closure (-Dimports.catalog=..., see LocalImports); none are fetched.
-        m.getIRIMappers().clear();
-        m.getIRIMappers().add(LocalImports.fromProperty());
+        OWLOntologyManager m = LocalImports.manager();
         OWLOntology o = m.loadOntologyFromOntologyDocument(new FileDocumentSource(new File(args[0])));
         PrintStream out = new PrintStream(System.out, false, "UTF-8");
         PelletReasoner r = PelletReasonerFactory.getInstance().createReasoner(o);

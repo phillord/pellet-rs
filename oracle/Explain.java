@@ -1,6 +1,5 @@
 import java.io.File;
 import java.util.*;
-import org.semanticweb.owlapi.apibinding.OWLManager;
 import org.semanticweb.owlapi.model.*;
 import com.clarkparsia.owlapi.explanation.PelletExplanation;
 import com.clarkparsia.pellet.owlapiv3.PelletReasoner;
@@ -9,9 +8,8 @@ import com.clarkparsia.pellet.owlapiv3.PelletReasonerFactory;
 /** Print one Pellet explanation (a minimal axiom set) of why an ontology is inconsistent. Same loading as PelletTsv. */
 public class Explain {
     public static void main(String[] args) throws Exception {
-        OWLOntologyManager m = OWLManager.createOWLOntologyManager();
-        m.getIRIMappers().clear();
-        m.getIRIMappers().add(LocalImports.fromProperty());
+        // Imports come only from the local closure (-Dimports.catalog=..., see LocalImports); none are fetched.
+        OWLOntologyManager m = LocalImports.manager();
         OWLOntology o = m.loadOntologyFromOntologyDocument(new File(args[0]));
         PelletReasoner r = PelletReasonerFactory.getInstance().createReasoner(o);
         System.out.println("consistent\t" + r.isConsistent());
