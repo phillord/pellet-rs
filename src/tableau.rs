@@ -8,3 +8,4 @@ pub mod completion;
 pub mod depset;
 pub mod graph;
 pub mod label;
+pub mod session;
