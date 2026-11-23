@@ -3,9 +3,9 @@
 //!
 //! `max(1, r, C)` takes the direct route of Pellet's `applyFunctionalMaxRule` (merge them all,
 //! no choice of pairs, so no branch); otherwise each excess neighbour is a branch over the
-//! pairs that could be merged ([`Branch::max`]). Not here: the nominal rule's guess of a fresh
-//! nominal for two blockable neighbours of a nominal (TASK-19), and functional roles, whose
-//! flag is not in the role box yet (TASK-126).
+//! pairs that could be merged ([`Branch::max`]). Functional roles take the direct route too.
+//! Not here: the nominal rule's guess of a fresh nominal for two blockable neighbours of a
+//! nominal (TASK-19).
 
 use crate::tableau::branch::Branch;
 use crate::tableau::clash::{Clash, ClashKind};
@@ -154,15 +154,35 @@ fn find_merge_nodes(
     (pairs, ds)
 }
 
-/// `max(1, role, filler)` (Pellet `applyFunctionalMaxRule`): merge all the neighbours with
-/// `filler` into the first, which is exchanged for a nominal or the parent of `x` when one comes
-/// along. Two different ones are a clash.
-fn apply_functional(
+/// `max(1, role, filler)` (Pellet `applyFunctionalMaxRule`): over each of the most general
+/// functional roles above `role` (or `role` itself if it is not functional) merge all the
+/// neighbours with `filler` into the first, which is exchanged for a nominal or the parent of
+/// `x` when one comes along. Two different ones are a clash.
+pub fn apply_functional(
     c: &mut Completion<'_>,
     x: NodeId,
     role: RoleExpr,
     filler: TermId,
     mut ds: DepSet,
+) {
+    let supers = match c.roles().functional_supers(role) {
+        [] => vec![role],
+        supers => supers.to_vec(),
+    };
+    for r in supers {
+        merge_neighbors(c, x, r, filler, &mut ds);
+        if c.is_closed() {
+            return;
+        }
+    }
+}
+
+fn merge_neighbors(
+    c: &mut Completion<'_>,
+    x: NodeId,
+    role: RoleExpr,
+    filler: TermId,
+    ds: &mut DepSet,
 ) {
     let edges: Vec<EdgeId> = c.graph().r_neighbor_edges(c.roles(), x, role).collect();
     if edges.len() <= 1 {
@@ -181,20 +201,24 @@ fn apply_functional(
         return;
     };
     let rest: Vec<_> = candidates.collect();
-    ds = ds.union(&edge_and_filler_ds(c, first_edge, head, filler));
+    *ds = ds.union(&edge_and_filler_ds(c, first_edge, head, filler));
     for (e, next) in rest {
         // Both may have been merged away since the candidates were found.
         if c.graph().node(next).is_pruned() || c.graph().is_same(head, next) {
             continue;
         }
-        ds = ds.union(&edge_and_filler_ds(c, e, next, filler));
+        *ds = ds.union(&edge_and_filler_ds(c, e, next, filler));
         if let Some(difference) = c.graph().node(next).difference_dependency(head) {
-            ds = ds
+            *ds = ds
                 .union(difference)
                 .union(&filler_ds(c, head, filler))
                 .union(&filler_ds(c, next, filler));
-            let clash = Clash::new(x, ClashKind::MaxCard { role, n: 1 }, ds);
-            c.graph_mut().set_clash(clash);
+            let kind = if c.roles().is_functional(role) {
+                ClashKind::FuncMaxCard(role)
+            } else {
+                ClashKind::MaxCard { role, n: 1 }
+            };
+            c.graph_mut().set_clash(Clash::new(x, kind, ds.clone()));
             return;
         }
         let (mut source, mut target) = (next, head);
@@ -210,7 +234,7 @@ fn apply_functional(
         }
         head = target;
         if c.graph().node(head).is_pruned() {
-            ds = ds.union(&c.graph().merge_dependency(head, true));
+            *ds = ds.union(&c.graph().merge_dependency(head, true));
             head = c.graph().same(head);
         }
     }

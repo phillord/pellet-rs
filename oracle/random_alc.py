@@ -3,14 +3,16 @@
 
 usage: random_alc.py OUTDIR [COUNT] [SEED] [MAX_AXIOMS] [MODE]
 MAX_AXIOMS (default 7) raises the axiom count, which makes unsatisfiable classes more common.
-MODE is `alc` (default), `shi`, `card` or `shiq`. With `shi` (TASK-18) the roles also appear
+MODE is `alc` (default), `shi`, `card`, `shiq`, `func` or `shiqf`. With `shi` (TASK-18) the roles also appear
 inverted (ObjectInverseOf) in restrictions, domains, ranges and SubObjectPropertyOf, and the
 role axioms TransitiveObjectProperty, SymmetricObjectProperty and InverseObjectProperties are
 added; files are named shi-NNN.ofn. With `card` (TASK-69) the class expressions also have min,
 max and exact cardinalities, qualified or not, with n from 0 to 3 (ALC plus Q: transitive roles
 stay out, since a number restriction over a non-simple role is not allowed in OWL 2); `shiq`
 is `shi` and `card` together, with the number restrictions over the plain roles only
-(simple roles), files card-NNN and shiq-NNN.
+(simple roles), files card-NNN and shiq-NNN. With `func` (TASK-126) the `card` mode also has
+FunctionalObjectProperty and InverseFunctionalObjectProperty axioms (and, being inverse-functional,
+already has inverse roles); `shiqf` is `shiq` with them; files func-NNN and shiqf-NNN.
 Writes OUTDIR/alc-NNN.ofn: TBox and role axioms only (SubClassOf, EquivalentClasses,
 DisjointClasses, SubObjectPropertyOf, ObjectPropertyDomain, ObjectPropertyRange) over classes
 C0..C4 and roles r0, r1, with ALC class expressions, cyclic definitions included.
@@ -25,9 +27,10 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq"), mode
-shi = mode in ("shi", "shiq")
-card = mode in ("card", "shiq")
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf"), mode
+shi = mode in ("shi", "shiq", "shiqf")
+card = mode in ("card", "shiq", "func", "shiqf")
+func = mode in ("func", "shiqf")
 os.makedirs(out, exist_ok=True)
 
 
@@ -72,8 +75,10 @@ for n in range(count):
     axioms = []
     for _ in range(rng.randrange(2, max_axioms)):
         k = rng.randrange(15 if shi else 12)
-        if mode == "shiq" and k == 12:  # a transitive role is not simple, so no number restriction
+        if card and shi and k == 12:  # a transitive role is not simple, so no number restriction
             k = 13
+        if func and rng.randrange(5) == 0:
+            k = 15 + rng.randrange(2)
         if k < 7:
             axioms.append("SubClassOf(%s %s)" % (cls(2), cls(2)))
         elif k < 9:
@@ -89,6 +94,9 @@ for n in range(count):
             axioms.append("InverseObjectProperties(:r0 :r1)")
         elif k == 14:
             axioms.append("SymmetricObjectProperty(:r%d)" % rng.randrange(2))
+        elif k in (15, 16):
+            kind = "" if k == 15 else "Inverse"
+            axioms.append("%sFunctionalObjectProperty(:r%d)" % (kind, rng.randrange(2)))
         else:
             kind = rng.choice(["Domain", "Range"])
             axioms.append("ObjectProperty%s(%s %s)" % (kind, role(), cls(1)))

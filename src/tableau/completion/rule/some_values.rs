@@ -1,15 +1,16 @@
 //! `SomeValuesRule`: the existential restriction `some(r, C)` at a node needs an `r`-neighbour
 //! with `C`, so create one unless a suitable one exists.
 //!
-//! The tree successors are the only nodes it creates here. With `max(1, r)` at the node an
-//! existing neighbour is reused rather than a second one created and merged later. Not covered:
-//! functional roles (which also merge the neighbours over their super-roles; the flag is not in
-//! the role box yet, TASK-126), nominal fillers (TASK-19), datatype roles and the top object property.
+//! The tree successors are the only nodes it creates here. With `max(1, r)` at the node, or a
+//! functional `r`, an existing neighbour is reused rather than a second one created and merged
+//! later; for a functional role that includes a neighbour over a functional super-role. Not
+//! covered: nominal fillers (TASK-19), datatype roles and the top object property.
 
 use crate::tableau::completion::strategy::Completion;
+use crate::tableau::depset::DepSet;
 use crate::tableau::graph::NodeId;
 use crate::tableau::label::Bucket;
-use crate::terms::{Term, TermId};
+use crate::terms::{RoleExpr, Term, TermId};
 
 pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     if !c.graph().node(x).can_apply(Bucket::Some) {
@@ -48,8 +49,9 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
         return;
     }
     let mut ds = ds;
-    if let Some(max_ds) = c.graph().node(x).has_max1(c.terms(), c.roles(), role) {
-        ds = ds.union(max_ds);
+    let mut reused = None;
+    if let Some(max_ds) = c.graph().node(x).at_most_one(c.terms(), c.roles(), role) {
+        ds = ds.union(&max_ds);
         // At most one neighbour: whatever there is must be the one.
         if let Some(e) = c.graph().r_neighbor_edges(c.roles(), x, role).last() {
             let edge = c.graph().edge(e);
@@ -57,8 +59,47 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
             c.add_type(y, filler, ds);
             return;
         }
+        reused = reuse_over_functional_supers(c, x, role, &ds);
     }
-    let y = c.add_fresh_individual(x, ds.clone());
+    let (y, ds) = match reused {
+        Some((y, edge_ds)) => (y, ds.union(&edge_ds)),
+        None => (c.add_fresh_individual(x, ds.clone()), ds),
+    };
     c.add_type(y, filler, ds.clone());
-    c.add_edge(x, role, y, ds);
+    // The edge to the concept root, which a reused neighbour can be, goes from the root, so that
+    // the tree keeps its direction (no edge from a node to its parent).
+    if c.graph().node(x).is_blockable() && c.graph().node(y).is_concept_root() {
+        c.add_edge(y, role.inverse(), x, ds);
+    } else {
+        c.add_edge(x, role, y, ds);
+    }
+}
+
+/// A functional `role` with no `role`-neighbour yet but a neighbour over a functional super-role
+/// `f`: that neighbour is the one, so it is reused (several, over different super-roles, are
+/// merged). Returns it and the dependency set of the edge that led to it (inline in Pellet's
+/// `SomeValuesRule`). Pellet merges into the first node
+/// even once it was merged away; here it is followed to the node that stands for it.
+fn reuse_over_functional_supers(
+    c: &mut Completion<'_>,
+    x: NodeId,
+    role: RoleExpr,
+    ds: &DepSet,
+) -> Option<(NodeId, DepSet)> {
+    let mut first: Option<(NodeId, DepSet)> = None;
+    for &f in c.roles().functional_supers(role) {
+        let Some(e) = c.graph().r_neighbor_edges(c.roles(), x, f).next() else {
+            continue;
+        };
+        let edge = c.graph().edge(e);
+        let (other, edge_ds) = (edge.neighbor(x).expect("incident edge"), edge.ds.clone());
+        match &first {
+            None => first = Some((other, edge_ds)),
+            Some((y, first_ds)) => {
+                let y = c.graph().same(*y);
+                c.merge_to(y, other, ds.union(first_ds).union(&edge_ds));
+            }
+        }
+    }
+    first.map(|(y, edge_ds)| (c.graph().same(y), edge_ds))
 }

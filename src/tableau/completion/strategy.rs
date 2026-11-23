@@ -52,6 +52,10 @@ pub struct Completion<'a> {
     /// The nodes that may need rules applied, the next to expand first (Pellet
     /// `mayNeedExpanding`).
     queue: VecDeque<NodeId>,
+    /// Whether a merge is running, and the ones asked for meanwhile (Pellet `merging`,
+    /// `mergeList`); see `merge.rs`.
+    pub(super) merging: bool,
+    pub(super) merge_list: Vec<(NodeId, NodeId, DepSet)>,
 }
 
 impl<'a> Completion<'a> {
@@ -73,6 +77,8 @@ impl<'a> Completion<'a> {
             branches: Vec::new(),
             disjunct_stats: DisjunctStats::new(),
             queue: VecDeque::new(),
+            merging: false,
+            merge_list: Vec::new(),
         }
     }
 
@@ -167,7 +173,29 @@ impl<'a> Completion<'a> {
             return;
         }
         self.apply_domain_range(from, role, to, &ds);
+        if self.is_dead(from, to) {
+            return;
+        }
+        self.apply_functionality(from, role, to);
+        if self.is_dead(from, to) {
+            return;
+        }
         all_values::on_new_edge(self, from, role, to, &ds);
+    }
+
+    /// Whether the edge's ends have been merged away or the graph is closed.
+    fn is_dead(&self, from: NodeId, to: NodeId) -> bool {
+        self.is_closed() || self.graph.node(from).is_pruned() || self.graph.node(to).is_pruned()
+    }
+
+    /// A new edge may give a node more neighbours than a functional role or an unqualified
+    /// `max(1, ..)` allows, at either end (Pellet `applyFunctionality`): merge them at once.
+    fn apply_functionality(&mut self, from: NodeId, role: RoleExpr, to: NodeId) {
+        for (x, r) in [(from, role), (to, role.inverse())] {
+            if let Some(ds) = self.graph.node(x).at_most_one(self.terms, self.roles, r) {
+                max::apply_functional(self, x, r, Terms::TOP, ds);
+            }
+        }
     }
 
     /// Domains go on the subject and ranges on the object, from the role box and from the TBox
@@ -346,6 +374,7 @@ impl<'a> Completion<'a> {
                 "clash depends on a branch that does not exist"
             );
             self.branches.truncate(target);
+            self.clear_merge_list();
             if self.retry_branch(target - 1) {
                 self.queue = self.branches[target - 1].pending().clone();
                 return true;

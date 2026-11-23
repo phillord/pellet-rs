@@ -2,8 +2,7 @@
 //!
 //! Subset blocking is what Pellet uses without inverse roles, equality blocking (Block1 and
 //! Block2) with them, optimised double blocking (Block1 to Block5) for inverse roles with number
-//! restrictions, all with anywhere blocking. Functional roles also call for double blocking in
-//! Pellet; they are not in the role box yet. Unlike Pellet, Block3 to Block5 are asked of every
+//! restrictions or functional roles, all with anywhere blocking. Unlike Pellet, Block3 to Block5 are asked of every
 //! blocked node, not only of an inverse successor: a blocker with `max(0, p-)` must not block a
 //! `p`-successor, which is a forward edge (see `Blocking::Double`).
 //!
@@ -62,11 +61,11 @@ impl Blocked {
 
 impl<'a> Blocking<'a> {
     /// The blocking for a KB (Pellet `BlockingFactory.createBlocking`): once inverse roles occur,
-    /// equality blocking, or optimised double blocking if there are number restrictions too;
-    /// subset blocking otherwise.
+    /// equality blocking, or optimised double blocking if there are number restrictions or
+    /// functional roles too; subset blocking otherwise.
     pub fn choose(terms: &'a Terms, roles: &'a RoleBox) -> Self {
         if roles.has_inverse_roles() || terms.has_inverse_roles() {
-            if terms.number_restrictions().0 {
+            if terms.number_restrictions().0 || roles.has_functional_roles() {
                 Blocking::Double { terms, roles }
             } else {
                 Blocking::Equality { terms, roles }

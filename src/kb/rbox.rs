@@ -25,6 +25,9 @@ pub enum RoleAxiom {
     EquivalentRoles(RoleExpr, RoleExpr),
     Transitive(RoleExpr),
     Reflexive(RoleExpr),
+    /// At most one successor over the role; `InverseFunctionalObjectProperty(r)` is
+    /// `Functional(r-)`.
+    Functional(RoleExpr),
     /// Anything with a `role` successor is in `class`.
     Domain {
         role: RoleExpr,
@@ -71,7 +74,11 @@ impl RoleAxioms {
 /// `r1 o r2 <= s` gives `r2- o r1- <= s-`, `Transitive(r)` gives
 /// `Transitive(r-)`). Roles at or above `role_count` have no information.
 ///
-/// Not yet covered, deferred to the DL phase with the loader: functional,
+/// Functionality is a flag per role expression: asserted for it, or for the inverse of an
+/// inverse-functional role, and passed down to its sub-roles (Pellet `RBox.prepare`, which keeps
+/// `isFunctional`, `isInverseFunctional` and the maximal functional super-roles).
+///
+/// Not yet covered, deferred to the DL phase with the loader:
 /// symmetric, irreflexive, asymmetric and disjoint roles, simplicity
 /// checks, role automata (`fsm`) and dependency tracking. As in Pellet,
 /// reflexivity is not propagated to super-roles.
@@ -82,6 +89,9 @@ pub struct RoleBox {
     chains: Vec<Vec<Vec<RoleExpr>>>,
     transitive: Vec<bool>,
     reflexive: Vec<bool>,
+    functional: Vec<bool>,
+    /// For a functional role, the most general functional roles above it (itself included).
+    functional_supers: Vec<Vec<RoleExpr>>,
     complex: Vec<bool>,
     domains: Vec<Vec<TermId>>,
 }
@@ -122,6 +132,7 @@ impl RoleBox {
         let mut direct_chains = vec![Vec::new(); n];
         let mut transitive = vec![false; n];
         let mut reflexive = vec![false; n];
+        let mut asserted_functional = vec![false; n];
         let mut asserted_domains = vec![Vec::new(); n];
 
         // Each asserted fact is recorded for the expression and its inverse.
@@ -158,6 +169,7 @@ impl RoleBox {
                     reflexive[index(*r)] = true;
                     reflexive[index(r.inverse())] = true;
                 }
+                RoleAxiom::Functional(r) => asserted_functional[index(*r)] = true,
                 // A range of `r` is a domain of `r-`.
                 RoleAxiom::Domain { role, class } => asserted_domains[index(*role)].push(*class),
                 RoleAxiom::Range { role, class } => {
@@ -208,6 +220,14 @@ impl RoleBox {
             })
             .collect();
 
+        // A role below a functional one is functional.
+        let functional: Vec<bool> = (0..n)
+            .map(|i| supers[i].iter().any(|s| asserted_functional[index(*s)]))
+            .collect();
+        let functional_supers = (0..n)
+            .map(|i| Self::maximal_functional(&supers[i], &subs, &functional))
+            .collect();
+
         let domains = (0..n)
             .map(|i| {
                 sorted(
@@ -225,9 +245,34 @@ impl RoleBox {
             chains,
             transitive,
             reflexive,
+            functional,
+            functional_supers,
             complex,
             domains,
         }
+    }
+
+    /// The functional roles among `supers` that have no other functional role above them (one
+    /// of each set of equivalent roles), as Pellet's `addFunctionalSuper` keeps them.
+    fn maximal_functional(
+        supers: &[RoleExpr],
+        subs: &[Vec<RoleExpr>],
+        functional: &[bool],
+    ) -> Vec<RoleExpr> {
+        let functional_supers: Vec<RoleExpr> = supers
+            .iter()
+            .copied()
+            .filter(|s| functional[index(*s)])
+            .collect();
+        let mut maximal: Vec<RoleExpr> = Vec::new();
+        for &s in &functional_supers {
+            let covered = |m: &RoleExpr| subs[index(*m)].contains(&s);
+            if !maximal.iter().any(covered) {
+                maximal.retain(|m| !subs[index(s)].contains(m));
+                maximal.push(s);
+            }
+        }
+        maximal
     }
 
     /// Number of named roles this box was prepared for.
@@ -298,6 +343,18 @@ impl RoleBox {
         Self::flag(&self.reflexive, r)
     }
 
+    /// At most one `r`-successor, asserted or through a functional super-role or the inverse
+    /// role being inverse-functional.
+    pub fn is_functional(&self, r: RoleExpr) -> bool {
+        Self::flag(&self.functional, r)
+    }
+
+    /// The functional roles `f` above `r` (itself included) that have no functional role above
+    /// them: empty unless `r` is functional (Pellet `getFunctionalSupers`).
+    pub fn functional_supers(&self, r: RoleExpr) -> &[RoleExpr] {
+        Self::get(&self.functional_supers, r)
+    }
+
     /// Some sub-role chain is more than `s o s` for a sub-role `s`
     /// (Pellet `hasComplexSubRole`).
     pub fn has_complex_sub_role(&self, r: RoleExpr) -> bool {
@@ -316,12 +373,20 @@ impl RoleBox {
     }
 
     /// Whether a named role has an inverse among its sub-roles (`r <= s-`), which an edge
-    /// labelled with a named role cannot show from its far end without inverse reasoning.
+    /// labelled with a named role cannot show from its far end without inverse reasoning, or
+    /// an inverse role is functional (a named role is inverse-functional; Pellet counts that as
+    /// an inverse in its expressivity).
     pub fn has_inverse_roles(&self) -> bool {
         self.subs
             .iter()
             .step_by(2)
             .any(|subs| subs.iter().any(|r| matches!(r, RoleExpr::Inverse(_))))
+            || self.functional.iter().skip(1).step_by(2).any(|&f| f)
+    }
+
+    /// Whether any role is functional (Pellet `Expressivity.hasFunctionality`).
+    pub fn has_functional_roles(&self) -> bool {
+        self.functional.iter().any(|&f| f)
     }
 
     /// Whether any named role is transitive or has a complex sub-role
@@ -352,6 +417,10 @@ impl RoleBox {
 impl RoleHierarchy for RoleBox {
     fn is_sub_role_of(&self, sub: RoleExpr, sup: RoleExpr) -> bool {
         RoleBox::is_sub_role_of(self, sub, sup)
+    }
+
+    fn is_functional(&self, role: RoleExpr) -> bool {
+        RoleBox::is_functional(self, role)
     }
 }
 
@@ -397,6 +466,47 @@ mod tests {
         assert_eq!(b.sub_roles(n(0)), [n(0)]);
         // Unknown roles have no information.
         assert!(b.sub_roles(n(9)).is_empty());
+    }
+
+    #[test]
+    fn functionality_goes_down_the_hierarchy_and_not_to_the_inverse() {
+        // r <= s <= t, with s and t functional: r is functional too; the most general
+        // functional role above r (and s) is t. The inverses are inverse-functional, which is
+        // not functional.
+        let b = prepare(
+            4,
+            vec![
+                sub(n(0), n(1)),
+                sub(n(1), n(2)),
+                RoleAxiom::Functional(n(1)),
+                RoleAxiom::Functional(n(2)),
+            ],
+        );
+        assert!(b.is_functional(n(0)) && b.is_functional(n(1)) && b.is_functional(n(2)));
+        assert!(!b.is_functional(n(3)) && !b.is_functional(inv(0)));
+        assert_eq!(b.functional_supers(n(0)), [n(2)]);
+        assert_eq!(b.functional_supers(n(2)), [n(2)]);
+        assert!(b.functional_supers(n(3)).is_empty());
+        assert!(b.has_functional_roles());
+        assert!(!b.has_inverse_roles());
+        // Inverse-functional `r` is `Functional(r-)`: it brings inverse roles with it.
+        let b = prepare(1, vec![RoleAxiom::Functional(inv(0))]);
+        assert!(b.is_functional(inv(0)) && !b.is_functional(n(0)));
+        assert!(b.has_inverse_roles());
+    }
+
+    #[test]
+    fn functional_roles_that_are_not_comparable_both_stay_maximal() {
+        let b = prepare(
+            3,
+            vec![
+                sub(n(0), n(1)),
+                sub(n(0), n(2)),
+                RoleAxiom::Functional(n(1)),
+                RoleAxiom::Functional(n(2)),
+            ],
+        );
+        assert_eq!(b.functional_supers(n(0)), [n(1), n(2)]);
     }
 
     #[test]

@@ -5,10 +5,12 @@
 //! from, and prunes `y` with its blockable descendants. Everything carries the dependency set
 //! of the merge. Nothing is deleted, so restoring undoes it.
 //!
-//! Not ported: Pellet's `mergeList`, which defers a merge requested while another is running
-//! (only the nominal rule can do that, TASK-19), merging literals (TASK-22), and raising the
-//! nominal level of the target, which is a no-op while the target is always the node of the
-//! lower level, as the max rule and the branch arrange.
+//! A merge requested while another is running (the edges moved by one can make a functional
+//! role or a maximum restriction merge two more nodes, [`Completion::add_edge`]) waits in the
+//! merge list until the running one is done (Pellet `mergeList`, `mergeAll`). Not ported:
+//! merging literals (TASK-22), and raising the nominal level of the target, which is a no-op
+//! while the target is always the node of the lower level, as the max rule and the branch
+//! arrange.
 
 use crate::tableau::clash::Clash;
 use crate::tableau::completion::strategy::Completion;
@@ -17,14 +19,56 @@ use crate::tableau::graph::NodeId;
 use crate::terms::TermId;
 
 impl Completion<'_> {
-    /// Merge `y` into `z` (Pellet `mergeTo`). If they are different that is a clash.
+    /// Merge `y` into `z` (Pellet `mergeTo`), or, while another merge is running, once that
+    /// one is done. If they are different that is a clash.
     pub fn merge_to(&mut self, y: NodeId, z: NodeId, ds: DepSet) {
-        if let Some(difference) = self.graph().node(y).difference_dependency(z) {
-            let clash_ds = difference.union(&ds);
-            self.graph_mut().set_clash(Clash::nominal(y, clash_ds, z));
-        } else if !self.graph().is_same(y, z) {
-            self.merge_individuals(y, z, ds);
+        if !self.merge_is_needed(y, z, &ds) {
+            return;
         }
+        if self.merging {
+            self.merge_list.push((y, z, ds));
+            return;
+        }
+        self.merging = true;
+        self.merge_individuals(y, z, ds);
+        while !self.is_closed() && !self.merge_list.is_empty() {
+            let (y, z, ds) = self.merge_list.remove(0);
+            let (y, y_ds) = self.merge_representative(y);
+            let (z, z_ds) = self.merge_representative(z);
+            let ds = ds.union(&y_ds).union(&z_ds);
+            if !self.graph().node(y).is_pruned()
+                && !self.graph().node(z).is_pruned()
+                && self.merge_is_needed(y, z, &ds)
+            {
+                self.merge_individuals(y, z, ds);
+            }
+        }
+        self.merging = false;
+    }
+
+    /// False if `y` and `z` are the same already or different, which is a clash.
+    fn merge_is_needed(&mut self, y: NodeId, z: NodeId, ds: &DepSet) -> bool {
+        if let Some(difference) = self.graph().node(y).difference_dependency(z) {
+            let clash_ds = difference.union(ds);
+            self.graph_mut().set_clash(Clash::nominal(y, clash_ds, z));
+            false
+        } else {
+            !self.graph().is_same(y, z)
+        }
+    }
+
+    /// The node that stands for `n` after merges, with the dependency set of those merges.
+    fn merge_representative(&self, n: NodeId) -> (NodeId, DepSet) {
+        if self.graph().node(n).is_merged() {
+            (self.graph().same(n), self.graph().merge_dependency(n, true))
+        } else {
+            (n, DepSet::empty())
+        }
+    }
+
+    /// Forget the merges still waiting, after a backtrack.
+    pub(super) fn clear_merge_list(&mut self) {
+        self.merge_list.clear();
     }
 
     fn merge_individuals(&mut self, y: NodeId, x: NodeId, ds: DepSet) {

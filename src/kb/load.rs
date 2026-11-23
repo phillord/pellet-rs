@@ -3,7 +3,7 @@
 //! One pass over the ontology. Declarations and the class axioms
 //! `SubClassOf`, `EquivalentClasses`, `DisjointClasses` and `DisjointUnion` are
 //! loaded, as are the role and individual axioms EL needs (role hierarchy and
-//! chains, transitive and reflexive roles, domain and range, class and role
+//! chains, transitive, reflexive and functional roles, domain and range, class and role
 //! assertions, same and different individuals); everything else is looked up in [`coverage`], the explicit matrix
 //! over every [`ComponentKind`]. A component that is not loaded is either
 //! recorded as a [`LoadWarning`] or, for annotations and ontology metadata with
@@ -56,6 +56,8 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         | ObjectPropertyRange
         | ReflexiveObjectProperty
         | TransitiveObjectProperty
+        | FunctionalObjectProperty
+        | InverseFunctionalObjectProperty
         | SameIndividual
         | DifferentIndividuals
         | ClassAssertion
@@ -82,11 +84,9 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         DeclareDatatype => Ignored("a declared datatype has no logical content"),
         DeclareDataProperty => Ignored("a declared data property has no logical content"),
 
-        DisjointObjectProperties
-        | FunctionalObjectProperty
-        | InverseFunctionalObjectProperty
-        | IrreflexiveObjectProperty
-        | AsymmetricObjectProperty => Deferred(ROLE),
+        DisjointObjectProperties | IrreflexiveObjectProperty | AsymmetricObjectProperty => {
+            Deferred(ROLE)
+        }
 
         NegativeObjectPropertyAssertion | HasKey => Deferred(ABOX),
 
@@ -241,6 +241,14 @@ impl<A: ForIRI> Loader<A> {
             Component::TransitiveObjectProperty(r) => {
                 let role = self.role_expr(&r.0);
                 self.kb.rbox.add(RoleAxiom::Transitive(role));
+            }
+            Component::FunctionalObjectProperty(r) => {
+                let role = self.role_expr(&r.0);
+                self.kb.rbox.add(RoleAxiom::Functional(role));
+            }
+            Component::InverseFunctionalObjectProperty(r) => {
+                let role = self.role_expr(&r.0);
+                self.kb.rbox.add(RoleAxiom::Functional(role.inverse()));
             }
             Component::ReflexiveObjectProperty(r) => {
                 let role = self.role_expr(&r.0);
@@ -418,9 +426,10 @@ mod tests {
         ArcStr, AsymmetricObjectProperty, Build, ClassAssertion, DataProperty,
         DeclareAnnotationProperty, DifferentIndividuals, DisjointClasses, DisjointUnion,
         EquivalentClasses, EquivalentObjectProperties, FunctionalObjectProperty,
-        InverseObjectProperties, Literal, MutableOntology, ObjectPropertyAssertion,
-        ObjectPropertyDomain, ObjectPropertyRange, ReflexiveObjectProperty, SameIndividual,
-        SubClassOf, SubObjectPropertyOf, SymmetricObjectProperty, TransitiveObjectProperty,
+        InverseFunctionalObjectProperty, InverseObjectProperties, Literal, MutableOntology,
+        ObjectPropertyAssertion, ObjectPropertyDomain, ObjectPropertyRange,
+        ReflexiveObjectProperty, SameIndividual, SubClassOf, SubObjectPropertyOf,
+        SymmetricObjectProperty, TransitiveObjectProperty,
     };
     use horned_owl::ontology::set::SetOntology;
 
@@ -654,7 +663,6 @@ mod tests {
         let mut o = Onto::default();
         let r = ObjectPropertyExpression::ObjectProperty(b.object_property("http://e.org/r"));
         o.insert(AsymmetricObjectProperty(r.clone()));
-        o.insert(FunctionalObjectProperty(r));
         o.insert(InverseObjectProperties(
             b.object_property("http://e.org/r"),
             b.object_property("http://e.org/s"),
@@ -665,13 +673,7 @@ mod tests {
         let l = load(&o);
         let mut kinds: Vec<_> = l.warnings.iter().map(|w| w.kind).collect();
         kinds.sort();
-        assert_eq!(
-            kinds,
-            vec![
-                ComponentKind::FunctionalObjectProperty,
-                ComponentKind::AsymmetricObjectProperty,
-            ]
-        );
+        assert_eq!(kinds, vec![ComponentKind::AsymmetricObjectProperty,]);
         assert!(l
             .warnings
             .iter()
@@ -783,6 +785,21 @@ mod tests {
             _ => None,
         });
         assert!(t.is_some() && r.is_some() && t != r);
+    }
+
+    #[test]
+    fn functional_and_inverse_functional() {
+        let b = b();
+        let mut o = Onto::default();
+        o.insert(FunctionalObjectProperty(ope(&b, "r")));
+        o.insert(InverseFunctionalObjectProperty(ope(&b, "s")));
+        let l = load(&o);
+        assert!(l.warnings.is_empty());
+        let (r, s) = (RoleExpr::Named(RoleId(0)), RoleExpr::Named(RoleId(1)));
+        assert_eq!(
+            role_axioms(&l),
+            vec![RoleAxiom::Functional(r), RoleAxiom::Functional(s.inverse())]
+        );
     }
 
     #[test]
@@ -903,7 +920,7 @@ mod tests {
             .iter()
             .filter(|&&k| coverage(k) == Coverage::Loaded)
             .collect();
-        assert_eq!(loaded.len(), 19);
+        assert_eq!(loaded.len(), 21);
         let ignored = kinds
             .iter()
             .filter(|&&k| matches!(coverage(k), Coverage::Ignored(_)))

@@ -40,9 +40,16 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
     for _ in 0..n {
         let y = c.add_fresh_individual(x, ds.clone());
         c.add_edge(x, role, y, ds.clone());
-        c.add_type(y, filler, ds.clone());
+        // A functional role merges the new node into the neighbour it already has.
+        let (succ, ds) = if c.graph().node(y).is_pruned() {
+            let merge_ds = c.graph().merge_dependency(y, true);
+            (c.graph().same(y), ds.union(&merge_ds))
+        } else {
+            (y, ds.clone())
+        };
+        c.add_type(succ, filler, ds.clone());
         for &other in &created {
-            c.graph_mut().set_different(y, other, ds.clone());
+            c.graph_mut().set_different(succ, other, ds.clone());
         }
         created.push(y);
     }

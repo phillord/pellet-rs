@@ -114,7 +114,9 @@ fn has_inverse(axiom: &RoleAxiom) -> bool {
             is_inverse(sub) || is_inverse(sup)
         }
         RoleAxiom::SubRoleChain { chain, sup } => is_inverse(sup) || chain.iter().any(is_inverse),
-        RoleAxiom::Transitive(r) | RoleAxiom::Reflexive(r) => is_inverse(r),
+        RoleAxiom::Transitive(r) | RoleAxiom::Reflexive(r) | RoleAxiom::Functional(r) => {
+            is_inverse(r)
+        }
         RoleAxiom::Domain { role, .. } | RoleAxiom::Range { role, .. } => is_inverse(role),
     }
 }
@@ -163,6 +165,7 @@ fn check_rbox<A: ForIRI>(
             return Err(NotEl("inverse roles are not EL".into()));
         }
         match axiom {
+            RoleAxiom::Functional(_) => return Err(NotEl("functional roles are not EL".into())),
             RoleAxiom::Domain { class, .. } => {
                 not_el_term(&kb.terms, *class)?;
                 ex.domain = true;
@@ -194,7 +197,7 @@ fn check_rbox<A: ForIRI>(
 ///
 /// Individuals are accepted (see the module documentation) when their types
 /// are EL. What Pellet's EL checker refuses that the loader has not already
-/// declined (functional, irreflexive, asymmetric and disjoint roles, data
+/// declined (irreflexive, asymmetric and disjoint roles, data
 /// properties) is not representable in the knowledge base yet.
 pub fn el_expressivity<A: ForIRI>(
     kb: &KnowledgeBase<A>,

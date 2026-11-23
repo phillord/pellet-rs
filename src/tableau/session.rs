@@ -14,8 +14,8 @@ use crate::terms::{Term, TermId, Terms};
 /// Is `concept`, in negation normal form, satisfiable with respect to the TBox, the role box
 /// and the ranges the TBox absorbed?
 ///
-/// The rules cover SHIQ: ALC with sub-roles, domains and ranges, inverse and transitive roles
-/// and qualified number restrictions. Anything else is `Unsupported` rather than answered
+/// The rules cover SHIQ: ALC with sub-roles, domains and ranges, inverse and transitive roles,
+/// qualified number restrictions and functional roles. Anything else is `Unsupported` rather than answered
 /// wrongly: reflexive and chained roles up front, and nominals and self restrictions when a
 /// clash-free graph still holds one (an unavoidable clash is conclusive regardless, as ignoring
 /// a constraint can only hide a clash).
@@ -386,6 +386,69 @@ mod tests {
         let some_b = f.t.some(R, b);
         let c = f.t.and([some_a, some_not_a, some_b, max2]);
         assert_eq!(f.sat(c), Ok(true));
+    }
+
+    #[test]
+    fn functional_roles_allow_one_neighbour() {
+        use crate::kb::rbox::RoleAxiom::Functional;
+        let mut f = Fx::new();
+        let (a, top) = (f.c(0), f.t.top());
+        let not_a = f.t.not(a);
+        let (some_a, some_not_a) = (f.t.some(R, a), f.t.some(R, not_a));
+        let both = f.t.and([some_a, some_not_a]);
+        let mut functional = RoleAxioms::default();
+        functional.add(Functional(R));
+        assert_eq!(f.sat(both), Ok(true));
+        assert_eq!(f.sat_with(&functional, both), Ok(false));
+        let min2 = f.t.min(2, R, top);
+        assert_eq!(f.sat(min2), Ok(true));
+        assert_eq!(f.sat_with(&functional, min2), Ok(false));
+        // The inverse of an inverse-functional role: two r-predecessors need two nodes, which
+        // `all r-` cannot do with an r-successor that is functional upwards.
+        let mut inverse_functional = RoleAxioms::default();
+        inverse_functional.add(Functional(R.inverse()));
+        let up = f.t.some(R.inverse(), a);
+        let up_not = f.t.some(R.inverse(), not_a);
+        let two_up = f.t.and([up, up_not]);
+        assert_eq!(f.sat_with(&inverse_functional, two_up), Ok(false));
+        assert_eq!(f.sat_with(&functional, two_up), Ok(true));
+    }
+
+    #[test]
+    fn a_functional_role_shares_its_neighbour_with_a_functional_super_role() {
+        use crate::kb::rbox::RoleAxiom::{Functional, SubRole};
+        // r <= s, s functional: an s-neighbour in A and an r-neighbour in not A are the same.
+        let mut f = Fx::new();
+        let a = f.c(0);
+        let not_a = f.t.not(a);
+        let (some_s_a, some_r_not_a) = (f.t.some(S, a), f.t.some(R, not_a));
+        let both = f.t.and([some_s_a, some_r_not_a]);
+        let mut axioms = RoleAxioms::default();
+        axioms.add(SubRole { sub: R, sup: S });
+        assert_eq!(f.sat_with(&axioms, both), Ok(true));
+        axioms.add(Functional(S));
+        assert_eq!(f.sat_with(&axioms, both), Ok(false));
+        // The neighbour reused can be the parent, the root even, and the edge then goes from it.
+        let mut up = RoleAxioms::default();
+        up.add(SubRole {
+            sub: S,
+            sup: R.inverse(),
+        });
+        up.add(Functional(R.inverse()));
+        let some_s_a = f.t.some(S, a);
+        let some_r_some_s_a = f.t.some(R, some_s_a);
+        assert_eq!(f.sat_with(&up, some_r_some_s_a), Ok(true));
+        let c = f.t.and([some_r_some_s_a, not_a]);
+        assert_eq!(f.sat_with(&up, c), Ok(false));
+        // A new neighbour made by the min rule over a sub-role is merged into the one there is.
+        let min_s_not_a = f.t.min(1, R, not_a);
+        let c = f.t.and([some_s_a, min_s_not_a]);
+        assert_eq!(f.sat_with(&axioms, c), Ok(false));
+        // The same through the max rule, whichever order the neighbours arrive in.
+        let some_r_a = f.t.some(R, a);
+        let some_s_not_a = f.t.some(S, not_a);
+        let both = f.t.and([some_r_a, some_s_not_a]);
+        assert_eq!(f.sat_with(&axioms, both), Ok(false));
     }
 
     #[test]

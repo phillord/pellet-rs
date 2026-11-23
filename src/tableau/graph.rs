@@ -52,6 +52,8 @@ pub trait Restore {
 pub trait RoleHierarchy {
     /// Whether every pair related by `sub` is also related by `sup` (reflexive).
     fn is_sub_role_of(&self, sub: RoleExpr, sup: RoleExpr) -> bool;
+    /// Whether the role has at most one successor.
+    fn is_functional(&self, role: RoleExpr) -> bool;
 }
 
 /// A hierarchy with no sub-roles: a role is only a sub-role of itself.
@@ -61,6 +63,10 @@ pub struct NoHierarchy;
 impl RoleHierarchy for NoHierarchy {
     fn is_sub_role_of(&self, sub: RoleExpr, sup: RoleExpr) -> bool {
         sub == sup
+    }
+
+    fn is_functional(&self, _: RoleExpr) -> bool {
+        false
     }
 }
 
@@ -263,6 +269,7 @@ impl Node {
                 };
                 n <= pn && roles.is_sub_role_of(pr, r) && (q == pq || q == Terms::TOP)
             }),
+            Term::Max(1, r, _) if roles.is_functional(r) => true,
             Term::Max(n, r, q) => self.label.bucket(Bucket::Max).iter().any(|&prev| {
                 let Term::Max(pn, pr, pq) = *terms.get(prev) else {
                     unreachable!("the max bucket holds maximum restrictions")
@@ -287,9 +294,26 @@ impl Node {
         })
     }
 
+    /// Why `r` has at most one neighbour at this node, if it does: the role is functional (no
+    /// dependency) or an unqualified `max(1, s)` is in the label ([`Node::has_max1`]); the test
+    /// of Pellet's `isFunctional() ? getExplainFunctional() : hasMax1(r)`.
+    pub fn at_most_one(
+        &self,
+        terms: &Terms,
+        roles: &impl RoleHierarchy,
+        r: RoleExpr,
+    ) -> Option<DepSet> {
+        if roles.is_functional(r) {
+            Some(DepSet::independent())
+        } else {
+            self.has_max1(terms, roles, r).cloned()
+        }
+    }
+
     /// The dependency set of a clash between the new minimum or maximum `c` and a restriction
     /// of the other kind: a maximum below the minimum, with the same filler, over a role the
-    /// minimum's is below (Pellet `checkMinClash` and `checkMaxClash`).
+    /// minimum's is below (Pellet `checkMinClash` and `checkMaxClash`); or a minimum above one
+    /// over a functional role.
     fn min_max_clash(
         &self,
         terms: &Terms,
@@ -297,6 +321,10 @@ impl Node {
         c: TermId,
         ds: &DepSet,
     ) -> Option<DepSet> {
+        // Two different neighbours over a functional role (Pellet `checkMinClash`).
+        if matches!(*terms.get(c), Term::Min(n, r, _) if n > 1 && roles.is_functional(r)) {
+            return Some(ds.clone());
+        }
         let other = match terms.get(c) {
             Term::Min(..) => Bucket::Max,
             Term::Max(..) => Bucket::Min,
@@ -1048,6 +1076,10 @@ mod tests {
     impl RoleHierarchy for SubS {
         fn is_sub_role_of(&self, sub: RoleExpr, sup: RoleExpr) -> bool {
             sub == sup || (sub == S && sup == R) || (sub == S.inverse() && sup == R.inverse())
+        }
+
+        fn is_functional(&self, _: RoleExpr) -> bool {
+            false
         }
     }
 
