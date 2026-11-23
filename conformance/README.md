@@ -52,7 +52,11 @@ run first, as a separate group); skipped and counted separately: other statuses,
 failed exports, and entailments whose conclusion is not named-class subsumptions (the only
 thing the `Reasoner` interface can answer today). Where the EL classifier declines an ontology, the adapter answers consistency and class
 subsumption/unsatisfiability checks with the DL tableau (TASK-131; SHIQ with functional roles).
-It still declines nominals, individuals, datatypes, `Self`, and any axiom the loader skipped,
+With only class assertions (no role assertions, `SameIndividual` or nominals) the individuals are
+unrelated and consistency is the TBox plus one satisfiability check per individual; data properties
+whose only range is `rdfs:Literal` (unqualified data cardinalities, `FunctionalDataProperty`) are
+roles over free literal nodes (TASK-132; 28 to 113 pass in the other-DL group, no failures).
+It still declines nominals, role assertions, datatype ranges, `Self`, and any axiom the loader skipped,
 and role-axiom conclusions on non-EL premises (the fresh-node reduction is only sound for EL).
 Each case has `W3C_TIMEOUT_SECS` (default 10)
 on its own thread; a case that overruns is a failure and its thread is left running.

@@ -352,9 +352,32 @@ mod tests {
         assert_eq!(r.is_subclass_of(&o, &iri("D"), &iri("A")), Ok(false));
         assert_eq!(r.is_unsatisfiable(&o, &iri("E")), Ok(true));
         assert_eq!(r.is_unsatisfiable(&o, &iri("A")), Ok(false));
-        // Individuals and datatypes are still declined.
-        let i = parse_ofn("ClassAssertion(ObjectUnionOf(:A :B) :i)");
+        // Role assertions and datatypes are still declined.
+        let i = parse_ofn("ObjectPropertyAssertion(:r :i :j) SubClassOf(:A ObjectUnionOf(:B :C))");
         assert!(r.is_consistent(&i).is_err());
+        let d = parse_ofn(
+            "SubClassOf(:A DataSomeValuesFrom(:p <http://www.w3.org/2001/XMLSchema#byte>))",
+        );
+        assert!(r.is_consistent(&d).is_err());
+    }
+
+    #[test]
+    fn unrelated_individuals_and_unqualified_data_cardinalities_go_to_the_tableau() {
+        let mut r = GoldStandardAdapter;
+        // Class assertions only: each individual is checked on its own.
+        let ok = parse_ofn("ClassAssertion(ObjectUnionOf(:A :B) :i) DisjointClasses(:A :B)");
+        assert_eq!(r.is_consistent(&ok), Ok(true));
+        let bad = parse_ofn(
+            "ClassAssertion(:A :i) ClassAssertion(:B :i) ClassAssertion(:A :j) DisjointClasses(:A :B)",
+        );
+        assert_eq!(r.is_consistent(&bad), Ok(false));
+        // A data property with no range is a role over free literals.
+        let data = "EquivalentClasses(:D DataMaxCardinality(0 :p)) \
+                    EquivalentClasses(:E DataMinCardinality(1 :p)) \
+                    ClassAssertion(:D :i) ClassAssertion(:E :i)";
+        assert_eq!(r.is_consistent(&parse_ofn(data)), Ok(false));
+        let functional = "FunctionalDataProperty(:p) ClassAssertion(DataMinCardinality(2 :p) :i)";
+        assert_eq!(r.is_consistent(&parse_ofn(functional)), Ok(false));
     }
 
     #[test]

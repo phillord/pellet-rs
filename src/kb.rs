@@ -16,7 +16,7 @@ use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
 use crate::tbox::Axioms;
 use crate::terms::{ClassId, IndividualId, RoleExpr, RoleId, TermId, Terms};
-use abox::Assertions;
+use abox::{Assertion, Assertions};
 use rbox::{RoleAxiom, RoleAxioms, RoleBox};
 
 pub mod abox;
@@ -247,14 +247,40 @@ impl<A: ForIRI> KnowledgeBase<A> {
         self.is_satisfiable(test).map(|sat| !sat)
     }
 
-    /// Is the ontology consistent? Only the TBox and role box are reasoned over: with
-    /// assertions or nominals this is `Err` until the ABox rules exist (TASK-26).
+    /// Is the ontology consistent? Role assertions, `SameIndividual` and nominals need the ABox
+    /// rules (TASK-26) and are `Err`. With only class assertions (and `DifferentIndividuals`) the
+    /// individuals are unrelated, so the ontology is consistent exactly when the TBox is and the
+    /// classes asserted of each individual are jointly satisfiable.
     pub fn is_consistent(&mut self) -> Result<bool, Unsupported> {
-        if !self.abox.is_empty() || self.has_nominal_expressions {
+        let mut types: HashMap<IndividualId, Vec<TermId>> = HashMap::new();
+        for a in self.abox.iter() {
+            match a {
+                Assertion::Class { individual, class } => {
+                    types.entry(*individual).or_default().push(*class)
+                }
+                Assertion::Different(_) => {}
+                Assertion::Role { .. } | Assertion::Same(..) => {
+                    return Err(Unsupported("consistency with individuals".into()))
+                }
+            }
+        }
+        if self.has_nominal_expressions {
             return Err(Unsupported("consistency with individuals".into()));
         }
         let top = self.terms.top();
-        self.is_satisfiable(top)
+        if !self.is_satisfiable(top)? {
+            return Ok(false);
+        }
+        // Sorted so the order of the checks does not depend on hashing.
+        let mut types: Vec<_> = types.into_iter().collect();
+        types.sort_by_key(|(i, _)| i.0);
+        for (_, classes) in types {
+            let conjunction = self.terms.and(classes);
+            if !self.is_satisfiable(conjunction)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Individuals in registration order, named and anonymous.

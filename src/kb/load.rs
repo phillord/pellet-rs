@@ -10,8 +10,8 @@
 //! no logical content, deliberately ignored. Nothing is dropped silently.
 
 use horned_owl::model::{
-    AnnotatedComponent, ClassExpression, Component, ComponentKind, DeclareClass,
-    DeclareNamedIndividual, DeclareObjectProperty, ForIRI, Individual, Kinded,
+    AnnotatedComponent, ClassExpression, Component, ComponentKind, DataProperty, DataRange,
+    DeclareClass, DeclareNamedIndividual, DeclareObjectProperty, ForIRI, Individual, Kinded,
     ObjectPropertyExpression, Ontology, SubObjectPropertyExpression,
 };
 
@@ -20,6 +20,8 @@ use super::rbox::RoleAxiom;
 use super::KnowledgeBase;
 use crate::tbox::Axiom;
 use crate::terms::{IndividualId, RoleExpr, TermId};
+
+const RDFS_LITERAL: &str = "http://www.w3.org/2000/01/rdf-schema#Literal";
 
 /// What the loader does with a kind of component.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +59,7 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         | ReflexiveObjectProperty
         | TransitiveObjectProperty
         | FunctionalObjectProperty
+        | FunctionalDataProperty
         | InverseFunctionalObjectProperty
         | SameIndividual
         | DifferentIndividuals
@@ -95,7 +98,6 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         | DisjointDataProperties
         | DataPropertyDomain
         | DataPropertyRange
-        | FunctionalDataProperty
         | DatatypeDefinition
         | DataPropertyAssertion
         | NegativeDataPropertyAssertion => Deferred(DATA),
@@ -248,6 +250,11 @@ impl<A: ForIRI> Loader<A> {
                 let role = self.role_expr(&r.0);
                 self.kb.rbox.add(RoleAxiom::Functional(role));
             }
+            // A data property is a role over unconstrained literal nodes (see `data_role`).
+            Component::FunctionalDataProperty(p) => {
+                let role = RoleExpr::Named(self.kb.role(&p.0 .0));
+                self.kb.rbox.add(RoleAxiom::Functional(role));
+            }
             Component::InverseFunctionalObjectProperty(r) => {
                 let role = self.role_expr(&r.0);
                 self.kb.rbox.add(RoleAxiom::Functional(role.inverse()));
@@ -394,18 +401,46 @@ impl<A: ForIRI> Loader<A> {
             }
             ObjectExactCardinality { n, ope, bce } => {
                 let (r, f) = (self.role_expr(ope), self.class_expression(bce)?);
-                let (lo, hi) = (self.kb.terms.min(*n, r, f), self.kb.terms.max(*n, r, f));
-                self.kb.terms.and([lo, hi])
+                self.exact(*n, r, f)
             }
-            DataSomeValuesFrom { .. }
-            | DataAllValuesFrom { .. }
-            | DataHasValue { .. }
-            | DataMinCardinality { .. }
-            | DataMaxCardinality { .. }
-            | DataExactCardinality { .. } => {
+            DataMinCardinality { n, dp, dr } => {
+                let (r, f) = self.data_role(dp, dr)?;
+                self.kb.terms.min(*n, r, f)
+            }
+            DataMaxCardinality { n, dp, dr } => {
+                let (r, f) = self.data_role(dp, dr)?;
+                self.kb.terms.max(*n, r, f)
+            }
+            DataExactCardinality { n, dp, dr } => {
+                let (r, f) = self.data_role(dp, dr)?;
+                self.exact(*n, r, f)
+            }
+            DataSomeValuesFrom { .. } | DataAllValuesFrom { .. } | DataHasValue { .. } => {
                 return Err("data restrictions wait for the DL phase".into())
             }
         })
+    }
+
+    fn exact(&mut self, n: u32, r: RoleExpr, f: TermId) -> TermId {
+        let (lo, hi) = (self.kb.terms.min(n, r, f), self.kb.terms.max(n, r, f));
+        self.kb.terms.and([lo, hi])
+    }
+
+    /// A data property restricted only by `rdfs:Literal` is a role whose successors are
+    /// unconstrained literal nodes: there are infinitely many distinct values and nothing
+    /// to clash on, so the object-role rules are sound and complete for it. Any other data
+    /// range needs a datatype reasoner (TASK-22) and is refused.
+    fn data_role(
+        &mut self,
+        dp: &DataProperty<A>,
+        dr: &DataRange<A>,
+    ) -> Result<(RoleExpr, TermId), String> {
+        match dr {
+            DataRange::Datatype(dt) if dt.0.as_ref() == RDFS_LITERAL => {
+                Ok((RoleExpr::Named(self.kb.role(&dp.0)), self.kb.terms.top()))
+            }
+            _ => Err("data ranges wait for the datatype reasoner".into()),
+        }
     }
 
     fn operands(&mut self, ops: &[ClassExpression<A>]) -> Result<Vec<TermId>, String> {
@@ -924,7 +959,7 @@ mod tests {
             .iter()
             .filter(|&&k| coverage(k) == Coverage::Loaded)
             .collect();
-        assert_eq!(loaded.len(), 21);
+        assert_eq!(loaded.len(), 22);
         let ignored = kinds
             .iter()
             .filter(|&&k| matches!(coverage(k), Coverage::Ignored(_)))
