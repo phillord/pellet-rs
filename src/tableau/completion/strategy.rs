@@ -238,6 +238,10 @@ impl<'a> Completion<'a> {
                 } else if self.blocking.is_dynamic() {
                     self.requeue_parent_if_needed(x);
                 }
+                if self.branches.is_empty() {
+                    // Nothing can be restored to, so the undo records are dead weight.
+                    self.graph.forget_history();
+                }
             }
             // Pellet stops here, but a node dropped as blocked, or left behind by a requeued
             // parent, may have work after all (its blocker was itself blocked since).

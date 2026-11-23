@@ -100,6 +100,33 @@ pub struct Terms {
     class_names: Vec<i32>,
     role_names: Vec<i32>,
     individual_names: Vec<i32>,
+    /// What the arena holds, kept as terms are interned so asking is not a scan.
+    summary: Summary,
+}
+
+/// Facts about the terms of an arena (see [`Terms::has_inverse_roles`],
+/// [`Terms::number_restrictions`]).
+#[derive(Clone, Copy, Debug, Default)]
+struct Summary {
+    inverse_restriction: bool,
+    number_restriction: bool,
+    qualified_number_restriction: bool,
+}
+
+impl Summary {
+    fn note(&mut self, term: &Term) {
+        match term {
+            Term::Some(r, _) | Term::All(r, _) | Term::SelfRestriction(r) => {
+                self.inverse_restriction |= matches!(r, RoleExpr::Inverse(_));
+            }
+            Term::Min(_, r, f) | Term::Max(_, r, f) => {
+                self.inverse_restriction |= matches!(r, RoleExpr::Inverse(_));
+                self.number_restriction = true;
+                self.qualified_number_restriction |= *f != Terms::TOP;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The hash codes Pellet would give the normalised form of a term and of its negation: the
@@ -132,6 +159,7 @@ impl Terms {
             class_names: Vec::new(),
             role_names: Vec::new(),
             individual_names: Vec::new(),
+            summary: Summary::default(),
         };
         let top = t.intern(Term::Top);
         let bottom = t.intern(Term::Bottom);
@@ -153,14 +181,7 @@ impl Terms {
 
     /// Whether some restriction is over an inverse role.
     pub fn has_inverse_roles(&self) -> bool {
-        self.terms.iter().any(|t| match t {
-            Term::Some(r, _)
-            | Term::All(r, _)
-            | Term::Min(_, r, _)
-            | Term::Max(_, r, _)
-            | Term::SelfRestriction(r) => matches!(r, RoleExpr::Inverse(_)),
-            _ => false,
-        })
+        self.summary.inverse_restriction
     }
 
     /// Always false: `Top` and `Bottom` exist from the start.
@@ -180,6 +201,7 @@ impl Terms {
         let id = TermId(u32::try_from(self.terms.len()).expect("term arena exceeds u32 ids"));
         let keys = self.keys_of(&term);
         self.keys.push(keys);
+        self.summary.note(&term);
         self.terms.push(term.clone());
         self.index.insert(term, id);
         id
@@ -378,18 +400,15 @@ impl Terms {
     /// Whether some number restriction is in the arena, and whether one has a filler other than
     /// `Top` (Pellet's `hasCardinality` and `hasCardinalityQ`).
     pub fn number_restrictions(&self) -> (bool, bool) {
-        let mut found = (false, false);
-        for t in &self.terms {
-            if let Term::Min(_, _, f) | Term::Max(_, _, f) = t {
-                found = (true, found.1 || *f != Self::TOP);
-            }
-        }
-        found
+        (
+            self.summary.number_restriction,
+            self.summary.qualified_number_restriction,
+        )
     }
 
-    /// The role and filler of every universal restriction in the arena.
-    pub fn all_restrictions(&self) -> Vec<(RoleExpr, TermId)> {
-        self.terms
+    /// The role and filler of every universal restriction among the terms from index `start` on.
+    pub fn all_restrictions_from(&self, start: usize) -> Vec<(RoleExpr, TermId)> {
+        self.terms[start..]
             .iter()
             .filter_map(|t| match *t {
                 Term::All(r, filler) => Some((r, filler)),

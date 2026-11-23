@@ -66,6 +66,9 @@ pub struct KnowledgeBase<A: ForIRI> {
     classes: Interner<IRI<A>>,
     roles: Interner<IRI<A>>,
     individuals: Interner<Individual<A>>,
+    /// How many terms are closed under transitivity for the role axioms counted first (see
+    /// [`session::is_satisfiable_closed`]); starts again when the role axioms change.
+    transitivity_closed: (usize, usize),
 }
 
 impl<A: ForIRI> Default for KnowledgeBase<A> {
@@ -85,6 +88,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             classes: Interner::default(),
             roles: Interner::default(),
             individuals: Interner::default(),
+            transitivity_closed: (0, 0),
         }
     }
 
@@ -196,7 +200,17 @@ impl<A: ForIRI> KnowledgeBase<A> {
         }
         let roles = RoleBox::prepare(&role_axioms, self.role_count());
         let c = self.terms.nnf(c);
-        session::is_satisfiable(&mut self.terms, &unfolder, &roles, &absorbed.ranges, c)
+        if self.transitivity_closed.0 != self.rbox.len() {
+            self.transitivity_closed = (self.rbox.len(), 0);
+        }
+        session::is_satisfiable_closed(
+            &mut self.terms,
+            &unfolder,
+            &roles,
+            &absorbed.ranges,
+            c,
+            &mut self.transitivity_closed.1,
+        )
     }
 
     /// Is the ontology consistent? Only the TBox and role box are reasoned over: with

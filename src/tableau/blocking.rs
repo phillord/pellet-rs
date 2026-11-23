@@ -25,10 +25,7 @@ pub enum Blocking<'a> {
     /// Block1 only: every concept of the blocked node is at the blocker.
     Subset,
     /// Block1 and Block2, needed once inverse roles can send a universal restriction back up.
-    Equality {
-        terms: &'a Terms,
-        roles: &'a RoleBox,
-    },
+    Equality(Context<'a>),
     /// Pellet's `OptimizedDoubleBlocking`: with inverse roles and number restrictions a blocked
     /// node must also leave its parent's counts as the blocker's would (Block3 to Block5).
     /// Pellet asks that only of a node reached over an inverse role, but the blocker's
@@ -37,10 +34,14 @@ pub enum Blocking<'a> {
     /// `max(0, p-)` was blocked by a node that had the unfolded definition, and an
     /// inconsistent ontology came out consistent (random ontology shiq-037 of the TASK-69
     /// cross-check; HermiT and Pellet agree it is inconsistent).
-    Double {
-        terms: &'a Terms,
-        roles: &'a RoleBox,
-    },
+    Double(Context<'a>),
+}
+
+/// What equality and double blocking read besides the graph.
+#[derive(Clone, Copy)]
+pub struct Context<'a> {
+    pub terms: &'a Terms,
+    pub roles: &'a RoleBox,
 }
 
 /// The blocked node, its parent and the roles of the edges from the parent (Pellet
@@ -66,9 +67,9 @@ impl<'a> Blocking<'a> {
     pub fn choose(terms: &'a Terms, roles: &'a RoleBox) -> Self {
         if roles.has_inverse_roles() || terms.has_inverse_roles() {
             if terms.number_restrictions().0 || roles.has_functional_roles() {
-                Blocking::Double { terms, roles }
+                Blocking::Double(Context { terms, roles })
             } else {
-                Blocking::Equality { terms, roles }
+                Blocking::Equality(Context { terms, roles })
             }
         } else {
             Blocking::Subset
@@ -170,10 +171,10 @@ impl<'a> Blocking<'a> {
         subset(graph, blocked.node, blocker)
             && match self {
                 Blocking::Subset => true,
-                Blocking::Equality { terms, roles } => {
+                Blocking::Equality(Context { terms, roles }) => {
                     block2(graph, terms, roles, blocked, blocker)
                 }
-                Blocking::Double { terms, roles } => {
+                Blocking::Double(Context { terms, roles }) => {
                     block2(graph, terms, roles, blocked, blocker)
                         && block4(graph, terms, roles, blocked, blocker)
                         && (block3(graph, terms, roles, blocked, blocker)
@@ -185,7 +186,9 @@ impl<'a> Blocking<'a> {
     /// The roles of the edges from `parent` to `x` and their super-roles; empty unless the
     /// condition looks at them.
     fn incoming_roles(&self, graph: &Graph, x: NodeId, parent: NodeId) -> Vec<RoleExpr> {
-        let (Blocking::Equality { roles, .. } | Blocking::Double { roles, .. }) = self else {
+        let (Blocking::Equality(Context { roles, .. }) | Blocking::Double(Context { roles, .. })) =
+            self
+        else {
             return Vec::new();
         };
         let mut incoming = Vec::new();
@@ -479,10 +482,10 @@ mod tests {
         ];
         for (transitive, edge, parent, blocked) in cases {
             let (t, roles, g, c) = equality_fixture(transitive, edge, parent);
-            let equality = Blocking::Equality {
+            let equality = Blocking::Equality(Context {
                 terms: &t,
                 roles: &roles,
-            };
+            });
             assert!(Blocking::Subset.is_blocked(&g, c), "subset blocking blocks");
             assert_eq!(equality.is_blocked(&g, c), blocked, "{transitive} {edge:?}");
         }
@@ -535,14 +538,14 @@ mod tests {
         let max_s = t.max(1, S, c);
         let max_back = t.max(0, S.inverse(), Terms::TOP);
         let roles = RoleBox::prepare(&RoleAxioms::default(), 2);
-        let double = Blocking::Double {
+        let double = Blocking::Double(Context {
             terms: &t,
             roles: &roles,
-        };
-        let equality = Blocking::Equality {
+        });
+        let equality = Blocking::Equality(Context {
             terms: &t,
             roles: &roles,
-        };
+        });
         let back = S.inverse();
         // The blocked node is an `s-` successor of its parent, and the blocker needs an
         // `s`-successor with C: only the parent being a C, or the blocker having one, lets it

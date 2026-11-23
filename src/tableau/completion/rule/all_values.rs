@@ -20,13 +20,17 @@ use crate::tableau::label::Bucket;
 use crate::terms::{RoleExpr, Term, TermId, Terms};
 
 /// Intern `all(t, C)` for every `all(s, C)` and transitive role `t` below `s`, the concepts the
-/// rule propagates.
-pub fn close_under_transitivity(terms: &mut Terms, roles: &RoleBox) {
-    for (s, filler) in terms.all_restrictions() {
+/// rule propagates. Only the terms from index `*closed` on are looked at, and `*closed` is
+/// advanced past those: the terms before it were closed by an earlier call with the same role
+/// box (what is interned here is closed already, or by the next call).
+pub fn close_under_transitivity(terms: &mut Terms, roles: &RoleBox, closed: &mut usize) {
+    let end = terms.len();
+    for (s, filler) in terms.all_restrictions_from(*closed) {
         for t in roles.transitive_sub_roles(s) {
             terms.all(t, filler);
         }
     }
+    *closed = end;
 }
 
 /// What `all(role, filler)` puts on a neighbour over each role: `filler` over `role` itself and

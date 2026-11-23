@@ -376,6 +376,13 @@ pub struct Graph {
     trail: Vec<Undo>,
 }
 
+impl Graph {
+    /// Drops the undo trail; only valid while no [`Mark`] is held (no branch is open).
+    pub fn forget_history(&mut self) {
+        self.trail.clear();
+    }
+}
+
 impl Restore for Graph {
     type Mark = Mark;
 

@@ -26,10 +26,24 @@ pub fn is_satisfiable(
     ranges: &[Range],
     concept: TermId,
 ) -> Result<bool, Unsupported> {
+    is_satisfiable_closed(terms, unfolder, roles, ranges, concept, &mut 0)
+}
+
+/// [`is_satisfiable`] for a caller that tests many concepts against one role box: `closed`
+/// counts the terms already closed under transitivity (see
+/// [`all_values::close_under_transitivity`]) and must start at 0 for each role box.
+pub fn is_satisfiable_closed(
+    terms: &mut Terms,
+    unfolder: &Unfolder,
+    roles: &RoleBox,
+    ranges: &[Range],
+    concept: TermId,
+    closed: &mut usize,
+) -> Result<bool, Unsupported> {
     if let Some(what) = unsupported_roles(roles) {
         return Err(Unsupported(what.into()));
     }
-    all_values::close_under_transitivity(terms, roles);
+    all_values::close_under_transitivity(terms, roles, closed);
     intern_complements(terms);
     let terms = &*terms;
     let mut graph = Graph::new();
