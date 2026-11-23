@@ -1,9 +1,16 @@
 //! Blocking (Pellet `tableau/blocking`): what keeps the tableau finite on a cyclic TBox.
 //!
 //! Only subset blocking exists so far, which is what Pellet uses without inverse roles
-//! (`BlockingFactory`), with anywhere blocking. Equality and double blocking come with inverse
-//! roles and cardinalities (TASK-17). Blocking is dynamic here: [`is_blocked`] is recomputed whenever a rule looks at a
-//! node, and the graph's `blocked` flag is a record of the last answer.
+//! (`BlockingFactory`), with anywhere blocking. Equality and double blocking, and the
+//! strategy choice, come with inverse roles and cardinalities (TASK-121).
+//!
+//! Blocking is dynamic, as in Pellet. [`is_blocked`] recomputes the answer from the graph and is
+//! what a rule uses to look at a neighbour. [`update`] is what the sweep calls on each node: it
+//! recomputes in both directions (Pellet only ever sets the flag, and relies on restore to clear
+//! it) and records the answer in the node's `blocked` flag, which is on the undo trail, so a
+//! restore brings back the flag of the restored state and the next sweep re-evaluates it. Other
+//! nodes' flags matter in one place, as in Pellet: a node whose flag is set cannot be a blocker
+//! found by the downward search.
 
 use crate::tableau::graph::{Graph, NodeId};
 
@@ -13,14 +20,17 @@ use crate::tableau::graph::{Graph, NodeId};
 /// `x`'s concepts. The child of a root is never blocked, since a root
 /// cannot be a blocker.
 pub fn is_blocked(graph: &Graph, x: NodeId) -> bool {
+    blocked_given(graph, x, |p| is_blocked(graph, p))
+}
+
+/// [`is_blocked`] with the answer for the parent supplied.
+fn blocked_given(graph: &Graph, x: NodeId, parent_blocked: impl FnOnce(NodeId) -> bool) -> bool {
     let node = graph.node(x);
     if node.is_root() {
         return false;
     }
-    let Some(parent) = node.parent() else {
-        return false;
-    };
-    is_blocked(graph, parent) || directly_blocked(graph, x, parent)
+    node.parent()
+        .is_some_and(|p| parent_blocked(p) || directly_blocked(graph, x, p))
 }
 
 fn directly_blocked(graph: &Graph, x: NodeId, parent: NodeId) -> bool {
@@ -66,13 +76,15 @@ fn blocked_by_descendant(graph: &Graph, x: NodeId, parent: NodeId, blocker: Node
 
 /// Whether every concept of `x` is also at `blocker` (Pellet `Block1`).
 fn subset(graph: &Graph, x: NodeId, blocker: NodeId) -> bool {
-    let candidate = graph.node(blocker);
-    graph.node(x).label().types().all(|c| candidate.has_type(c))
+    let (blocked, candidate) = (graph.node(x).label(), graph.node(blocker).label());
+    blocked.len() <= candidate.len() && blocked.types().all(|c| candidate.contains(c))
 }
 
-/// Recompute and record whether `x` is blocked, returning the answer.
+/// Recompute and record whether `x` is blocked, returning the answer. The recorded flag of the
+/// parent stands for its answer (the sweep updates a parent before its children, so it is
+/// current), which saves the search for a blocker at every ancestor.
 pub fn update(graph: &mut Graph, x: NodeId) -> bool {
-    let blocked = is_blocked(graph, x);
+    let blocked = blocked_given(graph, x, |p| graph.node(p).is_blocked());
     graph.set_blocked(x, blocked);
     blocked
 }
@@ -81,7 +93,7 @@ pub fn update(graph: &mut Graph, x: NodeId) -> bool {
 mod tests {
     use super::*;
     use crate::tableau::depset::DepSet;
-    use crate::tableau::graph::NoHierarchy;
+    use crate::tableau::graph::{NoHierarchy, Restore};
     use crate::terms::{ClassId, RoleExpr, RoleId, Terms};
 
     /// root -> a -> b -> c, with labels set per test.
@@ -148,5 +160,27 @@ mod tests {
         );
         let d = child(&mut g, &mut t, b, &[1, 2, 3]);
         assert!(!is_blocked(&g, d), "no other node has all of d's concepts");
+    }
+
+    #[test]
+    fn update_follows_the_label_and_restore_brings_back_the_flag() {
+        let mut t = Terms::new();
+        let (mut g, n) = chain(&mut t, &[&[], &[1, 2], &[1], &[1, 2, 3]]);
+        assert!(update(&mut g, n[2]), "blocked by n1");
+        assert!(
+            update(&mut g, n[3]),
+            "blocked through its blocked parent's flag"
+        );
+        let mark = g.mark();
+        let c3 = t.class(ClassId(3));
+        g.add_type(&t, n[2], c3, DepSet::independent());
+        assert!(
+            !update(&mut g, n[2]),
+            "a concept the blocker lacks unblocks it"
+        );
+        assert!(!update(&mut g, n[3]), "and its child with it");
+        g.restore(mark);
+        assert!(g.node(n[2]).is_blocked() && g.node(n[3]).is_blocked());
+        assert!(update(&mut g, n[2]));
     }
 }
