@@ -16,7 +16,7 @@ use common::runner::{
     SLOW_CASES,
 };
 use common::{corpus_dir, env_u64, read_manifest, selected};
-use pellet::reasoner::{NullReasoner, GoldStandardAdapter};
+use pellet::reasoner::{GoldStandardAdapter, NullReasoner};
 
 #[test]
 fn runs_end_to_end_with_null_reasoner() {
