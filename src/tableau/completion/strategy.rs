@@ -2,20 +2,41 @@
 //! `CompletionStrategy` and `SROIQStrategy.complete`).
 //!
 //! [`Completion`] borrows the term arena, the TBox and the role box, owns the graph and the
-//! stack of branches, and runs the rules until nothing changes or a clash cannot be undone.
+//! stack of branches, and runs the rules until no node has work left or a clash cannot be undone.
 //! The rules of SHIQ exist (unfolding, disjunction, some-values, min, max, choose, and
 //! all-values inside `add_type` and `add_edge`); the nominal and role-chain rules come with
 //! TASK-19 and TASK-20.
 
+use std::collections::VecDeque;
+
 use crate::kb::rbox::RoleBox;
 use crate::tableau::blocking::Blocking;
 use crate::tableau::branch::{Branch, DisjunctStats};
-use crate::tableau::completion::rule::{all_values, Rule};
+use crate::tableau::completion::rule::{
+    all_values, choose, disjunction, max, min, some_values, unfolding,
+};
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::{Graph, Mark, NodeId, Restore};
+use crate::tableau::label::Bucket;
 use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
 use crate::terms::{RoleExpr, TermId, Terms};
+
+/// The buckets that make `expand` go round again before the existential and minimum rules ...
+const ATOMIC: [Bucket; 2] = [Bucket::Atom, Bucket::Or];
+/// ... and after the whole round (Pellet's loop condition in `expand`).
+const CREATING: [Bucket; 4] = [Bucket::Atom, Bucket::Or, Bucket::Some, Bucket::Min];
+/// All the buckets a node can have work in (Pellet `parentNeedsExpanding`).
+const PENDING: [Bucket; 5] = [
+    Bucket::Atom,
+    Bucket::Or,
+    Bucket::Some,
+    Bucket::Min,
+    Bucket::Max,
+];
+
+/// A tableau rule applied to a node.
+type Rule = for<'a, 'b> fn(&'a mut Completion<'b>, NodeId);
 
 pub struct Completion<'a> {
     graph: Graph,
@@ -25,12 +46,12 @@ pub struct Completion<'a> {
     /// Ranges absorbed from the TBox (`Top subClassOf all(r, C)`), beyond those of the role box.
     ranges: &'a [Range],
     blocking: Blocking<'a>,
-    rules: Vec<Rule>,
     branches: Vec<Branch>,
     /// Failure counts per disjunction, kept across backtracking (Pellet `disjBranchStats`).
     disjunct_stats: DisjunctStats,
-    /// Whether a fact was added since the sweep began (Pellet `abox.isChanged`).
-    changed: bool,
+    /// The nodes that may need rules applied, the next to expand first (Pellet
+    /// `mayNeedExpanding`).
+    queue: VecDeque<NodeId>,
 }
 
 impl<'a> Completion<'a> {
@@ -49,10 +70,9 @@ impl<'a> Completion<'a> {
             roles,
             ranges,
             blocking: Blocking::choose(terms, roles),
-            rules: Rule::configure(terms),
             branches: Vec::new(),
             disjunct_stats: DisjunctStats::new(),
-            changed: true,
+            queue: VecDeque::new(),
         }
     }
 
@@ -102,13 +122,10 @@ impl<'a> Completion<'a> {
     /// alternative. True if the graph is clash-free afterwards.
     pub fn open_branch(&mut self, build: impl FnOnce(u32, Mark) -> Branch) -> bool {
         let number = self.branches.len() as u32 + 1;
-        self.branches.push(build(number, self.graph.mark()));
+        let pending = self.queue.clone();
+        self.branches
+            .push(build(number, self.graph.mark()).with_pending(pending));
         self.try_branch(number as usize - 1)
-    }
-
-    /// Note that the graph changed, so that another sweep runs (Pellet `abox.setChanged`).
-    pub(super) fn set_changed(&mut self) {
-        self.changed = true;
     }
 
     /// Whether the graph has a clash (Pellet `abox.isClosed`).
@@ -126,14 +143,12 @@ impl<'a> Completion<'a> {
             .graph
             .add_type(self.terms, self.roles, node, concept, ds)
         {
-            self.changed = true;
             all_values::on_new_type(self, node, concept);
         }
     }
 
     /// A new successor-to-be of `parent` (Pellet `createFreshIndividual`).
     pub fn add_fresh_individual(&mut self, parent: NodeId, ds: DepSet) -> NodeId {
-        self.changed = true;
         self.graph
             .add_fresh_individual(self.terms, Some(parent), ds)
     }
@@ -151,7 +166,6 @@ impl<'a> Completion<'a> {
         {
             return;
         }
-        self.changed = true;
         self.apply_domain_range(from, role, to, &ds);
         all_values::on_new_edge(self, from, role, to, &ds);
     }
@@ -176,43 +190,142 @@ impl<'a> Completion<'a> {
     }
 
     /// Run the rules to completion. True if a clash-free graph was built, false if every
-    /// clash is unavoidable (Pellet `SROIQStrategy.complete`).
+    /// clash is unavoidable (Pellet `EmptySRIQStrategy.complete`).
     pub fn complete(&mut self) -> bool {
+        self.queue = self
+            .graph
+            .node_ids()
+            .filter(|&n| {
+                self.graph.node(n).is_individual() && self.graph.node(n).parent().is_none()
+            })
+            .collect();
         loop {
-            self.changed = true;
-            while self.changed && !self.is_closed() {
-                self.changed = false;
-                self.sweep();
+            while let Some(&x) = self.queue.front() {
+                self.expand(x);
+                if self.is_closed() {
+                    if !self.backtrack() {
+                        return false;
+                    }
+                    self.graph.clear_clash();
+                } else if self.blocking.is_dynamic() {
+                    self.requeue_parent_if_needed(x);
+                }
             }
-            if !self.is_closed() {
+            // Pellet stops here, but a node dropped as blocked, or left behind by a requeued
+            // parent, may have work after all (its blocker was itself blocked since).
+            self.queue = self.nodes_with_work();
+            if self.queue.is_empty() {
                 return true;
             }
-            if !self.backtrack() {
-                return false;
-            }
-            self.graph.clear_clash();
         }
     }
 
-    /// Each rule over every live node, stopping at a clash.
-    fn sweep(&mut self) {
-        for i in 0..self.rules.len() {
-            let rule = self.rules[i];
-            // Rules may add nodes; those are swept in the next round.
-            for node in self.graph.node_ids().collect::<Vec<_>>() {
-                let n = self.graph.node(node);
-                if n.is_individual()
-                    && !n.is_pruned()
-                    && !n.is_merged()
-                    && !self.blocking.update(&mut self.graph, node)
-                {
-                    rule.apply(self, node);
-                    if self.is_closed() {
-                        return;
-                    }
-                }
+    /// The live, unblocked individuals that have something for a rule to do.
+    fn nodes_with_work(&mut self) -> VecDeque<NodeId> {
+        let mut nodes = VecDeque::new();
+        for x in self.graph.node_ids().collect::<Vec<_>>() {
+            let n = self.graph.node(x);
+            if n.is_individual() && self.can_apply(x, &PENDING) && !self.is_dead_or_blocked(x) {
+                nodes.push_back(x);
             }
         }
+        nodes
+    }
+
+    /// Whether some rule has a concept at `x` not yet looked at.
+    fn can_apply(&self, x: NodeId, buckets: &[Bucket]) -> bool {
+        buckets.iter().any(|&b| self.graph.node(x).can_apply(b))
+    }
+
+    /// Apply the rules in turn to `x`; false if one ended in a clash.
+    fn apply_rules(&mut self, rules: &[Rule], x: NodeId) -> bool {
+        for rule in rules {
+            rule(self, x);
+            if self.is_closed() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Bring the head of the queue, `x`, to saturation and queue its successors (Pellet
+    /// `EmptySRIQStrategy.expand`): unfolding and disjunction until they have nothing new, then
+    /// the existential and minimum rules, then choose and max, round again while anything
+    /// new came up. A node that is blocked, merged or pruned is dropped with its subtree.
+    fn expand(&mut self, x: NodeId) {
+        loop {
+            if self.is_dead_or_blocked(x) {
+                self.queue.pop_front();
+                return;
+            }
+            if !self.apply_rules(&[unfolding::apply, disjunction::apply], x) {
+                return;
+            }
+            if self.can_apply(x, &ATOMIC) {
+                continue;
+            }
+            if self.blocking.is_dynamic() && self.is_dead_or_blocked(x) {
+                self.queue.pop_front();
+                return;
+            }
+            if !self.apply_rules(&[some_values::apply, min::apply], x) {
+                return;
+            }
+            if self.can_apply(x, &ATOMIC) {
+                continue;
+            }
+            if !self.apply_rules(&[choose::apply, max::apply], x) {
+                return;
+            }
+            if !self.can_apply(x, &CREATING) {
+                break;
+            }
+        }
+        self.queue.pop_front();
+        let successors: Vec<NodeId> = self
+            .graph
+            .node(x)
+            .out_edges()
+            .iter()
+            .map(|&e| self.graph.edge(e).to)
+            .filter(|&y| y != x && self.graph.node(y).is_individual())
+            .collect();
+        self.queue.extend(successors);
+    }
+
+    /// Whether `x` is merged, pruned or blocked, recording the blocked flag.
+    fn is_dead_or_blocked(&mut self, x: NodeId) -> bool {
+        let n = self.graph.node(x);
+        n.is_pruned() || n.is_merged() || self.blocking.update(&mut self.graph, x)
+    }
+
+    /// With inverse roles a successor can add concepts to its parent: expand the parent again
+    /// before its subtree (Pellet `parentNeedsExpanding`).
+    fn requeue_parent_if_needed(&mut self, x: NodeId) {
+        let Some(parent) = self.graph.node(x).parent() else {
+            return;
+        };
+        if self.can_apply(parent, &PENDING) {
+            let subtree = self.subtree(parent);
+            self.queue.retain(|n| !subtree.contains(n));
+            self.queue.push_front(parent);
+        }
+    }
+
+    /// `x` and the nodes below it along out-edges (Pellet `getDescendants`).
+    fn subtree(&self, x: NodeId) -> Vec<NodeId> {
+        let mut nodes = vec![x];
+        let mut i = 0;
+        while i < nodes.len() {
+            for &e in self.graph.node(nodes[i]).out_edges() {
+                let y = self.graph.edge(e).to;
+                if self.graph.node(y).is_individual() && !nodes.contains(&y) {
+                    nodes.push(y);
+                }
+            }
+            i += 1;
+        }
+        nodes
     }
 
     /// Jump back to the latest branch the clash depends on and try its next alternative,
@@ -234,6 +347,7 @@ impl<'a> Completion<'a> {
             );
             self.branches.truncate(target);
             if self.retry_branch(target - 1) {
+                self.queue = self.branches[target - 1].pending().clone();
                 return true;
             }
         }

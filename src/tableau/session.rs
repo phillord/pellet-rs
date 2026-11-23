@@ -633,6 +633,48 @@ mod tests {
         assert!(sat > 300 && unsat > 300, "{sat} satisfiable, {unsat} not");
     }
 
+    /// Whether the class `:C<n>` of the functional-syntax axioms is satisfiable.
+    fn class_is_satisfiable(body: &str, n: usize) -> bool {
+        use crate::kb::load::load;
+        use crate::test_support::parse_ofn;
+
+        let mut kb = load(&parse_ofn(body)).kb;
+        let suffix = format!("#C{n}");
+        let id = kb
+            .classes()
+            .find(|(_, iri)| iri.to_string().ends_with(&suffix))
+            .map(|(id, _)| id)
+            .expect("the class is declared");
+        let term = kb.terms.class(id);
+        kb.is_satisfiable(term).expect("inside SHIQ")
+    }
+
+    /// A node dropped as blocked can lose its blocker later (random ontology shiq-171, seed 777):
+    /// HermiT calls `C3` unsatisfiable, Pellet 2.4 (which never looks at a dropped node again)
+    /// satisfiable.
+    #[test]
+    fn work_left_at_a_node_dropped_as_blocked_is_found() {
+        let body = "\
+SubClassOf(ObjectAllValuesFrom(:r1 ObjectIntersectionOf(:C4 :C3)) ObjectSomeValuesFrom(ObjectInverseOf(:r1) ObjectIntersectionOf(:C1 :C0)))
+EquivalentClasses(:C3 ObjectComplementOf(ObjectAllValuesFrom(:r0 :C2)))
+InverseObjectProperties(:r0 :r1)
+SubClassOf(ObjectComplementOf(ObjectExactCardinality(0 :r1)) ObjectMinCardinality(1 :r1 ObjectComplementOf(:C3)))
+SubClassOf(ObjectMaxCardinality(0 :r1 ObjectExactCardinality(3 ObjectInverseOf(:r0))) ObjectIntersectionOf(ObjectSomeValuesFrom(ObjectInverseOf(:r1) :C4) :C4))";
+        assert!(!class_is_satisfiable(body, 3));
+    }
+
+    /// The blocked flag of a node's parent can be stale once the parent has become blocked; the
+    /// successors under it must not then grow without end (random ontology shi-142, seed 4242).
+    #[test]
+    fn successors_of_a_node_that_became_blocked_are_not_expanded() {
+        let body = "\
+SubClassOf(ObjectSomeValuesFrom(:r1 ObjectSomeValuesFrom(:r1 :C1)) ObjectAllValuesFrom(:r1 ObjectComplementOf(:C4)))
+InverseObjectProperties(:r0 :r1)
+SubClassOf(ObjectSomeValuesFrom(:r1 ObjectSomeValuesFrom(:r0 :C0)) ObjectSomeValuesFrom(ObjectInverseOf(:r1) ObjectUnionOf(:C0 :C1)))
+DisjointClasses(ObjectSomeValuesFrom(:r1 :C1) :C2)";
+        assert!([0, 1, 2, 4].iter().all(|&n| class_is_satisfiable(body, n)));
+    }
+
     /// Cross-check against the EL classifier on EL ontologies, where it is the reference for
     /// which classes are unsatisfiable (it is itself checked against the gold standard by the
     /// conformance suite). The tableau must decide every class, and agree.

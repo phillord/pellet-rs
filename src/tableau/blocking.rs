@@ -8,10 +8,10 @@
 //! `p`-successor, which is a forward edge (see `Blocking::Double`).
 //!
 //! Blocking is dynamic, as in Pellet. [`Blocking::is_blocked`] recomputes the answer from the graph and is
-//! what a rule uses to look at a neighbour. [`Blocking::update`] is what the sweep calls on each node: it
+//! what a rule uses to look at a neighbour. [`Blocking::update`] is what the strategy calls on each node: it
 //! recomputes in both directions (Pellet only ever sets the flag, and relies on restore to clear
 //! it) and records the answer in the node's `blocked` flag, which is on the undo trail, so a
-//! restore brings back the flag of the restored state and the next sweep re-evaluates it. Other
+//! restore brings back the flag of the restored state and the next visit re-evaluates it. Other
 //! nodes' flags matter in one place, as in Pellet: a node whose flag is set cannot be a blocker
 //! found by the downward search.
 
@@ -76,6 +76,12 @@ impl<'a> Blocking<'a> {
         }
     }
 
+    /// Whether a block can be lost as nodes gain concepts, so a node must be looked at again
+    /// after its own rules ran (Pellet `Blocking.isDynamic`): true with equality or double blocking.
+    pub fn is_dynamic(&self) -> bool {
+        !matches!(self, Blocking::Subset)
+    }
+
     /// Whether `x` is blocked (Pellet `Blocking.isBlocked`): a root never is, a node whose
     /// parent is blocked is (indirectly), and otherwise `x` is directly blocked by a non-root
     /// ancestor, or any other unblocked non-root node outside its parent's subtree, that meets
@@ -85,11 +91,15 @@ impl<'a> Blocking<'a> {
         self.blocked_given(graph, x, |p| self.is_blocked(graph, p))
     }
 
-    /// Recompute and record whether `x` is blocked, returning the answer. The recorded flag of
-    /// the parent stands for its answer (the sweep updates a parent before its children, so it
-    /// is current), which saves the search for a blocker at every ancestor.
+    /// Recompute and record whether `x` is blocked, returning the answer. The flags of its
+    /// ancestors are recomputed first: dynamic blocking can have changed an ancestor's since
+    /// the node was looked at, and a successor of a blocked node is blocked.
     pub fn update(&self, graph: &mut Graph, x: NodeId) -> bool {
-        let blocked = self.blocked_given(graph, x, |p| graph.node(p).is_blocked());
+        let parent_blocked = match graph.node(x).parent() {
+            Some(p) if !graph.node(x).is_root() => self.update(graph, p),
+            _ => false,
+        };
+        let blocked = self.blocked_given(graph, x, |_| parent_blocked);
         graph.set_blocked(x, blocked);
         blocked
     }

@@ -28,7 +28,6 @@ impl Completion<'_> {
     }
 
     fn merge_individuals(&mut self, y: NodeId, x: NodeId, ds: DepSet) {
-        self.set_changed();
         if !self.graph_mut().set_same(y, x, ds.clone()) {
             return;
         }

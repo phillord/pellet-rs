@@ -12,6 +12,8 @@
 //! bookkeeping of which one is next, why the ones before failed, and how the clash of an
 //! exhausted branch is formed is shared and lives here.
 
+use std::collections::VecDeque;
+
 use crate::tableau::clash::Clash;
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
@@ -35,6 +37,8 @@ pub struct Branch {
     combined_clash: DepSet,
     /// The clash set of each failed alternative.
     failed: Vec<DepSet>,
+    /// The nodes still to expand when the branch was opened, to go back to (Pellet `mnx`).
+    pending: VecDeque<NodeId>,
     kind: Kind,
 }
 
@@ -70,6 +74,7 @@ impl Branch {
             try_next: 0,
             combined_clash: DepSet::empty(),
             failed: vec![DepSet::empty(); tries],
+            pending: VecDeque::new(),
             kind,
         }
     }
@@ -114,6 +119,16 @@ impl Branch {
             pairs,
         };
         Self::new(number, mark, term_ds, tries, kind)
+    }
+
+    /// The branch with the queue of nodes to expand at the time it opened.
+    pub fn with_pending(mut self, pending: VecDeque<NodeId>) -> Self {
+        self.pending = pending;
+        self
+    }
+
+    pub fn pending(&self) -> &VecDeque<NodeId> {
+        &self.pending
     }
 
     pub fn number(&self) -> u32 {
