@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Random ALC ontologies for cross-checking the tableau against the gold standard (TASK-68).
 
-usage: random_alc.py OUTDIR [COUNT] [SEED] [MAX_AXIOMS] [shi]
+usage: random_alc.py OUTDIR [COUNT] [SEED] [MAX_AXIOMS] [MODE]
 MAX_AXIOMS (default 7) raises the axiom count, which makes unsatisfiable classes more common.
-With `shi` (TASK-18) the roles also appear inverted (ObjectInverseOf) in restrictions, domains,
-ranges and SubObjectPropertyOf, and the role axioms TransitiveObjectProperty,
-SymmetricObjectProperty and InverseObjectProperties are added; files are named shi-NNN.ofn.
+MODE is `alc` (default), `shi`, `card` or `shiq`. With `shi` (TASK-18) the roles also appear
+inverted (ObjectInverseOf) in restrictions, domains, ranges and SubObjectPropertyOf, and the
+role axioms TransitiveObjectProperty, SymmetricObjectProperty and InverseObjectProperties are
+added; files are named shi-NNN.ofn. With `card` (TASK-69) the class expressions also have min,
+max and exact cardinalities, qualified or not, with n from 0 to 3 (ALC plus Q: transitive roles
+stay out, since a number restriction over a non-simple role is not allowed in OWL 2); `shiq`
+is `shi` and `card` together, with the number restrictions over the plain roles only
+(simple roles), files card-NNN and shiq-NNN.
 Writes OUTDIR/alc-NNN.ofn: TBox and role axioms only (SubClassOf, EquivalentClasses,
 DisjointClasses, SubObjectPropertyOf, ObjectPropertyDomain, ObjectPropertyRange) over classes
 C0..C4 and roles r0, r1, with ALC class expressions, cyclic definitions included.
@@ -19,7 +24,10 @@ out = sys.argv[1]
 count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
-shi = len(sys.argv) > 5 and sys.argv[5] == "shi"
+mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
+assert mode in ("alc", "shi", "card", "shiq"), mode
+shi = mode in ("shi", "shiq")
+card = mode in ("card", "shiq")
 os.makedirs(out, exist_ok=True)
 
 
@@ -37,8 +45,17 @@ def pair(depth):
             return a, b
 
 
+def number(depth):
+    """A min, max or exact cardinality, qualified (Thing is the unqualified one in the OWL API)."""
+    kind = rng.choice(["Min", "Max", "Exact"])
+    filler = " " + cls(depth - 1) if rng.randrange(3) else ""
+    return "Object%sCardinality(%d %s%s)" % (kind, rng.randrange(4), role(), filler)
+
+
 def cls(depth):
-    k = rng.randrange(10 if depth else 3)
+    k = rng.randrange((13 if card else 10) if depth else 3)
+    if k >= 10:
+        return number(depth)
     if k < 3:
         return ":C%d" % rng.randrange(5)
     if k == 3:
@@ -55,6 +72,8 @@ for n in range(count):
     axioms = []
     for _ in range(rng.randrange(2, max_axioms)):
         k = rng.randrange(15 if shi else 12)
+        if mode == "shiq" and k == 12:  # a transitive role is not simple, so no number restriction
+            k = 13
         if k < 7:
             axioms.append("SubClassOf(%s %s)" % (cls(2), cls(2)))
         elif k < 9:
@@ -75,6 +94,6 @@ for n in range(count):
             axioms.append("ObjectProperty%s(%s %s)" % (kind, role(), cls(1)))
     decls = ["Declaration(Class(:C%d))" % i for i in range(5)]
     decls += ["Declaration(ObjectProperty(:r%d))" % i for i in range(2)]
-    with open(os.path.join(out, ("shi-%03d.ofn" if shi else "alc-%03d.ofn") % n), "w") as f:
+    with open(os.path.join(out, "%s-%03d.ofn" % (mode, n)), "w") as f:
         f.write("Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t%d>\n" % n)
         f.write("\n".join(decls + axioms) + "\n)\n")

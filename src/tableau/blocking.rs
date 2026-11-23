@@ -1,8 +1,11 @@
 //! Blocking (Pellet `tableau/blocking`): what keeps the tableau finite on a cyclic TBox.
 //!
 //! Subset blocking is what Pellet uses without inverse roles, equality blocking (Block1 and
-//! Block2) with them, both with anywhere blocking. Optimised double blocking, for inverse roles
-//! with functionality or cardinalities, comes with those (TASK-121).
+//! Block2) with them, optimised double blocking (Block1 to Block5) for inverse roles with number
+//! restrictions, all with anywhere blocking. Functional roles also call for double blocking in
+//! Pellet; they are not in the role box yet. Unlike Pellet, Block3 to Block5 are asked of every
+//! blocked node, not only of an inverse successor: a blocker with `max(0, p-)` must not block a
+//! `p`-successor, which is a forward edge (see `Blocking::Double`).
 //!
 //! Blocking is dynamic, as in Pellet. [`Blocking::is_blocked`] recomputes the answer from the graph and is
 //! what a rule uses to look at a neighbour. [`Blocking::update`] is what the sweep calls on each node: it
@@ -27,6 +30,18 @@ pub enum Blocking<'a> {
         terms: &'a Terms,
         roles: &'a RoleBox,
     },
+    /// Pellet's `OptimizedDoubleBlocking`: with inverse roles and number restrictions a blocked
+    /// node must also leave its parent's counts as the blocker's would (Block3 to Block5).
+    /// Pellet asks that only of a node reached over an inverse role, but the blocker's
+    /// restrictions over an inverse role (`max(0, p-)`, with the blocked node a `p`-successor)
+    /// concern the forward edge as well: with the first, a node typed `C` with `C` defined as
+    /// `max(0, p-)` was blocked by a node that had the unfolded definition, and an
+    /// inconsistent ontology came out consistent (random ontology shiq-037 of the TASK-69
+    /// cross-check; HermiT and Pellet agree it is inconsistent).
+    Double {
+        terms: &'a Terms,
+        roles: &'a RoleBox,
+    },
 }
 
 /// The blocked node, its parent and the roles of the edges from the parent (Pellet
@@ -38,13 +53,24 @@ struct Blocked {
     incoming: Vec<RoleExpr>,
 }
 
+impl Blocked {
+    /// Whether the node is a `role`-successor of its parent (Pellet `isRSuccessor`).
+    fn is_successor_over(&self, role: RoleExpr) -> bool {
+        self.incoming.contains(&role)
+    }
+}
+
 impl<'a> Blocking<'a> {
-    /// The blocking for a KB (Pellet `BlockingFactory.createBlocking`): equality blocking once
-    /// inverse roles occur, subset blocking otherwise. Inverse roles with functionality or
-    /// cardinalities call for optimised double blocking, which does not exist yet (TASK-121).
+    /// The blocking for a KB (Pellet `BlockingFactory.createBlocking`): once inverse roles occur,
+    /// equality blocking, or optimised double blocking if there are number restrictions too;
+    /// subset blocking otherwise.
     pub fn choose(terms: &'a Terms, roles: &'a RoleBox) -> Self {
         if roles.has_inverse_roles() || terms.has_inverse_roles() {
-            Blocking::Equality { terms, roles }
+            if terms.number_restrictions().0 {
+                Blocking::Double { terms, roles }
+            } else {
+                Blocking::Equality { terms, roles }
+            }
         } else {
             Blocking::Subset
         }
@@ -138,13 +164,19 @@ impl<'a> Blocking<'a> {
                 Blocking::Equality { terms, roles } => {
                     block2(graph, terms, roles, blocked, blocker)
                 }
+                Blocking::Double { terms, roles } => {
+                    block2(graph, terms, roles, blocked, blocker)
+                        && block4(graph, terms, roles, blocked, blocker)
+                        && (block3(graph, terms, roles, blocked, blocker)
+                            || block5(graph, terms, blocked, blocker))
+                }
             }
     }
 
     /// The roles of the edges from `parent` to `x` and their super-roles; empty unless the
     /// condition looks at them.
     fn incoming_roles(&self, graph: &Graph, x: NodeId, parent: NodeId) -> Vec<RoleExpr> {
-        let Blocking::Equality { roles, .. } = self else {
+        let (Blocking::Equality { roles, .. } | Blocking::Double { roles, .. }) = self else {
             return Vec::new();
         };
         let mut incoming = Vec::new();
@@ -204,6 +236,81 @@ fn block2(
         })
 }
 
+/// Pellet `Block3`: each `max(n, s, C)` at the blocker that the blocked node, as an `s-`
+/// successor, would apply to its parent must be harmless there: the parent is not a `C`, or it
+/// is one and the blocker has fewer than `n` `s`-successors with `C` to make room for it.
+fn block3(
+    graph: &Graph,
+    terms: &Terms,
+    roles: &RoleBox,
+    blocked: &Blocked,
+    blocker: NodeId,
+) -> bool {
+    let parent = graph.node(blocked.parent);
+    graph
+        .node(blocker)
+        .label()
+        .bucket(Bucket::Max)
+        .iter()
+        .all(|&mc| {
+            let Term::Max(n, s, c) = *terms.get(mc) else {
+                unreachable!("the max bucket holds maximum restrictions")
+            };
+            !blocked.is_successor_over(s.inverse())
+                || terms
+                    .find_complement(c)
+                    .is_some_and(|not_c| parent.has_type(not_c))
+                || (parent.has_type(c)
+                    && graph.r_successors_with_type(roles, blocker, s, c).len() < n as usize)
+        })
+}
+
+/// Pellet `Block4`: each `min(m, t, C)` and `some(t, C)` at the blocker has its `C` neighbours
+/// at the blocker, or is met by the parent, when the blocked node is a `t-` successor and the
+/// parent is a `C`.
+fn block4(
+    graph: &Graph,
+    terms: &Terms,
+    roles: &RoleBox,
+    blocked: &Blocked,
+    blocker: NodeId,
+) -> bool {
+    let parent = graph.node(blocked.parent);
+    let label = graph.node(blocker).label();
+    [Bucket::Min, Bucket::Some]
+        .into_iter()
+        .flat_map(|b| label.bucket(b))
+        .all(|&t| {
+            let (m, role, c) = match *terms.get(t) {
+                Term::Min(m, role, c) => (m, role, c),
+                Term::Some(role, c) => (1, role, c),
+                _ => unreachable!("the min and some buckets hold min and some restrictions"),
+            };
+            (blocked.is_successor_over(role.inverse()) && parent.has_type(c))
+                || graph.r_successors_with_type(roles, blocker, role, c).len() >= m as usize
+        })
+}
+
+/// Pellet `Block5`: each `max(_, t, C)` at the blocker leaves the parent alone: the blocked node
+/// is not a `t-` successor, or the parent is not a `C`.
+fn block5(graph: &Graph, terms: &Terms, blocked: &Blocked, blocker: NodeId) -> bool {
+    let parent = graph.node(blocked.parent);
+    graph
+        .node(blocker)
+        .label()
+        .bucket(Bucket::Max)
+        .iter()
+        .all(|&mc| {
+            let Term::Max(_, t, c) = *terms.get(mc) else {
+                unreachable!("the max bucket holds maximum restrictions")
+            };
+            !blocked.is_successor_over(t.inverse())
+                || terms
+                    .find_complement(c)
+                    .is_some_and(|not_c| parent.has_type(not_c))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,7 +328,7 @@ mod tests {
             let n = g.add_fresh_individual(terms, parent, DepSet::independent());
             for &c in *label {
                 let t = terms.class(ClassId(c));
-                g.add_type(terms, n, t, DepSet::independent());
+                g.add_type(terms, &NoHierarchy, n, t, DepSet::independent());
             }
             nodes.push(n);
             parent = Some(n);
@@ -264,7 +371,7 @@ mod tests {
             g.add_edge(&NoHierarchy, parent, r, n, DepSet::independent());
             for &c in label {
                 let c = t.class(ClassId(c));
-                g.add_type(t, n, c, DepSet::independent());
+                g.add_type(t, &NoHierarchy, n, c, DepSet::independent());
             }
             n
         };
@@ -295,7 +402,7 @@ mod tests {
         );
         let mark = g.mark();
         let c3 = t.class(ClassId(3));
-        g.add_type(&t, n[2], c3, DepSet::independent());
+        g.add_type(&t, &NoHierarchy, n[2], c3, DepSet::independent());
         assert!(
             !Blocking::Subset.update(&mut g, n[2]),
             "a concept the blocker lacks unblocks it"
@@ -330,7 +437,7 @@ mod tests {
         let node = |g: &mut Graph, parent: Option<NodeId>, label: &[TermId]| {
             let n = g.add_fresh_individual(t_ref, parent, DepSet::independent());
             for &l in label {
-                g.add_type(t_ref, n, l, DepSet::independent());
+                g.add_type(t_ref, &NoHierarchy, n, l, DepSet::independent());
             }
             n
         };
@@ -369,6 +476,94 @@ mod tests {
             };
             assert!(Blocking::Subset.is_blocked(&g, c), "subset blocking blocks");
             assert_eq!(equality.is_blocked(&g, c), blocked, "{transitive} {edge:?}");
+        }
+    }
+
+    const S: RoleExpr = RoleExpr::Named(RoleId(1));
+
+    /// root -> a -> b -> c with `a` blocking `c` by subset. `blocker` and `parent` are added to
+    /// the labels of `a` and `b`, `c` is reached from `b` over `edge`, and `a` gets a
+    /// `s`-successor with `successor` if given. `x` is in `a` and `c`, `y` only in `b`, so that `a`
+    /// blocks `c` and not `b`.
+    fn double_graph(
+        t: &Terms,
+        (x, y): (TermId, TermId),
+        blocker: &[TermId],
+        parent: &[TermId],
+        successor: Option<TermId>,
+        edge: RoleExpr,
+    ) -> (Graph, NodeId) {
+        let mut g = Graph::new();
+        let node = |g: &mut Graph, p: Option<NodeId>, label: &[TermId]| {
+            let n = g.add_fresh_individual(t, p, DepSet::independent());
+            for &l in label {
+                g.add_type(t, &NoHierarchy, n, l, DepSet::independent());
+            }
+            n
+        };
+        let root = node(&mut g, None, &[]);
+        let a = node(&mut g, Some(root), &[&[x][..], blocker].concat());
+        let b = node(&mut g, Some(a), &[&[y][..], parent].concat());
+        let c = node(&mut g, Some(b), &[x]);
+        g.add_edge(&NoHierarchy, b, edge, c, DepSet::independent());
+        if let Some(label) = successor {
+            let n = node(&mut g, Some(a), &[label]);
+            g.add_edge(&NoHierarchy, a, S, n, DepSet::independent());
+        }
+        (g, c)
+    }
+
+    #[test]
+    fn double_blocking_checks_the_counts_of_an_inverse_successor() {
+        let mut t = Terms::new();
+        let (c, x, y) = (
+            t.class(ClassId(1)),
+            t.class(ClassId(2)),
+            t.class(ClassId(3)),
+        );
+        let not_c = t.complement(c);
+        let some_s = t.some(S, c);
+        let max_s = t.max(1, S, c);
+        let max_back = t.max(0, S.inverse(), Terms::TOP);
+        let roles = RoleBox::prepare(&RoleAxioms::default(), 2);
+        let double = Blocking::Double {
+            terms: &t,
+            roles: &roles,
+        };
+        let equality = Blocking::Equality {
+            terms: &t,
+            roles: &roles,
+        };
+        let back = S.inverse();
+        // The blocked node is an `s-` successor of its parent, and the blocker needs an
+        // `s`-successor with C: only the parent being a C, or the blocker having one, lets it
+        // block.
+        #[allow(clippy::type_complexity)]
+        let cases: [(&[TermId], &[TermId], Option<TermId>, RoleExpr, bool); 12] = [
+            (&[some_s], &[], None, back, false),
+            (&[some_s], &[c], None, back, true),
+            (&[some_s], &[], Some(c), back, true),
+            (&[some_s], &[], None, S, false),
+            (&[some_s], &[], Some(c), S, true),
+            // `max(1, s, C)` at the blocker would apply to the parent: fine if the parent is
+            // not a C, or is one and the blocker has room; not if the blocker is full.
+            (&[max_s], &[], None, back, false),
+            (&[max_s], &[not_c], None, back, true),
+            (&[max_s], &[c], None, back, true),
+            (&[max_s], &[c], Some(c), back, false),
+            (&[max_s], &[c], Some(c), S, true),
+            // A restriction over the inverse role concerns the parent of a forward successor,
+            // not of an inverse one.
+            (&[max_back], &[], None, S, false),
+            (&[max_back], &[], None, back, true),
+        ];
+        for (i, (blocker, parent, successor, edge, blocked)) in cases.into_iter().enumerate() {
+            let (g, node) = double_graph(&t, (x, y), blocker, parent, successor, edge);
+            assert!(
+                equality.is_blocked(&g, node),
+                "case {i}: equality blocking blocks"
+            );
+            assert_eq!(double.is_blocked(&g, node), blocked, "case {i}");
         }
     }
 }

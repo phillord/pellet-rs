@@ -1,0 +1,229 @@
+//! `MaxRule`: `max(n, r, C)` at a node with more than `n` `r`-neighbours with `C` merges some of
+//! them, or clashes if they are all different.
+//!
+//! `max(1, r, C)` takes the direct route of Pellet's `applyFunctionalMaxRule` (merge them all,
+//! no choice of pairs, so no branch); otherwise each excess neighbour is a branch over the
+//! pairs that could be merged ([`Branch::max`]). Not here: the nominal rule's guess of a fresh
+//! nominal for two blockable neighbours of a nominal (TASK-19), and functional roles, whose
+//! flag is not in the role box yet (TASK-126).
+
+use crate::tableau::branch::Branch;
+use crate::tableau::clash::{Clash, ClashKind};
+use crate::tableau::completion::strategy::Completion;
+use crate::tableau::depset::DepSet;
+use crate::tableau::graph::{EdgeId, NodeId};
+use crate::tableau::label::Bucket;
+use crate::terms::{RoleExpr, Term, TermId};
+
+pub fn apply(c: &mut Completion<'_>, x: NodeId) {
+    if !c.graph().node(x).can_apply(Bucket::Max) {
+        return;
+    }
+    // Rules may add to the bucket, so it is re-read.
+    let mut i = 0;
+    while let Some(&mc) = c.graph().node(x).label().bucket(Bucket::Max).get(i) {
+        i += 1;
+        apply_one(c, x, mc);
+        if c.is_closed() || c.graph().node(x).is_merged() || c.graph().node(x).is_pruned() {
+            return;
+        }
+    }
+    c.graph_mut().set_apply_next(x, Bucket::Max, i);
+}
+
+fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
+    let Term::Max(n, role, filler) = *c.terms().get(mc) else {
+        unreachable!("the max bucket holds maximum restrictions")
+    };
+    let mut ds = c
+        .graph()
+        .node(x)
+        .depends(mc)
+        .expect("a bucket concept has a set")
+        .clone();
+    if n == 1 {
+        apply_functional(c, x, role, filler, ds);
+        return;
+    }
+    while merge_excess(c, x, role, filler, n, &ds) {
+        if c.is_closed() || c.graph().node(x).is_merged() {
+            return;
+        }
+        // Later merges depend on the earlier one, the newest branch.
+        ds = ds.with(c.branches().len() as u32);
+    }
+}
+
+/// The `role`-neighbours of `x` along `edges` that have `filler`, each once, in edge order
+/// (Pellet `EdgeList.getFilteredNeighbors`).
+fn filtered_neighbors(
+    c: &Completion<'_>,
+    x: NodeId,
+    edges: &[EdgeId],
+    filler: TermId,
+) -> Vec<NodeId> {
+    let mut found: Vec<NodeId> = Vec::new();
+    for &e in edges {
+        let y = c.graph().edge(e).neighbor(x).expect("incident edge");
+        if c.graph().node(y).has_type(filler) && !found.contains(&y) {
+            found.push(y);
+        }
+    }
+    found
+}
+
+/// One step of the max rule for `max(k, role, filler)` at `x` (Pellet `applyMaxRule` with a
+/// count): clash if `k` is 0 and there is a neighbour, otherwise open a branch over the pairs
+/// that could be merged. True if the merge of one pair cannot be enough, so the rule must run
+/// again.
+fn merge_excess(
+    c: &mut Completion<'_>,
+    x: NodeId,
+    role: RoleExpr,
+    filler: TermId,
+    k: u32,
+    ds: &DepSet,
+) -> bool {
+    let edges: Vec<EdgeId> = c.graph().r_neighbor_edges(c.roles(), x, role).collect();
+    let neighbors = filtered_neighbors(c, x, &edges, filler);
+    let found = neighbors.len();
+    if k == 0 && found > 0 {
+        let mut clash_ds = ds.clone();
+        for &e in &edges {
+            let edge = c.graph().edge(e);
+            let neighbor = edge.neighbor(x).expect("incident edge");
+            if let Some(type_ds) = c.graph().node(neighbor).depends(filler) {
+                clash_ds = clash_ds.union(&edge.ds).union(type_ds);
+            }
+        }
+        let clash = Clash::new(x, ClashKind::MaxCard { role, n: 0 }, clash_ds);
+        c.graph_mut().set_clash(clash);
+        return false;
+    }
+    if found <= k as usize {
+        return false;
+    }
+    let (pairs, difference_ds) = find_merge_nodes(c, x, &neighbors);
+    let ds = ds.union(&difference_ds);
+    if pairs.is_empty() {
+        // All the neighbours are different: the restriction is violated. The clash depends on
+        // all of them.
+        let clash_ds =
+            match c
+                .graph()
+                .distinct_r_neighbors_for_max(c.roles(), x, role, k + 1, filler)
+            {
+                Some(edges_ds) => ds.union(&edges_ds),
+                None => ds,
+            };
+        let clash = Clash::new(x, ClashKind::MaxCard { role, n: k }, clash_ds);
+        c.graph_mut().set_clash(clash);
+        return false;
+    }
+    let opened =
+        c.open_branch(|number, mark| Branch::max(number, mark, x, (role, k, filler), pairs, ds));
+    // One merge removes one neighbour, which is all it takes if there was one too many.
+    opened && found > k as usize + 1
+}
+
+/// The pairs of `neighbors` that may be merged, with the direction (Pellet `findMergeNodes`),
+/// and the dependency set of the differences that rule out the other pairs. The source is
+/// merged into the target: into a nominal of lower level, into a nominal, into the parent of
+/// `node`, else the later one into the earlier.
+fn find_merge_nodes(
+    c: &Completion<'_>,
+    node: NodeId,
+    neighbors: &[NodeId],
+) -> (Vec<(NodeId, NodeId)>, DepSet) {
+    let graph = c.graph();
+    let mut pairs = Vec::new();
+    let mut ds = DepSet::empty();
+    for (i, &y) in neighbors.iter().enumerate() {
+        for &x in &neighbors[i + 1..] {
+            if let Some(difference) = graph.node(y).difference_dependency(x) {
+                ds = ds.union(difference);
+            } else if graph.node(x).nominal_level() < graph.node(y).nominal_level() {
+                pairs.push((y, x));
+            } else if graph.node(y).is_nominal() || graph.has_successor(y, node) {
+                pairs.push((x, y));
+            } else {
+                pairs.push((y, x));
+            }
+        }
+    }
+    (pairs, ds)
+}
+
+/// `max(1, role, filler)` (Pellet `applyFunctionalMaxRule`): merge all the neighbours with
+/// `filler` into the first, which is exchanged for a nominal or the parent of `x` when one comes
+/// along. Two different ones are a clash.
+fn apply_functional(
+    c: &mut Completion<'_>,
+    x: NodeId,
+    role: RoleExpr,
+    filler: TermId,
+    mut ds: DepSet,
+) {
+    let edges: Vec<EdgeId> = c.graph().r_neighbor_edges(c.roles(), x, role).collect();
+    if edges.len() <= 1 {
+        return;
+    }
+    let neighbors = filtered_neighbors(c, x, &edges, filler);
+    if neighbors.len() <= 1 {
+        return;
+    }
+    let mut candidates = edges.iter().filter_map(|&e| {
+        let y = c.graph().edge(e).neighbor(x).expect("incident edge");
+        (!c.graph().node(y).is_pruned() && neighbors.contains(&y)).then_some((e, y))
+    });
+    // The head, and the dependency of its edge and filler; it is one of the neighbours.
+    let Some((first_edge, mut head)) = candidates.next() else {
+        return;
+    };
+    let rest: Vec<_> = candidates.collect();
+    ds = ds.union(&edge_and_filler_ds(c, first_edge, head, filler));
+    for (e, next) in rest {
+        // Both may have been merged away since the candidates were found.
+        if c.graph().node(next).is_pruned() || c.graph().is_same(head, next) {
+            continue;
+        }
+        ds = ds.union(&edge_and_filler_ds(c, e, next, filler));
+        if let Some(difference) = c.graph().node(next).difference_dependency(head) {
+            ds = ds
+                .union(difference)
+                .union(&filler_ds(c, head, filler))
+                .union(&filler_ds(c, next, filler));
+            let clash = Clash::new(x, ClashKind::MaxCard { role, n: 1 }, ds);
+            c.graph_mut().set_clash(clash);
+            return;
+        }
+        let (mut source, mut target) = (next, head);
+        let graph = c.graph();
+        if graph.node(next).nominal_level() < graph.node(head).nominal_level()
+            || (!graph.node(head).is_nominal() && graph.has_successor(next, x))
+        {
+            (source, target) = (head, next);
+        }
+        c.merge_to(source, target, ds.clone());
+        if c.is_closed() {
+            return;
+        }
+        head = target;
+        if c.graph().node(head).is_pruned() {
+            ds = ds.union(&c.graph().merge_dependency(head, true));
+            head = c.graph().same(head);
+        }
+    }
+}
+
+fn filler_ds(c: &Completion<'_>, node: NodeId, filler: TermId) -> DepSet {
+    c.graph()
+        .node(node)
+        .depends(filler)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn edge_and_filler_ds(c: &Completion<'_>, e: EdgeId, node: NodeId, filler: TermId) -> DepSet {
+    c.graph().edge(e).ds.union(&filler_ds(c, node, filler))
+}

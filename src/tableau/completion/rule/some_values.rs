@@ -1,9 +1,10 @@
 //! `SomeValuesRule`: the existential restriction `some(r, C)` at a node needs an `r`-neighbour
 //! with `C`, so create one unless a suitable one exists.
 //!
-//! The tree successors are the only nodes it creates here. Not covered, as they need the role
-//! box and cardinalities (TASK-69): functional roles and `max(1, r)` (which reuse and
-//! merge an existing neighbour), nominal fillers, datatype roles and the top object property.
+//! The tree successors are the only nodes it creates here. With `max(1, r)` at the node an
+//! existing neighbour is reused rather than a second one created and merged later. Not covered:
+//! functional roles (which also merge the neighbours over their super-roles; the flag is not in
+//! the role box yet, TASK-126), nominal fillers (TASK-19), datatype roles and the top object property.
 
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::graph::NodeId;
@@ -45,6 +46,17 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
         .any(|y| graph.node(y).has_type(filler) && (safe || !c.blocking().is_blocked(graph, y)));
     if found {
         return;
+    }
+    let mut ds = ds;
+    if let Some(max_ds) = c.graph().node(x).has_max1(c.terms(), c.roles(), role) {
+        ds = ds.union(max_ds);
+        // At most one neighbour: whatever there is must be the one.
+        if let Some(e) = c.graph().r_neighbor_edges(c.roles(), x, role).last() {
+            let edge = c.graph().edge(e);
+            let (y, ds) = (edge.neighbor(x).expect("incident edge"), ds.union(&edge.ds));
+            c.add_type(y, filler, ds);
+            return;
+        }
     }
     let y = c.add_fresh_individual(x, ds.clone());
     c.add_type(y, filler, ds.clone());

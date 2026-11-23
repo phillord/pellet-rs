@@ -1,5 +1,5 @@
 //! The completion graph (Pellet `ABox` working graph, `Node`, `Individual`, `Literal`, `Edge`,
-//! `EdgeList`, `NodeMerge`).
+//! `EdgeList`).
 //!
 //! Nodes and edges live in arenas addressed by [`NodeId`] and [`EdgeId`], so there are no
 //! reference cycles. Ids are allocation order, which is what lets undoing node creation be a
@@ -14,14 +14,14 @@
 //! Roles on edges are [`RoleExpr`]s stored as given. Pellet's edge queries match by
 //! `isSubRoleOf`, so queries here take a [`RoleHierarchy`].
 //!
-//! Not here, because they need the role box or the TBox and belong with the strategy (TASK-15,
-//! 69): `mergeTo` (copying a merged node's types and edges), the min/max redundancy and clash
-//! checks of `Individual.addType`, top and bottom role handling in `addEdge`, and the clash for
-//! a negated self restriction. Literals carry no datatype value yet (TASK-22, 23).
+//! Not here, because they need the TBox and belong with the strategy: `mergeTo` (copying a
+//! merged node's types and edges, in `completion::merge`), top and bottom role handling in
+//! `addEdge`, and the clash for a negated self restriction (TASK-20). Literals carry no datatype
+//! value yet (TASK-22, 23).
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::tableau::clash::Clash;
+use crate::tableau::clash::{Clash, ClashKind};
 use crate::tableau::depset::DepSet;
 use crate::tableau::label::{Bucket, Label};
 use crate::terms::{IndividualId, RoleExpr, Term, TermId, Terms};
@@ -84,14 +84,6 @@ impl Edge {
             None
         }
     }
-}
-
-/// A pending merge of `source` into `target` (Pellet `NodeMerge`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NodeMerge {
-    pub source: NodeId,
-    pub target: NodeId,
-    pub ds: DepSet,
 }
 
 /// What distinguishes an individual from a literal.
@@ -230,6 +222,11 @@ impl Node {
     pub fn is_different(&self, other: NodeId) -> bool {
         self.differents.contains_key(&other)
     }
+    /// The dependency set of the difference from `other`, if they are different (Pellet
+    /// `getDifferenceDependency`).
+    pub fn difference_dependency(&self, other: NodeId) -> Option<&DepSet> {
+        self.differents.get(&other)
+    }
     pub fn differents(&self) -> impl Iterator<Item = (NodeId, &DepSet)> {
         self.differents.iter().map(|(&n, d)| (n, d))
     }
@@ -251,6 +248,70 @@ impl Node {
     }
 }
 
+impl Node {
+    /// Whether the number restriction `c` follows from one of the same kind in the label
+    /// (Pellet `isRedundantMin` and `isRedundantMax`): the same or a higher minimum, or the same
+    /// or a lower maximum, over a role below (for a minimum) or above (for a maximum) the new
+    /// one, with the same filler or, for the weaker one, `Top`. Pellet's `isRedundantMin`
+    /// compares against the previous minimum less one, so it never calls an equal one redundant;
+    /// this is the exact test.
+    fn is_redundant(&self, terms: &Terms, roles: &impl RoleHierarchy, c: TermId) -> bool {
+        match *terms.get(c) {
+            Term::Min(n, r, q) => self.label.bucket(Bucket::Min).iter().any(|&prev| {
+                let Term::Min(pn, pr, pq) = *terms.get(prev) else {
+                    unreachable!("the min bucket holds minimum restrictions")
+                };
+                n <= pn && roles.is_sub_role_of(pr, r) && (q == pq || q == Terms::TOP)
+            }),
+            Term::Max(n, r, q) => self.label.bucket(Bucket::Max).iter().any(|&prev| {
+                let Term::Max(pn, pr, pq) = *terms.get(prev) else {
+                    unreachable!("the max bucket holds maximum restrictions")
+                };
+                n >= pn && roles.is_sub_role_of(r, pr) && (q == pq || pq == Terms::TOP)
+            }),
+            _ => false,
+        }
+    }
+
+    /// The dependency set of an unqualified `max(1, s)` at this node with `r` below `s` (Pellet
+    /// `hasMax1`): at most one `r`-neighbour.
+    pub fn has_max1(
+        &self,
+        terms: &Terms,
+        roles: &impl RoleHierarchy,
+        r: RoleExpr,
+    ) -> Option<&DepSet> {
+        self.label.bucket(Bucket::Max).iter().find_map(|&t| {
+            matches!(*terms.get(t), Term::Max(1, s, Terms::TOP) if roles.is_sub_role_of(r, s))
+                .then(|| self.depends(t).expect("in the label"))
+        })
+    }
+
+    /// The dependency set of a clash between the new minimum or maximum `c` and a restriction
+    /// of the other kind: a maximum below the minimum, with the same filler, over a role the
+    /// minimum's is below (Pellet `checkMinClash` and `checkMaxClash`).
+    fn min_max_clash(
+        &self,
+        terms: &Terms,
+        roles: &impl RoleHierarchy,
+        c: TermId,
+        ds: &DepSet,
+    ) -> Option<DepSet> {
+        let other = match terms.get(c) {
+            Term::Min(..) => Bucket::Max,
+            Term::Max(..) => Bucket::Min,
+            _ => return None,
+        };
+        let found = *self.label.bucket(other).iter().find(|&&t| {
+            let (min, max) = if other == Bucket::Max { (c, t) } else { (t, c) };
+            matches!((terms.get(min), terms.get(max)),
+                (&Term::Min(n, min_r, q), &Term::Max(m, max_r, mq))
+                    if m < n && mq == q && roles.is_sub_role_of(min_r, max_r))
+        })?;
+        Some(ds.union(self.depends(found).expect("in the label")))
+    }
+}
+
 /// One reversible step.
 #[derive(Clone, Debug)]
 enum Undo {
@@ -262,6 +323,7 @@ enum Undo {
     SetSame(NodeId),
     Prune(NodeId),
     RemoveInEdge(NodeId, usize, EdgeId),
+    RemoveOutEdge(NodeId, usize, EdgeId),
     SetBlocked(NodeId, bool),
     SetConceptRoot(NodeId, bool),
 }
@@ -399,7 +461,7 @@ impl Graph {
                 blocked: false,
             },
         ));
-        self.add_type(terms, id, terms.top(), ds);
+        self.add_type(terms, &NoHierarchy, id, terms.top(), ds);
         id
     }
 
@@ -425,7 +487,7 @@ impl Graph {
                 blocked: false,
             },
         ));
-        self.add_type(terms, id, terms.top(), ds);
+        self.add_type(terms, &NoHierarchy, id, terms.top(), ds);
         id
     }
 
@@ -457,14 +519,24 @@ impl Graph {
     /// Add concept `c` (in NNF) to node `n` (Pellet `Individual.addType`). Returns whether it was
     /// new. A merged node ignores the type; adding to a pruned node is a bug and panics. A
     /// conjunction adds each conjunct. If the complement of `c` is already present an atomic
-    /// clash is set, depending on both sets.
-    pub fn add_type(&mut self, terms: &Terms, n: NodeId, c: TermId, ds: DepSet) -> bool {
+    /// clash is set, depending on both sets. A number restriction implied by one the node has
+    /// is kept in the label but in no bucket (no rule looks at it), and one that contradicts a
+    /// restriction of the other kind is a min-max clash.
+    pub fn add_type(
+        &mut self,
+        terms: &Terms,
+        roles: &impl RoleHierarchy,
+        n: NodeId,
+        c: TermId,
+        ds: DepSet,
+    ) -> bool {
         let node = self.node(n);
         assert!(!node.is_pruned(), "adding a type to a pruned node");
         if node.is_merged() || node.has_type(c) {
             return false;
         }
-        let bucket = Bucket::of(terms, c);
+        let redundant = node.is_redundant(terms, roles, c);
+        let bucket = Bucket::of(terms, c).filter(|_| !redundant);
         let clash = terms
             .find_not(c)
             .and_then(|neg| node.depends(neg).map(|d| (neg, d.union(&ds))));
@@ -478,9 +550,14 @@ impl Graph {
             };
             self.set_clash(Clash::atomic(n, clash_ds, positive));
         }
+        if !redundant {
+            if let Some(min_max) = self.node(n).min_max_clash(terms, roles, c, &ds) {
+                self.set_clash(Clash::new(n, ClashKind::MinMax, min_max));
+            }
+        }
         if let Term::And(conjuncts) = terms.get(c) {
             for &conjunct in conjuncts.iter() {
-                self.add_type(terms, n, conjunct, ds.clone());
+                self.add_type(terms, roles, n, conjunct, ds.clone());
             }
         }
         true
@@ -678,6 +755,21 @@ impl Graph {
         }
     }
 
+    /// Take `e` out of the out-edges of its source, leaving it in the in-edges of its target
+    /// (Pellet `Individual.removeEdge`): a merge moves the edge to the node merged into, and the
+    /// old copy stays at the pruned node.
+    pub fn remove_out_edge(&mut self, e: EdgeId) {
+        let from = self.edge(e).from;
+        let pos = self
+            .node(from)
+            .out
+            .iter()
+            .position(|&x| x == e)
+            .expect("edge missing from the out-edges of its source");
+        self.node_mut(from).out.remove(pos);
+        self.trail.push(Undo::RemoveOutEdge(from, pos, e));
+    }
+
     // ----- edge queries (Pellet `EdgeList` and `Individual.getR...`) -----
 
     /// Out-edges of `n` whose role is `role` or a sub-role (Pellet `getRSuccessorEdges`).
@@ -734,6 +826,29 @@ impl Graph {
             }
         }
         out
+    }
+
+    /// Pellet `hasSuccessor`: an edge from `n` to `to`, whatever its role.
+    pub fn has_successor(&self, n: NodeId, to: NodeId) -> bool {
+        self.edges_to(n, to).next().is_some()
+    }
+
+    /// The distinct `role`-successors of `n` that have `c` (Pellet `getRSuccessors(r, c)`).
+    pub fn r_successors_with_type(
+        &self,
+        roles: &impl RoleHierarchy,
+        n: NodeId,
+        role: RoleExpr,
+        c: TermId,
+    ) -> Vec<NodeId> {
+        let mut found: Vec<NodeId> = Vec::new();
+        for e in self.r_successor_edges(roles, n, role) {
+            let y = self.edge(e).to;
+            if self.node(y).has_type(c) && !found.contains(&y) {
+                found.push(y);
+            }
+        }
+        found
     }
 
     /// Out-edges of `n` to `to`, any role (Pellet `getEdgesTo`).
@@ -891,6 +1006,7 @@ impl Graph {
             }
             Undo::Prune(n) => self.node_mut(n).pruned = None,
             Undo::RemoveInEdge(n, pos, e) => self.node_mut(n).inn.insert(pos, e),
+            Undo::RemoveOutEdge(n, pos, e) => self.node_mut(n).out.insert(pos, e),
             Undo::SetBlocked(n, old) => {
                 if let NodeKind::Individual { blocked, .. } = &mut self.node_mut(n).kind {
                     *blocked = old;
@@ -964,7 +1080,7 @@ mod tests {
         let mut g = Graph::new();
         let x = g.add_fresh_individual(&f.terms, None, DepSet::independent());
         for t in [or, and] {
-            assert!(g.add_type(&f.terms, x, t, ds(&[3])));
+            assert!(g.add_type(&f.terms, &NoHierarchy, x, t, ds(&[3])));
         }
         let n = g.node(x);
         assert_eq!(n.label().bucket(Bucket::Or), &[or]);
@@ -973,7 +1089,7 @@ mod tests {
         assert!(n.has_type(and));
         assert_eq!(n.depends(all), Some(&ds(&[3])));
         assert!(
-            !g.add_type(&f.terms, x, or, DepSet::independent()),
+            !g.add_type(&f.terms, &NoHierarchy, x, or, DepSet::independent()),
             "repeat is ignored"
         );
         assert_eq!(
@@ -989,9 +1105,9 @@ mod tests {
         let not_a = f.terms.not(f.a);
         let mut g = Graph::new();
         let x = g.add_fresh_individual(&f.terms, None, DepSet::independent());
-        g.add_type(&f.terms, x, f.a, ds(&[1]));
+        g.add_type(&f.terms, &NoHierarchy, x, f.a, ds(&[1]));
         assert!(g.clash().is_none());
-        g.add_type(&f.terms, x, not_a, ds(&[2, 4]));
+        g.add_type(&f.terms, &NoHierarchy, x, not_a, ds(&[2, 4]));
         let clash = g.clash().expect("clash");
         assert_eq!(clash.kind, ClashKind::Atomic(f.a));
         assert_eq!(clash.ds, ds(&[1, 2, 4]));
@@ -999,8 +1115,8 @@ mod tests {
         // Added in the other order, the positive concept is still the one reported.
         let mut g = Graph::new();
         let y = g.add_fresh_individual(&f.terms, None, DepSet::independent());
-        g.add_type(&f.terms, y, not_a, ds(&[1]));
-        g.add_type(&f.terms, y, f.a, ds(&[2]));
+        g.add_type(&f.terms, &NoHierarchy, y, not_a, ds(&[1]));
+        g.add_type(&f.terms, &NoHierarchy, y, f.a, ds(&[2]));
         assert_eq!(g.clash().expect("clash").kind, ClashKind::Atomic(f.a));
     }
 
@@ -1009,7 +1125,7 @@ mod tests {
         let f = fixture();
         let mut g = Graph::new();
         let x = g.add_individual(&f.terms, IndividualId(0), DepSet::independent());
-        g.add_type(&f.terms, x, f.terms.bottom(), ds(&[5]));
+        g.add_type(&f.terms, &NoHierarchy, x, f.terms.bottom(), ds(&[5]));
         assert_eq!(g.clash().expect("clash").ds, ds(&[0, 5]));
     }
 
@@ -1034,7 +1150,7 @@ mod tests {
         let x = g.add_individual(&f.terms, IndividualId(0), DepSet::independent());
         let mark = g.mark();
         let y = g.add_fresh_individual(&f.terms, Some(x), ds(&[1]));
-        g.add_type(&f.terms, x, f.a, ds(&[1]));
+        g.add_type(&f.terms, &NoHierarchy, x, f.a, ds(&[1]));
         g.add_edge(&NoHierarchy, x, R, y, ds(&[1]));
         g.set_apply_next(x, Bucket::Atom, 2);
         g.set_blocked(y, true);
@@ -1138,7 +1254,7 @@ mod tests {
         assert_eq!(all.get(&n[1]), Some(&ds(&[0, 2])));
         assert_eq!(all.get(&n[0]), Some(&ds(&[0, 1, 2])));
         // A merged node ignores new types.
-        assert!(!g.add_type(&f.terms, n[0], f.a, DepSet::independent()));
+        assert!(!g.add_type(&f.terms, &NoHierarchy, n[0], f.a, DepSet::independent()));
         g.restore(mark);
         assert_eq!(g.same(n[0]), n[0]);
         assert!(g.node(n[2]).merged().is_empty());
@@ -1223,7 +1339,7 @@ mod tests {
         let mut g = Graph::new();
         let x = g.add_fresh_individual(&f.terms, None, DepSet::independent());
         g.prune(x, &ds(&[1]));
-        g.add_type(&f.terms, x, f.a, DepSet::independent());
+        g.add_type(&f.terms, &NoHierarchy, x, f.a, DepSet::independent());
     }
 
     #[test]
@@ -1234,7 +1350,7 @@ mod tests {
         let ys: Vec<NodeId> = (0..3)
             .map(|i| {
                 let y = g.add_fresh_individual(&f.terms, Some(x), DepSet::independent());
-                g.add_type(&f.terms, y, f.a, ds(&[i + 1]));
+                g.add_type(&f.terms, &NoHierarchy, y, f.a, ds(&[i + 1]));
                 g.add_edge(&NoHierarchy, x, R, y, ds(&[i + 1]));
                 y
             })
@@ -1279,6 +1395,118 @@ mod tests {
     }
 
     #[test]
+    fn a_weaker_number_restriction_is_in_the_label_but_no_bucket() {
+        let mut f = fixture();
+        let top = Terms::TOP;
+        let (min3, min2) = (f.terms.min(3, R, f.a), f.terms.min(2, R, f.a));
+        let (min2_top, min2_s) = (f.terms.min(2, R, top), f.terms.min(2, S, f.a));
+        let (max1, max2) = (f.terms.max(1, R, f.a), f.terms.max(2, R, f.a));
+        let (max2_sub, max2_other) = (f.terms.max(2, S, f.a), f.terms.max(2, R, f.b));
+        let mut g = Graph::new();
+        let x = g.add_fresh_individual(&f.terms, None, DepSet::independent());
+        let y = g.add_fresh_individual(&f.terms, None, DepSet::independent());
+        // `S` is below `R`: a minimum over `S` implies the same over `R`, a maximum over `R`
+        // implies the same over `S`.
+        for c in [min3, min2, min2_top, min2_s] {
+            g.add_type(&f.terms, &SubS, x, c, DepSet::independent());
+        }
+        for c in [max1, max2, max2_sub, max2_other] {
+            g.add_type(&f.terms, &SubS, y, c, DepSet::independent());
+        }
+        let (n, m) = (g.node(x), g.node(y));
+        assert_eq!(n.label().bucket(Bucket::Min), &[min3, min2_s]);
+        assert_eq!(m.label().bucket(Bucket::Max), &[max1, max2_other]);
+        assert!(n.has_type(min2) && n.has_type(min2_top) && m.has_type(max2));
+        assert!(g.clash().is_none());
+    }
+
+    #[test]
+    fn a_maximum_below_a_minimum_is_a_clash_either_way_round() {
+        let mut f = fixture();
+        let (min2, max1) = (f.terms.min(2, S, f.a), f.terms.max(1, R, f.a));
+        let max1_b = f.terms.max(1, R, f.b);
+        for (first, second) in [(min2, max1), (max1, min2)] {
+            let mut g = Graph::new();
+            let x = g.add_fresh_individual(&f.terms, None, DepSet::independent());
+            g.add_type(&f.terms, &SubS, x, first, ds(&[1]));
+            assert!(g.clash().is_none());
+            g.add_type(&f.terms, &SubS, x, second, ds(&[2]));
+            let clash = g.clash().expect("min-max clash");
+            assert_eq!(clash.kind, ClashKind::MinMax);
+            assert_eq!(clash.ds, ds(&[1, 2]));
+        }
+        // Another filler, or a role that is not below, is no clash.
+        let mut g = Graph::new();
+        let x = g.add_fresh_individual(&f.terms, None, DepSet::independent());
+        g.add_type(&f.terms, &SubS, x, min2, DepSet::independent());
+        g.add_type(&f.terms, &SubS, x, max1_b, DepSet::independent());
+        assert!(g.clash().is_none());
+        let min2_r = f.terms.min(2, R, f.a);
+        let max1_s = f.terms.max(1, S, f.a);
+        let x = g.add_fresh_individual(&f.terms, None, DepSet::independent());
+        g.add_type(&f.terms, &SubS, x, min2_r, DepSet::independent());
+        g.add_type(&f.terms, &SubS, x, max1_s, DepSet::independent());
+        assert!(g.clash().is_none(), "min over r is not below max over s");
+    }
+
+    #[test]
+    fn has_max1_needs_an_unqualified_one_over_a_role_above() {
+        let mut f = fixture();
+        let top = Terms::TOP;
+        let (max1_top, max1_a) = (f.terms.max(1, R, top), f.terms.max(1, R, f.a));
+        let mut g = Graph::new();
+        let x = g.add_fresh_individual(&f.terms, None, DepSet::independent());
+        g.add_type(&f.terms, &SubS, x, max1_a, DepSet::independent());
+        assert_eq!(g.node(x).has_max1(&f.terms, &SubS, S), None);
+        g.add_type(&f.terms, &SubS, x, max1_top, ds(&[4]));
+        assert_eq!(g.node(x).has_max1(&f.terms, &SubS, S), Some(&ds(&[4])));
+        assert_eq!(g.node(x).has_max1(&f.terms, &SubS, R), Some(&ds(&[4])));
+        assert_eq!(g.node(x).has_max1(&f.terms, &SubS, R.inverse()), None);
+    }
+
+    #[test]
+    fn removing_an_out_edge_keeps_the_in_edge_and_is_undone() {
+        let f = fixture();
+        let mut g = Graph::new();
+        let x = g.add_fresh_individual(&f.terms, None, DepSet::independent());
+        let y = g.add_fresh_individual(&f.terms, Some(x), DepSet::independent());
+        let e1 = g
+            .add_edge(&NoHierarchy, x, R, y, DepSet::independent())
+            .unwrap();
+        let e2 = g
+            .add_edge(&NoHierarchy, x, S, y, DepSet::independent())
+            .unwrap();
+        let mark = g.mark();
+        g.remove_out_edge(e1);
+        assert_eq!(g.node(x).out_edges(), &[e2]);
+        assert_eq!(g.node(y).in_edges(), &[e1, e2]);
+        assert!(!g.has_r_successor_node(&NoHierarchy, x, R, y));
+        g.restore(mark);
+        assert_eq!(g.node(x).out_edges(), &[e1, e2], "back in its place");
+    }
+
+    #[test]
+    fn successors_with_a_type_are_distinct_nodes_over_sub_roles() {
+        let f = fixture();
+        let mut g = Graph::new();
+        let x = g.add_fresh_individual(&f.terms, None, DepSet::independent());
+        let (y, z) = (
+            g.add_fresh_individual(&f.terms, Some(x), DepSet::independent()),
+            g.add_fresh_individual(&f.terms, Some(x), DepSet::independent()),
+        );
+        g.add_type(&f.terms, &NoHierarchy, y, f.a, DepSet::independent());
+        g.add_edge(&SubS, x, R, y, DepSet::independent());
+        g.add_edge(&SubS, x, S, y, DepSet::independent());
+        g.add_edge(&SubS, x, S, z, DepSet::independent());
+        assert_eq!(g.r_successors_with_type(&SubS, x, R, f.a), vec![y]);
+        assert_eq!(
+            g.r_successors_with_type(&SubS, x, R, Terms::TOP),
+            vec![y, z]
+        );
+        assert!(g.has_successor(x, z) && !g.has_successor(z, x));
+    }
+
+    #[test]
     fn restore_matches_a_snapshot_after_random_mutations() {
         let mut terms = Terms::new();
         let classes: Vec<TermId> = (0..4).map(|i| terms.class(ClassId(i))).collect();
@@ -1288,7 +1516,11 @@ mod tests {
             pool.push(terms.some(R, c));
             pool.push(terms.all(S, c));
             pool.push(terms.max(1, R, c));
+            pool.push(terms.max(2, S, c));
+            pool.push(terms.min(2, R, c));
         }
+        pool.push(terms.max(0, R, Terms::TOP));
+        pool.push(terms.min(1, R, Terms::TOP));
         pool.push(terms.and([classes[0], classes[1]]));
         pool.push(terms.or([classes[2], classes[3]]));
         let roles = [R, S, R.inverse()];
@@ -1303,13 +1535,13 @@ mod tests {
                 let m = NodeId(rng.next(g.len()) as u32);
                 let live = |x: NodeId| !g.node(x).is_pruned() && !g.node(x).is_merged();
                 let d = ds(&[rng.next(6) as u32, rng.next(6) as u32]);
-                match rng.next(11) {
+                match rng.next(12) {
                     0 => {
                         let parent = if rng.next(4) == 0 { None } else { Some(n) };
                         g.add_fresh_individual(&terms, parent, d);
                     }
                     1 | 2 if live(n) => {
-                        g.add_type(&terms, n, pool[rng.next(pool.len())], d);
+                        g.add_type(&terms, &SubS, n, pool[rng.next(pool.len())], d);
                     }
                     3 if live(n) && g.node(n).is_individual() => {
                         g.add_edge(&SubS, n, roles[rng.next(3)], m, d);
@@ -1324,6 +1556,12 @@ mod tests {
                     7 => g.set_apply_next(n, Bucket::ALL[rng.next(7)], rng.next(3)),
                     8 => g.set_blocked(n, rng.next(2) == 0),
                     9 => g.set_clash(Clash::unexplained(n, d)),
+                    10 if !g.edges.is_empty() => {
+                        let e = EdgeId(rng.next(g.edges.len()) as u32);
+                        if g.node(g.edge(e).from).out.contains(&e) {
+                            g.remove_out_edge(e);
+                        }
+                    }
                     _ => {
                         if rng.next(2) == 0 || marks.is_empty() {
                             marks.push((g.mark(), g.clone()));

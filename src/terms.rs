@@ -80,6 +80,8 @@ pub enum Term {
 pub struct Terms {
     terms: Vec<Term>,
     index: HashMap<Term, TermId>,
+    /// The negation normal form of the complement of a compound term, once asked for, both ways.
+    complements: HashMap<TermId, TermId>,
 }
 
 impl Default for Terms {
@@ -98,6 +100,7 @@ impl Terms {
         let mut t = Terms {
             terms: Vec::new(),
             index: HashMap::new(),
+            complements: HashMap::new(),
         };
         let top = t.intern(Term::Top);
         let bottom = t.intern(Term::Bottom);
@@ -185,6 +188,55 @@ impl Terms {
             Term::Not(inner) => Some(inner),
             _ => self.index.get(&Term::Not(t)).copied(),
         }
+    }
+
+    /// The complement of `t` in negation normal form. Unlike [`Terms::not`] it is the term that
+    /// can be in a label next to `t`: `not(some(r, C))` is `all(r, not C)`. Remembered, so that
+    /// [`Terms::find_complement`] can answer later without interning.
+    pub fn complement(&mut self, t: TermId) -> TermId {
+        if let Some(c) = self.find_complement(t) {
+            return c;
+        }
+        let c = self.nnf_polarity(t, false);
+        self.complements.insert(t, c);
+        self.complements.entry(c).or_insert(t);
+        c
+    }
+
+    /// The complement of `t` if [`Terms::complement`] has made it; never interns.
+    pub fn find_complement(&self, t: TermId) -> Option<TermId> {
+        match self.get(t) {
+            Term::Top
+            | Term::Bottom
+            | Term::Class(_)
+            | Term::Nominal(_)
+            | Term::SelfRestriction(_)
+            | Term::Not(_) => self.find_not(t),
+            _ => self.complements.get(&t).copied(),
+        }
+    }
+
+    /// The filler of every existential and number restriction in the arena.
+    pub fn restriction_fillers(&self) -> Vec<TermId> {
+        self.terms
+            .iter()
+            .filter_map(|t| match *t {
+                Term::Some(_, f) | Term::Min(_, _, f) | Term::Max(_, _, f) => Some(f),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether some number restriction is in the arena, and whether one has a filler other than
+    /// `Top` (Pellet's `hasCardinality` and `hasCardinalityQ`).
+    pub fn number_restrictions(&self) -> (bool, bool) {
+        let mut found = (false, false);
+        for t in &self.terms {
+            if let Term::Min(_, _, f) | Term::Max(_, _, f) = t {
+                found = (true, found.1 || *f != Self::TOP);
+            }
+        }
+        found
     }
 
     /// The role and filler of every universal restriction in the arena.
@@ -474,6 +526,35 @@ mod tests {
         let nn = t.not(na);
         let m = t.min(1, R, nn);
         assert_eq!(t.nnf(m), t.min(1, R, a));
+    }
+
+    #[test]
+    fn complements_are_remembered_both_ways_and_found_without_interning() {
+        let (mut t, a, b, _) = setup();
+        let some = t.some(R, a);
+        assert_eq!(t.find_complement(some), None, "not asked for yet");
+        let comp = t.complement(some);
+        let na = t.not(a);
+        assert_eq!(comp, t.all(R, na));
+        assert_eq!(t.find_complement(some), Some(comp));
+        assert_eq!(t.find_complement(comp), Some(some));
+        assert_eq!(t.complement(some), comp);
+        // A literal's complement needs no memory.
+        let nb = t.not(b);
+        assert_eq!(t.find_complement(nb), Some(b));
+        assert_eq!(t.find_complement(Terms::TOP), Some(Terms::BOTTOM));
+        let max1 = t.max(1, R, a);
+        assert_eq!(t.complement(max1), t.min(2, R, a));
+    }
+
+    #[test]
+    fn number_restrictions_are_counted_by_qualification() {
+        let (mut t, a, ..) = setup();
+        assert_eq!(t.number_restrictions(), (false, false));
+        t.max(1, R, Terms::TOP);
+        assert_eq!(t.number_restrictions(), (true, false));
+        t.min(2, R, a);
+        assert_eq!(t.number_restrictions(), (true, true));
     }
 
     #[test]

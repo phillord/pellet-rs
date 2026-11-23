@@ -3,16 +3,16 @@
 //!
 //! [`Completion`] borrows the term arena, the TBox and the role box, owns the graph and the
 //! stack of branches, and runs the rules until nothing changes or a clash cannot be undone.
-//! The ALC rules (unfolding, disjunction, some-values, and all-values inside `add_type` and
-//! `add_edge`, with inverse and transitive roles) exist; the cardinality, nominal and role-chain
-//! rules come with TASK-69 and later.
+//! The rules of SHIQ exist (unfolding, disjunction, some-values, min, max, choose, and
+//! all-values inside `add_type` and `add_edge`); the nominal and role-chain rules come with
+//! TASK-19 and TASK-20.
 
 use crate::kb::rbox::RoleBox;
 use crate::tableau::blocking::Blocking;
 use crate::tableau::branch::{Branch, DisjunctStats};
 use crate::tableau::completion::rule::{all_values, Rule};
 use crate::tableau::depset::DepSet;
-use crate::tableau::graph::{Graph, NodeId};
+use crate::tableau::graph::{Graph, Mark, NodeId, Restore};
 use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
 use crate::terms::{RoleExpr, TermId, Terms};
@@ -49,7 +49,7 @@ impl<'a> Completion<'a> {
             roles,
             ranges,
             blocking: Blocking::choose(terms, roles),
-            rules: vec![Rule::Unfolding, Rule::Disjunction, Rule::SomeValues],
+            rules: Rule::configure(terms),
             branches: Vec::new(),
             disjunct_stats: DisjunctStats::new(),
             changed: true,
@@ -98,9 +98,17 @@ impl<'a> Completion<'a> {
         (&mut self.branches[index], &mut self.disjunct_stats)
     }
 
-    pub fn push_branch(&mut self, branch: Branch) {
-        assert_eq!(branch.number() as usize, self.branches.len() + 1);
-        self.branches.push(branch);
+    /// Open a branch, built from its number and the graph state before it, and try its first
+    /// alternative. True if the graph is clash-free afterwards.
+    pub fn open_branch(&mut self, build: impl FnOnce(u32, Mark) -> Branch) -> bool {
+        let number = self.branches.len() as u32 + 1;
+        self.branches.push(build(number, self.graph.mark()));
+        self.try_branch(number as usize - 1)
+    }
+
+    /// Note that the graph changed, so that another sweep runs (Pellet `abox.setChanged`).
+    pub(super) fn set_changed(&mut self) {
+        self.changed = true;
     }
 
     /// Whether the graph has a clash (Pellet `abox.isClosed`).
@@ -114,7 +122,10 @@ impl<'a> Completion<'a> {
         if self.is_closed() {
             return;
         }
-        if self.graph.add_type(self.terms, node, concept, ds) {
+        if self
+            .graph
+            .add_type(self.terms, self.roles, node, concept, ds)
+        {
             self.changed = true;
             all_values::on_new_type(self, node, concept);
         }

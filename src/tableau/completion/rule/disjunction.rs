@@ -1,8 +1,8 @@
 //! `DisjunctionRule`: a disjunction at a node with none of its disjuncts opens a branch.
 
-use crate::tableau::branch::Branch;
+use crate::tableau::branch::{Branch, StatsKey};
 use crate::tableau::completion::strategy::Completion;
-use crate::tableau::graph::{NodeId, Restore};
+use crate::tableau::graph::NodeId;
 use crate::tableau::label::Bucket;
 use crate::terms::{Term, TermId};
 
@@ -34,15 +34,15 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, disjunction: TermId) {
         return;
     }
     let ds = node.depends(disjunction).expect("in the label").clone();
-    let number = c.branches().len() as u32 + 1;
-    let branch = Branch::disjunction(
-        number,
-        c.graph().mark(),
-        x,
-        disjunction,
-        disjuncts.to_vec(),
-        ds,
-    );
-    c.push_branch(branch);
-    c.try_branch(number as usize - 1);
+    let alternatives = disjuncts.to_vec();
+    c.open_branch(|number, mark| {
+        Branch::disjunction(
+            number,
+            mark,
+            x,
+            StatsKey::Disjunction(disjunction),
+            alternatives,
+            ds,
+        )
+    });
 }

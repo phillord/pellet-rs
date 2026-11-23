@@ -14,11 +14,11 @@ use crate::terms::{Term, TermId, Terms};
 /// Is `concept`, in negation normal form, satisfiable with respect to the TBox, the role box
 /// and the ranges the TBox absorbed?
 ///
-/// The rules cover SHI: ALC with sub-roles, domains and ranges, inverse and transitive roles.
-/// Anything else is `Unsupported` rather than answered wrongly: reflexive and chained roles up
-/// front, and cardinalities, nominals and self restrictions when a clash-free graph still holds
-/// one (an unavoidable clash is conclusive regardless, as ignoring a constraint can only hide a
-/// clash).
+/// The rules cover SHIQ: ALC with sub-roles, domains and ranges, inverse and transitive roles
+/// and qualified number restrictions. Anything else is `Unsupported` rather than answered
+/// wrongly: reflexive and chained roles up front, and nominals and self restrictions when a
+/// clash-free graph still holds one (an unavoidable clash is conclusive regardless, as ignoring
+/// a constraint can only hide a clash).
 pub fn is_satisfiable(
     terms: &mut Terms,
     unfolder: &Unfolder,
@@ -30,6 +30,7 @@ pub fn is_satisfiable(
         return Err(Unsupported(what.into()));
     }
     all_values::close_under_transitivity(terms, roles);
+    intern_complements(terms);
     let terms = &*terms;
     let mut graph = Graph::new();
     let root = graph.add_fresh_individual(terms, None, DepSet::independent());
@@ -45,11 +46,11 @@ pub fn is_satisfiable(
             .node(n)
             .label()
             .types()
-            .any(|c| !is_expanded_by_alc(terms, c))
+            .any(|c| !is_expanded(terms, c))
     });
     if unexpanded {
         Err(Unsupported(
-            "satisfiability of cardinalities, nominals and self restrictions".into(),
+            "satisfiability of nominals and self restrictions".into(),
         ))
     } else {
         Ok(true)
@@ -67,10 +68,29 @@ fn unsupported_roles(roles: &RoleBox) -> Option<&'static str> {
     }
 }
 
-/// Whether the concept is one the ALC rules give a meaning to.
-fn is_expanded_by_alc(terms: &Terms, c: TermId) -> bool {
+/// Intern the complement of every filler of an existential or number restriction: the choose
+/// rule and the blocking conditions look for them in labels and, with the terms shared and
+/// read-only during the test, cannot make them. A complement can hold a restriction of its
+/// own, so this runs until nothing is new.
+fn intern_complements(terms: &mut Terms) {
+    if !terms.number_restrictions().0 {
+        return;
+    }
+    loop {
+        let before = terms.len();
+        for filler in terms.restriction_fillers() {
+            terms.complement(filler);
+        }
+        if terms.len() == before {
+            return;
+        }
+    }
+}
+
+/// Whether the concept is one the rules give a meaning to.
+fn is_expanded(terms: &Terms, c: TermId) -> bool {
     match terms.get(c) {
-        Term::Min(..) | Term::Max(..) | Term::Nominal(_) | Term::SelfRestriction(_) => false,
+        Term::Nominal(_) | Term::SelfRestriction(_) => false,
         Term::Not(inner) => !matches!(terms.get(*inner), Term::SelfRestriction(_)),
         _ => true,
     }
@@ -338,6 +358,71 @@ mod tests {
     }
 
     #[test]
+    fn number_restrictions_count_and_merge_neighbours() {
+        let mut f = Fx::new();
+        let (a, top) = (f.c(0), f.t.top());
+        let not_a = f.t.not(a);
+        let (some_a, some_not_a) = (f.t.some(R, a), f.t.some(R, not_a));
+        let (min3, min2) = (f.t.min(3, R, top), f.t.min(2, R, top));
+        let (max1, max2) = (f.t.max(1, R, top), f.t.max(2, R, top));
+        let two_kinds = f.t.and([some_a, some_not_a]);
+        // One neighbour cannot be A and not A; two can.
+        let c = f.t.and([two_kinds, max1]);
+        assert_eq!(f.sat(c), Ok(false));
+        let c = f.t.and([two_kinds, max2]);
+        assert_eq!(f.sat(c), Ok(true));
+        // Three different neighbours need room for three.
+        let c = f.t.and([min3, max2]);
+        assert_eq!(f.sat(c), Ok(false));
+        let c = f.t.and([min2, max2]);
+        assert_eq!(f.sat(c), Ok(true));
+        // The same, qualified: two A neighbours against at most one.
+        let (min2_a, max1_a) = (f.t.min(2, R, a), f.t.max(1, R, a));
+        let c = f.t.and([min2_a, max1_a]);
+        assert_eq!(f.sat(c), Ok(false));
+        // Neighbours that are not different may merge, so the max rule has a choice: three
+        // existentials fit under max 2 only if two of them are merged.
+        let b = f.c(1);
+        let some_b = f.t.some(R, b);
+        let c = f.t.and([some_a, some_not_a, some_b, max2]);
+        assert_eq!(f.sat(c), Ok(true));
+    }
+
+    #[test]
+    fn choose_rule_splits_the_neighbours_over_a_qualification() {
+        // Three neighbours, at most one A and at most one not A: only possible if the choose
+        // rule makes each of them one or the other, and then it cannot be done.
+        let mut f = Fx::new();
+        let (a, top) = (f.c(0), f.t.top());
+        let not_a = f.t.not(a);
+        let min3 = f.t.min(3, R, top);
+        let (max_a, max_not_a) = (f.t.max(1, R, a), f.t.max(1, R, not_a));
+        let c = f.t.and([min3, max_a, max_not_a]);
+        assert_eq!(f.sat(c), Ok(false));
+        let min2 = f.t.min(2, R, top);
+        let c = f.t.and([min2, max_a, max_not_a]);
+        assert_eq!(f.sat(c), Ok(true));
+    }
+
+    /// The core of random ontology shiq-037 of the TASK-69 cross-check. `D` has an s-successor
+    /// `y` that is a `C`, so `y` has `max(0, r-)` unfolded; and an r-successor of an
+    /// r-successor... that is a `C` too, which cannot be, but is a forward edge with a blocker
+    /// whose `max(0, r-)` is satisfied only because its own predecessor is over `s`.
+    #[test]
+    fn a_forward_successor_is_not_blocked_by_a_node_whose_inverse_maximum_it_would_break() {
+        let mut f = Fx::new();
+        let (c, top) = (f.c(0), f.t.top());
+        let no_r_predecessor = f.t.max(0, R.inverse(), top);
+        f.sub(c, no_r_predecessor);
+        let (some_s_c, some_r_c) = (f.t.some(S, c), f.t.some(R, c));
+        let via_s_then_r = f.t.some(S, some_r_c);
+        let d = f.t.and([some_s_c, via_s_then_r]);
+        assert_eq!(f.sat(d), Ok(false));
+        let just_s = f.t.some(S, c);
+        assert_eq!(f.sat(just_s), Ok(true));
+    }
+
+    #[test]
     fn cyclic_axioms_terminate_by_blocking() {
         let mut f = Fx::new();
         let a = f.c(0);
@@ -435,16 +520,17 @@ mod tests {
     }
 
     #[test]
-    fn cardinalities_are_declined() {
+    fn nominals_and_self_restrictions_are_declined() {
         let mut f = Fx::new();
-        let a = f.c(0);
-        let min = f.t.min(2, R, a);
-        assert!(f.sat(min).is_err());
+        let nominal = f.t.nominal(crate::terms::IndividualId(0));
+        assert!(f.sat(nominal).is_err());
+        let own = f.t.self_restriction(R);
+        assert!(f.sat(own).is_err());
         // But a clash is conclusive whatever else the concept says.
         let mut g = Fx::new();
-        let (b, bottom) = (g.c(0), g.t.bottom());
-        let min = g.t.min(2, R, b);
-        let clash = g.t.and([min, bottom]);
+        let bottom = g.t.bottom();
+        let nominal = g.t.nominal(crate::terms::IndividualId(0));
+        let clash = g.t.and([nominal, bottom]);
         assert_eq!(g.sat(clash), Ok(false));
     }
 
