@@ -12,6 +12,7 @@ use horned_owl::model::{ForIRI, Individual, IRI};
 
 use crate::reasoner::Unsupported;
 use crate::tableau::session;
+use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
 use crate::tbox::Axioms;
 use crate::terms::{ClassId, IndividualId, RoleExpr, RoleId, TermId, Terms};
@@ -66,9 +67,20 @@ pub struct KnowledgeBase<A: ForIRI> {
     classes: Interner<IRI<A>>,
     roles: Interner<IRI<A>>,
     individuals: Interner<Individual<A>>,
-    /// How many terms are closed under transitivity for the role axioms counted first (see
-    /// [`session::is_satisfiable_closed`]); starts again when the role axioms change.
-    transitivity_closed: (usize, usize),
+    prepared: Option<Prepared>,
+}
+
+/// What the tableau needs besides the terms, built from the axioms once per KB state.
+#[derive(Debug)]
+struct Prepared {
+    /// Number of TBox and role axioms this was built from.
+    stamp: (usize, usize),
+    unfolder: Unfolder,
+    roles: RoleBox,
+    ranges: Vec<Range>,
+    /// How many terms are closed under transitivity for `roles` (see
+    /// [`session::is_satisfiable_closed`]).
+    transitivity_closed: usize,
 }
 
 impl<A: ForIRI> Default for KnowledgeBase<A> {
@@ -88,7 +100,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             classes: Interner::default(),
             roles: Interner::default(),
             individuals: Interner::default(),
-            transitivity_closed: (0, 0),
+            prepared: None,
         }
     }
 
@@ -183,34 +195,56 @@ impl<A: ForIRI> KnowledgeBase<A> {
         axioms
     }
 
-    /// Is the class expression `c` satisfiable with respect to the TBox and role box? Builds the
-    /// unfolding TBox on each call; caching it waits for the DL reasoner object. `Err` for what
-    /// the tableau has no rules for yet (see [`session::is_satisfiable`]). Axioms the loader
-    /// skipped with a warning are not part of the KB, so the answer holds for the loaded part.
+    /// The unfolding TBox and role box for the axioms as they stand, built once and reused until
+    /// the axiom counts change (the axiom lists only grow).
+    fn ensure_prepared(&mut self) {
+        let stamp = (self.tbox.len(), self.rbox.len());
+        if self.prepared.as_ref().is_none_or(|p| p.stamp != stamp) {
+            // Role absorption (Pellet `TgBox.absorbRole`): a general axiom `some(r, ..) and rest
+            // subClassOf Nothing` becomes a domain of `r`, applied to every edge below `r`,
+            // unless `r` has a complex sub-role.
+            let simple = self.prepare_roles();
+            let simple_role = |r| !simple.has_complex_sub_role(r);
+            let (unfolder, absorbed) =
+                Unfolder::from_axioms(&mut self.terms, &self.tbox, Some(&simple_role));
+            let mut role_axioms = self.built_in_role_axioms();
+            for &(role, class) in &absorbed.domains {
+                role_axioms.add(RoleAxiom::Domain { role, class });
+            }
+            self.prepared = Some(Prepared {
+                stamp,
+                unfolder,
+                roles: RoleBox::prepare(&role_axioms, self.role_count()),
+                ranges: absorbed.ranges,
+                transitivity_closed: 0,
+            });
+        }
+    }
+
+    /// Is the class expression `c` satisfiable with respect to the TBox and role box? The
+    /// unfolding TBox and role box are built on the first call and kept; no results are cached.
+    /// `Err` for what the tableau has no rules for yet (see [`session::is_satisfiable`]). Axioms
+    /// the loader skipped with a warning are not part of the KB, so the answer holds for the
+    /// loaded part.
     pub fn is_satisfiable(&mut self, c: TermId) -> Result<bool, Unsupported> {
-        // Role absorption (Pellet `TgBox.absorbRole`): a general axiom `some(r, ..) and rest subClassOf Nothing` becomes
-        // a domain of `r`, applied to every edge below `r`, unless `r` has a complex sub-role.
-        let simple = self.prepare_roles();
-        let simple_role = |r| !simple.has_complex_sub_role(r);
-        let (unfolder, absorbed) =
-            Unfolder::from_axioms(&mut self.terms, &self.tbox, Some(&simple_role));
-        let mut role_axioms = self.built_in_role_axioms();
-        for &(role, class) in &absorbed.domains {
-            role_axioms.add(RoleAxiom::Domain { role, class });
-        }
-        let roles = RoleBox::prepare(&role_axioms, self.role_count());
+        self.ensure_prepared();
         let c = self.terms.nnf(c);
-        if self.transitivity_closed.0 != self.rbox.len() {
-            self.transitivity_closed = (self.rbox.len(), 0);
-        }
+        let p = self.prepared.as_mut().expect("ensured");
         session::is_satisfiable_closed(
             &mut self.terms,
-            &unfolder,
-            &roles,
-            &absorbed.ranges,
+            &p.unfolder,
+            &p.roles,
+            &p.ranges,
             c,
-            &mut self.transitivity_closed.1,
+            &mut p.transitivity_closed,
         )
+    }
+
+    /// Does the TBox entail `sub subClassOf sup`, that is, is `sub and not(sup)` unsatisfiable?
+    pub fn is_subclass_of(&mut self, sub: TermId, sup: TermId) -> Result<bool, Unsupported> {
+        let not_sup = self.terms.not(sup);
+        let test = self.terms.and([sub, not_sup]);
+        self.is_satisfiable(test).map(|sat| !sat)
     }
 
     /// Is the ontology consistent? Only the TBox and role box are reasoned over: with
@@ -236,6 +270,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tbox::Axiom;
     use horned_owl::model::{ArcStr, Build};
 
     #[test]
@@ -258,5 +293,36 @@ mod tests {
         assert_eq!(names, vec![c1, c2]);
         assert_eq!(kb.role_count(), 1);
         assert_eq!(kb.individual_count(), 0);
+    }
+
+    /// A KB with classes `A`, `B`, `C` and the axiom `A subClassOf B`.
+    fn abc() -> (KnowledgeBase<ArcStr>, [TermId; 3]) {
+        let b = Build::<ArcStr>::new();
+        let mut kb = KnowledgeBase::new();
+        let [a, bb, c] = ["A", "B", "C"].map(|n| {
+            let id = kb.class(&b.iri(format!("http://e.org/{n}")));
+            kb.terms.class(id)
+        });
+        kb.tbox.add(Axiom::SubClassOf { sub: a, sup: bb });
+        (kb, [a, bb, c])
+    }
+
+    #[test]
+    fn subclass_follows_the_axioms() {
+        let (mut kb, [a, b, c]) = abc();
+        assert_eq!(kb.is_subclass_of(a, b), Ok(true));
+        assert_eq!(kb.is_subclass_of(b, a), Ok(false));
+        assert_eq!(kb.is_subclass_of(a, c), Ok(false));
+    }
+
+    /// The prepared TBox is rebuilt when axioms are added after a query.
+    #[test]
+    fn axioms_added_after_a_query_are_used() {
+        let (mut kb, [a, b, c]) = abc();
+        assert_eq!(kb.is_satisfiable(a), Ok(true));
+        kb.tbox.add(Axiom::DisjointClasses(vec![b, c]));
+        kb.tbox.add(Axiom::SubClassOf { sub: a, sup: c });
+        assert_eq!(kb.is_satisfiable(a), Ok(false));
+        assert_eq!(kb.is_satisfiable(b), Ok(true));
     }
 }
