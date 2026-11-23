@@ -14,7 +14,7 @@ use crate::reasoner::Unsupported;
 use crate::tableau::session;
 use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
-use crate::tbox::Axioms;
+use crate::tbox::{Axiom, Axioms};
 use crate::terms::{ClassId, IndividualId, RoleExpr, RoleId, TermId, Terms};
 use abox::{Assertion, Assertions};
 use rbox::{RoleAxiom, RoleAxioms, RoleBox};
@@ -252,6 +252,14 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// individuals are unrelated, so the ontology is consistent exactly when the TBox is and the
     /// classes asserted of each individual are jointly satisfiable.
     pub fn is_consistent(&mut self) -> Result<bool, Unsupported> {
+        self.is_consistent_with(None)
+    }
+
+    /// [`Self::is_consistent`] with the class assertion `extra` added.
+    fn is_consistent_with(
+        &mut self,
+        extra: Option<(IndividualId, TermId)>,
+    ) -> Result<bool, Unsupported> {
         let mut types: HashMap<IndividualId, Vec<TermId>> = HashMap::new();
         for a in self.abox.iter() {
             match a {
@@ -267,6 +275,9 @@ impl<A: ForIRI> KnowledgeBase<A> {
         if self.has_nominal_expressions {
             return Err(Unsupported("consistency with individuals".into()));
         }
+        if let Some((individual, class)) = extra {
+            types.entry(individual).or_default().push(class);
+        }
         let top = self.terms.top();
         if !self.is_satisfiable(top)? {
             return Ok(false);
@@ -281,6 +292,45 @@ impl<A: ForIRI> KnowledgeBase<A> {
             }
         }
         Ok(true)
+    }
+
+    /// Does the ontology entail the TBox axiom `axiom`? As in Pellet an inconsistent ontology
+    /// entails everything; otherwise each `sub subClassOf sup` is the unsatisfiability of
+    /// `sub and not(sup)`, and `DisjointClasses` that of each pair's conjunction.
+    pub fn is_entailed(&mut self, axiom: &Axiom) -> Result<bool, Unsupported> {
+        if !self.is_consistent()? {
+            return Ok(true);
+        }
+        match axiom {
+            Axiom::SubClassOf { sub, sup } => self.is_subclass_of(*sub, *sup),
+            Axiom::EquivalentClasses(a, b) => {
+                Ok(self.is_subclass_of(*a, *b)? && self.is_subclass_of(*b, *a)?)
+            }
+            Axiom::DisjointClasses(classes) => {
+                for (i, &a) in classes.iter().enumerate() {
+                    for &b in &classes[i + 1..] {
+                        let both = self.terms.and([a, b]);
+                        if self.is_satisfiable(both)? {
+                            return Ok(false);
+                        }
+                    }
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    /// Does the ontology entail the class assertion `individual : class`? That is, is the
+    /// ontology with `not(class)` asserted of the individual inconsistent (so an inconsistent
+    /// ontology entails every assertion). `Err` where [`Self::is_consistent`] is.
+    pub fn is_instance_of(
+        &mut self,
+        individual: IndividualId,
+        class: TermId,
+    ) -> Result<bool, Unsupported> {
+        let not_class = self.terms.not(class);
+        self.is_consistent_with(Some((individual, not_class)))
+            .map(|consistent| !consistent)
     }
 
     /// Individuals in registration order, named and anonymous.
@@ -342,6 +392,75 @@ mod tests {
     }
 
     /// The prepared TBox is rebuilt when axioms are added after a query.
+    #[test]
+    fn entailment_of_tbox_axioms() {
+        let (mut kb, [a, b, c]) = abc();
+        let sub = |sub, sup| Axiom::SubClassOf { sub, sup };
+        assert_eq!(kb.is_entailed(&sub(a, b)), Ok(true));
+        assert_eq!(kb.is_entailed(&sub(b, a)), Ok(false));
+        assert_eq!(kb.is_entailed(&Axiom::EquivalentClasses(a, b)), Ok(false));
+        assert_eq!(kb.is_entailed(&Axiom::EquivalentClasses(a, a)), Ok(true));
+        assert_eq!(
+            kb.is_entailed(&Axiom::DisjointClasses(vec![a, c])),
+            Ok(false)
+        );
+        kb.tbox.add(Axiom::DisjointClasses(vec![b, c]));
+        // A is below B, so it is disjoint from C too.
+        assert_eq!(
+            kb.is_entailed(&Axiom::DisjointClasses(vec![a, c])),
+            Ok(true)
+        );
+        assert_eq!(
+            kb.is_entailed(&Axiom::DisjointClasses(vec![a, b])),
+            Ok(false)
+        );
+        // An inconsistent ontology entails everything.
+        let top = kb.terms.top();
+        kb.tbox.add(Axiom::SubClassOf { sub: top, sup: c });
+        kb.tbox.add(Axiom::SubClassOf { sub: top, sup: b });
+        assert_eq!(kb.is_entailed(&sub(c, a)), Ok(true));
+    }
+
+    #[test]
+    fn entailment_of_class_assertions() {
+        let (mut kb, [a, b, c]) = abc();
+        let ind = |kb: &mut KnowledgeBase<ArcStr>, n: &str| {
+            kb.individual(&Individual::Named(
+                Build::<ArcStr>::new().named_individual(format!("http://e.org/{n}")),
+            ))
+        };
+        let (i, j) = (ind(&mut kb, "i"), ind(&mut kb, "j"));
+        kb.abox.add(Assertion::Class {
+            individual: i,
+            class: a,
+        });
+        assert_eq!(kb.is_instance_of(i, a), Ok(true));
+        assert_eq!(kb.is_instance_of(i, b), Ok(true));
+        assert_eq!(kb.is_instance_of(i, c), Ok(false));
+        // Another individual, and one the ontology does not mention, only have the TBox.
+        assert_eq!(kb.is_instance_of(j, b), Ok(false));
+        let top = kb.terms.top();
+        assert_eq!(kb.is_instance_of(j, top), Ok(true));
+        // The assertions of unrelated individuals do not interact; a clash makes everything follow.
+        kb.tbox.add(Axiom::DisjointClasses(vec![b, c]));
+        assert_eq!(kb.is_instance_of(j, c), Ok(false));
+        kb.abox.add(Assertion::Class {
+            individual: i,
+            class: c,
+        });
+        assert_eq!(kb.is_instance_of(j, a), Ok(true));
+        // Role assertions are declined.
+        let (mut kb, [a, ..]) = abc();
+        let r = kb.role(&Build::<ArcStr>::new().iri("http://e.org/r"));
+        let i = ind(&mut kb, "i");
+        kb.abox.add(Assertion::Role {
+            role: RoleExpr::Named(r),
+            from: i,
+            to: i,
+        });
+        assert!(kb.is_instance_of(i, a).is_err());
+    }
+
     #[test]
     fn axioms_added_after_a_query_are_used() {
         let (mut kb, [a, b, c]) = abc();

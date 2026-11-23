@@ -8,6 +8,7 @@
 //!
 //! - `C SubClassOf D`: fresh `X`, `Y` with `X EquivalentTo C`, `Y EquivalentTo D`; is `X SubClassOf Y`?
 //! - `DisjointClasses(C D)`: fresh `X EquivalentTo (C and D)`; is `X` unsatisfiable?
+//! - `ClassAssertion(C a)` for a named individual `a`: fresh `X EquivalentTo C`; is `a : X`?
 //! - `r1 o ... o rn SubPropertyOf s`: fresh `A0 .. An`, with `Ai-1 SubClassOf r_i some Ai` and
 //!   fresh `X EquivalentTo s some An`; is `A0 SubClassOf X`? A role chain is entailed exactly when
 //!   it holds along a path of fresh nodes, so this is sound and complete for EL role axioms.
@@ -15,7 +16,7 @@
 //! Anything else (annotations, assertions, inverse roles, ...) is reported as not checkable, and
 //! the case is a counted skip.
 use horned_owl::model::{
-    AnnotatedComponent, Build, ClassExpression, Component, Kinded, MutableOntology,
+    AnnotatedComponent, Build, ClassExpression, Component, Individual, Kinded, MutableOntology,
     ObjectPropertyExpression, RcStr, SubObjectPropertyExpression,
 };
 use pellet::reasoner::{Classification, Ontology, Reasoner, Unsupported};
@@ -30,6 +31,9 @@ pub enum Check {
     Disjoint(Ce, Ce),
     /// `chain SubPropertyOf sup`; a plain sub-property is a chain of one.
     RoleSub(Vec<Ope>, Ope),
+    /// `individual : class`, for a named individual (an anonymous one in a conclusion is
+    /// existential, which negation cannot decide).
+    Type(String, Ce),
 }
 
 fn named(ce: &Ce) -> Option<&str> {
@@ -74,6 +78,12 @@ pub fn checks(o: &Ontology) -> Result<Vec<Check>, String> {
             Component::TransitiveObjectProperty(t) => {
                 out.push(Check::RoleSub(vec![t.0.clone(), t.0.clone()], t.0.clone()))
             }
+            Component::ClassAssertion(a) => match &a.i {
+                Individual::Named(i) => out.push(Check::Type(i.0.to_string(), a.ce.clone())),
+                Individual::Anonymous(_) => {
+                    return Err("conclusion asserts a class of an anonymous individual".into())
+                }
+            },
             // Declarations carry no content.
             Component::DeclareClass(_)
             | Component::DeclareObjectProperty(_)
@@ -108,6 +118,7 @@ impl Check {
             Check::Sub(a, b) => format!("SubClassOf({a:?} {b:?})"),
             Check::Disjoint(a, b) => format!("DisjointClasses({a:?} {b:?})"),
             Check::RoleSub(c, s) => format!("SubObjectPropertyOf({c:?} {s:?})"),
+            Check::Type(i, c) => format!("ClassAssertion({c:?} {i})"),
         }
     }
 
@@ -129,6 +140,11 @@ impl Check {
                 };
             }
         }
+        if let Check::Type(i, c) = self {
+            if let (Some(base), Some(c)) = (base, named(c)) {
+                return Ok(base.entails_type(i, c));
+            }
+        }
         if base.is_none() && matches!(self, Check::RoleSub(..)) {
             return Err(Unsupported(
                 "role axiom entailment needs the EL classifier".into(),
@@ -146,6 +162,7 @@ impl Check {
                     b.clone(),
                 ])))
             }
+            Check::Type(i, c) => Probe::Type(i.clone(), ext.define(c)),
             Check::RoleSub(chain, sup) => {
                 let nodes: Vec<Ce> = (0..=chain.len()).map(|_| ext.fresh()).collect();
                 for (i, r) in chain.iter().enumerate() {
@@ -158,6 +175,7 @@ impl Check {
         match probe {
             Probe::Sub(a, b) => reasoner.is_subclass_of(&ext.ontology, &a, &b),
             Probe::Unsat(x) => reasoner.is_unsatisfiable(&ext.ontology, &x),
+            Probe::Type(i, x) => reasoner.is_instance_of(&ext.ontology, &i, &x),
         }
     }
 }
@@ -165,6 +183,7 @@ impl Check {
 enum Probe {
     Sub(String, String),
     Unsat(String),
+    Type(String, String),
 }
 
 fn some(r: &Ope, filler: &Ce) -> Ce {

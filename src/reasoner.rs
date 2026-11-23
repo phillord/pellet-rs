@@ -7,12 +7,13 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use horned_owl::model::{Build, RcStr};
+use horned_owl::model::{Build, Individual, RcStr};
 use horned_owl::ontology::set::SetOntology;
 
 use crate::api;
 use crate::kb::load::load;
 use crate::kb::KnowledgeBase;
+use crate::tbox::Axiom;
 use crate::terms::TermId;
 
 pub const OWL_THING: &str = "http://www.w3.org/2002/07/owl#Thing";
@@ -74,6 +75,15 @@ impl Classification {
             || sup == OWL_THING
             || self.unsat.contains(sub)
             || self.subs.contains(&(sub.to_string(), sup.to_string()))
+    }
+
+    /// Is `individual : class` entailed, for a named individual and class?
+    pub fn entails_type(&self, individual: &str, class: &str) -> bool {
+        !self.consistent
+            || class == OWL_THING
+            || self
+                .types
+                .contains(&(individual.to_string(), class.to_string()))
     }
 
     /// Human-readable differences from `expected` (at most `limit` lines).
@@ -142,6 +152,18 @@ pub trait Reasoner {
     ) -> Result<bool, Unsupported> {
         self.classify(ontology)
             .map(|c| c.entails_subclass(sub, sup))
+    }
+
+    /// Does the ontology entail `individual : class`, for a named individual and class IRIs?
+    /// Defaults to reading the classification.
+    fn is_instance_of(
+        &mut self,
+        ontology: &Ontology,
+        individual: &str,
+        class: &str,
+    ) -> Result<bool, Unsupported> {
+        self.classify(ontology)
+            .map(|c| c.entails_type(individual, class))
     }
 
     /// Is the class IRI unsatisfiable (every class is, in an inconsistent ontology)?
@@ -238,12 +260,26 @@ impl Reasoner for GoldStandardAdapter {
             ontology,
             |c| c.entails_subclass(sub, sup),
             |kb| {
-                // Everything follows from an inconsistent ontology.
-                if !kb.is_consistent()? {
-                    return Ok(true);
-                }
-                let (a, b) = (class_term(kb, sub), class_term(kb, sup));
-                kb.is_subclass_of(a, b)
+                let (sub, sup) = (class_term(kb, sub), class_term(kb, sup));
+                kb.is_entailed(&Axiom::SubClassOf { sub, sup })
+            },
+        )
+    }
+
+    fn is_instance_of(
+        &mut self,
+        ontology: &Ontology,
+        individual: &str,
+        class: &str,
+    ) -> Result<bool, Unsupported> {
+        self.answer(
+            ontology,
+            |c| c.entails_type(individual, class),
+            |kb| {
+                let named = Build::new_rc().named_individual(individual);
+                let individual = kb.individual(&Individual::Named(named));
+                let class = class_term(kb, class);
+                kb.is_instance_of(individual, class)
             },
         )
     }
@@ -378,6 +414,26 @@ mod tests {
         assert_eq!(r.is_consistent(&parse_ofn(data)), Ok(false));
         let functional = "FunctionalDataProperty(:p) ClassAssertion(DataMinCardinality(2 :p) :i)";
         assert_eq!(r.is_consistent(&parse_ofn(functional)), Ok(false));
+    }
+
+    #[test]
+    fn instance_queries_go_to_the_tableau_and_everything_follows_from_inconsistency() {
+        let mut r = GoldStandardAdapter;
+        let iri = |x: &str| format!("http://example.org/t#{x}");
+        let o = parse_ofn(
+            "SubClassOf(:A ObjectUnionOf(:B :C)) SubClassOf(:B :D) SubClassOf(:C :D) \
+             ClassAssertion(:A :i) ClassAssertion(:E :j)",
+        );
+        assert_eq!(r.is_instance_of(&o, &iri("i"), &iri("D")), Ok(true));
+        assert_eq!(r.is_instance_of(&o, &iri("i"), &iri("B")), Ok(false));
+        assert_eq!(r.is_instance_of(&o, &iri("j"), &iri("D")), Ok(false));
+        assert_eq!(r.is_instance_of(&o, &iri("j"), OWL_THING), Ok(true));
+        let bad = parse_ofn(
+            "SubClassOf(:A ObjectUnionOf(:B :C)) DisjointClasses(:A :B) ClassAssertion(:A :i) \
+             ClassAssertion(:B :i)",
+        );
+        assert_eq!(r.is_instance_of(&bad, &iri("j"), &iri("C")), Ok(true));
+        assert_eq!(r.is_subclass_of(&bad, &iri("C"), &iri("B")), Ok(true));
     }
 
     #[test]
