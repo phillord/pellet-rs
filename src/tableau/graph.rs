@@ -224,6 +224,12 @@ impl Node {
     pub fn depends(&self, c: TermId) -> Option<&DepSet> {
         self.label.depends(c)
     }
+    /// The dependency set of a concept known to be in the label (an owned copy).
+    pub fn dependency(&self, c: TermId) -> DepSet {
+        self.depends(c)
+            .expect("the concept is in the label")
+            .clone()
+    }
     /// Pellet `isDifferent` for asserted differences (no unique name assumption).
     pub fn is_different(&self, other: NodeId) -> bool {
         self.differents.contains_key(&other)
@@ -427,11 +433,6 @@ impl Graph {
         &mut self.nodes[n.0 as usize]
     }
 
-    /// Forget the undo trail; marks taken earlier become invalid. For when no branch is open.
-    pub fn forget_history(&mut self) {
-        self.trail.clear();
-    }
-
     // ----- clash -----
 
     pub fn clash(&self) -> Option<&Clash> {
@@ -597,13 +598,6 @@ impl Graph {
         let old = std::mem::replace(slot, pos as u32);
         if old != pos as u32 {
             self.trail.push(Undo::ApplyNext(n, b, old));
-        }
-    }
-
-    /// Reset all the cursors of a node to 0, so every rule looks at it again.
-    pub fn reset_apply_next(&mut self, n: NodeId) {
-        for b in Bucket::ALL {
-            self.set_apply_next(n, b, 0);
         }
     }
 

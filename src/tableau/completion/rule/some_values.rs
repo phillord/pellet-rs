@@ -13,30 +13,20 @@ use crate::tableau::label::Bucket;
 use crate::terms::{RoleExpr, Term, TermId};
 
 pub fn apply(c: &mut Completion<'_>, x: NodeId) {
-    if !c.graph().node(x).can_apply(Bucket::Some) {
-        return;
-    }
-    let size = c.graph().node(x).label().bucket(Bucket::Some).len();
-    for j in c.graph().node(x).apply_next(Bucket::Some)..size {
-        let sv = c.graph().node(x).label().bucket(Bucket::Some)[j];
-        apply_one(c, x, sv);
-        if c.is_closed() || c.graph().node(x).is_pruned() {
-            return;
-        }
-    }
-    c.graph_mut().set_apply_next(x, Bucket::Some, size);
+    super::apply_new(
+        c,
+        x,
+        Bucket::Some,
+        |c| c.is_closed() || c.graph().node(x).is_pruned(),
+        |c, concept| apply_one(c, x, concept),
+    );
 }
 
 fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
     let Term::Some(role, filler) = *c.terms().get(sv) else {
         unreachable!("the some bucket holds existential restrictions")
     };
-    let ds = c
-        .graph()
-        .node(x)
-        .depends(sv)
-        .expect("a bucket concept has a set")
-        .clone();
+    let ds = c.graph().node(x).dependency(sv);
     // A neighbour of a blockable node always counts; for a nominal it must not be blocked
     // (the safety condition of the SHOIQ algorithm).
     let safe = c.graph().node(x).is_blockable();

@@ -9,16 +9,13 @@ use crate::tableau::label::Bucket;
 /// themselves unfold, so the bucket is re-read as it grows.
 ///
 /// Pellet also joins the dependency set of the unfolding's condition (binary absorption) and
-/// its explanation; neither exists until absorption (TASK-67).
+/// its explanation; neither exists, as binary absorption is not ported.
 pub fn apply(c: &mut Completion<'_>, node: NodeId) {
     let mut j = c.graph().node(node).apply_next(Bucket::Atom);
     while j < c.graph().node(node).label().bucket(Bucket::Atom).len() {
         let label = c.graph().node(node).label();
         let atom = label.bucket(Bucket::Atom)[j];
-        let ds = label
-            .depends(atom)
-            .expect("a bucket concept has a set")
-            .clone();
+        let ds = c.graph().node(node).dependency(atom);
         let results: Vec<_> = c.unfolder().unfold(c.terms(), atom).collect();
         for result in results {
             c.add_type(node, result, ds.clone());

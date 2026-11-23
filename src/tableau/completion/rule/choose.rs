@@ -30,12 +30,7 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
         .terms()
         .find_complement(filler)
         .expect("session::prepare interned the complements");
-    let ds = c
-        .graph()
-        .node(x)
-        .depends(mc)
-        .expect("a bucket concept has a set")
-        .clone();
+    let ds = c.graph().node(x).dependency(mc);
     let neighbors = c.graph().r_neighbors(c.roles(), x, role);
     for y in neighbors {
         let label = c.graph().node(y).label();

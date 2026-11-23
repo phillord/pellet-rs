@@ -33,7 +33,7 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, disjunction: TermId) {
     if disjuncts.iter().any(|&d| node.has_type(d)) {
         return;
     }
-    let ds = node.depends(disjunction).expect("in the label").clone();
+    let ds = node.dependency(disjunction);
     let alternatives = disjuncts.to_vec();
     c.open_branch(|number, mark| {
         Branch::disjunction(

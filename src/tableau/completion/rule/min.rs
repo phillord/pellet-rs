@@ -7,18 +7,13 @@ use crate::tableau::label::Bucket;
 use crate::terms::{Term, TermId};
 
 pub fn apply(c: &mut Completion<'_>, x: NodeId) {
-    if !c.graph().node(x).can_apply(Bucket::Min) {
-        return;
-    }
-    let size = c.graph().node(x).label().bucket(Bucket::Min).len();
-    for j in c.graph().node(x).apply_next(Bucket::Min)..size {
-        let mc = c.graph().node(x).label().bucket(Bucket::Min)[j];
-        apply_one(c, x, mc);
-        if c.is_closed() {
-            return;
-        }
-    }
-    c.graph_mut().set_apply_next(x, Bucket::Min, size);
+    super::apply_new(
+        c,
+        x,
+        Bucket::Min,
+        |c| c.is_closed(),
+        |c, concept| apply_one(c, x, concept),
+    );
 }
 
 fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
@@ -30,12 +25,7 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
     {
         return;
     }
-    let ds = c
-        .graph()
-        .node(x)
-        .depends(mc)
-        .expect("a bucket concept has a set")
-        .clone();
+    let ds = c.graph().node(x).dependency(mc);
     let mut created: Vec<NodeId> = Vec::new();
     for _ in 0..n {
         let y = c.add_fresh_individual(x, ds.clone());

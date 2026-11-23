@@ -102,12 +102,7 @@ fn along_edge(c: &mut Completion<'_>, subj: NodeId, pred: RoleExpr, obj: NodeId,
         let Term::All(role, filler) = *c.terms().get(av) else {
             unreachable!("the all bucket holds universal restrictions")
         };
-        let av_ds = c
-            .graph()
-            .node(subj)
-            .depends(av)
-            .expect("in the label")
-            .clone();
+        let av_ds = c.graph().node(subj).dependency(av);
         for (over, concept) in consequences(c, role, filler) {
             if c.roles().is_sub_role_of(pred, over) {
                 c.add_type(obj, concept, ds.union(&av_ds));

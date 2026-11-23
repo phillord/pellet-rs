@@ -35,12 +35,7 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
     let Term::Max(n, role, filler) = *c.terms().get(mc) else {
         unreachable!("the max bucket holds maximum restrictions")
     };
-    let mut ds = c
-        .graph()
-        .node(x)
-        .depends(mc)
-        .expect("a bucket concept has a set")
-        .clone();
+    let mut ds = c.graph().node(x).dependency(mc);
     if n == 1 {
         apply_functional(c, x, role, filler, ds);
         return;
