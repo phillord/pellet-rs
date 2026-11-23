@@ -2,10 +2,9 @@
 //! with `C`, so create one unless a suitable one exists.
 //!
 //! The tree successors are the only nodes it creates here. Not covered, as they need the role
-//! box and cardinalities (TASK-18, TASK-69): functional roles and `max(1, r)` (which reuse and
+//! box and cardinalities (TASK-69): functional roles and `max(1, r)` (which reuse and
 //! merge an existing neighbour), nominal fillers, datatype roles and the top object property.
 
-use crate::tableau::blocking;
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::graph::NodeId;
 use crate::tableau::label::Bucket;
@@ -43,7 +42,7 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
     let found = graph
         .r_neighbors(c.roles(), x, role)
         .into_iter()
-        .any(|y| graph.node(y).has_type(filler) && (safe || !blocking::is_blocked(graph, y)));
+        .any(|y| graph.node(y).has_type(filler) && (safe || !c.blocking().is_blocked(graph, y)));
     if found {
         return;
     }

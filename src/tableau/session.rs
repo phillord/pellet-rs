@@ -3,6 +3,7 @@
 
 use crate::kb::rbox::RoleBox;
 use crate::reasoner::Unsupported;
+use crate::tableau::completion::rule::all_values;
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::Graph;
@@ -13,20 +14,23 @@ use crate::terms::{Term, TermId, Terms};
 /// Is `concept`, in negation normal form, satisfiable with respect to the TBox, the role box
 /// and the ranges the TBox absorbed?
 ///
-/// The rules cover ALC with sub-roles, domains and ranges. Anything else is `Unsupported`
-/// rather than answered wrongly: inverse, transitive, reflexive and chained roles up front, and
-/// cardinalities, nominals and self restrictions when a clash-free graph still holds one (an
-/// unavoidable clash is conclusive regardless, as ignoring a constraint can only hide a clash).
+/// The rules cover SHI: ALC with sub-roles, domains and ranges, inverse and transitive roles.
+/// Anything else is `Unsupported` rather than answered wrongly: reflexive and chained roles up
+/// front, and cardinalities, nominals and self restrictions when a clash-free graph still holds
+/// one (an unavoidable clash is conclusive regardless, as ignoring a constraint can only hide a
+/// clash).
 pub fn is_satisfiable(
-    terms: &Terms,
+    terms: &mut Terms,
     unfolder: &Unfolder,
     roles: &RoleBox,
     ranges: &[Range],
     concept: TermId,
 ) -> Result<bool, Unsupported> {
-    if let Some(what) = unsupported_roles(terms, roles) {
+    if let Some(what) = unsupported_roles(roles) {
         return Err(Unsupported(what.into()));
     }
+    all_values::close_under_transitivity(terms, roles);
+    let terms = &*terms;
     let mut graph = Graph::new();
     let root = graph.add_fresh_individual(terms, None, DepSet::independent());
     graph.set_concept_root(root, true);
@@ -53,13 +57,11 @@ pub fn is_satisfiable(
 }
 
 /// The first role feature outside what the ALC rules handle, if any.
-fn unsupported_roles(terms: &Terms, roles: &RoleBox) -> Option<&'static str> {
-    if roles.has_complex_roles() {
-        Some("transitive roles and role chains")
+fn unsupported_roles(roles: &RoleBox) -> Option<&'static str> {
+    if roles.has_role_chains() {
+        Some("role chains")
     } else if roles.reflexive_roles().next().is_some() {
         Some("reflexive roles")
-    } else if roles.has_inverse_roles() || terms.has_inverse_roles() {
-        Some("inverse roles")
     } else {
         None
     }
@@ -103,11 +105,14 @@ mod tests {
             self.axioms.add(Axiom::SubClassOf { sub: a, sup: b });
         }
         fn sat(&mut self, c: TermId) -> Result<bool, Unsupported> {
+            self.sat_with(&RoleAxioms::default(), c)
+        }
+        fn sat_with(&mut self, role_axioms: &RoleAxioms, c: TermId) -> Result<bool, Unsupported> {
             let (u, absorbed) = Unfolder::from_axioms(&mut self.t, &self.axioms, None);
             let ranges = absorbed.ranges;
-            let roles = RoleBox::prepare(&RoleAxioms::default(), 3);
+            let roles = RoleBox::prepare(role_axioms, 3);
             let c = self.t.nnf(c);
-            is_satisfiable(&self.t, &u, &roles, &ranges, c)
+            is_satisfiable(&mut self.t, &u, &roles, &ranges, c)
         }
     }
 
@@ -223,11 +228,14 @@ mod tests {
         let some_r = f.t.some(R, top);
         let with_range = f.t.and([some_r, all_b]);
         assert_eq!(
-            is_satisfiable(&f.t, &u, &roles, &ranges, with_range),
+            is_satisfiable(&mut f.t, &u, &roles, &ranges, with_range),
             Ok(false)
         );
         let plain = f.t.and([some_r, all_not_b]);
-        assert_eq!(is_satisfiable(&f.t, &u, &roles, &ranges, plain), Ok(true));
+        assert_eq!(
+            is_satisfiable(&mut f.t, &u, &roles, &ranges, plain),
+            Ok(true)
+        );
         // A range from the TBox: Top subClassOf all(r, A).
         let all_a = f.t.all(R, a);
         f.sub(top, all_a);
@@ -238,9 +246,95 @@ mod tests {
         let not_a = f.t.not(a);
         let some_not_a = f.t.some(R, not_a);
         assert_eq!(
-            is_satisfiable(&f.t, &u, &roles, &ranges, some_not_a),
+            is_satisfiable(&mut f.t, &u, &roles, &ranges, some_not_a),
             Ok(false)
         );
+    }
+
+    #[test]
+    fn inverse_roles_send_restrictions_back_up() {
+        let mut f = Fx::new();
+        let a = f.c(0);
+        let not_a = f.t.not(a);
+        let back = f.t.all(R.inverse(), not_a);
+        let some = f.t.some(R, back);
+        let clash = f.t.and([a, some]);
+        assert_eq!(f.sat(clash), Ok(false), "A and some r. all r-. not A");
+        let fine = f.t.and([not_a, some]);
+        assert_eq!(f.sat(fine), Ok(true));
+        // The edge is found from either end: the parent already is the r-successor needed.
+        let some_inv = f.t.some(R.inverse(), a);
+        let up = f.t.some(R, some_inv);
+        assert_eq!(f.sat(up), Ok(true));
+        // A cycle through an inverse still terminates: A needs an r-successor that is A, and
+        // every A sends not-A back to its r-predecessors, so only the first A clashes.
+        let some_a = f.t.some(R, a);
+        f.sub(a, some_a);
+        let all_back = f.t.all(R.inverse(), not_a);
+        f.sub(a, all_back);
+        assert_eq!(f.sat(a), Ok(false));
+    }
+
+    /// `oracle/sat-repros/pellet-inverse-unsat.ofn`: Pellet 2.4 calls C3 unsatisfiable, HermiT and
+    /// this tableau do not. The model has two nodes, `x : C3, not C1, not C2, not C4` with an
+    /// r-successor `y : not C1, not C2, not C4`: `x` is outside `all r. C4` and `y` outside
+    /// `all r-. C1` (its predecessor `x` is not C1), so the disjointness holds; `y` has the
+    /// predecessor `x : not C4`, and `all r. all r-. C4` holds at `y` since it has no successor.
+    #[test]
+    fn c3_of_the_pellet_inverse_repro_is_satisfiable() {
+        let mut f = Fx::new();
+        let (c1, c2, c3, c4) = (f.c(1), f.c(2), f.c(3), f.c(4));
+        let back_c4 = f.t.all(S.inverse(), c4);
+        let back_c1 = f.t.all(S.inverse(), c1);
+        let not_back_c4 = f.t.not(back_c4);
+        let fwd_back = f.t.all(S, back_c4);
+        f.sub(not_back_c4, fwd_back);
+        let fwd_c4 = f.t.all(S, c4);
+        f.axioms.add(Axiom::DisjointClasses(vec![fwd_c4, back_c1]));
+        let c2_c4 = f.t.and([c2, c4]);
+        let not_c2_c4 = f.t.not(c2_c4);
+        f.sub(c3, not_c2_c4);
+        let c1_c4 = f.t.or([c1, c4]);
+        let some = f.t.some(S, c1_c4);
+        let c3_c1 = f.t.or([c3, c1]);
+        let c1_and = f.t.and([c1, c3_c1]);
+        f.sub(some, c1_and);
+        f.axioms.add(Axiom::EquivalentClasses(c2, c4));
+        assert_eq!(f.sat(c3), Ok(true));
+    }
+
+    #[test]
+    fn transitive_roles_propagate_universal_restrictions() {
+        let mut f = Fx::new();
+        let a = f.c(0);
+        let not_a = f.t.not(a);
+        let some_a = f.t.some(R, a);
+        let two_down = f.t.some(R, some_a);
+        let all_not_a = f.t.all(R, not_a);
+        let c = f.t.and([two_down, all_not_a]);
+        assert_eq!(f.sat(c), Ok(true), "a plain role does not reach two steps");
+        let mut transitive = RoleAxioms::default();
+        transitive.add(crate::kb::rbox::RoleAxiom::Transitive(R));
+        assert_eq!(f.sat_with(&transitive, c), Ok(false));
+        // A transitive role below the one in the restriction counts, and so does its inverse.
+        let all_s = f.t.all(S, not_a);
+        let c = f.t.and([two_down, all_s]);
+        let mut sub = RoleAxioms::default();
+        sub.add(crate::kb::rbox::RoleAxiom::Transitive(R));
+        sub.add(crate::kb::rbox::RoleAxiom::SubRole { sub: R, sup: S });
+        assert_eq!(f.sat_with(&sub, c), Ok(false));
+        let some_up_a = f.t.some(R.inverse(), a);
+        let up = f.t.some(R.inverse(), some_up_a);
+        let all_up = f.t.all(R.inverse(), not_a);
+        let c = f.t.and([up, all_up]);
+        assert_eq!(f.sat_with(&transitive, c), Ok(false));
+        // Chains other than transitivity stay declined.
+        let mut chain = RoleAxioms::default();
+        chain.add(crate::kb::rbox::RoleAxiom::SubRoleChain {
+            chain: vec![R, S],
+            sup: S,
+        });
+        assert!(f.sat_with(&chain, c).is_err());
     }
 
     #[test]
@@ -341,13 +435,11 @@ mod tests {
     }
 
     #[test]
-    fn cardinalities_and_inverse_roles_are_declined() {
+    fn cardinalities_are_declined() {
         let mut f = Fx::new();
         let a = f.c(0);
         let min = f.t.min(2, R, a);
         assert!(f.sat(min).is_err());
-        let inverse = f.t.some(R.inverse(), a);
-        assert!(f.sat(inverse).is_err());
         // But a clash is conclusive whatever else the concept says.
         let mut g = Fx::new();
         let (b, bottom) = (g.c(0), g.t.bottom());

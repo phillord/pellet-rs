@@ -4,11 +4,11 @@
 //! [`Completion`] borrows the term arena, the TBox and the role box, owns the graph and the
 //! stack of branches, and runs the rules until nothing changes or a clash cannot be undone.
 //! The ALC rules (unfolding, disjunction, some-values, and all-values inside `add_type` and
-//! `add_edge`) exist; the cardinality, nominal and role-chain rules come with TASK-18 and
-//! TASK-69.
+//! `add_edge`, with inverse and transitive roles) exist; the cardinality, nominal and role-chain
+//! rules come with TASK-69 and later.
 
 use crate::kb::rbox::RoleBox;
-use crate::tableau::blocking;
+use crate::tableau::blocking::Blocking;
 use crate::tableau::branch::{Branch, DisjunctStats};
 use crate::tableau::completion::rule::{all_values, Rule};
 use crate::tableau::depset::DepSet;
@@ -24,6 +24,7 @@ pub struct Completion<'a> {
     roles: &'a RoleBox,
     /// Ranges absorbed from the TBox (`Top subClassOf all(r, C)`), beyond those of the role box.
     ranges: &'a [Range],
+    blocking: Blocking<'a>,
     rules: Vec<Rule>,
     branches: Vec<Branch>,
     /// Failure counts per disjunction, kept across backtracking (Pellet `disjBranchStats`).
@@ -47,6 +48,7 @@ impl<'a> Completion<'a> {
             unfolder,
             roles,
             ranges,
+            blocking: Blocking::choose(terms, roles),
             rules: vec![Rule::Unfolding, Rule::Disjunction, Rule::SomeValues],
             branches: Vec::new(),
             disjunct_stats: DisjunctStats::new(),
@@ -76,6 +78,10 @@ impl<'a> Completion<'a> {
 
     pub fn roles(&self) -> &'a RoleBox {
         self.roles
+    }
+
+    pub fn blocking(&self) -> Blocking<'a> {
+        self.blocking
     }
 
     /// The open branches, oldest first; a branch's number is its index plus one.
@@ -187,7 +193,7 @@ impl<'a> Completion<'a> {
                 if n.is_individual()
                     && !n.is_pruned()
                     && !n.is_merged()
-                    && !blocking::update(&mut self.graph, node)
+                    && !self.blocking.update(&mut self.graph, node)
                 {
                     rule.apply(self, node);
                     if self.is_closed() {

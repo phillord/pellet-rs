@@ -187,6 +187,23 @@ impl Terms {
         }
     }
 
+    /// The role and filler of every universal restriction in the arena.
+    pub fn all_restrictions(&self) -> Vec<(RoleExpr, TermId)> {
+        self.terms
+            .iter()
+            .filter_map(|t| match *t {
+                Term::All(r, filler) => Some((r, filler)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The universal restriction `all(r, filler)` if it already exists in the arena; never
+    /// interns.
+    pub fn find_all(&self, r: RoleExpr, filler: TermId) -> Option<TermId> {
+        self.index.get(&Term::All(r, filler)).copied()
+    }
+
     /// Simplified conjunction: nested `And`s are flattened, `Top` operands and
     /// duplicates dropped, operands sorted. Any `Bottom` operand (or a
     /// complementary pair `x`, `not x`) gives `Bottom`; no operands give

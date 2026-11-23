@@ -50,6 +50,8 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         | DisjointUnion
         | SubObjectPropertyOf
         | EquivalentObjectProperties
+        | InverseObjectProperties
+        | SymmetricObjectProperty
         | ObjectPropertyDomain
         | ObjectPropertyRange
         | ReflexiveObjectProperty
@@ -81,11 +83,9 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         DeclareDataProperty => Ignored("a declared data property has no logical content"),
 
         DisjointObjectProperties
-        | InverseObjectProperties
         | FunctionalObjectProperty
         | InverseFunctionalObjectProperty
         | IrreflexiveObjectProperty
-        | SymmetricObjectProperty
         | AsymmetricObjectProperty => Deferred(ROLE),
 
         NegativeObjectPropertyAssertion | HasKey => Deferred(ABOX),
@@ -223,6 +223,20 @@ impl<A: ForIRI> Loader<A> {
                         .rbox
                         .add(RoleAxiom::EquivalentRoles(pair[0], pair[1]));
                 }
+            }
+            // `r` is the inverse of `s`: they are equivalent to each other's inverse.
+            Component::InverseObjectProperties(ax) => {
+                let (r, s) = (self.kb.role(&ax.0 .0), self.kb.role(&ax.1 .0));
+                self.kb.rbox.add(RoleAxiom::EquivalentRoles(
+                    RoleExpr::Named(r),
+                    RoleExpr::Inverse(s),
+                ));
+            }
+            Component::SymmetricObjectProperty(r) => {
+                let role = self.role_expr(&r.0);
+                self.kb
+                    .rbox
+                    .add(RoleAxiom::EquivalentRoles(role, role.inverse()));
             }
             Component::TransitiveObjectProperty(r) => {
                 let role = self.role_expr(&r.0);
@@ -401,16 +415,17 @@ mod tests {
     use crate::kb::rbox::RoleAxiom;
     use crate::terms::Term;
     use horned_owl::model::{
-        ArcStr, Build, ClassAssertion, DataProperty, DeclareAnnotationProperty,
-        DifferentIndividuals, DisjointClasses, DisjointUnion, EquivalentClasses,
-        EquivalentObjectProperties, FunctionalObjectProperty, InverseObjectProperties, Literal,
-        MutableOntology, ObjectPropertyAssertion, ObjectPropertyDomain, ObjectPropertyRange,
-        ReflexiveObjectProperty, SameIndividual, SubClassOf, SubObjectPropertyOf,
-        SymmetricObjectProperty, TransitiveObjectProperty,
+        ArcStr, AsymmetricObjectProperty, Build, ClassAssertion, DataProperty,
+        DeclareAnnotationProperty, DifferentIndividuals, DisjointClasses, DisjointUnion,
+        EquivalentClasses, EquivalentObjectProperties, FunctionalObjectProperty,
+        InverseObjectProperties, Literal, MutableOntology, ObjectPropertyAssertion,
+        ObjectPropertyDomain, ObjectPropertyRange, ReflexiveObjectProperty, SameIndividual,
+        SubClassOf, SubObjectPropertyOf, SymmetricObjectProperty, TransitiveObjectProperty,
     };
     use horned_owl::ontology::set::SetOntology;
 
     use crate::tbox::Axiom;
+    use crate::terms::RoleId;
 
     type Onto = SetOntology<ArcStr>;
 
@@ -602,11 +617,43 @@ mod tests {
     }
 
     #[test]
+    fn symmetric_object_properties_load_as_equivalence_with_the_inverse() {
+        let b = b();
+        let mut o = Onto::default();
+        o.insert(SymmetricObjectProperty(
+            ObjectPropertyExpression::ObjectProperty(b.object_property("http://e.org/r")),
+        ));
+        let l = load(&o);
+        assert!(l.warnings.is_empty());
+        let roles = l.kb.prepare_roles();
+        let r = RoleExpr::Named(RoleId(0));
+        assert!(roles.is_sub_role_of(r, r.inverse()));
+        assert!(roles.is_sub_role_of(r.inverse(), r));
+    }
+
+    #[test]
+    fn inverse_object_properties_load_as_equivalence_with_the_inverse() {
+        let b = b();
+        let mut o = Onto::default();
+        o.insert(InverseObjectProperties(
+            b.object_property("http://e.org/r"),
+            b.object_property("http://e.org/s"),
+        ));
+        let l = load(&o);
+        assert!(l.warnings.is_empty());
+        let roles = l.kb.prepare_roles();
+        let (r, s) = (RoleExpr::Named(RoleId(0)), RoleExpr::Named(RoleId(1)));
+        assert!(roles.is_sub_role_of(r, s.inverse()));
+        assert!(roles.is_sub_role_of(s.inverse(), r));
+        assert!(roles.is_sub_role_of(s, r.inverse()));
+    }
+
+    #[test]
     fn deferred_components_warn_and_annotations_do_not() {
         let b = b();
         let mut o = Onto::default();
         let r = ObjectPropertyExpression::ObjectProperty(b.object_property("http://e.org/r"));
-        o.insert(SymmetricObjectProperty(r.clone()));
+        o.insert(AsymmetricObjectProperty(r.clone()));
         o.insert(FunctionalObjectProperty(r));
         o.insert(InverseObjectProperties(
             b.object_property("http://e.org/r"),
@@ -621,9 +668,8 @@ mod tests {
         assert_eq!(
             kinds,
             vec![
-                ComponentKind::InverseObjectProperties,
                 ComponentKind::FunctionalObjectProperty,
-                ComponentKind::SymmetricObjectProperty,
+                ComponentKind::AsymmetricObjectProperty,
             ]
         );
         assert!(l
@@ -857,7 +903,7 @@ mod tests {
             .iter()
             .filter(|&&k| coverage(k) == Coverage::Loaded)
             .collect();
-        assert_eq!(loaded.len(), 17);
+        assert_eq!(loaded.len(), 19);
         let ignored = kinds
             .iter()
             .filter(|&&k| matches!(coverage(k), Coverage::Ignored(_)))
@@ -865,7 +911,7 @@ mod tests {
         assert_eq!(ignored, 11);
         // Non-EL role and ABox axioms are deferred, never loaded or ignored.
         assert!(matches!(
-            coverage(ComponentKind::SymmetricObjectProperty),
+            coverage(ComponentKind::AsymmetricObjectProperty),
             Coverage::Deferred(_)
         ));
         assert!(matches!(

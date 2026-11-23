@@ -177,7 +177,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         let (unfolder, absorbed) = Unfolder::from_axioms(&mut self.terms, &self.tbox, None);
         let roles = self.prepare_roles();
         let c = self.terms.nnf(c);
-        session::is_satisfiable(&self.terms, &unfolder, &roles, &absorbed.ranges, c)
+        session::is_satisfiable(&mut self.terms, &unfolder, &roles, &absorbed.ranges, c)
     }
 
     /// Is the ontology consistent? Only the TBox and role box are reasoned over: with

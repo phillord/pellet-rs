@@ -274,6 +274,15 @@ impl RoleBox {
         Self::get(&self.chains, r)
     }
 
+    /// The transitive roles `t` below `r` (or `r` itself) whose chain `t o t` is among the
+    /// chains of `r`: a universal restriction over `r` propagates over each of them.
+    pub fn transitive_sub_roles(&self, r: RoleExpr) -> impl Iterator<Item = RoleExpr> + '_ {
+        self.sub_role_chains(r).iter().filter_map(|c| match c[..] {
+            [a, b] if a == b => Some(a),
+            _ => None,
+        })
+    }
+
     pub fn is_sub_role_of(&self, sub: RoleExpr, sup: RoleExpr) -> bool {
         self.sub_roles(sup).contains(&sub)
     }
@@ -322,6 +331,11 @@ impl RoleBox {
             .iter()
             .zip(&self.complex)
             .any(|(&t, &c)| t || c)
+    }
+
+    /// Whether some role has a sub-role chain beyond `t o t` for a transitive `t`.
+    pub fn has_role_chains(&self) -> bool {
+        self.complex.iter().any(|&c| c)
     }
 
     /// Named roles that are reflexive.
