@@ -322,10 +322,10 @@ mod tests {
         f.sub(lhs, c);
         f.prepare();
         assert_eq!(f.u.general_len(), 0);
-        // First name in the set wins: A gets `not(B and all(R, not E) and not(C))`-ish; the
-        // point is that the axiom is no longer general and D's own unfolding is unchanged.
+        // The first name in the set wins, A or B by hash code: the axiom is no longer general
+        // and D's own unfolding is unchanged.
         assert_eq!(f.unfold(d), [ab]);
-        assert!(!f.unfold(a).is_empty());
+        assert!(!f.unfold(a).is_empty() || !f.unfold(b).is_empty());
     }
 
     #[test]
@@ -446,7 +446,7 @@ mod tests {
         // A and B (the left side) absorb in one direction; in the other, the disjunction
         // not(A) or not(B) is split into two general axioms.
         assert_eq!(f.u.general_len(), 2);
-        assert!(f.u.tu().contains(a));
+        assert!(f.u.tu().contains(a) || f.u.tu().contains(b));
     }
 
     #[test]

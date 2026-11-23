@@ -92,15 +92,26 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// `owl:Nothing` are not classes here; the loader maps them to `Top` and
     /// `Bottom`.
     pub fn class(&mut self, iri: &IRI<A>) -> ClassId {
-        ClassId(self.classes.intern(iri))
+        let c = ClassId(self.classes.intern(iri));
+        self.terms.set_class_name(c, iri.as_ref());
+        c
     }
 
     pub fn role(&mut self, iri: &IRI<A>) -> RoleId {
-        RoleId(self.roles.intern(iri))
+        let r = RoleId(self.roles.intern(iri));
+        let name = match iri.as_ref() {
+            TOP_OBJECT_PROPERTY => "_TOP_OBJECT_PROPERTY_",
+            BOTTOM_OBJECT_PROPERTY => "_BOTTOM_OBJECT_PROPERTY_",
+            other => other,
+        };
+        self.terms.set_role_name(r, name);
+        r
     }
 
     pub fn individual(&mut self, i: &Individual<A>) -> IndividualId {
-        IndividualId(self.individuals.intern(i))
+        let id = IndividualId(self.individuals.intern(i));
+        self.terms.set_individual_name(id, &format!("{i:?}"));
+        id
     }
 
     /// Named classes in registration order.
@@ -173,9 +184,17 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// the tableau has no rules for yet (see [`session::is_satisfiable`]). Axioms the loader
     /// skipped with a warning are not part of the KB, so the answer holds for the loaded part.
     pub fn is_satisfiable(&mut self, c: TermId) -> Result<bool, Unsupported> {
-        // Domain absorption stays off until the role box takes the domains (TASK-112), so none are lost.
-        let (unfolder, absorbed) = Unfolder::from_axioms(&mut self.terms, &self.tbox, None);
-        let roles = self.prepare_roles();
+        // Role absorption (Pellet `TgBox.absorbRole`): a general axiom `some(r, ..) and rest subClassOf Nothing` becomes
+        // a domain of `r`, applied to every edge below `r`, unless `r` has a complex sub-role.
+        let simple = self.prepare_roles();
+        let simple_role = |r| !simple.has_complex_sub_role(r);
+        let (unfolder, absorbed) =
+            Unfolder::from_axioms(&mut self.terms, &self.tbox, Some(&simple_role));
+        let mut role_axioms = self.built_in_role_axioms();
+        for &(role, class) in &absorbed.domains {
+            role_axioms.add(RoleAxiom::Domain { role, class });
+        }
+        let roles = RoleBox::prepare(&role_axioms, self.role_count());
         let c = self.terms.nnf(c);
         session::is_satisfiable(&mut self.terms, &unfolder, &roles, &absorbed.ranges, c)
     }

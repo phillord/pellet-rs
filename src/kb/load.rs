@@ -174,9 +174,11 @@ impl<A: ForIRI> Loader<A> {
                 }
             }
             Component::EquivalentClasses(ces) => {
-                if let Some(ts) = self.terms(kind, &ces.0) {
-                    for pair in ts.windows(2) {
-                        self.kb.tbox.add(Axiom::EquivalentClasses(pair[0], pair[1]));
+                if let Some(mut ts) = self.terms(kind, &ces.0) {
+                    // `PelletVisitor`: the operands sorted by hash code, the first against each other.
+                    self.kb.terms.sort_as_pellet(&mut ts);
+                    for &other in ts.iter().skip(1) {
+                        self.kb.tbox.add(Axiom::EquivalentClasses(ts[0], other));
                     }
                 }
             }
@@ -300,7 +302,8 @@ impl<A: ForIRI> Loader<A> {
         }
     }
 
-    fn add_disjoint(&mut self, ts: Vec<TermId>) {
+    fn add_disjoint(&mut self, mut ts: Vec<TermId>) {
+        self.kb.terms.sort_as_pellet(&mut ts);
         if ts.len() >= 2 {
             self.kb.tbox.add(Axiom::DisjointClasses(ts));
         }
@@ -519,7 +522,8 @@ mod tests {
     }
 
     #[test]
-    fn equivalent_classes_chain_pairwise() {
+    fn equivalent_classes_pair_the_first_with_each_other() {
+        // `PelletVisitor` sorts the operands by hash code and equates the first with each other one.
         let b = b();
         let mut o = Onto::default();
         o.insert(EquivalentClasses(vec![
@@ -530,13 +534,13 @@ mod tests {
         let l = load(&o);
         let pairs: Vec<_> = l.kb.tbox.iter().collect();
         assert_eq!(pairs.len(), 2);
-        let (Axiom::EquivalentClasses(a, bb), Axiom::EquivalentClasses(bb2, c)) =
+        let (Axiom::EquivalentClasses(a, bb), Axiom::EquivalentClasses(a2, c)) =
             (pairs[0], pairs[1])
         else {
             panic!()
         };
-        assert_eq!(bb, bb2);
-        assert!(a != c && a != bb);
+        assert_eq!(a, a2);
+        assert!(a != c && a != bb && bb != c);
     }
 
     #[test]
