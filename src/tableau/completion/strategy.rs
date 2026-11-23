@@ -9,7 +9,7 @@
 
 use crate::kb::rbox::RoleBox;
 use crate::tableau::blocking;
-use crate::tableau::branch::Branch;
+use crate::tableau::branch::{Branch, DisjunctStats};
 use crate::tableau::completion::rule::{all_values, Rule};
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::{Graph, NodeId};
@@ -26,6 +26,8 @@ pub struct Completion<'a> {
     ranges: &'a [Range],
     rules: Vec<Rule>,
     branches: Vec<Branch>,
+    /// Failure counts per disjunction, kept across backtracking (Pellet `disjBranchStats`).
+    disjunct_stats: DisjunctStats,
     /// Whether a fact was added since the sweep began (Pellet `abox.isChanged`).
     changed: bool,
 }
@@ -47,6 +49,7 @@ impl<'a> Completion<'a> {
             ranges,
             rules: vec![Rule::Unfolding, Rule::Disjunction, Rule::SomeValues],
             branches: Vec::new(),
+            disjunct_stats: DisjunctStats::new(),
             changed: true,
         }
     }
@@ -82,6 +85,11 @@ impl<'a> Completion<'a> {
 
     pub(crate) fn branch_mut(&mut self, index: usize) -> &mut Branch {
         &mut self.branches[index]
+    }
+
+    /// Branch `index` and the disjunct statistics, borrowed together.
+    pub(crate) fn branch_with_stats(&mut self, index: usize) -> (&mut Branch, &mut DisjunctStats) {
+        (&mut self.branches[index], &mut self.disjunct_stats)
     }
 
     pub fn push_branch(&mut self, branch: Branch) {

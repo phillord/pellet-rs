@@ -287,6 +287,59 @@ mod tests {
         assert_eq!(f.sat(satisfiable), Ok(true));
     }
 
+    /// Random 3-SAT, every clause a disjunction at one node: backjumping, restores and the
+    /// disjunct statistics must give the verdict of brute force.
+    fn random_3sat(vars: u32, clauses: u32, instances: u64) -> (u32, u32) {
+        let (mut sat, mut unsat) = (0, 0);
+        for seed in 1..=instances {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut next = |n: u32| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state % n as u64) as u32
+            };
+            let mut f = Fx::new();
+            let mut clause_lits = Vec::new();
+            let mut parts = Vec::new();
+            for _ in 0..clauses {
+                let lits: Vec<(u32, bool)> = (0..3).map(|_| (next(vars), next(2) == 0)).collect();
+                let terms: Vec<TermId> = lits
+                    .iter()
+                    .map(|&(v, pos)| {
+                        let c = f.c(v);
+                        if pos {
+                            c
+                        } else {
+                            f.t.not(c)
+                        }
+                    })
+                    .collect();
+                parts.push(f.t.or(terms));
+                clause_lits.push(lits);
+            }
+            let formula = f.t.and(parts);
+            let expected = (0..1u32 << vars).any(|m| {
+                clause_lits
+                    .iter()
+                    .all(|c| c.iter().any(|&(v, pos)| (m >> v & 1 == 1) == pos))
+            });
+            assert_eq!(f.sat(formula), Ok(expected), "seed {seed}");
+            if expected {
+                sat += 1;
+            } else {
+                unsat += 1;
+            }
+        }
+        (sat, unsat)
+    }
+
+    #[test]
+    fn agrees_with_brute_force_on_random_3sat() {
+        let (sat, unsat) = random_3sat(10, 43, 200);
+        assert!(sat > 20 && unsat > 20, "{sat} satisfiable, {unsat} not");
+    }
+
     #[test]
     fn cardinalities_and_inverse_roles_are_declined() {
         let mut f = Fx::new();
