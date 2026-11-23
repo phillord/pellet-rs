@@ -7,10 +7,13 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use horned_owl::model::RcStr;
+use horned_owl::model::{Build, RcStr};
 use horned_owl::ontology::set::SetOntology;
 
 use crate::api;
+use crate::kb::load::load;
+use crate::kb::KnowledgeBase;
+use crate::terms::TermId;
 
 pub const OWL_THING: &str = "http://www.w3.org/2002/07/owl#Thing";
 pub const OWL_NOTHING: &str = "http://www.w3.org/2002/07/owl#Nothing";
@@ -123,6 +126,29 @@ impl std::error::Error for Unsupported {}
 pub trait Reasoner {
     fn name(&self) -> &str;
     fn classify(&mut self, ontology: &Ontology) -> Result<Classification, Unsupported>;
+
+    /// Is the ontology consistent? Defaults to the classification's verdict.
+    fn is_consistent(&mut self, ontology: &Ontology) -> Result<bool, Unsupported> {
+        self.classify(ontology).map(|c| c.consistent)
+    }
+
+    /// Does the ontology entail `sub SubClassOf sup`, for class IRIs? Defaults to reading the
+    /// classification.
+    fn is_subclass_of(
+        &mut self,
+        ontology: &Ontology,
+        sub: &str,
+        sup: &str,
+    ) -> Result<bool, Unsupported> {
+        self.classify(ontology)
+            .map(|c| c.entails_subclass(sub, sup))
+    }
+
+    /// Is the class IRI unsatisfiable (every class is, in an inconsistent ontology)?
+    fn is_unsatisfiable(&mut self, ontology: &Ontology, class: &str) -> Result<bool, Unsupported> {
+        self.classify(ontology)
+            .map(|c| !c.consistent || c.unsat.contains(class))
+    }
 }
 
 /// The empty reasoner: reports every ontology consistent with no inferences.
@@ -145,10 +171,49 @@ impl Reasoner for NullReasoner {
 
 /// pellet-rs as the conformance runner's [`Reasoner`]: [`api::classify`]
 /// with the hierarchy printed as the oracle TSV and parsed back, so the result
-/// is exactly what `oracle/PelletTsv.java` would print. Anything outside EL is
-/// [`Unsupported`] until the DL tableau exists.
+/// is exactly what `oracle/PelletTsv.java` would print. Classification is EL only. The
+/// consistency and subsumption queries use the EL classifier where it accepts the ontology and
+/// otherwise the DL tableau ([`KnowledgeBase`]), which is [`Unsupported`] for what it has no
+/// rules for (nominals, individuals, datatypes, `Self`, ...) or for any axiom the loader skipped.
 #[derive(Debug, Default)]
 pub struct GoldStandardAdapter;
+
+/// Load `ontology` for the tableau, refusing it if the loader left anything out.
+fn tableau_kb(ontology: &Ontology) -> Result<KnowledgeBase<RcStr>, Unsupported> {
+    let loaded = load(ontology);
+    match loaded.warnings.first() {
+        Some(w) => Err(Unsupported(format!("{:?}: {}", w.kind, w.message))),
+        None => Ok(loaded.kb),
+    }
+}
+
+/// The term of the class named `iri`; a class the ontology does not mention is a fresh name.
+fn class_term(kb: &mut KnowledgeBase<RcStr>, iri: &str) -> TermId {
+    match iri {
+        OWL_THING => kb.terms.top(),
+        OWL_NOTHING => kb.terms.bottom(),
+        _ => {
+            let c = kb.class(&Build::new_rc().iri(iri));
+            kb.terms.class(c)
+        }
+    }
+}
+
+impl GoldStandardAdapter {
+    /// The EL answer if the EL classifier accepts the ontology, else the tableau's. If both
+    /// decline the error is the tableau's.
+    fn answer<T>(
+        &mut self,
+        ontology: &Ontology,
+        el: impl FnOnce(&Classification) -> T,
+        tableau: impl FnOnce(&mut KnowledgeBase<RcStr>) -> Result<T, Unsupported>,
+    ) -> Result<T, Unsupported> {
+        match self.classify(ontology) {
+            Ok(c) => Ok(el(&c)),
+            Err(_) => tableau(&mut tableau_kb(ontology)?),
+        }
+    }
+}
 
 impl Reasoner for GoldStandardAdapter {
     fn name(&self) -> &str {
@@ -157,6 +222,44 @@ impl Reasoner for GoldStandardAdapter {
 
     fn classify(&mut self, ontology: &Ontology) -> Result<Classification, Unsupported> {
         api::classify(ontology)?.to_classification()
+    }
+
+    fn is_consistent(&mut self, ontology: &Ontology) -> Result<bool, Unsupported> {
+        self.answer(ontology, |c| c.consistent, |kb| kb.is_consistent())
+    }
+
+    fn is_subclass_of(
+        &mut self,
+        ontology: &Ontology,
+        sub: &str,
+        sup: &str,
+    ) -> Result<bool, Unsupported> {
+        self.answer(
+            ontology,
+            |c| c.entails_subclass(sub, sup),
+            |kb| {
+                // Everything follows from an inconsistent ontology.
+                if !kb.is_consistent()? {
+                    return Ok(true);
+                }
+                let (a, b) = (class_term(kb, sub), class_term(kb, sup));
+                kb.is_subclass_of(a, b)
+            },
+        )
+    }
+
+    fn is_unsatisfiable(&mut self, ontology: &Ontology, class: &str) -> Result<bool, Unsupported> {
+        self.answer(
+            ontology,
+            |c| !c.consistent || c.unsat.contains(class),
+            |kb| {
+                if !kb.is_consistent()? {
+                    return Ok(true);
+                }
+                let c = class_term(kb, class);
+                kb.is_satisfiable(c).map(|sat| !sat)
+            },
+        )
     }
 }
 
@@ -233,6 +336,25 @@ mod tests {
         let c = pellet("SubClassOf(<http://www.w3.org/2002/07/owl#Thing> :A) SubClassOf(:A :B) DisjointClasses(:A :B)");
         // Thing is a subclass of the empty class A, so there is no model.
         assert_eq!(c.unwrap(), Classification::default());
+    }
+
+    #[test]
+    fn non_el_queries_go_to_the_tableau() {
+        let o = parse_ofn(
+            "SubClassOf(:A ObjectUnionOf(:B :C)) SubClassOf(:B :D) SubClassOf(:C :D) \
+             SubClassOf(:E ObjectIntersectionOf(:B :C)) DisjointClasses(:B :C)",
+        );
+        let iri = |x: &str| format!("http://example.org/t#{x}");
+        let mut r = GoldStandardAdapter;
+        assert!(r.classify(&o).is_err());
+        assert_eq!(r.is_consistent(&o), Ok(true));
+        assert_eq!(r.is_subclass_of(&o, &iri("A"), &iri("D")), Ok(true));
+        assert_eq!(r.is_subclass_of(&o, &iri("D"), &iri("A")), Ok(false));
+        assert_eq!(r.is_unsatisfiable(&o, &iri("E")), Ok(true));
+        assert_eq!(r.is_unsatisfiable(&o, &iri("A")), Ok(false));
+        // Individuals and datatypes are still declined.
+        let i = parse_ofn("ClassAssertion(ObjectUnionOf(:A :B) :i)");
+        assert!(r.is_consistent(&i).is_err());
     }
 
     #[test]

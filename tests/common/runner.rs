@@ -180,11 +180,7 @@ impl Runner {
             Ok(o) => o,
             Err(m) => return load_failure(format!("load: {m}")),
         };
-        let got = match self.reasoner.classify(&ont) {
-            Ok(c) => c,
-            Err(u) => return Verdict::Skip(format!("unsupported: {}", u.0)),
-        };
-        match self.compare(e, kind, &ont, &got, oracle) {
+        match self.compare(e, kind, &ont, oracle) {
             Ok(v) => v,
             Err(m) => load_failure(m),
         }
@@ -193,7 +189,7 @@ impl Runner {
     fn entails(
         &mut self,
         premise: &Ontology,
-        base: &Classification,
+        base: Option<&Classification>,
         check: &Check,
     ) -> Result<bool, Unsupported> {
         check.entailed(&mut *self.reasoner, premise, base)
@@ -204,24 +200,25 @@ impl Runner {
         e: &Value,
         kind: &str,
         premise: &Ontology,
-        got: &Classification,
         oracle: Option<Classification>,
     ) -> Result<Verdict, String> {
+        let unsupported = |u: Unsupported| Ok(Verdict::Skip(format!("unsupported: {}", u.0)));
         let verdict = |problems: Vec<String>| match problems.is_empty() {
             true => Verdict::Pass,
             false => Verdict::Fail(problems),
         };
         Ok(match kind {
-            "oracle" => verdict(got.diff(&oracle.unwrap(), 10)),
+            "oracle" => match self.reasoner.classify(premise) {
+                Ok(got) => verdict(got.diff(&oracle.unwrap(), 10)),
+                Err(u) => return unsupported(u),
+            },
             "consistent" | "inconsistent" => {
                 let want = kind == "consistent";
-                verdict(match got.consistent == want {
-                    true => vec![],
-                    false => vec![format!(
-                        "consistent: got {}, expected {want}",
-                        got.consistent
-                    )],
-                })
+                match self.reasoner.is_consistent(premise) {
+                    Ok(got) if got == want => Verdict::Pass,
+                    Ok(got) => fail(format!("consistent: got {got}, expected {want}")),
+                    Err(u) => return unsupported(u),
+                }
             }
             "subsumptions" | "entails" | "not_entails" => {
                 let (pos, neg) = match kind {
@@ -229,6 +226,10 @@ impl Runner {
                     "entails" => ("conclusion", ""),
                     _ => ("", "non_conclusion"),
                 };
+                // The classification serves the named-class checks; a reasoner that cannot
+                // classify the premise answers each check by its own queries.
+                let got = self.reasoner.classify(premise).ok();
+                let got = got.as_ref();
                 let mut problems = Vec::new();
                 if !pos.is_empty() {
                     let cs = match self.conclusion(e, pos)? {
@@ -239,7 +240,7 @@ impl Runner {
                         match self.entails(premise, got, c) {
                             Ok(true) => {}
                             Ok(false) => problems.push(format!("{}: not entailed", c.describe())),
-                            Err(u) => return Ok(Verdict::Skip(format!("unsupported: {}", u.0))),
+                            Err(u) => return unsupported(u),
                         }
                     }
                 }
@@ -253,7 +254,7 @@ impl Runner {
                         match self.entails(premise, got, c) {
                             Ok(true) => entailed.push(format!("{}: entailed", c.describe())),
                             Ok(false) => {}
-                            Err(u) => return Ok(Verdict::Skip(format!("unsupported: {}", u.0))),
+                            Err(u) => return unsupported(u),
                         }
                     }
                     // WG non-conclusions need only one axiom to fail; whelk's "invalid" set, all.

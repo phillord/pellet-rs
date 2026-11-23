@@ -111,17 +111,28 @@ impl Check {
         }
     }
 
-    /// Is this check entailed by `premise`, whose classification is `base`?
+    /// Is this check entailed by `premise`? `base` is its classification, when the reasoner
+    /// could classify it; without one, named subsumptions and the extensions below go to the
+    /// reasoner's own queries, and role axioms are not checkable (the fresh-node reduction is
+    /// only sound for EL).
     pub fn entailed(
         &self,
         reasoner: &mut dyn Reasoner,
         premise: &Ontology,
-        base: &Classification,
+        base: Option<&Classification>,
     ) -> Result<bool, Unsupported> {
         if let Check::Sub(a, b) = self {
             if let (Some(a), Some(b)) = (named(a), named(b)) {
-                return Ok(base.entails_subclass(a, b));
+                return match base {
+                    Some(base) => Ok(base.entails_subclass(a, b)),
+                    None => reasoner.is_subclass_of(premise, a, b),
+                };
             }
+        }
+        if base.is_none() && matches!(self, Check::RoleSub(..)) {
+            return Err(Unsupported(
+                "role axiom entailment needs the EL classifier".into(),
+            ));
         }
         let mut ext = Extension::new(premise);
         let probe = match self {
@@ -144,11 +155,10 @@ impl Check {
                 Probe::Sub(named_iri(&nodes[0]), x)
             }
         };
-        let c = reasoner.classify(&ext.ontology)?;
-        Ok(match probe {
-            Probe::Sub(a, b) => c.entails_subclass(&a, &b),
-            Probe::Unsat(x) => !c.consistent || c.unsat.contains(&x),
-        })
+        match probe {
+            Probe::Sub(a, b) => reasoner.is_subclass_of(&ext.ontology, &a, &b),
+            Probe::Unsat(x) => reasoner.is_unsatisfiable(&ext.ontology, &x),
+        }
     }
 }
 

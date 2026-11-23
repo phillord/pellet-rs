@@ -50,7 +50,11 @@ the test is skipped with a message if that is missing). Expected results are the
 the W3C metadata. In scope: Approved and Proposed tests in the OWL 2 DL profile (EL-tagged ones
 run first, as a separate group); skipped and counted separately: other statuses, non-DL tests,
 failed exports, and entailments whose conclusion is not named-class subsumptions (the only
-thing the `Reasoner` interface can answer today). Each case has `W3C_TIMEOUT_SECS` (default 10)
+thing the `Reasoner` interface can answer today). Where the EL classifier declines an ontology, the adapter answers consistency and class
+subsumption/unsatisfiability checks with the DL tableau (TASK-131; SHIQ with functional roles).
+It still declines nominals, individuals, datatypes, `Self`, and any axiom the loader skipped,
+and role-axiom conclusions on non-EL premises (the fresh-node reduction is only sound for EL).
+Each case has `W3C_TIMEOUT_SECS` (default 10)
 on its own thread; a case that overruns is a failure and its thread is left running.
 Regressions fail the test: a failure not in `pellet_rs_known_failures.txt`, or a listed case
 that now passes. `W3C_BLESS=1` rewrites that file from the current results. It currently lists
