@@ -15,10 +15,10 @@ use crate::terms::{Term, TermId, Terms};
 /// and the ranges the TBox absorbed?
 ///
 /// The rules cover SHIQ: ALC with sub-roles, domains and ranges, inverse and transitive roles,
-/// qualified number restrictions and functional roles. Anything else is `Unsupported` rather than answered
-/// wrongly: reflexive and chained roles up front, and nominals and self restrictions when a
-/// clash-free graph still holds one (an unavoidable clash is conclusive regardless, as ignoring
-/// a constraint can only hide a clash).
+/// qualified number restrictions and functional roles. Anything else is `Unsupported` rather
+/// than answered wrongly: reflexive and chained roles up front, and nominals and self
+/// restrictions when a clash-free graph still holds one (an unavoidable clash is conclusive
+/// regardless, as ignoring a constraint can only hide a clash).
 pub fn is_satisfiable(
     terms: &mut Terms,
     unfolder: &Unfolder,
@@ -57,7 +57,7 @@ pub fn is_satisfiable(
     }
 }
 
-/// The first role feature outside what the ALC rules handle, if any.
+/// The first role feature outside what the rules handle, if any.
 fn unsupported_roles(roles: &RoleBox) -> Option<&'static str> {
     if roles.has_role_chains() {
         Some("role chains")

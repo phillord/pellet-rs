@@ -3,8 +3,8 @@
 
 usage: random_alc.py OUTDIR [COUNT] [SEED] [MAX_AXIOMS] [MODE]
 MAX_AXIOMS (default 7) raises the axiom count, which makes unsatisfiable classes more common.
-MODE is `alc` (default), `shi`, `card`, `shiq`, `func` or `shiqf`. With `shi` (TASK-18) the roles also appear
-inverted (ObjectInverseOf) in restrictions, domains, ranges and SubObjectPropertyOf, and the
+MODE is `alc` (default), `shi`, `card`, `shiq`, `func` or `shiqf`. With `shi` (TASK-18) the roles
+also appear inverted (ObjectInverseOf) in restrictions, domains, ranges and SubObjectPropertyOf, and the
 role axioms TransitiveObjectProperty, SymmetricObjectProperty and InverseObjectProperties are
 added; files are named shi-NNN.ofn. With `card` (TASK-69) the class expressions also have min,
 max and exact cardinalities, qualified or not, with n from 0 to 3 (ALC plus Q: transitive roles
@@ -13,9 +13,9 @@ is `shi` and `card` together, with the number restrictions over the plain roles 
 (simple roles), files card-NNN and shiq-NNN. With `func` (TASK-126) the `card` mode also has
 FunctionalObjectProperty and InverseFunctionalObjectProperty axioms (and, being inverse-functional,
 already has inverse roles); `shiqf` is `shiq` with them; files func-NNN and shiqf-NNN.
-Writes OUTDIR/alc-NNN.ofn: TBox and role axioms only (SubClassOf, EquivalentClasses,
+Writes OUTDIR/MODE-NNN.ofn: TBox and role axioms only (SubClassOf, EquivalentClasses,
 DisjointClasses, SubObjectPropertyOf, ObjectPropertyDomain, ObjectPropertyRange) over classes
-C0..C4 and roles r0, r1, with ALC class expressions, cyclic definitions included.
+C0..C4 and roles r0, r1, with class expressions as the mode allows, cyclic definitions included.
 Then compare `oracle`-style: SatBatch.java (Pellet) against examples/sat_dump.rs (pellet-rs).
 """
 import os
