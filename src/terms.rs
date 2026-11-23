@@ -117,6 +117,18 @@ impl Terms {
             .any(|t| matches!(t, Term::Some(RoleExpr::Named(p), _) if *p == r))
     }
 
+    /// Whether some restriction is over an inverse role.
+    pub fn has_inverse_roles(&self) -> bool {
+        self.terms.iter().any(|t| match t {
+            Term::Some(r, _)
+            | Term::All(r, _)
+            | Term::Min(_, r, _)
+            | Term::Max(_, r, _)
+            | Term::SelfRestriction(r) => matches!(r, RoleExpr::Inverse(_)),
+            _ => false,
+        })
+    }
+
     /// Always false: `Top` and `Bottom` exist from the start.
     pub fn is_empty(&self) -> bool {
         self.terms.is_empty()

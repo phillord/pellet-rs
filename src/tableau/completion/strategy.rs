@@ -1,34 +1,52 @@
 //! The completion strategy: state shared by the rules and the main loop (Pellet
 //! `CompletionStrategy` and `SROIQStrategy.complete`).
 //!
-//! [`Completion`] borrows the term arena and the TBox, owns the graph, and runs the rules
-//! until nothing changes or a clash cannot be undone. Only the unfolding rule exists so far;
-//! the ALC rules, the all-values rule in `add_type`, branches and `backtrack` come with
-//! TASK-68 and TASK-16, and the role box with TASK-112.
+//! [`Completion`] borrows the term arena, the TBox and the role box, owns the graph and the
+//! stack of branches, and runs the rules until nothing changes or a clash cannot be undone.
+//! The ALC rules (unfolding, disjunction, some-values, and all-values inside `add_type` and
+//! `add_edge`) exist; the cardinality, nominal and role-chain rules come with TASK-18 and
+//! TASK-69.
 
-use crate::tableau::completion::rule::Rule;
+use crate::kb::rbox::RoleBox;
+use crate::tableau::blocking;
+use crate::tableau::branch::Branch;
+use crate::tableau::completion::rule::{all_values, Rule};
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::{Graph, NodeId};
+use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
-use crate::terms::{TermId, Terms};
+use crate::terms::{RoleExpr, TermId, Terms};
 
 pub struct Completion<'a> {
     graph: Graph,
     terms: &'a Terms,
     unfolder: &'a Unfolder,
+    roles: &'a RoleBox,
+    /// Ranges absorbed from the TBox (`Top subClassOf all(r, C)`), beyond those of the role box.
+    ranges: &'a [Range],
     rules: Vec<Rule>,
+    branches: Vec<Branch>,
     /// Whether a fact was added since the sweep began (Pellet `abox.isChanged`).
     changed: bool,
 }
 
 impl<'a> Completion<'a> {
     /// A strategy over `graph`, whose concepts must be in negation normal form.
-    pub fn new(graph: Graph, terms: &'a Terms, unfolder: &'a Unfolder) -> Self {
+    pub fn new(
+        graph: Graph,
+        terms: &'a Terms,
+        unfolder: &'a Unfolder,
+        roles: &'a RoleBox,
+        ranges: &'a [Range],
+    ) -> Self {
         Completion {
             graph,
             terms,
             unfolder,
-            rules: vec![Rule::Unfolding],
+            roles,
+            ranges,
+            rules: vec![Rule::Unfolding, Rule::Disjunction, Rule::SomeValues],
+            branches: Vec::new(),
             changed: true,
         }
     }
@@ -53,18 +71,82 @@ impl<'a> Completion<'a> {
         self.unfolder
     }
 
+    pub fn roles(&self) -> &'a RoleBox {
+        self.roles
+    }
+
+    /// The open branches, oldest first; a branch's number is its index plus one.
+    pub fn branches(&self) -> &[Branch] {
+        &self.branches
+    }
+
+    pub(crate) fn branch_mut(&mut self, index: usize) -> &mut Branch {
+        &mut self.branches[index]
+    }
+
+    pub fn push_branch(&mut self, branch: Branch) {
+        assert_eq!(branch.number() as usize, self.branches.len() + 1);
+        self.branches.push(branch);
+    }
+
     /// Whether the graph has a clash (Pellet `abox.isClosed`).
     pub fn is_closed(&self) -> bool {
         self.graph.clash().is_some()
     }
 
-    /// Add `concept` to `node` (Pellet `CompletionStrategy.addType`); ignored once closed.
+    /// Add `concept` to `node` (Pellet `CompletionStrategy.addType`), applying a universal
+    /// restriction at once; ignored once closed.
     pub fn add_type(&mut self, node: NodeId, concept: TermId, ds: DepSet) {
         if self.is_closed() {
             return;
         }
         if self.graph.add_type(self.terms, node, concept, ds) {
             self.changed = true;
+            all_values::on_new_type(self, node, concept);
+        }
+    }
+
+    /// A new successor-to-be of `parent` (Pellet `createFreshIndividual`).
+    pub fn add_fresh_individual(&mut self, parent: NodeId, ds: DepSet) -> NodeId {
+        self.changed = true;
+        self.graph
+            .add_fresh_individual(self.terms, Some(parent), ds)
+    }
+
+    /// Add the edge `from -role-> to` (Pellet `CompletionStrategy.addEdge`): the domain and
+    /// range of the role and the universal restrictions that cover it are applied at once.
+    pub fn add_edge(&mut self, from: NodeId, role: RoleExpr, to: NodeId, ds: DepSet) {
+        if self.is_closed() {
+            return;
+        }
+        if self
+            .graph
+            .add_edge(self.roles, from, role, to, ds.clone())
+            .is_none()
+        {
+            return;
+        }
+        self.changed = true;
+        self.apply_domain_range(from, role, to, &ds);
+        all_values::on_new_edge(self, from, role, to, &ds);
+    }
+
+    /// Domains go on the subject and ranges on the object, from the role box and from the TBox
+    /// ranges, which cover an edge whose role is below theirs, seen from either end.
+    fn apply_domain_range(&mut self, from: NodeId, role: RoleExpr, to: NodeId, ds: &DepSet) {
+        let mut types: Vec<(NodeId, TermId)> = Vec::new();
+        types.extend(self.roles.domains(role).iter().map(|&d| (from, d)));
+        types.extend(self.roles.ranges(role).iter().map(|&r| (to, r)));
+        for &(range_role, class) in self.ranges {
+            if self.roles.is_sub_role_of(role, range_role) {
+                types.push((to, class));
+            }
+            if self.roles.is_sub_role_of(role.inverse(), range_role) {
+                types.push((from, class));
+            }
+        }
+        for (node, class) in types {
+            self.add_type(node, class, ds.clone());
         }
     }
 
@@ -94,7 +176,11 @@ impl<'a> Completion<'a> {
             // Rules may add nodes; those are swept in the next round.
             for node in self.graph.node_ids().collect::<Vec<_>>() {
                 let n = self.graph.node(node);
-                if n.is_individual() && !n.is_pruned() && !n.is_merged() && !n.is_blocked() {
+                if n.is_individual()
+                    && !n.is_pruned()
+                    && !n.is_merged()
+                    && !blocking::update(&mut self.graph, node)
+                {
                     rule.apply(self, node);
                     if self.is_closed() {
                         return;
@@ -104,9 +190,27 @@ impl<'a> Completion<'a> {
         }
     }
 
-    /// Undo to the latest open branch and try its next alternative. There are no branches
-    /// until the disjunction rule exists (TASK-68), so every clash is final.
+    /// Jump back to the latest branch the clash depends on and try its next alternative,
+    /// dropping the branches after it, until some alternative is clash-free (Pellet
+    /// `SROIQStrategy.backtrack`). False if the clash depends on no branch, so it is final.
     fn backtrack(&mut self) -> bool {
-        false
+        loop {
+            let target = self
+                .graph
+                .clash()
+                .expect("backtracking needs a clash")
+                .backjump_target() as usize;
+            if target == 0 {
+                return false;
+            }
+            assert!(
+                target <= self.branches.len(),
+                "clash depends on a branch that does not exist"
+            );
+            self.branches.truncate(target);
+            if self.retry_branch(target - 1) {
+                return true;
+            }
+        }
     }
 }

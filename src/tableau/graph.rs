@@ -359,6 +359,18 @@ impl Graph {
         self.clash = Some(clash);
     }
 
+    /// Set the clash unconditionally, for a branch that has failed (see [`Graph::set_clash`]).
+    pub fn replace_clash(&mut self, clash: Clash) {
+        self.clash = Some(clash);
+    }
+
+    /// Change the dependency set of the current clash (Pellet `Clash.setDepends`).
+    pub fn set_clash_ds(&mut self, ds: DepSet) {
+        if let Some(clash) = &mut self.clash {
+            clash.ds = ds;
+        }
+    }
+
     pub fn clear_clash(&mut self) {
         self.clash = None;
     }

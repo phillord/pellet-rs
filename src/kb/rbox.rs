@@ -4,6 +4,7 @@
 //! (transitive, reflexive) are axioms rather than flags on a role object, so
 //! the loader stays a plain translation.
 
+use crate::tableau::graph::RoleHierarchy;
 use crate::terms::{RoleExpr, RoleId, TermId};
 
 /// One asserted role axiom.
@@ -305,6 +306,15 @@ impl RoleBox {
         self.domains(r.inverse())
     }
 
+    /// Whether a named role has an inverse among its sub-roles (`r <= s-`), which an edge
+    /// labelled with a named role cannot show from its far end without inverse reasoning.
+    pub fn has_inverse_roles(&self) -> bool {
+        self.subs
+            .iter()
+            .step_by(2)
+            .any(|subs| subs.iter().any(|r| matches!(r, RoleExpr::Inverse(_))))
+    }
+
     /// Whether any named role is transitive or has a complex sub-role
     /// chain (Pellet `hasTransitivity() || hasComplexSubRoles()`).
     pub fn has_complex_roles(&self) -> bool {
@@ -322,6 +332,12 @@ impl RoleBox {
             .step_by(2)
             .filter(|(_, &b)| b)
             .map(|(i, _)| RoleId((i / 2) as u32))
+    }
+}
+
+impl RoleHierarchy for RoleBox {
+    fn is_sub_role_of(&self, sub: RoleExpr, sup: RoleExpr) -> bool {
+        RoleBox::is_sub_role_of(self, sub, sup)
     }
 }
 

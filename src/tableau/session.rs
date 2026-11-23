@@ -1,53 +1,88 @@
 //! One satisfiability test (Pellet `ABox.isSatisfiable`, with the strategy choice of
 //! `KnowledgeBase.chooseStrategy` reduced to the only strategy so far).
 
+use crate::kb::rbox::RoleBox;
 use crate::reasoner::Unsupported;
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::Graph;
-use crate::tableau::label::Bucket;
+use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
-use crate::terms::{TermId, Terms};
+use crate::terms::{Term, TermId, Terms};
 
-/// Is `concept`, in negation normal form, satisfiable with respect to the TBox?
+/// Is `concept`, in negation normal form, satisfiable with respect to the TBox, the role box
+/// and the ranges the TBox absorbed?
 ///
-/// Only the unfolding rule exists, so a clash-free graph is a model only if no node holds a
-/// concept some other rule should expand; then the answer is `Unsupported` (an unavoidable
-/// clash is conclusive regardless). The error goes away with the ALC rules (TASK-68).
+/// The rules cover ALC with sub-roles, domains and ranges. Anything else is `Unsupported`
+/// rather than answered wrongly: inverse, transitive, reflexive and chained roles up front, and
+/// cardinalities, nominals and self restrictions when a clash-free graph still holds one (an
+/// unavoidable clash is conclusive regardless, as ignoring a constraint can only hide a clash).
 pub fn is_satisfiable(
     terms: &Terms,
     unfolder: &Unfolder,
+    roles: &RoleBox,
+    ranges: &[Range],
     concept: TermId,
 ) -> Result<bool, Unsupported> {
+    if let Some(what) = unsupported_roles(terms, roles) {
+        return Err(Unsupported(what.into()));
+    }
     let mut graph = Graph::new();
     let root = graph.add_fresh_individual(terms, None, DepSet::independent());
     graph.set_concept_root(root, true);
-    let mut completion = Completion::new(graph, terms, unfolder);
+    let mut completion = Completion::new(graph, terms, unfolder, roles, ranges);
     completion.add_type(root, concept, DepSet::independent());
     if !completion.complete() {
         return Ok(false);
     }
     let graph = completion.into_graph();
     let unexpanded = graph.node_ids().any(|n| {
-        let node = graph.node(n);
-        Bucket::ALL
-            .iter()
-            .any(|&b| b != Bucket::Atom && !node.label().bucket(b).is_empty())
+        graph
+            .node(n)
+            .label()
+            .types()
+            .any(|c| !is_expanded_by_alc(terms, c))
     });
     if unexpanded {
         Err(Unsupported(
-            "satisfiability of restrictions and disjunctions".into(),
+            "satisfiability of cardinalities, nominals and self restrictions".into(),
         ))
     } else {
         Ok(true)
     }
 }
 
+/// The first role feature outside what the ALC rules handle, if any.
+fn unsupported_roles(terms: &Terms, roles: &RoleBox) -> Option<&'static str> {
+    if roles.has_complex_roles() {
+        Some("transitive roles and role chains")
+    } else if roles.reflexive_roles().next().is_some() {
+        Some("reflexive roles")
+    } else if roles.has_inverse_roles() || terms.has_inverse_roles() {
+        Some("inverse roles")
+    } else {
+        None
+    }
+}
+
+/// Whether the concept is one the ALC rules give a meaning to.
+fn is_expanded_by_alc(terms: &Terms, c: TermId) -> bool {
+    match terms.get(c) {
+        Term::Min(..) | Term::Max(..) | Term::Nominal(_) | Term::SelfRestriction(_) => false,
+        Term::Not(inner) => !matches!(terms.get(*inner), Term::SelfRestriction(_)),
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kb::rbox::RoleAxioms;
     use crate::tbox::Axiom;
-    use crate::terms::ClassId;
+    use crate::terms::{ClassId, RoleExpr, RoleId};
+
+    const R: RoleExpr = RoleExpr::Named(RoleId(0));
+    const S: RoleExpr = RoleExpr::Named(RoleId(1));
 
     struct Fx {
         t: Terms,
@@ -68,9 +103,11 @@ mod tests {
             self.axioms.add(Axiom::SubClassOf { sub: a, sup: b });
         }
         fn sat(&mut self, c: TermId) -> Result<bool, Unsupported> {
-            let (u, _) = Unfolder::from_axioms(&mut self.t, &self.axioms, None);
+            let (u, absorbed) = Unfolder::from_axioms(&mut self.t, &self.axioms, None);
+            let ranges = absorbed.ranges;
+            let roles = RoleBox::prepare(&RoleAxioms::default(), 3);
             let c = self.t.nnf(c);
-            is_satisfiable(&self.t, &u, c)
+            is_satisfiable(&self.t, &u, &roles, &ranges, c)
         }
     }
 
@@ -88,7 +125,7 @@ mod tests {
         assert_eq!(f.sat(top), Ok(true));
         assert_eq!(f.sat(bottom), Ok(false));
         let not_ab = f.t.not(ab);
-        assert!(f.sat(not_ab).is_err(), "not(A and B) is a disjunction");
+        assert_eq!(f.sat(not_ab), Ok(true), "not(A and B) is a disjunction");
     }
 
     #[test]
@@ -127,10 +164,10 @@ mod tests {
         let not_b = f.t.not(b);
         let a_not_b = f.t.and([a, not_b]);
         assert_eq!(f.sat(a_not_b), Ok(false));
-        // not(A) unfolds to not(B) or not(C): a disjunction, which needs the next task.
+        // not(A) unfolds to not(B) or not(C): both disjuncts clash with B and C.
         let not_a = f.t.not(a);
         let bc_not_a = f.t.and([b, c, not_a]);
-        assert!(f.sat(bc_not_a).is_err());
+        assert_eq!(f.sat(bc_not_a), Ok(false));
     }
 
     #[test]
@@ -144,11 +181,230 @@ mod tests {
         assert_eq!(f.sat(a), Ok(false));
     }
 
+    #[test]
+    fn existentials_and_universals() {
+        let mut f = Fx::new();
+        let (a, b) = (f.c(0), f.c(1));
+        let not_a = f.t.not(a);
+        let some_a = f.t.some(R, a);
+        let all_not_a = f.t.all(R, not_a);
+        let all_b = f.t.all(R, b);
+        let all_s_not_a = f.t.all(S, not_a);
+        let clash = f.t.and([some_a, all_not_a]);
+        let fine = f.t.and([some_a, all_b]);
+        let other_role = f.t.and([some_a, all_s_not_a]);
+        assert_eq!(f.sat(clash), Ok(false));
+        assert_eq!(f.sat(fine), Ok(true));
+        assert_eq!(f.sat(other_role), Ok(true));
+        // The universal two levels down: some(r, some(r, A)) with all(r, all(r, not A)).
+        let deep = f.t.some(R, some_a);
+        let all_all = f.t.all(R, all_not_a);
+        let c = f.t.and([deep, all_all]);
+        assert_eq!(f.sat(c), Ok(false));
+    }
+
+    #[test]
+    fn sub_roles_domains_and_ranges() {
+        let mut f = Fx::new();
+        let (a, b) = (f.c(0), f.c(1));
+        let not_b = f.t.not(b);
+        let top = f.t.top();
+        let (all_b, all_not_b) = (f.t.all(S, b), f.t.all(R, not_b));
+        // r is below s, so a universal over s reaches an r-successor.
+        let mut axioms = RoleAxioms::default();
+        axioms.add(crate::kb::rbox::RoleAxiom::SubRole { sub: R, sup: S });
+        axioms.add(crate::kb::rbox::RoleAxiom::Range {
+            role: S,
+            class: not_b,
+        });
+        let roles = RoleBox::prepare(&axioms, 3);
+        let (u, absorbed) = Unfolder::from_axioms(&mut f.t, &Default::default(), None);
+        let ranges = absorbed.ranges;
+        let some_r = f.t.some(R, top);
+        let with_range = f.t.and([some_r, all_b]);
+        assert_eq!(
+            is_satisfiable(&f.t, &u, &roles, &ranges, with_range),
+            Ok(false)
+        );
+        let plain = f.t.and([some_r, all_not_b]);
+        assert_eq!(is_satisfiable(&f.t, &u, &roles, &ranges, plain), Ok(true));
+        // A range from the TBox: Top subClassOf all(r, A).
+        let all_a = f.t.all(R, a);
+        f.sub(top, all_a);
+        let (u, absorbed) = Unfolder::from_axioms(&mut f.t, &f.axioms, None);
+        let ranges = absorbed.ranges;
+        assert_eq!(ranges.len(), 1);
+        let roles = RoleBox::prepare(&RoleAxioms::default(), 3);
+        let not_a = f.t.not(a);
+        let some_not_a = f.t.some(R, not_a);
+        assert_eq!(
+            is_satisfiable(&f.t, &u, &roles, &ranges, some_not_a),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn cyclic_axioms_terminate_by_blocking() {
+        let mut f = Fx::new();
+        let a = f.c(0);
+        let some = f.t.some(R, a);
+        f.sub(a, some);
+        assert_eq!(f.sat(a), Ok(true));
+        // Two levels before the loop closes: A needs r-B, B needs r-A.
+        let mut g = Fx::new();
+        let (a2, b2) = (g.c(0), g.c(1));
+        let (some_b, some_a) = (g.t.some(R, b2), g.t.some(R, a2));
+        g.sub(a2, some_b);
+        g.sub(b2, some_a);
+        assert_eq!(g.sat(a2), Ok(true));
+        // And with a universal that makes the loop contradictory.
+        let not_a = g.t.not(a2);
+        let all_not_a = g.t.all(R, not_a);
+        let all_all = g.t.all(R, all_not_a);
+        g.sub(a2, all_all);
+        assert_eq!(g.sat(a2), Ok(false));
+    }
+
+    #[test]
+    fn backjumping_skips_irrelevant_choices() {
+        // Thirty independent disjunctions, then an unsatisfiable core: chronological
+        // backtracking would try 2^30 combinations.
+        let mut f = Fx::new();
+        let mut parts = Vec::new();
+        for i in 0..30 {
+            let (x, y) = (f.c(10 + 2 * i), f.c(11 + 2 * i));
+            parts.push(f.t.or([x, y]));
+        }
+        let (a, b) = (f.c(0), f.c(1));
+        let (not_a, not_b) = (f.t.not(a), f.t.not(b));
+        for (p, q) in [(a, b), (a, not_b), (not_a, b), (not_a, not_b)] {
+            parts.push(f.t.or([p, q]));
+        }
+        let core_and_noise = f.t.and(parts.clone());
+        assert_eq!(f.sat(core_and_noise), Ok(false));
+        parts.pop();
+        let satisfiable = f.t.and(parts);
+        assert_eq!(f.sat(satisfiable), Ok(true));
+    }
+
+    #[test]
+    fn cardinalities_and_inverse_roles_are_declined() {
+        let mut f = Fx::new();
+        let a = f.c(0);
+        let min = f.t.min(2, R, a);
+        assert!(f.sat(min).is_err());
+        let inverse = f.t.some(R.inverse(), a);
+        assert!(f.sat(inverse).is_err());
+        // But a clash is conclusive whatever else the concept says.
+        let mut g = Fx::new();
+        let (b, bottom) = (g.c(0), g.t.bottom());
+        let min = g.t.min(2, R, b);
+        let clash = g.t.and([min, bottom]);
+        assert_eq!(g.sat(clash), Ok(false));
+    }
+
+    /// A reference decision procedure for K (ALC without a TBox, any roles): the textbook
+    /// recursion over a set of concepts, sharing nothing with the tableau code.
+    fn k_sat(t: &Terms, mut todo: Vec<TermId>, lits: Vec<TermId>, modal: Vec<TermId>) -> bool {
+        let (mut lits, mut modal) = (lits, modal);
+        while let Some(c) = todo.pop() {
+            match t.get(c) {
+                Term::Top => {}
+                Term::Bottom => return false,
+                Term::Class(_) | Term::Not(_) => {
+                    if lits.iter().any(|&l| t.find_not(l) == Some(c)) {
+                        return false;
+                    }
+                    lits.push(c);
+                }
+                Term::And(ops) => todo.extend(ops.iter().copied()),
+                Term::Or(ops) => {
+                    return ops.iter().any(|&o| {
+                        let mut more = todo.clone();
+                        more.push(o);
+                        k_sat(t, more, lits.clone(), modal.clone())
+                    })
+                }
+                Term::Some(..) | Term::All(..) => modal.push(c),
+                _ => unreachable!("not generated"),
+            }
+        }
+        modal.iter().all(|&m| match *t.get(m) {
+            Term::Some(r, filler) => {
+                let mut successor = vec![filler];
+                for &other in &modal {
+                    if let Term::All(r2, g) = *t.get(other) {
+                        if r2 == r {
+                            successor.push(g);
+                        }
+                    }
+                }
+                k_sat(t, successor, Vec::new(), Vec::new())
+            }
+            _ => true,
+        })
+    }
+
+    #[test]
+    fn agrees_with_a_reference_on_random_alc_concepts() {
+        let mut seed = 99u64;
+        let mut next = move |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        fn random(f: &mut Fx, next: &mut impl FnMut(u64) -> u64, depth: u32) -> TermId {
+            let kind = if depth == 0 { next(2) } else { next(8) };
+            match kind {
+                0 | 1 => f.c(next(2) as u32),
+                2 => {
+                    let c = random(f, next, depth - 1);
+                    f.t.not(c)
+                }
+                3 | 4 => {
+                    let (a, b) = (random(f, next, depth - 1), random(f, next, depth - 1));
+                    if kind == 3 {
+                        f.t.and([a, b])
+                    } else {
+                        f.t.or([a, b])
+                    }
+                }
+                5 => {
+                    let (a, b) = (random(f, next, depth - 1), random(f, next, depth - 1));
+                    f.t.or([a, b])
+                }
+                _ => {
+                    let c = random(f, next, depth - 1);
+                    let role = if next(2) == 0 { R } else { S };
+                    if kind == 6 {
+                        f.t.some(role, c)
+                    } else {
+                        f.t.all(role, c)
+                    }
+                }
+            }
+        }
+        let mut f = Fx::new();
+        let (mut sat, mut unsat) = (0, 0);
+        for _ in 0..3000 {
+            let parts: Vec<_> = (0..3).map(|_| random(&mut f, &mut next, 3)).collect();
+            let c = f.t.and(parts);
+            let c = f.t.nnf(c);
+            let expected = k_sat(&f.t, vec![c], Vec::new(), Vec::new());
+            assert_eq!(f.sat(c), Ok(expected), "{:?}", f.t.get(c));
+            if expected {
+                sat += 1
+            } else {
+                unsat += 1
+            }
+        }
+        assert!(sat > 300 && unsat > 300, "{sat} satisfiable, {unsat} not");
+    }
+
     /// Cross-check against the EL classifier on EL ontologies, where it is the reference for
     /// which classes are unsatisfiable (it is itself checked against the gold standard by the
-    /// conformance suite). The tableau may decline (`Err`) only when the TBox has a general axiom
-    /// or an unfolding that is a disjunction (equivalences that absorb into one); otherwise it
-    /// must decide, and agree.
+    /// conformance suite). The tableau must decide every class, and agree.
     #[test]
     fn agrees_with_the_el_classifier() {
         use crate::api::classify;
@@ -183,29 +439,14 @@ mod tests {
             let ontology = parse_ofn(&body);
             let hierarchy = classify(&ontology).unwrap();
             let mut kb = load(&ontology).kb;
-            let (unfolder, _) = Unfolder::from_axioms(&mut kb.terms, &kb.tbox, None);
             let classes: Vec<_> = kb.classes().map(|(id, iri)| (id, iri.clone())).collect();
-            let disjunctive = unfolder.general_len() > 0
-                || classes.iter().any(|&(id, _)| {
-                    let name = kb.terms.class(id);
-                    let not_name = kb.terms.not(name);
-                    [name, not_name].into_iter().any(|t| {
-                        unfolder
-                            .unfold(&kb.terms, t)
-                            .any(|b| matches!(kb.terms.get(b), crate::terms::Term::Or(_)))
-                    })
-                });
             for (id, iri) in classes {
                 let term = kb.terms.class(id);
                 let expected = !hierarchy.is_unsatisfiable(&iri);
-                match kb.is_satisfiable(term) {
-                    Ok(got) => {
-                        assert_eq!(got, expected, "{iri:?} in\n{body}");
-                        decided += 1;
-                        unsat += usize::from(!got);
-                    }
-                    Err(_) => assert!(disjunctive, "{iri:?} undecided in\n{body}"),
-                }
+                let got = kb.is_satisfiable(term).expect("EL is inside ALC");
+                assert_eq!(got, expected, "{iri:?} in\n{body}");
+                decided += 1;
+                unsat += usize::from(!got);
             }
         }
         assert!(

@@ -1,0 +1,57 @@
+//! Prints what the tableau says about the TBox of each `.ofn` file given, in the layout of
+//! `oracle/SatBatch.java` (Pellet's answers), so the two outputs can be compared with `diff`:
+//!   FILE TAB path
+//!   consistent TAB true|false|unsupported
+//!   unsat TAB class IRI            (sorted)
+//!   unsupported TAB class IRI      (the tableau declines this class)
+//! An ontology the loader could not fully translate prints `skipped` instead, since the
+//! answers would not be about the whole ontology.
+//! Usage: cargo run --release --example sat_dump FILE.ofn...
+use horned_owl::io::{ofn, ParserConfiguration};
+use horned_owl::model::RcStr;
+use pellet::kb::load::load;
+use pellet::reasoner::Ontology;
+
+fn main() {
+    for path in std::env::args().skip(1) {
+        println!("FILE\t{path}");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let cfg = ParserConfiguration::<RcStr>::default();
+        let Ok((ontology, _)): Result<(Ontology, _), _> =
+            ofn::reader::read(&mut text.as_bytes(), cfg)
+        else {
+            println!("skipped\tparse");
+            continue;
+        };
+        let loaded = load(&ontology);
+        if let Some(w) = loaded.warnings.first() {
+            println!("skipped\t{}", w.message.replace('\n', " "));
+            continue;
+        }
+        let mut kb = loaded.kb;
+        match kb.is_consistent() {
+            Err(_) => println!("consistent\tunsupported"),
+            Ok(false) => println!("consistent\tfalse"),
+            Ok(true) => {
+                println!("consistent\ttrue");
+                let classes: Vec<_> = kb
+                    .classes()
+                    .map(|(id, iri)| (id, iri.to_string()))
+                    .collect();
+                let mut lines = Vec::new();
+                for (id, iri) in classes {
+                    let term = kb.terms.class(id);
+                    match kb.is_satisfiable(term) {
+                        Ok(true) => {}
+                        Ok(false) => lines.push(format!("unsat\t{iri}")),
+                        Err(_) => lines.push(format!("unsupported\t{iri}")),
+                    }
+                }
+                lines.sort();
+                for l in lines {
+                    println!("{l}");
+                }
+            }
+        }
+    }
+}

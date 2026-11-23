@@ -168,14 +168,26 @@ impl<A: ForIRI> KnowledgeBase<A> {
         axioms
     }
 
-    /// Is the class expression `c` satisfiable with respect to the TBox? Builds the unfolding
-    /// TBox on each call; caching it waits for the DL reasoner object. The ranges and domains it absorbs
-    /// are not given to the role box yet (TASK-112), and domain absorption is off, so no axiom is lost.
-    /// `Err` while the tableau lacks rules for `c` (TASK-68).
+    /// Is the class expression `c` satisfiable with respect to the TBox and role box? Builds the
+    /// unfolding TBox on each call; caching it waits for the DL reasoner object. `Err` for what
+    /// the tableau has no rules for yet (see [`session::is_satisfiable`]). Axioms the loader
+    /// skipped with a warning are not part of the KB, so the answer holds for the loaded part.
     pub fn is_satisfiable(&mut self, c: TermId) -> Result<bool, Unsupported> {
-        let (unfolder, _ranges) = Unfolder::from_axioms(&mut self.terms, &self.tbox, None);
+        // Domain absorption stays off until the role box takes the domains (TASK-112), so none are lost.
+        let (unfolder, absorbed) = Unfolder::from_axioms(&mut self.terms, &self.tbox, None);
+        let roles = self.prepare_roles();
         let c = self.terms.nnf(c);
-        session::is_satisfiable(&self.terms, &unfolder, c)
+        session::is_satisfiable(&self.terms, &unfolder, &roles, &absorbed.ranges, c)
+    }
+
+    /// Is the ontology consistent? Only the TBox and role box are reasoned over: with
+    /// assertions or nominals this is `Err` until the ABox rules exist (TASK-26).
+    pub fn is_consistent(&mut self) -> Result<bool, Unsupported> {
+        if !self.abox.is_empty() || self.has_nominal_expressions {
+            return Err(Unsupported("consistency with individuals".into()));
+        }
+        let top = self.terms.top();
+        self.is_satisfiable(top)
     }
 
     /// Individuals in registration order, named and anonymous.
