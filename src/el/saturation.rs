@@ -203,7 +203,7 @@ impl Classifier<'_> {
                 id
             }
             Term::Some(p, filler) => {
-                if matches!(p, RoleExpr::Inverse(_)) {
+                if p.is_inverse() {
                     return Err(NotEl(format!("inverse role in restriction {term:?}")));
                 }
                 // The range of p is part of every filler: rewrite to that.

@@ -146,12 +146,14 @@ impl Branch {
         }
     }
 
-    /// Record why the alternative being tried failed (Pellet `setLastClash`).
-    fn set_last_clash(&mut self, ds: &DepSet) {
+    /// Record why the alternative being tried failed (Pellet `setLastClash`) and move on to
+    /// the next.
+    fn fail_alternative(&mut self, ds: &DepSet) {
         self.combined_clash = self.combined_clash.union(ds);
         if let Some(slot) = self.failed.get_mut(self.try_next) {
             *slot = ds.clone();
         }
+        self.try_next += 1;
     }
 }
 
@@ -167,14 +169,26 @@ impl Completion<'_> {
             .ds
             .clone();
         let branch = self.branch_mut(index);
-        branch.set_last_clash(&clash_ds);
-        branch.try_next += 1;
+        branch.fail_alternative(&clash_ds);
         if branch.try_next < branch.try_count() {
-            let mark = branch.mark;
-            self.graph_mut().restore(mark);
-            self.graph_mut().clear_clash();
+            self.undo_alternative(index);
         }
         self.try_branch(index)
+    }
+
+    /// Return the graph to the state before branch `index` first tried anything and clear the
+    /// clash, so that its next alternative starts afresh.
+    fn undo_alternative(&mut self, index: usize) {
+        let mark = self.branches()[index].mark;
+        self.graph_mut().restore(mark);
+        self.graph_mut().clear_clash();
+    }
+
+    /// The alternative being tried by branch `index` alone caused the clash `clash_ds`: undo it
+    /// and move on to the next.
+    pub(super) fn abandon_alternative(&mut self, index: usize, clash_ds: &DepSet) {
+        self.undo_alternative(index);
+        self.branch_mut(index).fail_alternative(clash_ds);
     }
 
     /// Try the current alternative of branch `index` (Pellet `Branch.tryNext`). If none is left

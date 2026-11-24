@@ -103,24 +103,22 @@ fn is_bottom(terms: &Terms, t: TermId) -> bool {
     }
 }
 
-fn is_inverse(r: &RoleExpr) -> bool {
-    matches!(r, RoleExpr::Inverse(_))
-}
-
 /// Whether a role axiom mentions an inverse role.
 fn has_inverse(axiom: &RoleAxiom) -> bool {
     match axiom {
         RoleAxiom::SubRole { sub, sup } | RoleAxiom::EquivalentRoles(sub, sup) => {
-            is_inverse(sub) || is_inverse(sup)
+            sub.is_inverse() || sup.is_inverse()
         }
-        RoleAxiom::SubRoleChain { chain, sup } => is_inverse(sup) || chain.iter().any(is_inverse),
-        RoleAxiom::Disjoint(r, s) => is_inverse(r) || is_inverse(s),
+        RoleAxiom::SubRoleChain { chain, sup } => {
+            sup.is_inverse() || chain.iter().any(|r| r.is_inverse())
+        }
+        RoleAxiom::Disjoint(r, s) => r.is_inverse() || s.is_inverse(),
         RoleAxiom::Transitive(r)
         | RoleAxiom::Reflexive(r)
         | RoleAxiom::Irreflexive(r)
         | RoleAxiom::Asymmetric(r)
-        | RoleAxiom::Functional(r) => is_inverse(r),
-        RoleAxiom::Domain { role, .. } | RoleAxiom::Range { role, .. } => is_inverse(role),
+        | RoleAxiom::Functional(r) => r.is_inverse(),
+        RoleAxiom::Domain { role, .. } | RoleAxiom::Range { role, .. } => role.is_inverse(),
     }
 }
 
@@ -220,7 +218,7 @@ pub fn el_expressivity<A: ForIRI>(
     for assertion in kb.abox.iter() {
         match assertion {
             Assertion::Class { class, .. } => not_el_term(&kb.terms, *class)?,
-            Assertion::Role { role, .. } if is_inverse(role) => {
+            Assertion::Role { role, .. } if role.is_inverse() => {
                 return Err(NotEl("inverse roles are not EL".into()));
             }
             _ => {}

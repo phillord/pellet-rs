@@ -171,29 +171,33 @@ impl<'a> Blocking<'a> {
         })
     }
 
+    /// What equality and double blocking read; `None` for subset blocking.
+    fn context(&self) -> Option<Context<'a>> {
+        match *self {
+            Blocking::Subset => None,
+            Blocking::Equality(context) | Blocking::Double(context) => Some(context),
+        }
+    }
+
     /// Whether `blocker` may block `blocked`.
     fn blocks(&self, graph: &Graph, blocked: &Blocked, blocker: NodeId) -> bool {
-        subset(graph, blocked.node, blocker)
-            && match self {
-                Blocking::Subset => true,
-                Blocking::Equality(Context { terms, roles }) => {
-                    block2(graph, terms, roles, blocked, blocker)
-                }
-                Blocking::Double(Context { terms, roles }) => {
-                    block2(graph, terms, roles, blocked, blocker)
-                        && block4(graph, terms, roles, blocked, blocker)
-                        && (block3(graph, terms, roles, blocked, blocker)
-                            || block5(graph, terms, blocked, blocker))
-                }
-            }
+        if !subset(graph, blocked.node, blocker) {
+            return false;
+        }
+        let Some(Context { terms, roles }) = self.context() else {
+            return true;
+        };
+        block2(graph, terms, roles, blocked, blocker)
+            && (!matches!(self, Blocking::Double(_))
+                || (block4(graph, terms, roles, blocked, blocker)
+                    && (block3(graph, terms, roles, blocked, blocker)
+                        || block5(graph, terms, blocked, blocker))))
     }
 
     /// The roles of the edges from `parent` to `x` and their super-roles; empty unless the
     /// condition looks at them.
     fn incoming_roles(&self, graph: &Graph, x: NodeId, parent: NodeId) -> Vec<RoleExpr> {
-        let (Blocking::Equality(Context { roles, .. }) | Blocking::Double(Context { roles, .. })) =
-            self
-        else {
+        let Some(Context { roles, .. }) = self.context() else {
             return Vec::new();
         };
         let mut incoming = Vec::new();

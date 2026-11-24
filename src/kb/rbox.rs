@@ -85,10 +85,9 @@ impl RoleAxioms {
 /// inverse-functional role, and passed down to its sub-roles (Pellet `RBox.prepare`, which keeps
 /// `isFunctional`, `isInverseFunctional` and the maximal functional super-roles).
 ///
-/// Not yet covered, deferred to the DL phase with the loader:
-/// symmetric, irreflexive, asymmetric and disjoint roles, simplicity
-/// checks, role automata (`fsm`) and dependency tracking. As in Pellet,
-/// reflexivity is not propagated to super-roles.
+/// Irreflexive and asymmetric roles pass down to sub-roles, disjointness to the sub-roles of both
+/// sides (TASK-20). Not covered: simplicity checks, role automata (`fsm`) and dependency
+/// tracking. As in Pellet, reflexivity is not propagated to super-roles.
 #[derive(Clone, Debug, Default)]
 pub struct RoleBox {
     subs: Vec<Vec<RoleExpr>>,
@@ -445,7 +444,7 @@ impl RoleBox {
         self.subs
             .iter()
             .step_by(2)
-            .any(|subs| subs.iter().any(|r| matches!(r, RoleExpr::Inverse(_))))
+            .any(|subs| subs.iter().any(|r| r.is_inverse()))
             || self.functional.iter().skip(1).step_by(2).any(|&f| f)
     }
 

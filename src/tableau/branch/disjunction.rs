@@ -14,7 +14,6 @@ use super::{Branch, Kind};
 use crate::tableau::clash::Clash;
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
-use crate::tableau::graph::Restore;
 use crate::terms::{Term, TermId, Terms};
 
 /// What the failure counts of a branch's alternatives are kept under. Pellet keys both by the
@@ -92,7 +91,7 @@ impl Completion<'_> {
             else {
                 unreachable!("not a disjunction branch")
             };
-            let (number, k, mark) = (branch.number, branch.try_next, branch.mark);
+            let (number, k) = (branch.number, branch.try_next);
             let (disjuncts, failed) = (disjuncts.clone(), branch.failed.clone());
             let last = k == disjuncts.len() - 1;
             let ds = if last {
@@ -123,12 +122,8 @@ impl Completion<'_> {
             let (branch, stats) = self.branch_with_stats(index);
             branch.count_failure(stats);
             if !last && clash_ds.contains(number) {
-                // This alternative alone caused the clash: undo it and move on.
-                self.graph_mut().restore(mark);
-                self.graph_mut().clear_clash();
-                let branch = self.branch_mut(index);
-                branch.set_last_clash(&clash_ds);
-                branch.try_next += 1;
+                // This alternative alone caused the clash.
+                self.abandon_alternative(index, &clash_ds);
             } else {
                 let clash = Clash::atomic(node, clash_ds.union(&ds), d);
                 self.graph_mut().replace_clash(clash);
@@ -158,7 +153,7 @@ fn preferred_disjunct(terms: &Terms, disjuncts: &[TermId]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tableau::graph::{Graph, NodeId};
+    use crate::tableau::graph::{Graph, NodeId, Restore};
     use crate::terms::{ClassId, RoleExpr, RoleId};
 
     #[test]

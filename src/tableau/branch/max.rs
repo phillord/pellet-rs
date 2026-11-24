@@ -6,7 +6,6 @@
 use super::Kind;
 use crate::tableau::clash::{Clash, ClashKind};
 use crate::tableau::completion::strategy::Completion;
-use crate::tableau::graph::Restore;
 
 impl Completion<'_> {
     /// Try the pairs of the max branch `index` from the current one: merge the pair, and if that
@@ -25,7 +24,7 @@ impl Completion<'_> {
             unreachable!("not a max branch")
         };
         let (node, role, n, filler, pairs) = (*node, *role, *n, *filler, pairs.clone());
-        let (number, mark) = (branch.number, branch.mark);
+        let number = branch.number;
         // Like Pellet the set grows over the alternatives, a little more than each needs.
         let mut ds = branch.term_ds.clone();
         while self.branches()[index].try_next < pairs.len() {
@@ -80,12 +79,8 @@ impl Completion<'_> {
             if !clash_ds.contains(number) {
                 return;
             }
-            // This merge alone caused the clash: undo it and move on.
-            self.graph_mut().restore(mark);
-            self.graph_mut().clear_clash();
-            let branch = self.branch_mut(index);
-            branch.set_last_clash(&clash_ds);
-            branch.try_next += 1;
+            // This merge alone caused the clash.
+            self.abandon_alternative(index, &clash_ds);
         }
         let combined = self.branches()[index].combined_clash.without(number);
         let clash = Clash::new(node, ClashKind::MaxCard { role, n }, combined);

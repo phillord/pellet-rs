@@ -44,6 +44,11 @@ impl RoleExpr {
         }
     }
 
+    /// Whether this is an inverse expression.
+    pub fn is_inverse(self) -> bool {
+        matches!(self, RoleExpr::Inverse(_))
+    }
+
     /// The underlying named role.
     pub fn role(self) -> RoleId {
         match self {
@@ -129,13 +134,13 @@ impl Summary {
     fn note(&mut self, term: &Term) {
         match term {
             Term::Some(r, _) | Term::All(r, _) | Term::SelfRestriction(r) => {
-                self.inverse_restriction |= matches!(r, RoleExpr::Inverse(_));
+                self.inverse_restriction |= r.is_inverse();
             }
             Term::AllChain(chain, _) => {
-                self.inverse_restriction |= chain.iter().any(|r| matches!(r, RoleExpr::Inverse(_)));
+                self.inverse_restriction |= chain.iter().any(|r| r.is_inverse());
             }
             Term::Min(_, r, f) | Term::Max(_, r, f) => {
-                self.inverse_restriction |= matches!(r, RoleExpr::Inverse(_));
+                self.inverse_restriction |= r.is_inverse();
                 self.number_restriction = true;
                 self.qualified_number_restriction |= *f != Terms::TOP;
             }

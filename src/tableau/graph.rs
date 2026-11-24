@@ -889,6 +889,19 @@ impl Graph {
         out
     }
 
+    /// The distinct `role`-neighbours of `n` that have `c` (Pellet `EdgeList.getFilteredNeighbors`).
+    pub fn r_neighbors_with_type(
+        &self,
+        roles: &impl RoleHierarchy,
+        n: NodeId,
+        role: RoleExpr,
+        c: TermId,
+    ) -> Vec<NodeId> {
+        let mut neighbors = self.r_neighbors(roles, n, role);
+        neighbors.retain(|&y| self.node(y).has_type(c));
+        neighbors
+    }
+
     /// Pellet `hasSuccessor`: an edge from `n` to `to`, whatever its role.
     pub fn has_successor(&self, n: NodeId, to: NodeId) -> bool {
         self.edges_to(n, to).next().is_some()

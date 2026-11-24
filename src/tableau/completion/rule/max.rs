@@ -49,24 +49,6 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
     }
 }
 
-/// The `role`-neighbours of `x` along `edges` that have `filler`, each once, in edge order
-/// (Pellet `EdgeList.getFilteredNeighbors`).
-fn filtered_neighbors(
-    c: &Completion<'_>,
-    x: NodeId,
-    edges: &[EdgeId],
-    filler: TermId,
-) -> Vec<NodeId> {
-    let mut found: Vec<NodeId> = Vec::new();
-    for &e in edges {
-        let y = c.graph().edge(e).neighbor(x).expect("incident edge");
-        if c.graph().node(y).has_type(filler) && !found.contains(&y) {
-            found.push(y);
-        }
-    }
-    found
-}
-
 /// One step of the max rule for `max(k, role, filler)` at `x` (Pellet `applyMaxRule` with a
 /// count): clash if `k` is 0 and there is a neighbour, otherwise open a branch over the pairs
 /// that could be merged. True if the merge of one pair cannot be enough, so the rule must run
@@ -80,7 +62,7 @@ fn merge_excess(
     ds: &DepSet,
 ) -> bool {
     let edges: Vec<EdgeId> = c.graph().r_neighbor_edges(c.roles(), x, role).collect();
-    let neighbors = filtered_neighbors(c, x, &edges, filler);
+    let neighbors = c.graph().r_neighbors_with_type(c.roles(), x, role, filler);
     let found = neighbors.len();
     if k == 0 && found > 0 {
         let mut clash_ds = ds.clone();
@@ -183,7 +165,7 @@ fn merge_neighbors(
     if edges.len() <= 1 {
         return;
     }
-    let neighbors = filtered_neighbors(c, x, &edges, filler);
+    let neighbors = c.graph().r_neighbors_with_type(c.roles(), x, role, filler);
     if neighbors.len() <= 1 {
         return;
     }
