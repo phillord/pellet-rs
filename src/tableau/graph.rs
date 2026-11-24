@@ -15,9 +15,12 @@
 //! `isSubRoleOf`, so queries here take a [`RoleHierarchy`].
 //!
 //! Not here, because they need the TBox and belong with the strategy: `mergeTo` (copying a
-//! merged node's types and edges, in `completion::merge`), top and bottom role handling in
-//! `addEdge`, and the clash for a negated self restriction (TASK-20). Literals carry no datatype
-//! value yet (TASK-22, 23).
+//! merged node's types and edges, in `completion::merge`) and the clash for a negated self
+//! restriction (`completion::rule::role_properties`). Top and bottom roles get no special case in
+//! `add_edge`: the top role is a real, reflexive super-role of every role, and the bottom role has
+//! range `Nothing`, so its edge clashes (`KnowledgeBase::built_in_role_axioms`). Pellet's
+//! `getMaxCard`, `getMinCard` and `hasObviousType` have no caller yet (guess rule, TASK-19;
+//! instance checks). Literals carry no datatype value yet (TASK-22, 23).
 
 use std::collections::{BTreeMap, HashMap};
 
