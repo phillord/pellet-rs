@@ -96,12 +96,16 @@ impl<'a> Blocking<'a> {
     /// ancestors are recomputed first: dynamic blocking can have changed an ancestor's since
     /// the node was looked at, and a successor of a blocked node is blocked.
     pub fn update(&self, graph: &mut Graph, x: NodeId) -> bool {
+        if graph.blocking_is_current(x) {
+            return graph.node(x).is_blocked();
+        }
         let parent_blocked = match graph.node(x).parent() {
             Some(p) if !graph.node(x).is_root() => self.update(graph, p),
             _ => false,
         };
         let blocked = self.blocked_given(graph, x, |_| parent_blocked);
         graph.set_blocked(x, blocked);
+        graph.mark_blocking_checked(x);
         blocked
     }
 
@@ -210,7 +214,9 @@ impl<'a> Blocking<'a> {
 /// Whether every concept of `x` is also at `blocker` (Pellet `Block1`).
 fn subset(graph: &Graph, x: NodeId, blocker: NodeId) -> bool {
     let (blocked, candidate) = (graph.node(x).label(), graph.node(blocker).label());
-    blocked.len() <= candidate.len() && blocked.types().all(|c| candidate.contains(c))
+    blocked.len() <= candidate.len()
+        && blocked.signature() & !candidate.signature() == 0
+        && blocked.types().all(|c| candidate.contains(c))
 }
 
 /// Pellet `Block2`: a universal restriction at the blocker that the blocked node would send back

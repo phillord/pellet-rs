@@ -374,6 +374,12 @@ pub struct Graph {
     named: HashMap<IndividualId, NodeId>,
     clash: Option<Clash>,
     trail: Vec<Undo>,
+    /// Counts every change that can alter what blocking sees (not a rule cursor), and every
+    /// restore. It is not on the trail: it only ever grows, so a stored value never matches a
+    /// later state by accident.
+    version: u64,
+    /// Per node, the [`Graph::version`] at which its blocked flag was last brought up to date.
+    blocking_checked: Vec<u64>,
 }
 
 impl Graph {
@@ -397,6 +403,9 @@ impl Restore for Graph {
             mark.0 <= self.trail.len(),
             "restore to a mark from the future"
         );
+        if self.trail.len() > mark.0 {
+            self.version += 1;
+        }
         while self.trail.len() > mark.0 {
             let undo = self.trail.pop().expect("length checked");
             self.undo(undo);
@@ -407,6 +416,26 @@ impl Restore for Graph {
 impl Graph {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn record(&mut self, undo: Undo) {
+        self.version += 1;
+        self.trail.push(undo);
+    }
+
+    /// Whether nothing blocking can see has changed since `n`'s blocked flag was last marked
+    /// as up to date with [`Graph::mark_blocking_checked`].
+    pub fn blocking_is_current(&self, n: NodeId) -> bool {
+        self.blocking_checked.get(n.0 as usize) == Some(&self.version)
+    }
+
+    /// Record that `n`'s blocked flag is right for the graph as it is now.
+    pub fn mark_blocking_checked(&mut self, n: NodeId) {
+        let i = n.0 as usize;
+        if self.blocking_checked.len() <= i {
+            self.blocking_checked.resize(i + 1, 0);
+        }
+        self.blocking_checked[i] = self.version;
     }
 
     /// Number of nodes.
@@ -482,7 +511,7 @@ impl Graph {
             assert!(old.is_none(), "adding a node twice");
         }
         self.nodes.push(node);
-        self.trail.push(Undo::NewNode);
+        self.record(Undo::NewNode);
         id
     }
 
@@ -545,7 +574,7 @@ impl Graph {
         if let NodeKind::Individual { blocked: b, .. } = &mut node.kind {
             if *b != blocked {
                 let old = std::mem::replace(b, blocked);
-                self.trail.push(Undo::SetBlocked(n, old));
+                self.record(Undo::SetBlocked(n, old));
             }
         }
     }
@@ -577,7 +606,7 @@ impl Graph {
             .find_not(c)
             .and_then(|neg| node.depends(neg).map(|d| (neg, d.union(&ds))));
         self.node_mut(n).label.insert(c, bucket, ds.clone());
-        self.trail.push(Undo::AddType(n, c, bucket));
+        self.record(Undo::AddType(n, c, bucket));
         if let Some((neg, clash_ds)) = clash {
             let positive = if matches!(terms.get(neg), Term::Not(_)) {
                 c
@@ -637,7 +666,7 @@ impl Graph {
         self.edges.push(Edge { from, to, role, ds });
         self.node_mut(from).out.push(id);
         self.node_mut(to).inn.push(id);
-        self.trail.push(Undo::NewEdge);
+        self.record(Undo::NewEdge);
         self.set_apply_next(from, Bucket::Max, 0);
         if self.node(to).is_individual() {
             self.set_apply_next(to, Bucket::Max, 0);
@@ -715,7 +744,7 @@ impl Graph {
         node.merged_to = Some(b);
         node.merge_deps = ds;
         self.node_mut(b).merged.push(a);
-        self.trail.push(Undo::SetSame(a));
+        self.record(Undo::SetSame(a));
         true
     }
 
@@ -739,7 +768,7 @@ impl Graph {
         }
         self.node_mut(a).differents.insert(b, ds.clone());
         self.node_mut(b).differents.insert(a, ds);
-        self.trail.push(Undo::AddDifferent(a, b));
+        self.record(Undo::AddDifferent(a, b));
         true
     }
 
@@ -762,7 +791,7 @@ impl Graph {
             return;
         }
         self.node_mut(n).pruned = Some(ds.clone());
-        self.trail.push(Undo::Prune(n));
+        self.record(Undo::Prune(n));
         let out = self.node(n).out.clone();
         for e in out {
             let succ = self.edge(e).to;
@@ -777,7 +806,7 @@ impl Graph {
                     .position(|&x| x == e)
                     .expect("edge missing from the in-edges of its target");
                 self.node_mut(succ).inn.remove(pos);
-                self.trail.push(Undo::RemoveInEdge(succ, pos, e));
+                self.record(Undo::RemoveInEdge(succ, pos, e));
             } else {
                 self.prune(succ, ds);
             }
@@ -796,7 +825,7 @@ impl Graph {
             .position(|&x| x == e)
             .expect("edge missing from the out-edges of its source");
         self.node_mut(from).out.remove(pos);
-        self.trail.push(Undo::RemoveOutEdge(from, pos, e));
+        self.record(Undo::RemoveOutEdge(from, pos, e));
     }
 
     // ----- edge queries (Pellet `EdgeList` and `Individual.getR...`) -----

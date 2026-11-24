@@ -66,6 +66,13 @@ fn set_name(names: &mut Vec<i32>, id: u32, name: &str) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TermId(u32);
 
+impl TermId {
+    /// The position in the arena, for hashing into small summaries.
+    pub(crate) fn index(self) -> u32 {
+        self.0
+    }
+}
+
 /// The shape of a term; children are [`TermId`]s into the same arena.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Term {

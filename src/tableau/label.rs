@@ -64,6 +64,11 @@ impl Bucket {
 pub struct Label {
     depends: HashMap<TermId, DepSet>,
     buckets: [Vec<TermId>; Bucket::COUNT],
+    /// A bloom-style summary: bit `bit(c)` is set for each concept `c` held, so a label that is
+    /// not a subset of another shows up without looking at either's concepts.
+    signature: u64,
+    /// `signature` before each insertion, for [`Label::pop`].
+    earlier_signatures: Vec<u64>,
 }
 
 impl Label {
@@ -75,6 +80,12 @@ impl Label {
     /// The dependency set of the concept, if present.
     pub fn depends(&self, c: TermId) -> Option<&DepSet> {
         self.depends.get(&c)
+    }
+
+    /// The bloom summary of the concepts: if `a`'s signature has a bit that `b`'s lacks,
+    /// `a` is not a subset of `b`.
+    pub fn signature(&self) -> u64 {
+        self.signature
     }
 
     /// All concepts, in no particular order (Pellet `getTypes`).
@@ -99,6 +110,8 @@ impl Label {
     pub(crate) fn insert(&mut self, c: TermId, bucket: Option<Bucket>, ds: DepSet) {
         let old = self.depends.insert(c, ds);
         debug_assert!(old.is_none(), "concept added twice");
+        self.earlier_signatures.push(self.signature);
+        self.signature |= 1 << (c.index().wrapping_mul(0x9E37_79B9) >> 26);
         if let Some(b) = bucket {
             self.buckets[b as usize].push(c);
         }
@@ -107,6 +120,7 @@ impl Label {
     /// Undo of [`Label::insert`]; concepts are removed in reverse insertion order.
     pub(crate) fn pop(&mut self, c: TermId, bucket: Option<Bucket>) {
         self.depends.remove(&c);
+        self.signature = self.earlier_signatures.pop().expect("a concept to undo");
         if let Some(b) = bucket {
             let last = self.buckets[b as usize].pop();
             debug_assert_eq!(last, Some(c), "label undone out of order");
