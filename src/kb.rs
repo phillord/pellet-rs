@@ -80,7 +80,7 @@ struct Prepared {
     ranges: Vec<Range>,
     /// How many terms are closed under transitivity for `roles` (see
     /// [`session::is_satisfiable_closed`]).
-    transitivity_closed: usize,
+    chains_closed: usize,
 }
 
 impl<A: ForIRI> Default for KnowledgeBase<A> {
@@ -216,7 +216,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 unfolder,
                 roles: RoleBox::prepare(&role_axioms, self.role_count()),
                 ranges: absorbed.ranges,
-                transitivity_closed: 0,
+                chains_closed: 0,
             });
         }
     }
@@ -227,6 +227,11 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// the loader skipped with a warning are not part of the KB, so the answer holds for the
     /// loaded part.
     pub fn is_satisfiable(&mut self, c: TermId) -> Result<bool, Unsupported> {
+        // The top object property is reflexive and above every role, which asks for the
+        // all-values rule on every node (`applyAllValuesTop`); not ported.
+        if self.role_named(TOP_OBJECT_PROPERTY).is_some() {
+            return Err(Unsupported("the top object property".into()));
+        }
         self.ensure_prepared();
         let c = self.terms.nnf(c);
         let p = self.prepared.as_mut().expect("ensured");
@@ -236,7 +241,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             &p.roles,
             &p.ranges,
             c,
-            &mut p.transitivity_closed,
+            &mut p.chains_closed,
         )
     }
 

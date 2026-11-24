@@ -14,11 +14,12 @@ use crate::terms::{Term, TermId, Terms};
 /// Is `concept`, in negation normal form, satisfiable with respect to the TBox, the role box
 /// and the ranges the TBox absorbed?
 ///
-/// The rules cover SHIQ: ALC with sub-roles, domains and ranges, inverse and transitive roles,
-/// qualified number restrictions and functional roles. Anything else is `Unsupported` rather
-/// than answered wrongly: reflexive and chained roles up front, and nominals and self
-/// restrictions when a clash-free graph still holds one (an unavoidable clash is conclusive
-/// regardless, as ignoring a constraint can only hide a clash).
+/// The rules cover SRIQ: ALC with sub-roles, domains and ranges, inverse, transitive, reflexive,
+/// irreflexive, asymmetric and disjoint roles, role chains, `Self`, qualified number
+/// restrictions and functional roles. Anything else is `Unsupported` rather than answered
+/// wrongly: nominals when a clash-free graph still holds one (an unavoidable clash is conclusive
+/// regardless, as ignoring a constraint can only hide a clash), and role chains that are not
+/// regular.
 pub fn is_satisfiable(
     terms: &mut Terms,
     unfolder: &Unfolder,
@@ -31,7 +32,7 @@ pub fn is_satisfiable(
 
 /// [`is_satisfiable`] for a caller that tests many concepts against one role box: `closed`
 /// counts the terms already closed under transitivity (see
-/// [`all_values::close_under_transitivity`]) and must start at 0 for each role box.
+/// [`all_values::close_under_chains`]) and must start at 0 for each role box.
 pub fn is_satisfiable_closed(
     terms: &mut Terms,
     unfolder: &Unfolder,
@@ -40,16 +41,14 @@ pub fn is_satisfiable_closed(
     concept: TermId,
     closed: &mut usize,
 ) -> Result<bool, Unsupported> {
-    if let Some(what) = unsupported_roles(roles) {
-        return Err(Unsupported(what.into()));
-    }
-    all_values::close_under_transitivity(terms, roles, closed);
+    all_values::close_under_chains(terms, roles, closed)?;
     intern_complements(terms);
     let terms = &*terms;
     let mut graph = Graph::new();
     let root = graph.add_fresh_individual(terms, None, DepSet::independent());
     graph.set_concept_root(root, true);
     let mut completion = Completion::new(graph, terms, unfolder, roles, ranges);
+    completion.apply_universal_restrictions(root);
     completion.add_type(root, concept, DepSet::independent());
     if !completion.complete() {
         return Ok(false);
@@ -63,22 +62,9 @@ pub fn is_satisfiable_closed(
             .any(|c| !is_expanded(terms, c))
     });
     if unexpanded {
-        Err(Unsupported(
-            "satisfiability of nominals and self restrictions".into(),
-        ))
+        Err(Unsupported("satisfiability of nominals".into()))
     } else {
         Ok(true)
-    }
-}
-
-/// The first role feature outside what the rules handle, if any.
-fn unsupported_roles(roles: &RoleBox) -> Option<&'static str> {
-    if roles.has_role_chains() {
-        Some("role chains")
-    } else if roles.reflexive_roles().next().is_some() {
-        Some("reflexive roles")
-    } else {
-        None
     }
 }
 
@@ -103,11 +89,7 @@ fn intern_complements(terms: &mut Terms) {
 
 /// Whether the concept is one the rules give a meaning to.
 fn is_expanded(terms: &Terms, c: TermId) -> bool {
-    match terms.get(c) {
-        Term::Nominal(_) | Term::SelfRestriction(_) => false,
-        Term::Not(inner) => !matches!(terms.get(*inner), Term::SelfRestriction(_)),
-        _ => true,
-    }
+    !matches!(terms.get(c), Term::Nominal(_))
 }
 
 #[cfg(test)]
@@ -119,6 +101,9 @@ mod tests {
 
     const R: RoleExpr = RoleExpr::Named(RoleId(0));
     const S: RoleExpr = RoleExpr::Named(RoleId(1));
+    const T: RoleExpr = RoleExpr::Named(RoleId(2));
+    const U: RoleExpr = RoleExpr::Named(RoleId(3));
+    const P: RoleExpr = RoleExpr::Named(RoleId(4));
 
     struct Fx {
         t: Terms,
@@ -144,7 +129,7 @@ mod tests {
         fn sat_with(&mut self, role_axioms: &RoleAxioms, c: TermId) -> Result<bool, Unsupported> {
             let (u, absorbed) = Unfolder::from_axioms(&mut self.t, &self.axioms, None);
             let ranges = absorbed.ranges;
-            let roles = RoleBox::prepare(role_axioms, 3);
+            let roles = RoleBox::prepare(role_axioms, 5);
             let c = self.t.nnf(c);
             is_satisfiable(&mut self.t, &u, &roles, &ranges, c)
         }
@@ -362,13 +347,251 @@ mod tests {
         let all_up = f.t.all(R.inverse(), not_a);
         let c = f.t.and([up, all_up]);
         assert_eq!(f.sat_with(&transitive, c), Ok(false));
-        // Chains other than transitivity stay declined.
-        let mut chain = RoleAxioms::default();
-        chain.add(crate::kb::rbox::RoleAxiom::SubRoleChain {
+    }
+
+    fn axioms(list: impl IntoIterator<Item = crate::kb::rbox::RoleAxiom>) -> RoleAxioms {
+        let mut a = RoleAxioms::default();
+        list.into_iter().for_each(|x| a.add(x));
+        a
+    }
+
+    #[test]
+    fn self_restrictions_make_self_edges() {
+        use crate::kb::rbox::RoleAxiom::{Asymmetric, Disjoint, Irreflexive, SubRole};
+        let mut f = Fx::new();
+        let a = f.c(0);
+        let not_a = f.t.not(a);
+        let (own_r, own_s) = (f.t.self_restriction(R), f.t.self_restriction(S));
+        assert_eq!(f.sat(own_r), Ok(true));
+        // The self edge is an edge: universal restrictions reach the node itself.
+        let all_a = f.t.all(R, a);
+        let c = f.t.and([own_r, all_a, not_a]);
+        assert_eq!(f.sat(c), Ok(false));
+        // A neighbour of itself counts for an existential restriction.
+        let some_a = f.t.some(R, a);
+        let c = f.t.and([own_r, a, some_a]);
+        assert_eq!(f.sat(c), Ok(true));
+        // `not self` against `self`, directly and through a sub-role.
+        let not_own_r = f.t.not(own_r);
+        let c = f.t.and([own_r, not_own_r]);
+        assert_eq!(f.sat(c), Ok(false));
+        let not_own_s = f.t.not(own_s);
+        let c = f.t.and([own_r, not_own_s]);
+        assert_eq!(f.sat(c), Ok(true), "unrelated roles");
+        let below = axioms([SubRole { sub: R, sup: S }]);
+        assert_eq!(
+            f.sat_with(&below, c),
+            Ok(false),
+            "self(r), r <= s, not self(s)"
+        );
+        // Irreflexive, asymmetric and disjoint roles forbid it.
+        assert_eq!(f.sat_with(&axioms([Irreflexive(R)]), own_r), Ok(false));
+        assert_eq!(f.sat_with(&axioms([Irreflexive(S)]), own_r), Ok(true));
+        assert_eq!(f.sat_with(&axioms([Asymmetric(R)]), own_r), Ok(false));
+        assert_eq!(
+            f.sat_with(&axioms([Asymmetric(R.inverse())]), own_r),
+            Ok(false)
+        );
+        let both = f.t.and([own_r, own_s]);
+        assert_eq!(f.sat_with(&axioms([Disjoint(R, S)]), both), Ok(false));
+        assert_eq!(f.sat_with(&axioms([Disjoint(R, T)]), both), Ok(true));
+        // Irreflexivity passes down to sub-roles.
+        let down = axioms([SubRole { sub: S, sup: R }, Irreflexive(R)]);
+        assert_eq!(f.sat_with(&down, own_s), Ok(false));
+    }
+
+    #[test]
+    fn reflexive_roles_give_every_node_a_self_edge() {
+        use crate::kb::rbox::RoleAxiom::{Irreflexive, Reflexive, SubRole};
+        let mut f = Fx::new();
+        let (a, top) = (f.c(0), f.t.top());
+        let not_a = f.t.not(a);
+        let reflexive = axioms([Reflexive(R)]);
+        let (all_a, some_a) = (f.t.all(R, a), f.t.some(R, a));
+        let c = f.t.and([all_a, not_a]);
+        assert_eq!(f.sat(c), Ok(true));
+        assert_eq!(f.sat_with(&reflexive, c), Ok(false));
+        // Every node, not only the root: a successor over another role has one too.
+        let all_s_all_a = f.t.all(S, all_a);
+        let some_s_not_a = f.t.some(S, not_a);
+        let c = f.t.and([all_s_all_a, some_s_not_a]);
+        assert_eq!(f.sat(c), Ok(true));
+        assert_eq!(f.sat_with(&reflexive, c), Ok(false));
+        // A reflexive role meets its own existential and number restrictions by the self edge.
+        let c = f.t.and([a, some_a]);
+        assert_eq!(f.sat_with(&reflexive, c), Ok(true));
+        let (some_not_a, max1) = (f.t.some(R, not_a), f.t.max(1, R, top));
+        let c = f.t.and([a, some_not_a, max1]);
+        assert_eq!(f.sat(c), Ok(true));
+        assert_eq!(
+            f.sat_with(&reflexive, c),
+            Ok(false),
+            "the self edge is the one neighbour, and it is not not-A"
+        );
+        let max1_a = f.t.max(1, R, a);
+        let c = f.t.and([a, some_not_a, max1_a]);
+        assert_eq!(f.sat_with(&reflexive, c), Ok(true));
+        // Reflexive against irreflexive, also through a sub-role.
+        assert_eq!(
+            f.sat_with(&axioms([Reflexive(R), Irreflexive(R)]), a),
+            Ok(false)
+        );
+        let clash = axioms([Reflexive(S), SubRole { sub: S, sup: R }, Irreflexive(R)]);
+        assert_eq!(f.sat_with(&clash, a), Ok(false));
+        // An inverse of a reflexive role is reflexive.
+        let (all_up, not_a2) = (f.t.all(R.inverse(), a), not_a);
+        let c = f.t.and([all_up, not_a2]);
+        assert_eq!(f.sat_with(&reflexive, c), Ok(false));
+    }
+
+    #[test]
+    fn asymmetric_and_disjoint_roles_clash_on_edges() {
+        use crate::kb::rbox::RoleAxiom::{Asymmetric, Disjoint, EquivalentRoles, SubRole};
+        let mut f = Fx::new();
+        let (a, top) = (f.c(0), f.t.top());
+        let not_a = f.t.not(a);
+        // r is its own inverse and asymmetric: no r-edge can exist.
+        let some_r = f.t.some(R, top);
+        let symmetric = EquivalentRoles(R, R.inverse());
+        assert_eq!(f.sat_with(&axioms([symmetric.clone()]), some_r), Ok(true));
+        assert_eq!(
+            f.sat_with(&axioms([symmetric, Asymmetric(R)]), some_r),
+            Ok(false)
+        );
+        // r and s disjoint, both below t, t at most one: the r and s neighbours are one node.
+        let sub_t = [SubRole { sub: R, sup: T }, SubRole { sub: S, sup: T }];
+        let (some_r_a, some_s_not_a) = (f.t.some(R, a), f.t.some(S, not_a));
+        let max1 = f.t.max(1, T, top);
+        let c = f.t.and([some_r_a, some_s_not_a, max1]);
+        assert_eq!(
+            f.sat_with(&axioms(sub_t.clone()), c),
+            Ok(false),
+            "A and not A"
+        );
+        let (some_r, some_s) = (f.t.some(R, top), f.t.some(S, top));
+        let c = f.t.and([some_r, some_s, max1]);
+        assert_eq!(f.sat_with(&axioms(sub_t.clone()), c), Ok(true));
+        let with_disjoint = axioms([sub_t[0].clone(), sub_t[1].clone(), Disjoint(R, S)]);
+        assert_eq!(f.sat_with(&with_disjoint, c), Ok(false));
+        // Disjointness passes down to the sub-roles of either side.
+        let (some_u, some_p) = (f.t.some(U, top), f.t.some(P, top));
+        let c = f.t.and([some_u, some_p, max1]);
+        let low = axioms([
+            SubRole { sub: U, sup: R },
+            SubRole { sub: P, sup: S },
+            SubRole { sub: U, sup: T },
+            SubRole { sub: P, sup: T },
+            Disjoint(R, S),
+        ]);
+        assert_eq!(f.sat_with(&low, c), Ok(false));
+    }
+
+    #[test]
+    fn role_chains_propagate_universal_restrictions() {
+        use crate::kb::rbox::RoleAxiom::{SubRole, SubRoleChain};
+        let mut f = Fx::new();
+        let a = f.c(0);
+        let not_a = f.t.not(a);
+        // r o s <= t: an A at the end of an r-then-s path is a T-neighbour.
+        let some_s_a = f.t.some(S, a);
+        let path = f.t.some(R, some_s_a);
+        let all_t = f.t.all(T, not_a);
+        let c = f.t.and([path, all_t]);
+        let chain = axioms([SubRoleChain {
             chain: vec![R, S],
-            sup: S,
-        });
-        assert!(f.sat_with(&chain, c).is_err());
+            sup: T,
+        }]);
+        assert_eq!(f.sat(c), Ok(true));
+        assert_eq!(f.sat_with(&chain, c), Ok(false));
+        // Three roles.
+        let some_u_a = f.t.some(U, a);
+        let some_s_u = f.t.some(S, some_u_a);
+        let path3 = f.t.some(R, some_s_u);
+        let c3 = f.t.and([path3, all_t]);
+        let chain3 = axioms([SubRoleChain {
+            chain: vec![R, S, U],
+            sup: T,
+        }]);
+        assert_eq!(f.sat_with(&chain3, c3), Ok(false));
+        assert_eq!(
+            f.sat_with(&chain, c3),
+            Ok(true),
+            "r o s does not reach three steps"
+        );
+        // The inverse of a chain, s- o r- <= t-, seen from the end of the path.
+        let some_r_up = f.t.some(R.inverse(), a);
+        let up = f.t.some(S.inverse(), some_r_up);
+        let all_up = f.t.all(T.inverse(), not_a);
+        let c = f.t.and([up, all_up]);
+        assert_eq!(f.sat_with(&chain, c), Ok(false));
+        // A chain inside a chain, at its end: s o u <= p, r o p <= t. The restriction at the
+        // end of the first step is `all(p, C)`, which has the chain `s o u` in turn.
+        let nested = axioms([
+            SubRoleChain {
+                chain: vec![S, U],
+                sup: P,
+            },
+            SubRoleChain {
+                chain: vec![R, P],
+                sup: T,
+            },
+        ]);
+        assert_eq!(f.sat_with(&nested, c3), Ok(false));
+        let c_short = f.t.and([path, all_t]);
+        assert_eq!(f.sat_with(&nested, c_short), Ok(true));
+        // (At its start, p o u <= t with r o s <= p, a path r s u is missed, as it is by Pellet:
+        // only the chains of the role the restriction is over are looked at, one level deep.)
+        // r o s <= r: universal restrictions over r go on over s (one step: like Pellet, a second
+        // s after it is missed, as the restriction left on the neighbour is `all(s, C)`).
+        let reach = axioms([SubRoleChain {
+            chain: vec![R, S],
+            sup: R,
+        }]);
+        let one_s = f.t.some(R, some_s_a);
+        let all_r = f.t.all(R, not_a);
+        let c = f.t.and([all_r, one_s]);
+        assert_eq!(f.sat_with(&reach, c), Ok(false));
+        assert_eq!(f.sat(c), Ok(true));
+        // A sub-role of the chain's first role has the chain too.
+        let below = axioms([
+            SubRoleChain {
+                chain: vec![R, S],
+                sup: T,
+            },
+            SubRole { sub: U, sup: R },
+        ]);
+        let some_u_s_a = f.t.some(U, some_s_a);
+        let c = f.t.and([some_u_s_a, all_t]);
+        assert_eq!(f.sat_with(&below, c), Ok(false));
+    }
+
+    #[test]
+    fn infinite_models_with_chains_and_reflexive_roles_terminate() {
+        use crate::kb::rbox::RoleAxiom::{Reflexive, SubRoleChain, Transitive};
+        let mut f = Fx::new();
+        let (a, b) = (f.c(0), f.c(1));
+        // B is below some r-successor in B: an infinite path, which blocking cuts.
+        let some_r_b = f.t.some(R, b);
+        f.sub(b, some_r_b);
+        let ax = axioms([
+            Reflexive(S),
+            Transitive(R),
+            SubRoleChain {
+                chain: vec![R, S],
+                sup: R,
+            },
+            SubRoleChain {
+                chain: vec![S, R],
+                sup: R,
+            },
+        ]);
+        let all_a = f.t.all(R, a);
+        let c = f.t.and([b, all_a]);
+        assert_eq!(f.sat_with(&ax, c), Ok(true));
+        let not_a = f.t.not(a);
+        let some_not_a = f.t.some(R, not_a);
+        let c = f.t.and([b, all_a, some_not_a]);
+        assert_eq!(f.sat_with(&ax, c), Ok(false));
     }
 
     #[test]
@@ -597,12 +820,10 @@ mod tests {
     }
 
     #[test]
-    fn nominals_and_self_restrictions_are_declined() {
+    fn nominals_are_declined() {
         let mut f = Fx::new();
         let nominal = f.t.nominal(crate::terms::IndividualId(0));
         assert!(f.sat(nominal).is_err());
-        let own = f.t.self_restriction(R);
-        assert!(f.sat(own).is_err());
         // But a clash is conclusive whatever else the concept says.
         let mut g = Fx::new();
         let bottom = g.t.bottom();

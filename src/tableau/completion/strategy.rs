@@ -4,8 +4,8 @@
 //! [`Completion`] borrows the term arena, the TBox and the role box, owns the graph and the
 //! stack of branches, and runs the rules until no node has work left or a clash cannot be undone.
 //! The rules of SHIQ exist (unfolding, disjunction, some-values, min, max, choose, and
-//! all-values inside `add_type` and `add_edge`); the nominal and role-chain rules come with
-//! TASK-19 and TASK-20.
+//! all-values inside `add_type` and `add_edge`), the self rule and the role characteristics
+//! (TASK-20); the nominal rules come with TASK-19.
 
 use std::collections::VecDeque;
 
@@ -13,14 +13,14 @@ use crate::kb::rbox::RoleBox;
 use crate::tableau::blocking::Blocking;
 use crate::tableau::branch::{Branch, DisjunctStats};
 use crate::tableau::completion::rule::{
-    all_values, choose, disjunction, max, min, some_values, unfolding,
+    all_values, choose, disjunction, max, min, role_properties, some_values, unfolding,
 };
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::{Graph, Mark, NodeId, Restore};
 use crate::tableau::label::Bucket;
 use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
-use crate::terms::{RoleExpr, TermId, Terms};
+use crate::terms::{RoleExpr, Term, TermId, Terms};
 
 /// The buckets that make `expand` go round again before the existential and minimum rules ...
 const ATOMIC: [Bucket; 2] = [Bucket::Atom, Bucket::Or];
@@ -80,6 +80,12 @@ impl<'a> Completion<'a> {
             merging: false,
             merge_list: Vec::new(),
         }
+    }
+
+    /// Give a node the facts every node has (Pellet `applyUniversalRestrictions`): the self
+    /// edge of each reflexive role. `Top` is added by the graph when the node is made.
+    pub fn apply_universal_restrictions(&mut self, node: NodeId) {
+        role_properties::apply_universal_restrictions(self, node);
     }
 
     pub fn graph(&self) -> &Graph {
@@ -149,14 +155,30 @@ impl<'a> Completion<'a> {
             .graph
             .add_type(self.terms, self.roles, node, concept, ds)
         {
+            self.on_new_type(node, concept);
+        }
+    }
+
+    /// The rules that act on a concept when it arrives: all-values and the self rule, for each
+    /// conjunct of a conjunction (which the graph has already split into the label).
+    fn on_new_type(&mut self, node: NodeId, concept: TermId) {
+        if let Term::And(conjuncts) = self.terms.get(concept) {
+            for &conjunct in conjuncts.iter() {
+                self.on_new_type(node, conjunct);
+            }
+        } else {
             all_values::on_new_type(self, node, concept);
+            role_properties::on_new_type(self, node, concept);
         }
     }
 
     /// A new successor-to-be of `parent` (Pellet `createFreshIndividual`).
     pub fn add_fresh_individual(&mut self, parent: NodeId, ds: DepSet) -> NodeId {
-        self.graph
-            .add_fresh_individual(self.terms, Some(parent), ds)
+        let node = self
+            .graph
+            .add_fresh_individual(self.terms, Some(parent), ds);
+        self.apply_universal_restrictions(node);
+        node
     }
 
     /// Add the edge `from -role-> to` (Pellet `CompletionStrategy.addEdge`): the domain and
@@ -180,7 +202,15 @@ impl<'a> Completion<'a> {
         if self.is_dead(from, to) {
             return;
         }
+        role_properties::apply_disjointness(self, from, role, to, &ds);
         all_values::on_new_edge(self, from, role, to, &ds);
+        if self.is_dead(from, to) || !self.graph.node(to).is_individual() {
+            return;
+        }
+        role_properties::on_new_edge(self, from, role, to, &ds);
+        if !self.is_dead(from, to) {
+            role_properties::apply_disjointness(self, to, role.inverse(), from, &ds);
+        }
     }
 
     /// Whether the edge's ends have been merged away or the graph is closed.

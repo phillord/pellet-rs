@@ -50,7 +50,7 @@ impl Bucket {
             Term::And(_) => None,
             Term::Or(_) => Some(Bucket::Or),
             Term::Some(..) => Some(Bucket::Some),
-            Term::All(..) => Some(Bucket::All),
+            Term::All(..) | Term::AllChain(..) => Some(Bucket::All),
             Term::Min(..) => Some(Bucket::Min),
             Term::Max(..) => Some(Bucket::Max),
             Term::Nominal(_) => Some(Bucket::Nom),

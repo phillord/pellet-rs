@@ -15,6 +15,7 @@
 //! found by the downward search.
 
 use crate::kb::rbox::RoleBox;
+use crate::tableau::completion::rule::all_values;
 use crate::tableau::graph::{Graph, NodeId};
 use crate::tableau::label::Bucket;
 use crate::terms::{RoleExpr, Term, Terms};
@@ -214,8 +215,8 @@ fn subset(graph: &Graph, x: NodeId, blocker: NodeId) -> bool {
 
 /// Pellet `Block2`: a universal restriction at the blocker that the blocked node would send back
 /// up to its parent must already hold there. For `all(s, C)` that is `C` when the blocked node
-/// is an `s-` successor of its parent, and, for a transitive `t` below `s` when it is a `t-`
-/// successor, `all(t, C)`.
+/// is an `s-` successor of its parent, and, for a chain `a o rest <= s` (`t o t` for a transitive
+/// `t`) when it is an `a-` successor, `all(rest, C)`: see [`all_values::steps`].
 ///
 /// Not Pellet's `isBlockedByChain`, which reads the other way round: it refuses to block a `t-`
 /// successor at all, and otherwise asks the parent for `all(t, C)` whatever the edge, which
@@ -237,14 +238,15 @@ fn block2(
         .bucket(Bucket::All)
         .iter()
         .all(|&av| {
-            let Term::All(s, c) = *terms.get(av) else {
-                unreachable!("the all bucket holds universal restrictions")
-            };
-            (!blocked.incoming.contains(&s.inverse()) || parent.has_type(c))
-                && roles.transitive_sub_roles(s).all(|t| {
-                    !blocked.incoming.contains(&t.inverse())
-                        || terms.find_all(t, c).is_some_and(|all| parent.has_type(all))
-                })
+            let (chain, c) = terms
+                .universal(av)
+                .expect("the all bucket holds universal restrictions");
+            all_values::steps(roles, chain).all(|(first, rest)| {
+                !blocked.incoming.contains(&first.inverse())
+                    || terms
+                        .find_universal(&rest, c)
+                        .is_some_and(|all| parent.has_type(all))
+            })
         })
 }
 

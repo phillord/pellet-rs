@@ -1,0 +1,71 @@
+//! SROIQ role features through the public reasoner (TASK-20): `Self`, reflexive, irreflexive,
+//! asymmetric and disjoint roles and role chains, from ontology text to an answer.
+
+use horned_owl::io::{ofn, ParserConfiguration};
+use horned_owl::model::{Build, RcStr};
+use pellet::reasoner::{GoldStandardAdapter, Ontology, Reasoner};
+
+const NS: &str = "http://example.org/t#";
+
+fn parse(body: &str) -> Ontology {
+    let text = format!("Prefix(:=<{NS}>)\nOntology(<http://example.org/t>\n{body}\n)");
+    ofn::reader::read(
+        &mut text.as_bytes(),
+        ParserConfiguration::new(Build::<RcStr>::new()),
+    )
+    .unwrap()
+    .0
+}
+
+fn unsat(body: &str, class: &str) -> bool {
+    GoldStandardAdapter
+        .is_unsatisfiable(&parse(body), &format!("{NS}{class}"))
+        .unwrap()
+}
+
+#[test]
+fn self_and_role_characteristics_make_a_class_unsatisfiable() {
+    let own = "EquivalentClasses(:A ObjectHasSelf(:r))";
+    assert!(!unsat(own, "A"));
+    assert!(unsat(&format!("{own} IrreflexiveObjectProperty(:r)"), "A"));
+    assert!(unsat(&format!("{own} AsymmetricObjectProperty(:r)"), "A"));
+    assert!(unsat(
+        &format!("{own} SubObjectPropertyOf(:r :s) DisjointObjectProperties(:r :s)"),
+        "A"
+    ));
+    assert!(unsat(
+        &format!(
+            "{own} SubObjectPropertyOf(:r :s) SubClassOf(:A ObjectComplementOf(ObjectHasSelf(:s)))"
+        ),
+        "A"
+    ));
+}
+
+#[test]
+fn reflexive_roles_relate_everything_to_itself() {
+    let body = "ReflexiveObjectProperty(:r) SubClassOf(:A ObjectAllValuesFrom(:r :B)) \
+                SubClassOf(:A ObjectComplementOf(:B))";
+    assert!(unsat(body, "A"));
+    assert!(!unsat(
+        "SubClassOf(:A ObjectAllValuesFrom(:r :B)) SubClassOf(:A ObjectComplementOf(:B))",
+        "A"
+    ));
+}
+
+#[test]
+fn role_chains_carry_universal_restrictions_along_a_path() {
+    let chain = "SubObjectPropertyOf(ObjectPropertyChain(:r :s) :t) \
+                 SubClassOf(:X ObjectSomeValuesFrom(:r ObjectSomeValuesFrom(:s :B))) \
+                 SubClassOf(:X ObjectAllValuesFrom(:t ObjectComplementOf(:B)))";
+    assert!(unsat(chain, "X"));
+    assert!(!unsat(
+        &chain.replace("ObjectPropertyChain(:r :s)", "ObjectPropertyChain(:r :u)"),
+        "X"
+    ));
+    // A path of three roles, and the chain through a sub-role.
+    let long = "SubObjectPropertyOf(ObjectPropertyChain(:r :s :u) :t) \
+                SubObjectPropertyOf(:q :r) \
+                SubClassOf(:X ObjectSomeValuesFrom(:q ObjectSomeValuesFrom(:s ObjectSomeValuesFrom(:u :B)))) \
+                SubClassOf(:X ObjectAllValuesFrom(:t ObjectComplementOf(:B)))";
+    assert!(unsat(long, "X"));
+}

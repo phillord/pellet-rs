@@ -10,6 +10,7 @@ pub mod choose;
 pub mod disjunction;
 pub mod max;
 pub mod min;
+pub mod role_properties;
 pub mod some_values;
 pub mod unfolding;
 

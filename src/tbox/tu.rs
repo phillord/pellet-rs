@@ -247,6 +247,7 @@ fn collect_names(terms: &Terms, t: TermId, out: &mut HashSet<TermId>) {
         Term::Not(c)
         | Term::Some(_, c)
         | Term::All(_, c)
+        | Term::AllChain(_, c)
         | Term::Min(_, _, c)
         | Term::Max(_, _, c) => collect_names(terms, *c, out),
         Term::And(ops) | Term::Or(ops) => ops.iter().for_each(|&o| collect_names(terms, o, out)),

@@ -3,7 +3,7 @@
 
 usage: random_alc.py OUTDIR [COUNT] [SEED] [MAX_AXIOMS] [MODE]
 MAX_AXIOMS (default 7) raises the axiom count, which makes unsatisfiable classes more common.
-MODE is `alc` (default), `shi`, `card`, `shiq`, `func` or `shiqf`. With `shi` (TASK-18) the roles
+MODE is `alc` (default), `shi`, `card`, `shiq`, `func`, `shiqf` or `sroiq`. With `shi` (TASK-18) the roles
 also appear inverted (ObjectInverseOf) in restrictions, domains, ranges and SubObjectPropertyOf, and the
 role axioms TransitiveObjectProperty, SymmetricObjectProperty and InverseObjectProperties are
 added; files are named shi-NNN.ofn. With `card` (TASK-69) the class expressions also have min,
@@ -13,6 +13,11 @@ is `shi` and `card` together, with the number restrictions over the plain roles 
 (simple roles), files card-NNN and shiq-NNN. With `func` (TASK-126) the `card` mode also has
 FunctionalObjectProperty and InverseFunctionalObjectProperty axioms (and, being inverse-functional,
 already has inverse roles); `shiqf` is `shiq` with them; files func-NNN and shiqf-NNN.
+With `sroiq` (TASK-20) the roles r0 and r1 are simple and r2 is the complex one: restrictions
+use all three, inverted or not; ObjectHasSelf, ReflexiveObjectProperty, IrreflexiveObjectProperty,
+AsymmetricObjectProperty, SymmetricObjectProperty, DisjointObjectProperties (r0, r1 only, which
+must be simple), sub-roles r0, r1 below r2 and chains of two or three roles into r2 (regular: r2
+only at either end) are added; no number restrictions; files sroiq-NNN.
 Writes OUTDIR/MODE-NNN.ofn: TBox and role axioms only (SubClassOf, EquivalentClasses,
 DisjointClasses, SubObjectPropertyOf, ObjectPropertyDomain, ObjectPropertyRange) over classes
 C0..C4 and roles r0, r1, with class expressions as the mode allows, cyclic definitions included.
@@ -27,16 +32,62 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq"), mode
 shi = mode in ("shi", "shiq", "shiqf")
 card = mode in ("card", "shiq", "func", "shiqf")
 func = mode in ("func", "shiqf")
+sroiq = mode == "sroiq"
+nroles = 3 if sroiq else 2
 os.makedirs(out, exist_ok=True)
 
 
 def role():
-    r = ":r%d" % rng.randrange(2)
-    return "ObjectInverseOf(%s)" % r if shi and rng.randrange(3) == 0 else r
+    r = ":r%d" % rng.randrange(nroles)
+    return "ObjectInverseOf(%s)" % r if (shi or sroiq) and rng.randrange(3) == 0 else r
+
+
+def simple():
+    return ":r%d" % rng.randrange(2)
+
+
+def chain_axiom():
+    """A regular chain into r2: r2 only first or last (or both for r2 o r2), or neither."""
+    def end():
+        r = ":r%d" % rng.randrange(2)
+        return "ObjectInverseOf(%s)" % r if rng.randrange(4) == 0 else r
+    shape = rng.randrange(5)
+    if shape == 0:
+        roles = [end(), end()]
+    elif shape == 1:
+        roles = [end(), end(), end()]
+    elif shape == 2:
+        roles = [":r2", end()]
+    elif shape == 3:
+        roles = [end(), ":r2"]
+    else:
+        roles = [":r2", ":r2"]
+    return "SubObjectPropertyOf(ObjectPropertyChain(%s) :r2)" % " ".join(roles)
+
+
+def sroiq_axiom():
+    k = rng.randrange(11)
+    if k < 3:
+        return chain_axiom()
+    if k == 3:
+        return "SubObjectPropertyOf(%s :r2)" % simple()
+    if k == 4:
+        return "ReflexiveObjectProperty(:r%d)" % rng.randrange(3)
+    if k == 5:
+        return "IrreflexiveObjectProperty(%s)" % simple()
+    if k == 6:
+        return "AsymmetricObjectProperty(%s)" % simple()
+    if k == 7:
+        return "DisjointObjectProperties(:r0 :r1)"
+    if k == 8:
+        return "SymmetricObjectProperty(%s)" % simple()
+    if k == 9:
+        return "SubObjectPropertyOf(:r0 :r1)"
+    return "TransitiveObjectProperty(:r2)"
 
 
 def pair(depth):
@@ -56,7 +107,9 @@ def number(depth):
 
 
 def cls(depth):
-    k = rng.randrange((13 if card else 10) if depth else 3)
+    k = rng.randrange((13 if card else 11 if sroiq else 10) if depth else 3)
+    if sroiq and k == 10:
+        return "ObjectHasSelf(%s)" % simple()
     if k >= 10:
         return number(depth)
     if k < 3:
@@ -75,6 +128,9 @@ for n in range(count):
     axioms = []
     for _ in range(rng.randrange(2, max_axioms)):
         k = rng.randrange(15 if shi else 12)
+        if sroiq and rng.randrange(3) == 0:
+            axioms.append(sroiq_axiom())
+            continue
         if card and shi and k == 12:  # a transitive role is not simple, so no number restriction
             k = 13
         if func and rng.randrange(5) == 0:
@@ -101,7 +157,7 @@ for n in range(count):
             kind = rng.choice(["Domain", "Range"])
             axioms.append("ObjectProperty%s(%s %s)" % (kind, role(), cls(1)))
     decls = ["Declaration(Class(:C%d))" % i for i in range(5)]
-    decls += ["Declaration(ObjectProperty(:r%d))" % i for i in range(2)]
+    decls += ["Declaration(ObjectProperty(:r%d))" % i for i in range(nroles)]
     with open(os.path.join(out, "%s-%03d.ofn" % (mode, n)), "w") as f:
         f.write("Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t%d>\n" % n)
         f.write("\n".join(decls + axioms) + "\n)\n")

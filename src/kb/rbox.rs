@@ -25,6 +25,13 @@ pub enum RoleAxiom {
     EquivalentRoles(RoleExpr, RoleExpr),
     Transitive(RoleExpr),
     Reflexive(RoleExpr),
+    /// No individual is related to itself over the role.
+    Irreflexive(RoleExpr),
+    /// `r(a, b)` excludes `r(b, a)`.
+    Asymmetric(RoleExpr),
+    /// No pair is related over both roles; `DisjointObjectProperties(r1..rn)` is stored as
+    /// one axiom per pair.
+    Disjoint(RoleExpr, RoleExpr),
     /// At most one successor over the role; `InverseFunctionalObjectProperty(r)` is
     /// `Functional(r-)`.
     Functional(RoleExpr),
@@ -89,6 +96,11 @@ pub struct RoleBox {
     chains: Vec<Vec<Vec<RoleExpr>>>,
     transitive: Vec<bool>,
     reflexive: Vec<bool>,
+    irreflexive: Vec<bool>,
+    asymmetric: Vec<bool>,
+    /// For each role, the roles it is disjoint with, sorted: asserted, through inverses (the
+    /// inverses of a disjoint pair are disjoint), and down both sides' sub-roles.
+    disjoint: Vec<Vec<RoleExpr>>,
     functional: Vec<bool>,
     /// For a functional role, the most general functional roles above it (itself included).
     functional_supers: Vec<Vec<RoleExpr>>,
@@ -132,6 +144,9 @@ impl RoleBox {
         let mut direct_chains = vec![Vec::new(); n];
         let mut transitive = vec![false; n];
         let mut reflexive = vec![false; n];
+        let mut asserted_irreflexive = vec![false; n];
+        let mut asserted_asymmetric = vec![false; n];
+        let mut asserted_disjoint: Vec<(RoleExpr, RoleExpr)> = Vec::new();
         let mut asserted_functional = vec![false; n];
         let mut asserted_domains = vec![Vec::new(); n];
 
@@ -168,6 +183,16 @@ impl RoleBox {
                 RoleAxiom::Reflexive(r) => {
                     reflexive[index(*r)] = true;
                     reflexive[index(r.inverse())] = true;
+                }
+                RoleAxiom::Irreflexive(r) => asserted_irreflexive[index(*r)] = true,
+                // Pellet mirrors asymmetry onto the inverse in the second pass of `prepare`.
+                RoleAxiom::Asymmetric(r) => {
+                    asserted_asymmetric[index(*r)] = true;
+                    asserted_asymmetric[index(r.inverse())] = true;
+                }
+                RoleAxiom::Disjoint(r, s) => {
+                    asserted_disjoint.push((*r, *s));
+                    asserted_disjoint.push((r.inverse(), s.inverse()));
                 }
                 RoleAxiom::Functional(r) => asserted_functional[index(*r)] = true,
                 // A range of `r` is a domain of `r-`.
@@ -228,6 +253,27 @@ impl RoleBox {
             .map(|i| Self::maximal_functional(&supers[i], &subs, &functional))
             .collect();
 
+        // Irreflexivity and asymmetry pass down to sub-roles (third pass of `prepare`).
+        let down = |asserted: &[bool]| -> Vec<bool> {
+            (0..n)
+                .map(|i| supers[i].iter().any(|s| asserted[index(*s)]))
+                .collect()
+        };
+        let irreflexive = down(&asserted_irreflexive);
+        let asymmetric = down(&asserted_asymmetric);
+
+        // A disjoint pair holds for every pair of sub-roles, in both directions.
+        let mut disjoint = vec![Vec::new(); n];
+        for &(r, s) in &asserted_disjoint {
+            for &r2 in &subs[index(r)] {
+                for &s2 in &subs[index(s)] {
+                    disjoint[index(r2)].push(s2);
+                    disjoint[index(s2)].push(r2);
+                }
+            }
+        }
+        let disjoint = disjoint.into_iter().map(sorted).collect();
+
         let domains = (0..n)
             .map(|i| {
                 sorted(
@@ -245,6 +291,9 @@ impl RoleBox {
             chains,
             transitive,
             reflexive,
+            irreflexive,
+            asymmetric,
+            disjoint,
             functional,
             functional_supers,
             complex,
@@ -341,6 +390,22 @@ impl RoleBox {
     /// Asserted reflexive, or the inverse of a reflexive role.
     pub fn is_reflexive(&self, r: RoleExpr) -> bool {
         Self::flag(&self.reflexive, r)
+    }
+
+    /// Asserted irreflexive, or below an irreflexive role (not through an inverse: Pellet's
+    /// edge checks look at an edge from both ends instead).
+    pub fn is_irreflexive(&self, r: RoleExpr) -> bool {
+        Self::flag(&self.irreflexive, r)
+    }
+
+    /// Asserted asymmetric (or its inverse is), or below an asymmetric role.
+    pub fn is_asymmetric(&self, r: RoleExpr) -> bool {
+        Self::flag(&self.asymmetric, r)
+    }
+
+    /// The roles `r` is disjoint with.
+    pub fn disjoint_roles(&self, r: RoleExpr) -> &[RoleExpr] {
+        Self::get(&self.disjoint, r)
     }
 
     /// At most one `r`-successor, asserted or through a functional super-role or the inverse
@@ -451,6 +516,45 @@ mod tests {
             .map(|c| t.class(crate::terms::ClassId(c)))
             .last()
             .unwrap()
+    }
+
+    #[test]
+    fn irreflexive_and_asymmetric_pass_down_and_asymmetric_to_the_inverse() {
+        let b = prepare(
+            3,
+            vec![
+                sub(n(0), n(1)),
+                sub(n(1), n(2)),
+                RoleAxiom::Irreflexive(n(1)),
+                RoleAxiom::Asymmetric(n(1)),
+            ],
+        );
+        assert!(!b.is_irreflexive(n(2)) && !b.is_asymmetric(n(2)));
+        assert!(b.is_irreflexive(n(1)) && b.is_irreflexive(n(0)));
+        assert!(b.is_asymmetric(n(1)) && b.is_asymmetric(n(0)));
+        // Asymmetry is mirrored (Pellet's second pass); irreflexivity is not.
+        assert!(b.is_asymmetric(inv(1)) && b.is_asymmetric(inv(0)));
+        assert!(!b.is_irreflexive(inv(1)));
+        assert!(!b.is_asymmetric(inv(2)));
+    }
+
+    #[test]
+    fn disjoint_roles_are_symmetric_mirrored_and_pass_down_both_sides() {
+        let b = prepare(
+            4,
+            vec![
+                sub(n(2), n(0)),
+                sub(n(3), n(1)),
+                RoleAxiom::Disjoint(n(0), n(1)),
+            ],
+        );
+        assert_eq!(b.disjoint_roles(n(0)), [n(1), n(3)]);
+        assert_eq!(b.disjoint_roles(n(1)), [n(0), n(2)]);
+        assert_eq!(b.disjoint_roles(n(2)), [n(1), n(3)]);
+        assert_eq!(b.disjoint_roles(n(3)), [n(0), n(2)]);
+        assert_eq!(b.disjoint_roles(inv(2)), [inv(1), inv(3)]);
+        // A role with no axioms is disjoint with nothing.
+        assert!(prepare(1, vec![]).disjoint_roles(n(0)).is_empty());
     }
 
     #[test]

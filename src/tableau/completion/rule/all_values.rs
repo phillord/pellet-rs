@@ -1,76 +1,118 @@
 //! `AllValuesRule`: the universal restriction `all(s, C)` at a node puts `C` on each of its
 //! `s`-neighbours (edges seen from either end, so inverse roles need nothing more), and, for each
-//! transitive role `t` below `s`, `all(t, C)` on its `t`-neighbours.
+//! role chain `r1 o r2 o .. <= s`, `all(r2 o .., C)` on its `r1`-neighbours.
 //!
 //! It runs when either side is new: from [`Completion::add_type`] when the restriction arrives
 //! ([`on_new_type`]) and from [`Completion::add_edge`] when an edge arrives ([`on_new_edge`]).
 //! Pellet also re-runs it on every node after a restore; the undo trail makes that
 //! unnecessary, because a restore returns to a state the rule had already closed over.
 //!
-//! Transitivity is Pellet's chain `t o t` in `getSubRoleChains`. The propagated `all(t, C)` is
-//! looked up in the term arena, never created, so [`close_under_transitivity`] interns them
-//! before the tableau runs. Role chains beyond `t o t` and the top object property are not
-//! covered.
+//! Role chains are Pellet's: no automata. The restriction over a list of roles
+//! ([`Term::AllChain`], Pellet's `all(list, C)`) is what a chain leaves on the neighbour, and
+//! transitivity is the chain `t o t` in `getSubRoleChains`. The propagated terms are looked up in
+//! the term arena, never created, so [`close_under_chains`] interns them before the tableau runs.
+//!
+//! One deliberate difference: for a restriction over a list `r1 o rest` Pellet also applies the
+//! sub-role chains `a o b <= r1` of its first role, but with the filler `C` instead of
+//! `all(rest, C)`, which loses `rest` (a chain inside a chain). Here the result is
+//! `all(b o rest, C)`.
+//!
+//! Not covered: the top object property (the loader's caller declines it).
+
+use std::borrow::Cow;
 
 use crate::kb::rbox::RoleBox;
+use crate::reasoner::Unsupported;
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::NodeId;
 use crate::tableau::label::Bucket;
-use crate::terms::{RoleExpr, Term, TermId, Terms};
+use crate::terms::{RoleExpr, TermId, Terms};
 
-/// Intern `all(t, C)` for every `all(s, C)` and transitive role `t` below `s`, the concepts the
-/// rule propagates. Only the terms from index `*closed` on are looked at, and `*closed` is
-/// advanced past those: the terms before it were closed by an earlier call with the same role
-/// box (what is interned here is closed already, or by the next call).
-pub fn close_under_transitivity(terms: &mut Terms, roles: &RoleBox, closed: &mut usize) {
-    let end = terms.len();
-    for (s, filler) in terms.all_restrictions_from(*closed) {
-        for t in roles.transitive_sub_roles(s) {
-            terms.all(t, filler);
-        }
-    }
-    *closed = end;
-}
+/// How many terms closing a role box under its chains may add before it is called non-regular.
+const CLOSURE_LIMIT: usize = 200_000;
 
-/// What `all(role, filler)` puts on a neighbour over each role: `filler` over `role` itself and
-/// `all(t, filler)` over each transitive role `t` below it.
-fn consequences(c: &Completion<'_>, role: RoleExpr, filler: TermId) -> Vec<(RoleExpr, TermId)> {
-    let carried = c.roles().transitive_sub_roles(role).map(|t| {
-        let all = c
-            .terms()
-            .find_all(t, filler)
-            .expect("close_under_transitivity interned it");
-        (t, all)
+/// What `all(chain, C)` does at a node: to each neighbour over a role at or below the first of
+/// the pair, add `all(rest, C)` (just `C` when `rest` is empty). The pairs are the chain itself
+/// and, for each sub-role chain `a o tail <= first`, `a` with `tail o rest`.
+pub fn steps<'a>(
+    roles: &'a RoleBox,
+    chain: &'a [RoleExpr],
+) -> impl Iterator<Item = (RoleExpr, Cow<'a, [RoleExpr]>)> {
+    let (&first, rest) = chain.split_first().expect("a chain has a role");
+    let own = std::iter::once((first, Cow::Borrowed(rest)));
+    let below = roles.sub_role_chains(first).iter().map(move |sub| {
+        let (&a, tail) = sub.split_first().expect("a sub-role chain has roles");
+        let after = if rest.is_empty() {
+            Cow::Borrowed(tail)
+        } else {
+            Cow::Owned([tail, rest].concat())
+        };
+        (a, after)
     });
-    std::iter::once((role, filler)).chain(carried).collect()
+    own.chain(below)
 }
-/// A concept was added to `node`: apply any universal restriction in it (looking through
-/// conjunctions, which the graph has already split into the label).
-pub fn on_new_type(c: &mut Completion<'_>, node: NodeId, concept: TermId) {
-    match c.terms().get(concept) {
-        Term::All(role, filler) => {
-            let ds = c
-                .graph()
-                .node(node)
-                .depends(concept)
-                .expect("a concept just added has a set")
-                .clone();
-            apply(c, node, *role, *filler, &ds);
-        }
-        Term::And(conjuncts) => {
-            for &conjunct in conjuncts.iter() {
-                on_new_type(c, node, conjunct);
+
+/// Intern every restriction the rule can derive from the `all` terms from index `*closed` on
+/// (and, in turn, from those), and advance `*closed` past them: the terms before it were closed
+/// by an earlier call with the same role box. A chain that keeps producing new ones (a role box
+/// that is not regular) is declined.
+pub fn close_under_chains(
+    terms: &mut Terms,
+    roles: &RoleBox,
+    closed: &mut usize,
+) -> Result<(), Unsupported> {
+    let start = terms.len();
+    while *closed < terms.len() {
+        let end = terms.len();
+        for (chain, filler) in terms.universals_from(*closed) {
+            for (_, rest) in steps(roles, &chain) {
+                terms.all_chain(&rest, filler);
             }
         }
-        _ => {}
+        *closed = end;
+        if terms.len() - start > CLOSURE_LIMIT {
+            return Err(Unsupported("role chains that are not regular".into()));
+        }
+    }
+    Ok(())
+}
+
+/// What a universal restriction over `chain` puts on a neighbour over each role: the pairs of
+/// [`steps`] with the restriction looked up.
+fn consequences(
+    c: &Completion<'_>,
+    chain: &[RoleExpr],
+    filler: TermId,
+) -> Vec<(RoleExpr, bool, TermId)> {
+    steps(c.roles(), chain)
+        .map(|(first, rest)| {
+            let concept = c
+                .terms()
+                .find_universal(&rest, filler)
+                .expect("close_under_chains interned it");
+            (first, rest.is_empty(), concept)
+        })
+        .collect()
+}
+
+/// A concept was added to `node`: apply it if it is a universal restriction.
+pub fn on_new_type(c: &mut Completion<'_>, node: NodeId, concept: TermId) {
+    if let Some((chain, filler)) = c.terms().universal(concept) {
+        let ds = c
+            .graph()
+            .node(node)
+            .depends(concept)
+            .expect("a concept just added has a set")
+            .clone();
+        apply(c, node, chain, filler, &ds);
     }
 }
 
-/// `applyAllValues(x, av, ds)`: put `filler` on every `role`-neighbour of `x`, and `all(t, filler)`
-/// on every `t`-neighbour for the transitive roles `t` below `role`.
-fn apply(c: &mut Completion<'_>, x: NodeId, role: RoleExpr, filler: TermId, ds: &DepSet) {
-    for (over, concept) in consequences(c, role, filler) {
+/// `applyAllValues(x, av, ds)`: put what `all(chain, filler)` leaves on every neighbour of `x`
+/// over the first role of each step.
+fn apply(c: &mut Completion<'_>, x: NodeId, chain: &[RoleExpr], filler: TermId, ds: &DepSet) {
+    for (over, whole, concept) in consequences(c, chain, filler) {
         let targets: Vec<_> = c
             .graph()
             .r_neighbor_edges(c.roles(), x, over)
@@ -80,7 +122,10 @@ fn apply(c: &mut Completion<'_>, x: NodeId, role: RoleExpr, filler: TermId, ds: 
             })
             .collect();
         for (y, edge_ds) in targets {
-            c.add_type(y, concept, ds.union(&edge_ds));
+            // What is left of a chain only goes on to individuals.
+            if whole || c.graph().node(y).is_individual() {
+                c.add_type(y, concept, ds.union(&edge_ds));
+            }
             if c.graph().node(x).is_merged() {
                 return;
             }
@@ -103,12 +148,15 @@ fn along_edge(c: &mut Completion<'_>, subj: NodeId, pred: RoleExpr, obj: NodeId,
     let mut i = 0;
     while let Some(&av) = c.graph().node(subj).label().bucket(Bucket::All).get(i) {
         i += 1;
-        let Term::All(role, filler) = *c.terms().get(av) else {
-            unreachable!("the all bucket holds universal restrictions")
-        };
+        let (chain, filler) = c
+            .terms()
+            .universal(av)
+            .expect("the all bucket holds universal restrictions");
         let av_ds = c.graph().node(subj).dependency(av);
-        for (over, concept) in consequences(c, role, filler) {
-            if c.roles().is_sub_role_of(pred, over) {
+        for (over, whole, concept) in consequences(c, chain, filler) {
+            if c.roles().is_sub_role_of(pred, over)
+                && (whole || c.graph().node(obj).is_individual())
+            {
                 c.add_type(obj, concept, ds.union(&av_ds));
             }
         }

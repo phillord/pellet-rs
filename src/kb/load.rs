@@ -39,7 +39,6 @@ pub enum Coverage {
 pub fn coverage(kind: ComponentKind) -> Coverage {
     use ComponentKind::*;
     use Coverage::*;
-    const ROLE: &str = "role characteristics beyond EL wait for the DL phase";
     const ABOX: &str = "individual axioms beyond EL wait for the DL phase";
     const DATA: &str = "datatypes and data properties wait for the DL phase";
     match kind {
@@ -57,6 +56,9 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         | ObjectPropertyDomain
         | ObjectPropertyRange
         | ReflexiveObjectProperty
+        | IrreflexiveObjectProperty
+        | AsymmetricObjectProperty
+        | DisjointObjectProperties
         | TransitiveObjectProperty
         | FunctionalObjectProperty
         | FunctionalDataProperty
@@ -86,10 +88,6 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         // data axiom occurs. Those axioms stay deferred below, so the gate still declines them.
         DeclareDatatype => Ignored("a declared datatype has no logical content"),
         DeclareDataProperty => Ignored("a declared data property has no logical content"),
-
-        DisjointObjectProperties | IrreflexiveObjectProperty | AsymmetricObjectProperty => {
-            Deferred(ROLE)
-        }
 
         NegativeObjectPropertyAssertion | HasKey => Deferred(ABOX),
 
@@ -262,6 +260,22 @@ impl<A: ForIRI> Loader<A> {
             Component::ReflexiveObjectProperty(r) => {
                 let role = self.role_expr(&r.0);
                 self.kb.rbox.add(RoleAxiom::Reflexive(role));
+            }
+            Component::IrreflexiveObjectProperty(r) => {
+                let role = self.role_expr(&r.0);
+                self.kb.rbox.add(RoleAxiom::Irreflexive(role));
+            }
+            Component::AsymmetricObjectProperty(r) => {
+                let role = self.role_expr(&r.0);
+                self.kb.rbox.add(RoleAxiom::Asymmetric(role));
+            }
+            Component::DisjointObjectProperties(ax) => {
+                let rs: Vec<RoleExpr> = ax.0.iter().map(|r| self.role_expr(r)).collect();
+                for (i, &r) in rs.iter().enumerate() {
+                    for &s in &rs[i + 1..] {
+                        self.kb.rbox.add(RoleAxiom::Disjoint(r, s));
+                    }
+                }
             }
             Component::ObjectPropertyDomain(ax) => {
                 let role = self.role_expr(&ax.ope);
@@ -462,12 +476,12 @@ mod tests {
     use crate::terms::Term;
     use horned_owl::model::{
         ArcStr, AsymmetricObjectProperty, Build, ClassAssertion, DataProperty,
-        DeclareAnnotationProperty, DifferentIndividuals, DisjointClasses, DisjointUnion,
-        EquivalentClasses, EquivalentObjectProperties, FunctionalObjectProperty,
-        InverseFunctionalObjectProperty, InverseObjectProperties, Literal, MutableOntology,
-        ObjectPropertyAssertion, ObjectPropertyDomain, ObjectPropertyRange,
-        ReflexiveObjectProperty, SameIndividual, SubClassOf, SubObjectPropertyOf,
-        SymmetricObjectProperty, TransitiveObjectProperty,
+        DeclareAnnotationProperty, DifferentIndividuals, DisjointClasses, DisjointObjectProperties,
+        DisjointUnion, EquivalentClasses, EquivalentObjectProperties, FunctionalObjectProperty,
+        InverseFunctionalObjectProperty, InverseObjectProperties, IrreflexiveObjectProperty,
+        Literal, MutableOntology, NegativeObjectPropertyAssertion, ObjectPropertyAssertion,
+        ObjectPropertyDomain, ObjectPropertyRange, ReflexiveObjectProperty, SameIndividual,
+        SubClassOf, SubObjectPropertyOf, SymmetricObjectProperty, TransitiveObjectProperty,
     };
     use horned_owl::ontology::set::SetOntology;
 
@@ -701,7 +715,11 @@ mod tests {
         let b = b();
         let mut o = Onto::default();
         let r = ObjectPropertyExpression::ObjectProperty(b.object_property("http://e.org/r"));
-        o.insert(AsymmetricObjectProperty(r.clone()));
+        o.insert(NegativeObjectPropertyAssertion {
+            ope: r.clone(),
+            from: Individual::Named(b.named_individual("http://e.org/a")),
+            to: Individual::Named(b.named_individual("http://e.org/b")),
+        });
         o.insert(InverseObjectProperties(
             b.object_property("http://e.org/r"),
             b.object_property("http://e.org/s"),
@@ -712,7 +730,7 @@ mod tests {
         let l = load(&o);
         let mut kinds: Vec<_> = l.warnings.iter().map(|w| w.kind).collect();
         kinds.sort();
-        assert_eq!(kinds, vec![ComponentKind::AsymmetricObjectProperty,]);
+        assert_eq!(kinds, vec![ComponentKind::NegativeObjectPropertyAssertion]);
         assert!(l
             .warnings
             .iter()
@@ -923,6 +941,33 @@ mod tests {
     }
 
     #[test]
+    fn role_characteristics_and_disjoint_properties_load() {
+        let b = b();
+        let mut o = Onto::default();
+        o.insert(IrreflexiveObjectProperty(ope(&b, "r")));
+        o.insert(AsymmetricObjectProperty(ope(&b, "s")));
+        o.insert(DisjointObjectProperties(vec![
+            ope(&b, "r"),
+            ope(&b, "s"),
+            ope(&b, "t"),
+        ]));
+        let l = load(&o);
+        assert!(l.warnings.is_empty());
+        let axioms = role_axioms(&l);
+        let n = |i| RoleExpr::Named(RoleId(i));
+        // Three roles are three pairs.
+        let expected = [
+            RoleAxiom::Irreflexive(n(0)),
+            RoleAxiom::Asymmetric(n(1)),
+            RoleAxiom::Disjoint(n(0), n(1)),
+            RoleAxiom::Disjoint(n(0), n(2)),
+            RoleAxiom::Disjoint(n(1), n(2)),
+        ];
+        assert_eq!(axioms.len(), expected.len());
+        assert!(expected.iter().all(|a| axioms.contains(a)));
+    }
+
+    #[test]
     fn same_and_different_individuals() {
         let b = b();
         let mut o = Onto::default();
@@ -959,7 +1004,7 @@ mod tests {
             .iter()
             .filter(|&&k| coverage(k) == Coverage::Loaded)
             .collect();
-        assert_eq!(loaded.len(), 22);
+        assert_eq!(loaded.len(), 25);
         let ignored = kinds
             .iter()
             .filter(|&&k| matches!(coverage(k), Coverage::Ignored(_)))
@@ -967,7 +1012,7 @@ mod tests {
         assert_eq!(ignored, 11);
         // Non-EL role and ABox axioms are deferred, never loaded or ignored.
         assert!(matches!(
-            coverage(ComponentKind::AsymmetricObjectProperty),
+            coverage(ComponentKind::NegativeObjectPropertyAssertion),
             Coverage::Deferred(_)
         ));
         assert!(matches!(

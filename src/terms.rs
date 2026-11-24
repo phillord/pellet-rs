@@ -80,6 +80,11 @@ pub enum Term {
     Or(Box<[TermId]>),
     Some(RoleExpr, TermId),
     All(RoleExpr, TermId),
+    /// `all(r1 o r2 o ..., C)`: Pellet's universal restriction over a list of roles, what a
+    /// node gets from `all(s, C)` when a role chain `r1 o r2 o ... <= s` has its first edge.
+    /// At least two roles (a list of one is [`Term::All`]). Never in an axiom, only derived
+    /// by the all-values rule.
+    AllChain(Box<[RoleExpr]>, TermId),
     Min(u32, RoleExpr, TermId),
     Max(u32, RoleExpr, TermId),
     /// `ObjectHasSelf`.
@@ -118,6 +123,9 @@ impl Summary {
         match term {
             Term::Some(r, _) | Term::All(r, _) | Term::SelfRestriction(r) => {
                 self.inverse_restriction |= matches!(r, RoleExpr::Inverse(_));
+            }
+            Term::AllChain(chain, _) => {
+                self.inverse_restriction |= chain.iter().any(|r| matches!(r, RoleExpr::Inverse(_)));
             }
             Term::Min(_, r, f) | Term::Max(_, r, f) => {
                 self.inverse_restriction |= matches!(r, RoleExpr::Inverse(_));
@@ -284,6 +292,10 @@ impl Terms {
                 negative(appl(afun("and", 1), &[list(&hashes)]))
             }
             Term::All(r, f) => positive(appl(afun("all", 2), &[self.role_hash(*r), key(f).term])),
+            Term::AllChain(chain, f) => {
+                let roles: Vec<i32> = chain.iter().map(|&r| self.role_hash(r)).collect();
+                positive(appl(afun("all", 2), &[list(&roles), key(f).term]))
+            }
             Term::Some(r, f) => {
                 negative(appl(afun("all", 2), &[self.role_hash(*r), key(f).negation]))
             }
@@ -406,15 +418,49 @@ impl Terms {
         )
     }
 
-    /// The role and filler of every universal restriction among the terms from index `start` on.
-    pub fn all_restrictions_from(&self, start: usize) -> Vec<(RoleExpr, TermId)> {
+    /// The roles and filler of every universal restriction (plain or over a chain) among the
+    /// terms from index `start` on.
+    pub fn universals_from(&self, start: usize) -> Vec<(Vec<RoleExpr>, TermId)> {
         self.terms[start..]
             .iter()
-            .filter_map(|t| match *t {
-                Term::All(r, filler) => Some((r, filler)),
+            .filter_map(|t| match t {
+                Term::All(r, filler) => Some((vec![*r], *filler)),
+                Term::AllChain(chain, filler) => Some((chain.to_vec(), *filler)),
                 _ => None,
             })
             .collect()
+    }
+
+    /// The roles and filler of a universal restriction, plain or over a chain: `all(r, C)` is
+    /// `([r], C)`.
+    pub fn universal(&self, t: TermId) -> Option<(&[RoleExpr], TermId)> {
+        match self.get(t) {
+            Term::All(r, f) => Some((std::slice::from_ref(r), *f)),
+            Term::AllChain(chain, f) => Some((chain, *f)),
+            _ => None,
+        }
+    }
+
+    /// Whether `t` is a universal restriction over one role or a chain.
+    pub fn is_universal(&self, t: TermId) -> bool {
+        matches!(self.get(t), Term::All(..) | Term::AllChain(..))
+    }
+
+    /// The restriction `self(r)` if it already exists in the arena; never interns.
+    pub fn find_self(&self, r: RoleExpr) -> Option<TermId> {
+        self.index.get(&Term::SelfRestriction(r)).copied()
+    }
+
+    /// `all(roles, filler)` if it already exists in the arena; never interns.
+    pub fn find_universal(&self, roles: &[RoleExpr], filler: TermId) -> Option<TermId> {
+        match roles {
+            [] => Some(filler),
+            [r] => self.find_all(*r, filler),
+            _ => self
+                .index
+                .get(&Term::AllChain(roles.into(), filler))
+                .copied(),
+        }
     }
 
     /// The universal restriction `all(r, filler)` if it already exists in the arena; never
@@ -484,6 +530,15 @@ impl Terms {
         self.intern(Term::All(r, filler))
     }
 
+    /// `all(roles, filler)`: the filler itself for no roles, [`Term::All`] for one.
+    pub fn all_chain(&mut self, roles: &[RoleExpr], filler: TermId) -> TermId {
+        match roles {
+            [] => filler,
+            [r] => self.all(*r, filler),
+            _ => self.intern(Term::AllChain(roles.into(), filler)),
+        }
+    }
+
     pub fn min(&mut self, n: u32, r: RoleExpr, filler: TermId) -> TermId {
         self.intern(Term::Min(n, r, filler))
     }
@@ -518,6 +573,10 @@ impl Terms {
                 self.intern(Term::Not(t))
             }
             (Term::Not(inner), p) => self.nnf_polarity(inner, !p),
+            (Term::AllChain(..), true) => t,
+            (Term::AllChain(..), false) => {
+                unreachable!("a chain restriction is derived by the tableau and never negated")
+            }
             (Term::And(ops), true) | (Term::Or(ops), false) => {
                 let ops: Vec<_> = ops
                     .iter()
