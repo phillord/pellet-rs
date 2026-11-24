@@ -13,13 +13,21 @@
 //!   fresh `X EquivalentTo s some An`; is `A0 SubClassOf X`? A role chain is entailed exactly when
 //!   it holds along a path of fresh nodes, so this is sound and complete for EL role axioms.
 //!
-//! Anything else (annotations, assertions, inverse roles, ...) is reported as not checkable, and
-//! the case is a counted skip.
+//! - `ObjectPropertyDomain(r C)` is `r some Thing SubClassOf C`; `ObjectPropertyRange(r C)` is
+//!   `Thing SubClassOf r only C`.
+//!
+//! Annotation axioms (annotation assertions, annotation property axioms) have no semantics under
+//! the OWL 2 Direct Semantics, so they constrain no model and are entailed by every ontology:
+//! they contribute no checks, as for the other reasoners behind the W3C direct-semantics tests.
+//! A conclusion left with no checks (only declarations and annotations) is therefore entailed
+//! trivially; the runner counts it as entailed. Anything else (individual assertions other than
+//! class assertions, data properties, ...) is reported as not checkable, and the case is a
+//! counted skip.
 use horned_owl::model::{
     AnnotatedComponent, Build, ClassExpression, Component, Individual, Kinded, MutableOntology,
     ObjectPropertyExpression, RcStr, SubObjectPropertyExpression,
 };
-use pellet::reasoner::{Classification, Ontology, Reasoner, Unsupported};
+use pellet::reasoner::{Classification, Ontology, Reasoner, Unsupported, OWL_THING};
 
 type Ce = ClassExpression<RcStr>;
 type Ope = ObjectPropertyExpression<RcStr>;
@@ -36,6 +44,10 @@ pub enum Check {
     Type(String, Ce),
 }
 
+fn thing() -> Ce {
+    ClassExpression::Class(Build::new_rc().class(OWL_THING))
+}
+
 fn named(ce: &Ce) -> Option<&str> {
     match ce {
         ClassExpression::Class(c) => Some(&c.0),
@@ -43,7 +55,8 @@ fn named(ce: &Ce) -> Option<&str> {
     }
 }
 
-/// The checks that make up the conclusion `o`, or why it cannot be checked.
+/// The checks that make up the conclusion `o`, or why it cannot be checked. Empty if `o` has
+/// no logical content, which every ontology entails.
 pub fn checks(o: &Ontology) -> Result<Vec<Check>, String> {
     let mut out = Vec::new();
     for ac in o.iter() {
@@ -70,6 +83,16 @@ pub fn checks(o: &Ontology) -> Result<Vec<Check>, String> {
                 };
                 out.push(Check::RoleSub(chain, s.sup.clone()));
             }
+            Component::ObjectPropertyDomain(d) => {
+                out.push(Check::Sub(some(&d.ope, &thing()), d.ce.clone()))
+            }
+            Component::ObjectPropertyRange(r) => out.push(Check::Sub(
+                thing(),
+                ClassExpression::ObjectAllValuesFrom {
+                    ope: r.ope.clone(),
+                    bce: Box::new(r.ce.clone()),
+                },
+            )),
             Component::EquivalentObjectProperties(e) => {
                 for (a, b) in ordered_pairs(&e.0) {
                     out.push(Check::RoleSub(vec![a.clone()], b.clone()));
@@ -84,8 +107,12 @@ pub fn checks(o: &Ontology) -> Result<Vec<Check>, String> {
                     return Err("conclusion asserts a class of an anonymous individual".into())
                 }
             },
-            // Declarations carry no content.
-            Component::DeclareClass(_)
+            // Declarations carry no content, and annotations have no direct semantics.
+            Component::AnnotationAssertion(_)
+            | Component::SubAnnotationPropertyOf(_)
+            | Component::AnnotationPropertyDomain(_)
+            | Component::AnnotationPropertyRange(_)
+            | Component::DeclareClass(_)
             | Component::DeclareObjectProperty(_)
             | Component::DeclareDataProperty(_)
             | Component::DeclareAnnotationProperty(_)
@@ -94,9 +121,6 @@ pub fn checks(o: &Ontology) -> Result<Vec<Check>, String> {
             | Component::OntologyID(_) => {}
             other => return Err(format!("conclusion has a {:?} axiom", other.kind())),
         }
-    }
-    if out.is_empty() {
-        return Err("conclusion has no logical axioms".into());
     }
     Ok(out)
 }
@@ -124,8 +148,7 @@ impl Check {
 
     /// Is this check entailed by `premise`? `base` is its classification, when the reasoner
     /// could classify it; without one, named subsumptions and the extensions below go to the
-    /// reasoner's own queries, and role axioms are not checkable (the fresh-node reduction is
-    /// only sound for EL).
+    /// reasoner's own queries.
     pub fn entailed(
         &self,
         reasoner: &mut dyn Reasoner,
@@ -144,11 +167,6 @@ impl Check {
             if let (Some(base), Some(c)) = (base, named(c)) {
                 return Ok(base.entails_type(i, c));
             }
-        }
-        if base.is_none() && matches!(self, Check::RoleSub(..)) {
-            return Err(Unsupported(
-                "role axiom entailment needs the EL classifier".into(),
-            ));
         }
         let mut ext = Extension::new(premise);
         let probe = match self {

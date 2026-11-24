@@ -57,9 +57,13 @@ unrelated and consistency is the TBox plus one satisfiability check per individu
 whose only range is `rdfs:Literal` (unqualified data cardinalities, `FunctionalDataProperty`) are
 roles over free literal nodes (TASK-132; 28 to 113 pass in the other-DL group, no failures).
 Conclusions that are class assertions on a named individual are decided too (TASK-130: the premise plus the negated
-assertion is inconsistent; EL group 38, other-DL group 120 pass).
+assertion is inconsistent).
+TASK-109: annotation axioms in a conclusion have no Direct Semantics, so they are entailed by every
+ontology and add no checks; a conclusion with no logical axioms is entailed (and as a non-conclusion it fails);
+object property domain and range conclusions are subsumptions, and role axiom conclusions on non-EL premises go to the tableau
+by the fresh-node reduction. EL group 47, other-DL group 122 pass.
 It still declines nominals, role assertions, datatype ranges, `Self`, and any axiom the loader skipped,
-and role-axiom conclusions on non-EL premises (the fresh-node reduction is only sound for EL).
+and conclusions made of individual or data assertions (TASK-26, TASK-22).
 Each case has `W3C_TIMEOUT_SECS` (default 10)
 on its own thread; a case that overruns is a failure and its thread is left running.
 Regressions fail the test: a failure not in `pellet_rs_known_failures.txt`, or a listed case

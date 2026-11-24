@@ -255,6 +255,10 @@ impl Runner {
                         Ok(cs) => cs,
                         Err(why) => return Ok(Verdict::Skip(why)),
                     };
+                    if cs.is_empty() {
+                        // No logical content: entailed by everything, so not a non-conclusion.
+                        problems.push("conclusion has no logical axioms: entailed".into());
+                    }
                     let mut entailed = Vec::new();
                     for c in &cs {
                         match self.entails(premise, got, c) {

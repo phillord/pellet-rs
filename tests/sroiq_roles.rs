@@ -1,6 +1,8 @@
 //! SROIQ role features through the public reasoner (TASK-20): `Self`, reflexive, irreflexive,
 //! asymmetric and disjoint roles and role chains, from ontology text to an answer.
 
+mod common;
+
 use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{Build, RcStr};
 use pellet::reasoner::{GoldStandardAdapter, Ontology, Reasoner};
@@ -8,7 +10,7 @@ use pellet::reasoner::{GoldStandardAdapter, Ontology, Reasoner};
 const NS: &str = "http://example.org/t#";
 
 fn parse(body: &str) -> Ontology {
-    let text = format!("Prefix(:=<{NS}>)\nOntology(<http://example.org/t>\n{body}\n)");
+    let text = format!("Prefix(:=<{NS}>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nOntology(<http://example.org/t>\n{body}\n)");
     ofn::reader::read(
         &mut text.as_bytes(),
         ParserConfiguration::new(Build::<RcStr>::new()),
@@ -68,4 +70,45 @@ fn role_chains_carry_universal_restrictions_along_a_path() {
                 SubClassOf(:X ObjectSomeValuesFrom(:q ObjectSomeValuesFrom(:s ObjectSomeValuesFrom(:u :B)))) \
                 SubClassOf(:X ObjectAllValuesFrom(:t ObjectComplementOf(:B)))";
     assert!(unsat(long, "X"));
+}
+
+/// Whether `premise` entails every axiom of `conclusion` (conclusion checks as the W3C gate
+/// makes them: see `common/conclusion.rs`).
+fn entails(premise: &str, conclusion: &str) -> bool {
+    let (premise, conclusion) = (parse(premise), parse(conclusion));
+    let checks = common::conclusion::checks(&conclusion).unwrap();
+    let base = GoldStandardAdapter.classify(&premise).ok();
+    checks.iter().all(|c| {
+        c.entailed(&mut GoldStandardAdapter, &premise, base.as_ref())
+            .unwrap()
+    })
+}
+
+#[test]
+fn conclusions_on_non_el_premises_go_to_the_tableau() {
+    // Inverse roles put the premise outside EL.
+    let premise = "InverseObjectProperties(:r :ri) SubObjectPropertyOf(:r :s) \
+                   SubObjectPropertyOf(ObjectPropertyChain(:s :s) :t) \
+                   ObjectPropertyDomain(:r :A) ObjectPropertyRange(:r :B)";
+    assert!(entails(premise, "SubObjectPropertyOf(:r :s)"));
+    assert!(entails(
+        premise,
+        "SubObjectPropertyOf(ObjectPropertyChain(:r :r) :t)"
+    ));
+    assert!(!entails(premise, "SubObjectPropertyOf(:s :r)"));
+    assert!(entails(
+        premise,
+        "ObjectPropertyDomain(:r :A) ObjectPropertyRange(:r :B)"
+    ));
+    assert!(entails(
+        premise,
+        "ObjectPropertyDomain(:ri :B) ObjectPropertyRange(:ri :A)"
+    ));
+    assert!(!entails(premise, "ObjectPropertyRange(:r :A)"));
+    // Annotations have no direct semantics, so they and empty conclusions are entailed.
+    assert!(entails(
+        premise,
+        "AnnotationAssertion(rdfs:comment :A \"x\")"
+    ));
+    assert!(entails(premise, "Declaration(Class(:Z))"));
 }
