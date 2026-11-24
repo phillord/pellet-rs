@@ -9,8 +9,8 @@ written yet.
 
 Layout: library crate `pellet` (`src/`), binary `pellet-rs`, modules mirroring
 the Pellet packages (see `docs/plan.md` and `docs/architecture.md`). Tests,
-the conformance runner and the oracle are described in `corpus/README.md`,
-`conformance/README.md` and `docs/oracle.md`.
+the conformance runner and the gold standard are described in `corpus/README.md`,
+`conformance/README.md` and `docs/gold-standard.md`.
 
 ## Licence
 

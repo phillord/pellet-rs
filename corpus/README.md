@@ -7,7 +7,7 @@ rebuilt by `build_manifest.py`. Inputs, none of which are copied into the repo:
 | source | what | where from |
 |---|---|---|
 | `whelk-rs inference-tests` | 5 fixture sets: `-asserted` ontology, `-entailed` (must be entailed), `-invalid` (must not be) | read in place, `whelk-rs/master/src/data/inference-tests` (override: `WHELK_RS_FIXTURES`) |
-| `OWL 2 WG test cases` | 85 tests tagged profile EL: consistency, inconsistency, entailment, non-entailment, profile identification | extracted from `pellet-java/src/owlapi/src/test/resources/test_data/owlwg/semantics-direct.rdf` (WG export, in the Pellet clone from `docs/oracle.md`) into `data/owl2-wg/` |
+| `OWL 2 WG test cases` | 85 tests tagged profile EL: consistency, inconsistency, entailment, non-entailment, profile identification | extracted from `pellet-java/src/owlapi/src/test/resources/test_data/owlwg/semantics-direct.rdf` (WG export, in the Pellet clone from `docs/gold-standard.md`) into `data/owl2-wg/` |
 | `ontology-corpus (BioPortal)` | 141 ontologies that horned-profile reports as EL-conformant and horned-owl reads completely | `~/src/rust/ontology-corpus` (`results/profile-full.jsonl`, `corpus/*.gz`), decompressed into `data/ontology-corpus/`. That corpus is fetched by horned-corpus `fetch` (BioPortal API key) |
 
 Regenerate: `corpus/build_manifest.py` (env: `WHELK_RS`, `PELLET_JAVA`, `ONT_CORPUS`).
@@ -18,8 +18,8 @@ Regenerate: `corpus/build_manifest.py` (env: `WHELK_RS`, `PELLET_JAVA`, `ONT_COR
 - WG: `consistent`, `inconsistent`, `entails` (+`conclusion`), `not_entails` (+`non_conclusion`),
   `profile`. `status` is the WG status (Approved, Proposed, None); `alternative_semantics` and
   `needs_import` flag tests the runner may need to treat specially.
-- corpus: `kind = "oracle", status = "pending"`: Pellet is the ground truth, so the expected
-  result is its output from `oracle/run.sh` (`oracle/run_corpus.sh` for the whole corpus). `crosscheck`
+- corpus: `kind = "gold-standard", status = "pending"`: Pellet is the ground truth, so the expected
+  result is its output from `gold-standard/run.sh` (`gold-standard/run_corpus.sh` for the whole corpus). `crosscheck`
   holds the ELK and HermiT outcomes from the earlier horned-corpus `reason` sweep, for sanity only.
 
 Test `tests/corpus_manifest.rs` checks that everything loads with horned-owl 5.0.0
@@ -31,8 +31,8 @@ incompletely (OWL 1 style, undeclared entities); the test notes them but does no
 `tests/conformance.rs` runs a `pellet::reasoner::Reasoner` over every manifest entry
 (`cargo test --test conformance -- --nocapture` prints the per-case report). One test runs
 the `NullReasoner` (harness check), the other `GoldStandardAdapter` (pellet-rs; non-EL cases are
-skipped as unsupported). Oracle results are read from `data/oracle/<id>.tsv` (so
-`data/oracle/corpus/<name>.tsv`, made by `oracle/run.sh`); entries without one are skipped.
+skipped as unsupported). Gold standard results are read from `data/gold-standard/<id>.tsv` (so
+`data/gold-standard/corpus/<name>.tsv`, made by `gold-standard/run.sh`); entries without one are skipped.
 `known_failures.txt` lists ids expected to fail. Cases checked by named-class subsumption
 only skip conclusions with other axiom types.
 
@@ -42,7 +42,7 @@ Pellet's OWL API loader would fetch `owl:imports` from the network, which is nei
 what horned-owl does. Instead the import closure of every corpus ontology is downloaded once, and both
 sides read only that copy.
 
-- `fetch_imports.py` walks the closure (imports are listed by `oracle/ListImports.java`, so entities,
+- `fetch_imports.py` walks the closure (imports are listed by `gold-standard/ListImports.java`, so entities,
   `xml:base` and every syntax are handled), fetching one document at a time with a pause and a generic
   User-Agent. Re-running fetches only what is missing; delete a row of the lock to refetch it.
 - `imports.lock.tsv` (committed) records each import IRI: status (`ok`, `unavailable`, `unparseable`),
@@ -50,9 +50,9 @@ sides read only that copy.
   (`data/` is gitignored, like the rest of the derived data; the lock is what makes it reproducible, and
   `fetch_imports.py` rebuilds it, though a server may by then have changed or dropped a file; check the sha256).
 - `data/imports/catalog.xml` (generated) is an OASIS XML catalog, import IRI to file, for the `ok` rows.
-- The oracle (`oracle/LocalImports.java`, used by `PelletTsv` and `PelletProfile`) reads that catalog
+- The gold standard (`gold-standard/LocalImports.java`, used by `PelletTsv` and `PelletProfile`) reads that catalog
   and the containers run with `--network none`. An import that is not in the catalog makes the load fail,
-  so an ontology with a dead import has no oracle result (it is in `failures.tsv`) rather than a result
+  so an ontology with a dead import has no gold standard result (it is in `failures.tsv`) rather than a result
   computed from a different closure.
 - pellet-rs: `pellet::imports::load_with_imports` (`src/imports.rs`) loads a document and its closure through
   horned-owl 5.0.0's public API (`closure_reader::read_to_closure` with `ParserConfiguration::catalog` and
@@ -60,13 +60,13 @@ sides read only that copy.
   The CLI (`--catalog`), `tests/common::load_with_imports` and so the conformance and BioPortal runners use it
   for the documents that declare imports (`first_seen_in` in `imports.lock.tsv`).
 
-## Oracle gaps (TASK-84)
+## Gold standard gaps (TASK-84)
 
-132 of the 141 corpus ontologies had an oracle TSV after TASK-73; FTC and FYPO were then retried with a
+132 of the 141 corpus ontologies had an gold standard TSV after TASK-73; FTC and FYPO were then retried with a
 larger limit, so 134 now do. The 7 without one stay skipped by the conformance runner, with the reason in
-`data/oracle/failures.tsv` (gitignored) and, for the dead imports, in `IMPORT_GAPS` in `tests/common/runner.rs`.
+`data/gold-standard/failures.tsv` (gitignored) and, for the dead imports, in `IMPORT_GAPS` in `tests/common/runner.rs`.
 
-- FTC and FYPO: Pellet needs 494 s and 534 s (`TIMEOUT=1800 MEM=8g XMX=6g oracle/run_corpus.sh corpus/FTC`,
+- FTC and FYPO: Pellet needs 494 s and 534 s (`TIMEOUT=1800 MEM=8g XMX=6g gold-standard/run_corpus.sh corpus/FTC`,
   one at a time, `FORCE_RETRY=1`), so they time out at the default 300 s / 4 GB and are no longer gaps.
 - TCO: known Pellet timeout, no TSV. PelletTsv did not finish in 1800 s with `--memory=8g -Xmx6g`
   (stopped there as hopeless). `PelletProfile` fails differently: Pellet's own EL classifier throws
@@ -77,10 +77,10 @@ larger limit, so 134 now do. The 7 without one stay skipped by the conformance r
   mode, since a result computed from a partial closure would not be a trustworthy comparison.
 - HPIO: the "malformed XML, unterminated `hr` element" error was not in `HPIO.owl` (it is well formed). It
   came from the dead import `http://purl.org/obo/owl/relationship`, whose URL returned an HTML page when
-  the oracle still fetched over the network. With the local closure it is a dead import like the others
+  the gold standard still fetched over the network. With the local closure it is a dead import like the others
   (`relationship` is `unavailable` in `imports.lock.tsv`).
 
-## Stage 2: BioPortal against the oracle (TASK-76)
+## Stage 2: BioPortal against the gold standard (TASK-76)
 
 `tests/bioportal.rs`, opt-in because it is long:
 
@@ -90,8 +90,8 @@ larger limit, so 134 now do. The 7 without one stay skipped by the conformance r
 Each of the 141 `corpus/` ontologies runs in its own child process (the test binary re-run with
 `BIOPORTAL_CHILD=<id>`), so an over-limit case is killed rather than abandoned, peak memory is measured
 (`VmHWM`), and a crash in one ontology does not end the run. Outcomes: `agree` (consistency and the whole
-classification equal the oracle's), `disagree`, `known` (listed in `known_failures.txt`), `timeout`,
-`declined` (the EL gate refuses it), `skipped` (size cap, no oracle TSV, dead imports) and `failed` (load
+classification equal the gold standard's), `disagree`, `known` (listed in `known_failures.txt`), `timeout`,
+`declined` (the EL gate refuses it), `skipped` (size cap, no gold standard TSV, dead imports) and `failed` (load
 error, panic, killed). Timeouts, declines and skips never fail the test; unlisted `disagree`/`failed` and a
 listed case that now agrees do. Consistency is compared first and counted on its own.
 
@@ -102,7 +102,7 @@ outcome, bytes, wall/load/classify seconds, peak MB, subsumptions, unsat, consis
 `bioportal-summary.txt` (counts, slowest ten, lists of timeouts, disagreements and failures).
 
 First full run (release, 2026-11-22, 120 s limit): 141 ontologies in 282 s: 89 agree, 3 known (EPIE, EPIP,
-NPDX, TASK-86), 0 disagree, 0 timeout, 41 declined (not EL, individuals, data properties), 8 skipped (7 oracle
+NPDX, TASK-86), 0 disagree, 0 timeout, 41 declined (not EL, individuals, data properties), 8 skipped (7 gold standard
 gaps, plus one `skip` entry), 0 failed; consistency checked on 92, no disagreement. FTC is 266 s of the 282 s
 (257 s classifying, 8 s parsing, 670 MB peak); the next slowest is TTO at 2.7 s, so the stage 2 budget is
 dominated by one ontology. Declined ontologies cost under 2 s each (parsing).
@@ -115,10 +115,10 @@ the super classes of `sup` and every predecessor list of `sub` for each new pair
 vector over all predecessors for each new edge. No sampling profiler was available (perf is blocked by
 `perf_event_paranoid=4`, gdb could not attach), so this is from phase timing and the size counts, not a profile.
 
-## Inconsistent oracle entries (TASK-92)
+## Inconsistent gold standard entries (TASK-92)
 
-Of the 134 oracle TSVs exactly two say `consistent false`: `CSTD` and `MRO`. Both verdicts are right; the
-oracle harness is not at fault, and no TSV was regenerated. Method: `oracle/explain.sh FILE` (Pellet's own
+Of the 134 gold standard TSVs exactly two say `consistent false`: `CSTD` and `MRO`. Both verdicts are right; the
+gold standard harness is not at fault, and no TSV was regenerated. Method: `gold-standard/explain.sh FILE` (Pellet's own
 explanation, falling back to delta debugging over the axioms when Pellet cannot explain), plus ROBOT with
 HermiT and ELK and the hermit-rs / whelk-rs binaries on minimal repros.
 
@@ -128,7 +128,7 @@ HermiT and ELK and the hermit-rs / whelk-rs binaries on minimal repros.
   `DisjointClasses(Chemosensory_phenotyping, Smell_disorders, Subjects, Taste_disorders)`. Five axioms.
   Java HermiT (ROBOT), ELK (ROBOT) and hermit-rs agree it is inconsistent. whelk-rs reports it consistent:
   it does not check ABox clashes (even a five-axiom repro with one individual in two disjoint classes
-  classifies without complaint), so that is a whelk-rs limitation, not a corpus or oracle problem.
+  classifies without complaint), so that is a whelk-rs limitation, not a corpus or gold standard problem.
 - `MRO` is inconsistent only because of an ill-typed literal: `started_on "26 april 2015"^^xsd:dateTime` (and
   `"26 dec 2014"`) on two individuals; the single axiom `DataPropertyAssertion(started_on Operation_Maitri
   "26 april 2015"^^xsd:dateTime)` is already an inconsistent set for Pellet. By OWL 2 an ill-typed literal
@@ -139,4 +139,4 @@ HermiT and ELK and the hermit-rs / whelk-rs binaries on minimal repros.
 - Reasoner caveat in `conformance/diff_reasoners.py`: hermit-rs exits 0 after printing
   `It all went pear-shaped: InconsistentOntologyException` on stderr, which the adapter used to read as
   "consistent" with an empty hierarchy (the original TASK-5 observation); it now reports inconsistent
-  (CSTD agrees with the oracle) or ERROR (MRO, malformed literal).
+  (CSTD agrees with the gold standard) or ERROR (MRO, malformed literal).

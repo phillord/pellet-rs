@@ -2,7 +2,7 @@
 //! manifest entries and compares with the expected result.
 //!
 //! Expected results by manifest `expected.kind`:
-//! - `oracle`: Pellet's TSV in `corpus/data/oracle/<id>.tsv` (made with `oracle/run.sh`);
+//! - `gold standard`: Pellet's TSV in `corpus/data/gold-standard/<id>.tsv` (made with `gold-standard/run.sh`);
 //!   skipped while that file is missing. The whole classification must match.
 //! - `subsumptions` (whelk fixtures), `entails`, `not_entails`: the conclusion's axioms are
 //!   checked one by one (see `conclusion.rs`); skipped, with the reason, if it has axioms the
@@ -60,14 +60,14 @@ fn load_failure(msg: String) -> Verdict {
 }
 
 /// Corpus ontologies whose import closure cannot be loaded locally, with why. They are skipped
-/// rather than loaded without their imports, because the oracle sees the closure.
+/// rather than loaded without their imports, because the gold standard sees the closure.
 pub const IMPORT_GAPS: &[(&str, &str)] = &[
     (
         "corpus/FNS-H",
         "import closure: imported bioactives has IRI 'CHEBI_26195 ' (trailing space), rejected by horned-owl's strict IRI parser, accepted by OWL API",
     ),
     ("corpus/FDSAJFAHSJK", "known gap: dead imports (familyImport 404), no local closure"),
-    ("corpus/HPIO", "known gap: dead import (obo/owl/relationship 404; the oracle's 'malformed XML' was that HTML page), no local closure"),
+    ("corpus/HPIO", "known gap: dead import (obo/owl/relationship 404; the gold standard's 'malformed XML' was that HTML page), no local closure"),
     ("corpus/ISO-ANNOTATIONS", "known gap: dead import (ISO-15926-2 unavailable), no local closure"),
     ("corpus/NEUMORE", "known gap: dead imports, no local closure"),
     ("corpus/PVONTO", "known gap: dead imports, no local closure"),
@@ -115,9 +115,11 @@ pub fn load_entry_file(
     .map_err(|e| format!("{path}: {e}"))
 }
 
-/// The oracle's Pellet result for corpus ontology `id`, if its TSV exists.
-pub fn oracle_result(id: &str) -> Result<Option<Classification>, String> {
-    let path: PathBuf = corpus_dir().join("data/oracle").join(format!("{id}.tsv"));
+/// The gold standard's Pellet result for corpus ontology `id`, if its TSV exists.
+pub fn gold_standard_result(id: &str) -> Result<Option<Classification>, String> {
+    let path: PathBuf = corpus_dir()
+        .join("data/gold-standard")
+        .join(format!("{id}.tsv"));
     match std::fs::read_to_string(&path) {
         Ok(t) => Classification::from_tsv(&t)
             .map(Some)
@@ -164,10 +166,14 @@ impl Runner {
         if kind == "profile" {
             return Verdict::Skip("profile identification".into());
         }
-        let oracle = match kind {
-            "oracle" => match oracle_result(e["id"].as_str().unwrap()) {
+        let gold_standard = match kind {
+            "gold-standard" => match gold_standard_result(e["id"].as_str().unwrap()) {
                 Ok(Some(c)) => Some(c),
-                Ok(None) => return Verdict::Skip("no oracle result (run oracle/run.sh)".into()),
+                Ok(None) => {
+                    return Verdict::Skip(
+                        "no gold standard result (run gold-standard/run.sh)".into(),
+                    )
+                }
                 Err(m) => return fail(m),
             },
             _ => None,
@@ -180,7 +186,7 @@ impl Runner {
             Ok(o) => o,
             Err(m) => return load_failure(format!("load: {m}")),
         };
-        match self.compare(e, kind, &ont, oracle) {
+        match self.compare(e, kind, &ont, gold_standard) {
             Ok(v) => v,
             Err(m) => load_failure(m),
         }
@@ -200,7 +206,7 @@ impl Runner {
         e: &Value,
         kind: &str,
         premise: &Ontology,
-        oracle: Option<Classification>,
+        gold_standard: Option<Classification>,
     ) -> Result<Verdict, String> {
         let unsupported = |u: Unsupported| Ok(Verdict::Skip(format!("unsupported: {}", u.0)));
         let verdict = |problems: Vec<String>| match problems.is_empty() {
@@ -208,8 +214,8 @@ impl Runner {
             false => Verdict::Fail(problems),
         };
         Ok(match kind {
-            "oracle" => match self.reasoner.classify(premise) {
-                Ok(got) => verdict(got.diff(&oracle.unwrap(), 10)),
+            "gold-standard" => match self.reasoner.classify(premise) {
+                Ok(got) => verdict(got.diff(&gold_standard.unwrap(), 10)),
                 Err(u) => return unsupported(u),
             },
             "consistent" | "inconsistent" => {

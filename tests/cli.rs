@@ -74,7 +74,7 @@ fn classify_prints_the_tree_of_a_long_chain() {
 }
 
 #[test]
-fn classify_tsv_matches_the_oracle_shape() {
+fn classify_tsv_matches_the_gold_standard_shape() {
     let o = run(&["classify", "--format", "tsv"], &fixture("el.ofn", EL));
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     let out = stdout(&o);

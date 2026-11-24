@@ -81,7 +81,7 @@ pub fn load_checked(path: &Path, format: &str) -> Result<Read, String> {
     read_file_lenient(path, syntax_of(format)?)
 }
 
-/// Load `path` together with its `owl:imports` closure (the view the Pellet oracle has). Imports resolve
+/// Load `path` together with its `owl:imports` closure (the view the Pellet gold standard has). Imports resolve
 /// only through `data/imports/catalog.xml`, made by `corpus/fetch_imports.py`; nothing is fetched.
 /// An incomplete RDF parse is an error.
 pub fn load_with_imports(path: &Path) -> Result<Ontology, String> {

@@ -134,7 +134,7 @@ def corpus_entries():
             p.write_bytes(gzip.open(gz).read())
         out.append(entry(id=f"corpus/{name}", source="ontology-corpus (BioPortal)", root="data",
                          path=f"ontology-corpus/{p.name}", format=fmt,
-                         expected={"kind": "oracle", "status": "pending"},
+                         expected={"kind": "gold-standard", "status": "pending"},
                          crosscheck={r: reas.get(name, {}).get(r) for r in ("elk", "hermit")}))
     return out
 

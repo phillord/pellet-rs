@@ -8,7 +8,7 @@ import com.clarkparsia.pellet.owlapiv3.PelletReasonerFactory;
 import com.clarkparsia.pellet.expressivity.Expressivity;
 
 /**
- * Profile oracle: print one TSV line for the ontology in args[0]:
+ * Profile gold standard: print one TSV line for the ontology in args[0]:
  *   pellet_el TAB expressivity-string TAB owlapi EL TAB QL TAB RL TAB DL TAB non-EL-flags TAB first-OWLAPI-EL-violation
  * non-EL-flags lists the Expressivity flags that make isEL() false (comma separated).
  * pellet_el is Expressivity.isEL(), the test Pellet itself uses to choose its EL classifier.

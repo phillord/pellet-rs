@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Join horned-profile + pellet-rs gate verdicts (examples/profile_compare.rs) with Pellet's
-(oracle/run_profiles.sh) and print the disagreements. Both TSVs are under corpus/data/oracle/profiles/.
-Usage: oracle/compare_profiles.py   (prints a summary, then one line per disagreement)"""
+(gold-standard/run_profiles.sh) and print the disagreements. Both TSVs are under corpus/data/gold-standard/profiles/.
+Usage: gold-standard/compare_profiles.py   (prints a summary, then one line per disagreement)"""
 import os, sys, collections
-D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'corpus', 'data', 'oracle', 'profiles')
+D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'corpus', 'data', 'gold-standard', 'profiles')
 H = {}
 for l in open(os.path.join(D, 'horned_gate.tsv')):
     f = l.rstrip('\n').split('\t')

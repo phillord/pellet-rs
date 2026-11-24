@@ -11,7 +11,7 @@ status except Rejected, all semantics and species; 492 test cases, sha256 `a703d
 `exports/` URL is gone, so `fetch.sh` copies it from `hermit-rs/tests/owl_wg/all.rdf` (override with
 `W3C_ALL_RDF`). Pellet's `semantics-direct.rdf` (488 cases) and the OWL API copy (338, Approved
 only) are subsets. Parsing and expected results come from Pellet's own `owlwg` harness (test-jar
-of the build in `docs/oracle.md`), so no reasoner output is ever used as an expectation.
+of the build in `docs/gold-standard.md`), so no reasoner output is ever used as an expectation.
 
 ## Scripts
 
@@ -19,7 +19,7 @@ of the build in `docs/oracle.md`), so no reasoner output is ever used as an expe
 |---|---|
 | `fetch.sh` | data/w3c/all.rdf, HermiT 1.4.3.456 + OWL API 4.5.6 (Maven Central), ELK 0.6.0 (GitHub release) into `data/` (gitignored) |
 | `run_java.sh pellet\|hermit\|elk [TIMEOUT_MS] [ID_SUBSTR]` | `java/WgRun.java` through OWL API 4 reasoner factories, in `maven:3.6-jdk-8`; one thread per test, `Thread.stop` on timeout (default 30 s); hard cap 20 min per run |
-| `run_factpp.sh factpp\|jfact [TIMEOUT_MS] [ID_SUBSTR]` | FaCT++ / JFact through their OWL API 4.3.1 binding on host JDK 11 (needs `oracle/factpp/build.sh`): same `WgRun`, one JVM per test, run serially, 3 GB cgroup cap; a quick JVM death is `MEMORY_LIMIT` |
+| `run_factpp.sh factpp\|jfact [TIMEOUT_MS] [ID_SUBSTR]` | FaCT++ / JFact through their OWL API 4.3.1 binding on host JDK 11 (needs `gold-standard/factpp/build.sh`): same `WgRun`, one JVM per test, run serially, 3 GB cgroup cap; a quick JVM death is `MEMORY_LIMIT` |
 | `export.sh` | `java/WgExport.java`: DIRECT-semantics premises/conclusions as `.ofn` + `.owl` in `data/export/`, `manifest.tsv` |
 | `run_cli.py rustdl\|whelk [TIMEOUT_S] [ID_SUBSTR]` | drives the `rustdl` and `whelk` binaries (build with `cargo build --release`, in `rustdl/` with `-p owl-dl-cli`, and `whelk-rs/master/`) over the export; one process per test with a timeout (default 30 s) |
 | hermit-rs | `cargo test --release --test owl_wg_conformance -- --nocapture` in `hermit-rs/` (its own harness; per-test timeout 15 s in child processes; writes the gitignored `tests/owl_wg/results.txt`, copied to `results/hermit-rs.txt`) |
@@ -70,18 +70,18 @@ failure of the corpus runner only: `corpus/known_failures.txt`.)
 ## Differential comparison with Pellet and other reasoners (TASK-5)
 
 `diff_reasoners.py` classifies an ontology with several reasoners, normalises every result to the
-oracle TSV conventions (`oracle/PelletTsv.java`: `consistent`, `unsat`, `sub`, `type`) and reports
-the lines that differ from the Pellet oracle TSV. Pellet is the ground truth, pellet-rs the system
+gold standard TSV conventions (`gold-standard/PelletTsv.java`: `consistent`, `unsat`, `sub`, `type`) and reports
+the lines that differ from the Pellet gold standard TSV. Pellet is the ground truth, pellet-rs the system
 under test, the rest are cross-checks. A reasoner is judged only on the sections it provides, so
-`type` lines are compared against Pellet only: ELK (`oracle/ElkTsv.java`) is the one cross-check that gives them; pellet-rs, whelk and `hermit -c` give classes only (pellet-rs types wait for realisation, TASK-26).
+`type` lines are compared against Pellet only: ELK (`gold-standard/ElkTsv.java`) is the one cross-check that gives them; pellet-rs, whelk and `hermit -c` give classes only (pellet-rs types wait for realisation, TASK-26).
 
 ```
-conformance/diff_reasoners.py -r pellet-rs,whelk oracle/samples/small.ofn            # one file, oracle/samples/small.tsv
+conformance/diff_reasoners.py -r pellet-rs,whelk gold-standard/samples/small.ofn            # one file, gold-standard/samples/small.tsv
 conformance/diff_reasoners.py -r pellet-rs,whelk,elk,hermit-rs --corpus AD-CDO        # manifest ids containing AD-CDO
-conformance/diff_reasoners.py --corpus --out /tmp/diff                                # every manifest entry with an oracle TSV: corpus, W3C wg cases, whelk fixtures
+conformance/diff_reasoners.py --corpus --out /tmp/diff                                # every manifest entry with an gold standard TSV: corpus, W3C wg cases, whelk fixtures
 ```
 
-`--help` lists the options. Oracle TSVs come from `corpus/data/oracle/` (`oracle/run_corpus.sh`)
+`--help` lists the options. Gold standard TSVs come from `corpus/data/gold-standard/` (`gold-standard/run_corpus.sh`)
 or beside the file; the script never runs Pellet itself (it needs docker and a JVM). Per reasoner
 and ontology the outcome is `OK`, `DIFF`, `DECLINED` (outside what it supports, e.g. pellet-rs on
 non-EL), `UNAVAILABLE`, `ERROR` or `TIMEOUT`; exit status 1 when a
@@ -92,10 +92,10 @@ reasoner named by `--fail-on` (default pellet-rs) has a `DIFF`. Binaries: `$PELL
 |---|---|---|
 | pellet-rs | `pellet-rs classify --format tsv [--catalog C]` (`--catalog` for ontologies with imports) | exit 2 is `DECLINED`: not EL, or a refused incomplete RDF parse (horned-owl left triples unmapped); other non-zero exits are `ERROR`. A declined case is never counted as agreement, nor fails `--fail-on` |
 | whelk | `whelk -i F --subsumptions --include-tautologies --include-owl-thing` | reads RDF/XML or OWL/XML only; other syntaxes are converted with ROBOT; its output has XML entities in IRIs, undone before comparing |
-| elk | `oracle/ElkTsv.java` (ELK through the OWL API, on the jar next to `robot`; compiled with `javac` on first use; `$ROBOT_JAR`), same TSV as the Pellet oracle, with `type` lines | works on incoherent ontologies (unsatisfiable classes reported), which `robot reason` refuses; imports via a ROBOT merge |
+| elk | `gold-standard/ElkTsv.java` (ELK through the OWL API, on the jar next to `robot`; compiled with `javac` on first use; `$ROBOT_JAR`), same TSV as the Pellet gold standard, with `type` lines | works on incoherent ontologies (unsatisfiable classes reported), which `robot reason` refuses; imports via a ROBOT merge |
 | hermit-rs | `hermit -c` (direct hierarchy, functional syntax), closed transitively | classes mentioned nowhere in its output are not judged |
 | rustdl | not implemented | no classify command (TASK-90) |
 
-Oracle TSVs for the W3C wg cases and whelk fixtures come from `oracle/run_fixtures.sh` (one docker container,
+Gold standard TSVs for the W3C wg cases and whelk fixtures come from `gold-standard/run_fixtures.sh` (one docker container,
 `--memory=6g`, one java at a time); `whelk/go-extract` has none (Pellet runs out of memory). The full run and its
 triage are in `docs/reports/differential-triage.md`. Follow-ups: TASK-90 (rustdl).

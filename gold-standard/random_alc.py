@@ -21,7 +21,7 @@ only at either end) are added; no number restrictions; files sroiq-NNN.
 Writes OUTDIR/MODE-NNN.ofn: TBox and role axioms only (SubClassOf, EquivalentClasses,
 DisjointClasses, SubObjectPropertyOf, ObjectPropertyDomain, ObjectPropertyRange) over classes
 C0..C4 and roles r0, r1, with class expressions as the mode allows, cyclic definitions included.
-Then compare `oracle`-style: SatBatch.java (Pellet) against examples/sat_dump.rs (pellet-rs).
+Then compare `gold standard`-style: SatBatch.java (Pellet) against examples/sat_dump.rs (pellet-rs).
 """
 import os
 import random

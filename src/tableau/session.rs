@@ -294,7 +294,7 @@ mod tests {
         assert_eq!(f.sat(a), Ok(false));
     }
 
-    /// `oracle/sat-repros/pellet-inverse-unsat.ofn`: Pellet 2.4 calls C3 unsatisfiable, HermiT and
+    /// `gold-standard/sat-repros/pellet-inverse-unsat.ofn`: Pellet 2.4 calls C3 unsatisfiable, HermiT and
     /// this tableau do not. The model has two nodes, `x : C3, not C1, not C2, not C4` with an
     /// r-successor `y : not C1, not C2, not C4`: `x` is outside `all r. C4` and `y` outside
     /// `all r-. C1` (its predecessor `x` is not C1), so the disjointness holds; `y` has the

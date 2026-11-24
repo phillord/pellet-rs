@@ -1,4 +1,4 @@
-# Reference Java Pellet (oracle): build recipe
+# Reference Java Pellet (gold standard): build recipe
 
 Ground truth for pellet-rs is stardog-union/pellet, built from a pinned commit.
 

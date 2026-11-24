@@ -1,10 +1,10 @@
 #!/bin/bash
-# Usage: oracle/run_corpus.sh [ID_PREFIX]
-# Runs the Pellet oracle over every `kind = "oracle"` manifest entry lacking a TSV, writing
-# corpus/data/oracle/<id>.tsv (the path the conformance runner reads). Resumable (skips existing
+# Usage: gold-standard/run_corpus.sh [ID_PREFIX]
+# Runs the Pellet gold standard over every `kind = "gold-standard"` manifest entry lacking a TSV, writing
+# corpus/data/gold-standard/<id>.tsv (the path the conformance runner reads). Resumable (skips existing
 # TSVs), strictly serial, one capped JVM at a time (java -Xmx$XMX inside docker --memory=6g, no swap).
-# Failures go to corpus/data/oracle/failures.tsv (id, status, seconds, detail); no TSV is left for
-# them. Entries already listed there are retried only if FORCE_RETRY=1. Summary: oracle/summary.txt.
+# Failures go to corpus/data/gold-standard/failures.tsv (id, status, seconds, detail); no TSV is left for
+# them. Entries already listed there are retried only if FORCE_RETRY=1. Summary: gold-standard/summary.txt.
 # Imports resolve only from corpus/data/imports/catalog.xml (corpus/fetch_imports.py); no network.
 # Env: TIMEOUT (default 300 s), MEM (docker cap, default 6g), XMX (default 4g), MIN_AVAIL_MB (default 6144),
 # PELLET_JAVA. With FORCE_RETRY=1 a retried id's old failures.tsv line is replaced.
@@ -14,7 +14,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 CORPUS=$HERE/../corpus
 TIMEOUT=${TIMEOUT:-300}
 MIN_AVAIL_MB=${MIN_AVAIL_MB:-6144}
-OUT=$CORPUS/data/oracle
+OUT=$CORPUS/data/gold-standard
 DATA=$(readlink -f "$CORPUS/data")
 CLS=$OUT/.cls
 FAIL=$OUT/failures.tsv
@@ -27,7 +27,7 @@ pj_compile PelletTsv || { echo "compile failed" >&2; exit 1; }
 ids=$(python3 - "$CORPUS/manifest.json" "${1:-}" <<'P'
 import json,sys
 for e in json.load(open(sys.argv[1]))['entries']:
-    if e.get('expected',{}).get('kind')=='oracle' and e['root']=='data' and e['id'].startswith(sys.argv[2]):
+    if e.get('expected',{}).get('kind')=='gold-standard' and e['root']=='data' and e['id'].startswith(sys.argv[2]):
         print(e['id'], e['path'])
 P
 )
@@ -39,7 +39,7 @@ while read -r id path; do
   if [ "${FORCE_RETRY:-0}" != 1 ] && cut -f1 "$FAIL" | grep -qxF "$id"; then skip=$((skip+1)); continue; fi
   a=$(avail_mb)
   if [ "$a" -lt "$MIN_AVAIL_MB" ]; then stopped="available ${a} MB < $MIN_AVAIL_MB before $id"; break; fi
-  NAME=pellet-oracle-run
+  NAME=pellet-gold-standard-run
   if [ "${FORCE_RETRY:-0}" = 1 ]; then grep -vP "^\Q$id\E\t" "$FAIL" >"$FAIL.new"; mv "$FAIL.new" "$FAIL"; fi
   t0=$(date +%s)
   mkdir -p "$(dirname "$tsv")"

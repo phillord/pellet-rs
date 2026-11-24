@@ -207,12 +207,12 @@ impl<A: ForIRI> ClassHierarchy<A> {
             .collect()
     }
 
-    /// The hierarchy as the oracle-shaped result the conformance runner compares.
+    /// The hierarchy as the gold-standard-shaped result the conformance runner compares.
     pub fn to_classification(&self) -> Result<Classification, Unsupported> {
         Classification::from_tsv(&self.to_tsv()).map_err(Unsupported)
     }
 
-    /// The normalised oracle TSV (`oracle/PelletTsv.java`), for diffing with
+    /// The normalised gold standard TSV (`gold-standard/PelletTsv.java`), for diffing with
     /// Pellet's. Just `consistent<TAB>false` if inconsistent.
     pub fn to_tsv(&self) -> String {
         match &self.taxonomy {

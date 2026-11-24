@@ -1052,7 +1052,7 @@
    "path": "ontology-corpus/ACVD_ONTOLOGY.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1067,7 +1067,7 @@
    "path": "ontology-corpus/AD-CDO.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1082,7 +1082,7 @@
    "path": "ontology-corpus/AEO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1097,7 +1097,7 @@
    "path": "ontology-corpus/ALLERGIDOC.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1112,7 +1112,7 @@
    "path": "ontology-corpus/AO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1127,7 +1127,7 @@
    "path": "ontology-corpus/ARO.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1142,7 +1142,7 @@
    "path": "ontology-corpus/ASSAYNODE.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1157,7 +1157,7 @@
    "path": "ontology-corpus/BCLION.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1172,7 +1172,7 @@
    "path": "ontology-corpus/BCON.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1187,7 +1187,7 @@
    "path": "ontology-corpus/BCTT.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1202,7 +1202,7 @@
    "path": "ontology-corpus/BERVO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1217,7 +1217,7 @@
    "path": "ontology-corpus/BIFO.ofn",
    "format": "ofn",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1232,7 +1232,7 @@
    "path": "ontology-corpus/BKO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1247,7 +1247,7 @@
    "path": "ontology-corpus/BNO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1262,7 +1262,7 @@
    "path": "ontology-corpus/CARELEX.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1277,7 +1277,7 @@
    "path": "ontology-corpus/CDSSONTOBRIEF.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1292,7 +1292,7 @@
    "path": "ontology-corpus/CKDO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1307,7 +1307,7 @@
    "path": "ontology-corpus/COPDO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1322,7 +1322,7 @@
    "path": "ontology-corpus/COVID19.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1337,7 +1337,7 @@
    "path": "ontology-corpus/CRYOEM.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1352,7 +1352,7 @@
    "path": "ontology-corpus/CSO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1367,7 +1367,7 @@
    "path": "ontology-corpus/CSSO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1382,7 +1382,7 @@
    "path": "ontology-corpus/CSTD.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1397,7 +1397,7 @@
    "path": "ontology-corpus/CTCAE.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1412,7 +1412,7 @@
    "path": "ontology-corpus/CWD.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1427,7 +1427,7 @@
    "path": "ontology-corpus/D3O.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1442,7 +1442,7 @@
    "path": "ontology-corpus/DDIEM.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1457,7 +1457,7 @@
    "path": "ontology-corpus/DFO.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1472,7 +1472,7 @@
    "path": "ontology-corpus/DHMO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1487,7 +1487,7 @@
    "path": "ontology-corpus/DIAB.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1502,7 +1502,7 @@
    "path": "ontology-corpus/DISDRIV.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1517,7 +1517,7 @@
    "path": "ontology-corpus/DLORO.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1532,7 +1532,7 @@
    "path": "ontology-corpus/E-PPO.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1547,7 +1547,7 @@
    "path": "ontology-corpus/ECOSIM.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1562,7 +1562,7 @@
    "path": "ontology-corpus/ELIG.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1577,7 +1577,7 @@
    "path": "ontology-corpus/EMAPA.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1592,7 +1592,7 @@
    "path": "ontology-corpus/ENDOH.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1607,7 +1607,7 @@
    "path": "ontology-corpus/EOL.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1622,7 +1622,7 @@
    "path": "ontology-corpus/EPIE.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1637,7 +1637,7 @@
    "path": "ontology-corpus/EPILONT.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1652,7 +1652,7 @@
    "path": "ontology-corpus/EPIP.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1667,7 +1667,7 @@
    "path": "ontology-corpus/ESO_C.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1682,7 +1682,7 @@
    "path": "ontology-corpus/EXON.ofn",
    "format": "ofn",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1697,7 +1697,7 @@
    "path": "ontology-corpus/FAO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1712,7 +1712,7 @@
    "path": "ontology-corpus/FDSAJFAHSJK.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1727,7 +1727,7 @@
    "path": "ontology-corpus/FGNHNS.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1742,7 +1742,7 @@
    "path": "ontology-corpus/FNS-H.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1757,7 +1757,7 @@
    "path": "ontology-corpus/FOUR-M_VOCABS.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1772,7 +1772,7 @@
    "path": "ontology-corpus/FTC.omn",
    "format": "omn",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1787,7 +1787,7 @@
    "path": "ontology-corpus/FYPO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1802,7 +1802,7 @@
    "path": "ontology-corpus/GCBO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1817,7 +1817,7 @@
    "path": "ontology-corpus/GOLDTERMS.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1832,7 +1832,7 @@
    "path": "ontology-corpus/HAMIDEHSGH.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1847,7 +1847,7 @@
    "path": "ontology-corpus/HENEGEO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1862,7 +1862,7 @@
    "path": "ontology-corpus/HFO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1877,7 +1877,7 @@
    "path": "ontology-corpus/HOM.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1892,7 +1892,7 @@
    "path": "ontology-corpus/HPIO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1907,7 +1907,7 @@
    "path": "ontology-corpus/HPO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1922,7 +1922,7 @@
    "path": "ontology-corpus/HSAPDV.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1937,7 +1937,7 @@
    "path": "ontology-corpus/HTO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1952,7 +1952,7 @@
    "path": "ontology-corpus/ICW.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1967,7 +1967,7 @@
    "path": "ontology-corpus/IDG_GL.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1982,7 +1982,7 @@
    "path": "ontology-corpus/IFAR.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -1997,7 +1997,7 @@
    "path": "ontology-corpus/ILLNESSINJURY.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2012,7 +2012,7 @@
    "path": "ontology-corpus/IMOBO.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2027,7 +2027,7 @@
    "path": "ontology-corpus/INO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2042,7 +2042,7 @@
    "path": "ontology-corpus/INSECTH.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2057,7 +2057,7 @@
    "path": "ontology-corpus/IRAEO.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2072,7 +2072,7 @@
    "path": "ontology-corpus/ISO-ANNOTATIONS.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2087,7 +2087,7 @@
    "path": "ontology-corpus/ISPO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2102,7 +2102,7 @@
    "path": "ontology-corpus/LHN.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2117,7 +2117,7 @@
    "path": "ontology-corpus/LONGCOVID.ofn",
    "format": "ofn",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2132,7 +2132,7 @@
    "path": "ontology-corpus/LUNGMAP_H_CELL.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2147,7 +2147,7 @@
    "path": "ontology-corpus/LUNGMAP_M_CELL.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2162,7 +2162,7 @@
    "path": "ontology-corpus/MEDEON.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2177,7 +2177,7 @@
    "path": "ontology-corpus/MEDICALINFO.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2192,7 +2192,7 @@
    "path": "ontology-corpus/MEDO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2207,7 +2207,7 @@
    "path": "ontology-corpus/METABUS.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2222,7 +2222,7 @@
    "path": "ontology-corpus/MGBD.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2237,7 +2237,7 @@
    "path": "ontology-corpus/MICRONT.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2252,7 +2252,7 @@
    "path": "ontology-corpus/MLTX.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2267,7 +2267,7 @@
    "path": "ontology-corpus/MMUSDV.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2282,7 +2282,7 @@
    "path": "ontology-corpus/MRO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2297,7 +2297,7 @@
    "path": "ontology-corpus/NCCNEHR.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2312,7 +2312,7 @@
    "path": "ontology-corpus/NEUMORE.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2327,7 +2327,7 @@
    "path": "ontology-corpus/NPDX.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2342,7 +2342,7 @@
    "path": "ontology-corpus/NPI.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2357,7 +2357,7 @@
    "path": "ontology-corpus/OARCS.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2372,7 +2372,7 @@
    "path": "ontology-corpus/OBOE.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2387,7 +2387,7 @@
    "path": "ontology-corpus/OCDM.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2402,7 +2402,7 @@
    "path": "ontology-corpus/OGCO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2417,7 +2417,7 @@
    "path": "ontology-corpus/OGR.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2432,7 +2432,7 @@
    "path": "ontology-corpus/OMP.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2447,7 +2447,7 @@
    "path": "ontology-corpus/ONL-TASKS.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2462,7 +2462,7 @@
    "path": "ontology-corpus/ONTOPARON_SOCIAL.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2477,7 +2477,7 @@
    "path": "ontology-corpus/ONTOPNEUMO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2492,7 +2492,7 @@
    "path": "ontology-corpus/ONTOTOXNUC.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2507,7 +2507,7 @@
    "path": "ontology-corpus/ONTRISCAL.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2522,7 +2522,7 @@
    "path": "ontology-corpus/ORDO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2537,7 +2537,7 @@
    "path": "ontology-corpus/PATCT.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2552,7 +2552,7 @@
    "path": "ontology-corpus/PATEL.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2567,7 +2567,7 @@
    "path": "ontology-corpus/PATGV.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2582,7 +2582,7 @@
    "path": "ontology-corpus/PATHLEX.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2597,7 +2597,7 @@
    "path": "ontology-corpus/PATIT.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2612,7 +2612,7 @@
    "path": "ontology-corpus/PATMHC.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2627,7 +2627,7 @@
    "path": "ontology-corpus/PCAO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2642,7 +2642,7 @@
    "path": "ontology-corpus/PE.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2657,7 +2657,7 @@
    "path": "ontology-corpus/PHENX.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2672,7 +2672,7 @@
    "path": "ontology-corpus/PINO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2687,7 +2687,7 @@
    "path": "ontology-corpus/PTRANS.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2702,7 +2702,7 @@
    "path": "ontology-corpus/PU.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2717,7 +2717,7 @@
    "path": "ontology-corpus/PVONTO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2732,7 +2732,7 @@
    "path": "ontology-corpus/RAO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2747,7 +2747,7 @@
    "path": "ontology-corpus/RDAO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2762,7 +2762,7 @@
    "path": "ontology-corpus/REPO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2777,7 +2777,7 @@
    "path": "ontology-corpus/RNPRIO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2792,7 +2792,7 @@
    "path": "ontology-corpus/SBO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2807,7 +2807,7 @@
    "path": "ontology-corpus/SCDO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2822,7 +2822,7 @@
    "path": "ontology-corpus/SIBO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2837,7 +2837,7 @@
    "path": "ontology-corpus/SOCPRES.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2852,7 +2852,7 @@
    "path": "ontology-corpus/SOS.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2867,7 +2867,7 @@
    "path": "ontology-corpus/SYMP.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2882,7 +2882,7 @@
    "path": "ontology-corpus/TAXRANK.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2897,7 +2897,7 @@
    "path": "ontology-corpus/TCO.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2912,7 +2912,7 @@
    "path": "ontology-corpus/TESTEX.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2927,7 +2927,7 @@
    "path": "ontology-corpus/TEST_A.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2942,7 +2942,7 @@
    "path": "ontology-corpus/TEST_CBI.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2957,7 +2957,7 @@
    "path": "ontology-corpus/THESISDEMO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2972,7 +2972,7 @@
    "path": "ontology-corpus/TM-CONST.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -2987,7 +2987,7 @@
    "path": "ontology-corpus/TM-MER.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -3002,7 +3002,7 @@
    "path": "ontology-corpus/TM-OTHER-FACTORS.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -3017,7 +3017,7 @@
    "path": "ontology-corpus/TM-SIGNS-AND-SYMPTS.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -3032,7 +3032,7 @@
    "path": "ontology-corpus/TML.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -3047,7 +3047,7 @@
    "path": "ontology-corpus/TOP-MENELAS.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -3062,7 +3062,7 @@
    "path": "ontology-corpus/TTO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -3077,7 +3077,7 @@
    "path": "ontology-corpus/UNITSONT.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -3092,7 +3092,7 @@
    "path": "ontology-corpus/UO.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -3107,7 +3107,7 @@
    "path": "ontology-corpus/VFB_DRIVERS.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -3122,7 +3122,7 @@
    "path": "ontology-corpus/VRD.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -3137,7 +3137,7 @@
    "path": "ontology-corpus/WWECA.owx",
    "format": "owl_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {
@@ -3152,7 +3152,7 @@
    "path": "ontology-corpus/suicideo.owl",
    "format": "rdf_xml",
    "expected": {
-    "kind": "oracle",
+    "kind": "gold-standard",
     "status": "pending"
    },
    "crosscheck": {

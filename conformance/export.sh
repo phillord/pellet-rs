@@ -3,7 +3,7 @@
 # for the reasoners driven from the command line (rustdl, whelk-rs). Needs fetch.sh and the Pellet build.
 set -e
 C=$(cd "$(dirname "$0")" && pwd)
-. "$C/../oracle/lib.sh"
+. "$C/../gold-standard/lib.sh"
 TESTJAR=/pj/src/owlapi/target/pellet-owlapi-2.4.0-SNAPSHOT-tests.jar
 ONTS=/pj/src/owlapi/src/test/resources/test_data/owlwg/ontologies
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PJ":/pj -v "$C":/c -w /tmp --entrypoint sh maven:3.6-jdk-8 -c "

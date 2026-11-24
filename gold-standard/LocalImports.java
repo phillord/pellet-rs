@@ -7,7 +7,7 @@ import org.semanticweb.owlapi.model.*;
 import org.w3c.dom.*;
 
 /**
- * Local-only import resolution shared by the oracle runners.
+ * Local-only import resolution shared by the gold standard runners.
  *
  * The mapping is the OASIS XML catalog written by corpus/fetch_imports.py (the same file horned-owl
  * reads through horned-catalog), found via the system property imports.catalog. An import IRI that

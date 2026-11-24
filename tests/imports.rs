@@ -1,4 +1,4 @@
-//! Checks that `common::load_with_imports` reads the same import closure as the Pellet oracle:
+//! Checks that `common::load_with_imports` reads the same import closure as the Pellet gold standard:
 //! imports come from `corpus/data/imports` (made by `corpus/fetch_imports.py`), never the network.
 //! Skipped, with a message, if that data is missing.
 

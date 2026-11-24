@@ -1,26 +1,26 @@
 #!/usr/bin/env -S python3 -I
 """Differential test: classify ontologies with several reasoners and diff against Pellet.
 
-Pellet (the oracle TSV, oracle/PelletTsv.java) is the ground truth. pellet-rs is the system
-under test; whelk-rs, ELK (oracle/ElkTsv.java on ROBOT's jar), hermit-rs and rustdl are cross-checks. Every reasoner
-is normalised to the oracle TSV conventions (full IRIs; lines `consistent`, `unsat`, `sub`,
+Pellet (the gold standard TSV, gold-standard/PelletTsv.java) is the ground truth. pellet-rs is the system
+under test; whelk-rs, ELK (gold-standard/ElkTsv.java on ROBOT's jar), hermit-rs and rustdl are cross-checks. Every reasoner
+is normalised to the gold standard TSV conventions (full IRIs; lines `consistent`, `unsat`, `sub`,
 `type`; `sub` = all entailed named superclasses incl. equivalents and owl:Thing, for
 satisfiable classes only, never reflexive) and compared section by section. A reasoner is
 only judged on the sections it provides (whelk and hermit-rs give no `type` lines; pellet-rs none yet).
-`type` lines are compared against Pellet only: ELK (oracle/ElkTsv.java) is the one cross-check that gives them.
+`type` lines are compared against Pellet only: ELK (gold-standard/ElkTsv.java) is the one cross-check that gives them.
 
 Usage:
-  diff_reasoners.py [options] ONTOLOGY...      files; oracle TSV from --oracle-dir/STEM.tsv
+  diff_reasoners.py [options] ONTOLOGY...      files; gold standard TSV from --gold-standard-dir/STEM.tsv
                                                or ONTOLOGY with .tsv extension beside it
-  diff_reasoners.py [options] --corpus [ID_SUBSTR]   manifest entries that have an oracle TSV
+  diff_reasoners.py [options] --corpus [ID_SUBSTR]   manifest entries that have an gold standard TSV
 Options:
   -r, --reasoners LIST   comma list of pellet-rs,whelk,elk,hermit-rs,rustdl (default pellet-rs,whelk)
-  --oracle-dir DIR       default corpus/data/oracle (ids `corpus/X` -> DIR/corpus/X.tsv)
+  --gold-standard-dir DIR       default corpus/data/gold-standard (ids `corpus/X` -> DIR/corpus/X.tsv)
   --timeout S            per reasoner run (default 120)
   --limit N              mismatch lines shown per reasoner and ontology (default 10)
   --out DIR              also keep each reasoner's normalised TSV as DIR/<stem>.<reasoner>.tsv
   --fail-on LIST         reasoners whose mismatch gives exit status 1 (default pellet-rs)
-Imports: Pellet's oracle TSV reads the local import closure (corpus/data/imports/catalog.xml, made by
+Imports: Pellet's gold standard TSV reads the local import closure (corpus/data/imports/catalog.xml, made by
 corpus/fetch_imports.py). Ontologies that declare imports (corpus/imports.lock.tsv, first_seen_in) are given
 the same closure for every reasoner: pellet-rs gets `--catalog`, and ELK, whelk and
 hermit-rs read a ROBOT merge of the closure (they do not follow imports themselves). rustdl is unavailable.
@@ -28,12 +28,12 @@ Binaries: $PELLET_RS, $WHELK, $ROBOT (also $ROBOT_JAR), $HERMIT override the def
 Default pellet-rs: the newest of target/release/pellet-rs here and in ../main; a warning is
 printed if sources are newer than it. Build with `cargo build --release` in the worktree.
 Before the first pellet-rs run the binary must pass a sanity check (`--version`, and classifying
-oracle/samples/small.ofn to the expected TSV), else pellet-rs is reported ERROR for every ontology.
+gold-standard/samples/small.ofn to the expected TSV), else pellet-rs is reported ERROR for every ontology.
 Output an adapter cannot recognise (no `consistent` line, no recognisable table) is ERROR, never
 an empty hierarchy.
 Outcomes per reasoner: OK, DIFF (n mismatching lines), DECLINED (outside what it supports),
 UNAVAILABLE (adapter not implemented or binary missing), ERROR, TIMEOUT.
-Exit status: 0 no mismatch among --fail-on, 1 a mismatch, ERROR or UNAVAILABLE there, 2 usage or missing oracle.
+Exit status: 0 no mismatch among --fail-on, 1 a mismatch, ERROR or UNAVAILABLE there, 2 usage or missing gold standard.
 """
 import argparse, atexit, csv, functools, html, json, os, re, shutil, subprocess, sys, tempfile
 
@@ -104,7 +104,7 @@ class Classification:
 
     @staticmethod
     def from_tsv(text, types=True):
-        """Parse oracle TSV. Raises ValueError unless it has a `consistent` line and every
+        """Parse gold standard TSV. Raises ValueError unless it has a `consistent` line and every
         non-blank line is a well-formed consistent/unsat/sub/type line."""
         c = Classification(types=set() if types else None)
         arity = {"consistent": 2, "unsat": 2, "sub": 3, "type": 3}
@@ -161,7 +161,7 @@ class Classification:
 
 
 def from_direct_axioms(equiv_groups, direct_subs):
-    """Build the oracle-shaped result from a direct hierarchy: equivalence groups and
+    """Build the gold-standard-shaped result from a direct hierarchy: equivalence groups and
     (sub, super) pairs. Takes the transitive closure; classes equivalent to owl:Nothing are
     unsatisfiable and get no `sub` lines; every satisfiable class gets a `sub` to owl:Thing."""
     rep = {}
@@ -255,7 +255,7 @@ def last_line(s):
     return (s.strip().splitlines() or ["(no output)"])[-1][:200]
 
 
-SAMPLE = os.path.join(REPO, "oracle", "samples", "small")  # .ofn ontology, .tsv expected result
+SAMPLE = os.path.join(REPO, "gold-standard", "samples", "small")  # .ofn ontology, .tsv expected result
 _sanity = {}
 
 
@@ -284,7 +284,7 @@ def pellet_rs_sanity(timeout):
             except ValueError as e:
                 bad = e
             if bad:
-                raise Skip("ERROR", "%s failed the sanity check on oracle/samples/small.ofn (%s); %s"
+                raise Skip("ERROR", "%s failed the sanity check on gold-standard/samples/small.ofn (%s); %s"
                            % (exe, last_line(p.stderr or p.stdout), BUILD_HINT))
         except Skip as s:
             # A timeout may be transient (a busy machine): let the next ontology try again.
@@ -338,7 +338,7 @@ _elk_classes = {}
 
 
 def elk_command():
-    """Command prefix that runs oracle/ElkTsv.java against the ELK inside ROBOT's jar (compiled once per
+    """Command prefix that runs gold-standard/ElkTsv.java against the ELK inside ROBOT's jar (compiled once per
     run into a temporary directory). Raises Skip if there is no jar or no javac."""
     if "cmd" not in _elk_classes:
         robot = shutil.which(BIN["robot"]) or BIN["robot"]
@@ -346,10 +346,10 @@ def elk_command():
         if not os.path.exists(jar):
             raise Skip("UNAVAILABLE", "robot.jar not found at %s (set $ROBOT_JAR)" % jar)
         if shutil.which("javac") is None:
-            raise Skip("UNAVAILABLE", "javac not found (needed to build oracle/ElkTsv.java)")
+            raise Skip("UNAVAILABLE", "javac not found (needed to build gold-standard/ElkTsv.java)")
         classes = tempfile.mkdtemp(prefix="elktsv-")
         atexit.register(shutil.rmtree, classes, True)
-        p = run(["javac", "-nowarn", "-cp", jar, "-d", classes, os.path.join(REPO, "oracle", "ElkTsv.java")], 300, "javac")
+        p = run(["javac", "-nowarn", "-cp", jar, "-d", classes, os.path.join(REPO, "gold-standard", "ElkTsv.java")], 300, "javac")
         if p.returncode != 0:
             raise Skip("ERROR", "cannot build ElkTsv: " + last_line(p.stderr))
         _elk_classes["cmd"] = ["java", "-Xmx3g", "-cp", jar + os.pathsep + classes, "ElkTsv"]
@@ -357,7 +357,7 @@ def elk_command():
 
 
 def elk(path, timeout, work):
-    """ELK through the OWL API (oracle/ElkTsv.java, same TSV as the Pellet oracle). Not `robot reason`,
+    """ELK through the OWL API (gold-standard/ElkTsv.java, same TSV as the Pellet gold standard). Not `robot reason`,
     which refuses incoherent ontologies. ELK also gives `type` lines, judged against Pellet's."""
     cmd = elk_command()
     path = as_format(path, work, ("owx", "owl", "ofn", "rdf"), "elk")
@@ -404,10 +404,10 @@ ADAPTERS = {"pellet-rs": pellet_rs, "whelk": whelk, "elk": elk, "hermit-rs": her
 
 # ---------------------------------------------------------------- driver
 
-def find_oracle(path, oracle_dir, entry_id=None):
+def find_gold_standard(path, gold_standard_dir, entry_id=None):
     stem = os.path.splitext(os.path.basename(path))[0]
-    cands = ([os.path.join(oracle_dir, entry_id + ".tsv")] if entry_id else []) + [
-        os.path.join(oracle_dir, stem + ".tsv"), os.path.join(oracle_dir, "corpus", stem + ".tsv"),
+    cands = ([os.path.join(gold_standard_dir, entry_id + ".tsv")] if entry_id else []) + [
+        os.path.join(gold_standard_dir, stem + ".tsv"), os.path.join(gold_standard_dir, "corpus", stem + ".tsv"),
         os.path.splitext(path)[0] + ".tsv"]
     return next((c for c in cands if os.path.isfile(c) and c != path), None)
 
@@ -416,17 +416,17 @@ ROOTS = {"data": os.path.join(REPO, "corpus", "data"),   # manifest roots; whelk
          "whelk": os.environ.get("WHELK_RS_FIXTURES") or os.path.join(ROOT, "whelk-rs/master/src/data/inference-tests")}
 
 
-def corpus_targets(substr, oracle_dir):
-    """(id, ontology path, oracle path) for manifest entries that have an oracle TSV."""
+def corpus_targets(substr, gold_standard_dir):
+    """(id, ontology path, gold standard path) for manifest entries that have an gold standard TSV."""
     with open(os.path.join(REPO, "corpus", "manifest.json")) as f:
         manifest = json.load(f)
     for e in manifest["entries"]:
         base = ROOTS.get(e["root"])
         if base is None or substr not in e["id"]:
             continue
-        oracle = find_oracle(e["path"], oracle_dir, e["id"])
-        if oracle:
-            yield e["id"], os.path.join(base, e["path"]), oracle
+        gold_standard = find_gold_standard(e["path"], gold_standard_dir, e["id"])
+        if gold_standard:
+            yield e["id"], os.path.join(base, e["path"]), gold_standard
 
 
 def check(name, path, truth, args, work, keep):
@@ -446,7 +446,7 @@ def main():
     ap.add_argument("ontologies", nargs="*")
     ap.add_argument("--corpus", nargs="?", const="", metavar="ID_SUBSTR")
     ap.add_argument("-r", "--reasoners", default="pellet-rs,whelk")
-    ap.add_argument("--oracle-dir", default=os.path.join(REPO, "corpus", "data", "oracle"))
+    ap.add_argument("--gold-standard-dir", default=os.path.join(REPO, "corpus", "data", "gold-standard"))
     ap.add_argument("--timeout", type=float, default=120)
     ap.add_argument("--limit", type=int, default=10)
     ap.add_argument("--out")
@@ -458,24 +458,24 @@ def main():
         ap.error("unknown reasoner %s" % bad if bad else "give ONTOLOGY files or --corpus")
     targets = []
     for o in args.ontologies:
-        oracle = find_oracle(o, args.oracle_dir)
-        if not oracle:
-            print("%s: no oracle TSV (looked in %s and beside it); run oracle/run.sh" % (o, args.oracle_dir),
+        gold_standard = find_gold_standard(o, args.gold_standard_dir)
+        if not gold_standard:
+            print("%s: no gold standard TSV (looked in %s and beside it); run gold-standard/run.sh" % (o, args.gold_standard_dir),
                   file=sys.stderr)
             return 2
-        targets.append((os.path.basename(o), o, oracle))
+        targets.append((os.path.basename(o), o, gold_standard))
     if args.corpus is not None:
-        targets += list(corpus_targets(args.corpus, args.oracle_dir))
+        targets += list(corpus_targets(args.corpus, args.gold_standard_dir))
     if args.out:
         os.makedirs(args.out, exist_ok=True)
     tally = {n: {} for n in names}
     failed = False
-    for tid, path, oracle in targets:
+    for tid, path, gold_standard in targets:
         try:
-            with open(oracle) as f:
+            with open(gold_standard) as f:
                 truth = Classification.from_tsv(f.read())
         except ValueError as e:
-            print("%s: bad oracle TSV %s: %s" % (tid, oracle, e), file=sys.stderr)
+            print("%s: bad gold standard TSV %s: %s" % (tid, gold_standard, e), file=sys.stderr)
             return 2
         print("%s (%d sub, %d unsat)" % (tid, len(truth.sub), len(truth.unsat)))
         with tempfile.TemporaryDirectory() as work:

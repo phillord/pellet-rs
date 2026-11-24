@@ -556,7 +556,7 @@ mod tests {
         }
     }
 
-    /// Pellet's `Tu` for `oracle/tbox-repros/acyclic.ofn` (`oracle/tbox_dump.sh`), where no
+    /// Pellet's `Tu` for `gold-standard/tbox-repros/acyclic.ofn` (`gold-standard/tbox_dump.sh`), where no
     /// axiom is a cycle or a general axiom, so absorption changes nothing. The ontology has
     /// no order-dependent choices; `Top subClassOf all(s, Q)` is absorbed into a range.
     /// Our prepared Tu (sorted lines like Pellet's dump, operands sorted), the number of
@@ -585,12 +585,13 @@ mod tests {
         (tu, u.general_len(), ranges)
     }
 
-    /// Pellet's `Tu` for `oracle/tbox-repros/acyclic.ofn` (`oracle/tbox_dump.sh`), where no
+    /// Pellet's `Tu` for `gold-standard/tbox-repros/acyclic.ofn` (`gold-standard/tbox_dump.sh`), where no
     /// axiom is a cycle or a general axiom, so absorption changes nothing. The ontology has
     /// no order-dependent choices; `Top subClassOf all(s, Q)` is absorbed into a range.
     #[test]
     fn matches_pellet_on_an_acyclic_tbox() {
-        let (tu, general, ranges) = prepared(include_str!("../../oracle/tbox-repros/acyclic.ofn"));
+        let (tu, general, ranges) =
+            prepared(include_str!("../../gold-standard/tbox-repros/acyclic.ofn"));
         assert_eq!(general, 0);
         assert_eq!(
             tu,
@@ -608,7 +609,7 @@ mod tests {
         assert_eq!(ranges, ["Q"]);
     }
 
-    /// Pellet's prepared `Tu` for `oracle/tbox-repros/mixed.ofn`, which has cyclic definitions
+    /// Pellet's prepared `Tu` for `gold-standard/tbox-repros/mixed.ofn`, which has cyclic definitions
     /// (`C -> A`, `D -> some(r, D)`) that only absorption puts in the Tu, equivalences that
     /// cannot be definitions, and disjointness. Pellet picks the name to absorb into by hash
     /// order; the first name in the set is used here, so the lines for `B`, `F`, `G`, `H`,
@@ -624,7 +625,8 @@ mod tests {
     /// All the other lines, an empty `Tg` and the range list are identical.
     #[test]
     fn mixed_tbox_matches_pellet_up_to_the_choice_of_name() {
-        let (tu, general, ranges) = prepared(include_str!("../../oracle/tbox-repros/mixed.ofn"));
+        let (tu, general, ranges) =
+            prepared(include_str!("../../gold-standard/tbox-repros/mixed.ofn"));
         assert_eq!(general, 0);
         assert_eq!(ranges, ["Q"]);
         let identical = [

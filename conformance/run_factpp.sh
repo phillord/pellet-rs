@@ -1,12 +1,12 @@
 #!/bin/sh
 # Run the W3C OWL 2 test cases against FaCT++ (or JFact) through its OWL API 4.3.1 binding, on host JDK 11.
 # Usage: conformance/run_factpp.sh factpp|jfact [TIMEOUT_MS] [ID_SUBSTRING]
-# Output: data/results/REASONER.tsv, .log, .wall (like run_java.sh). Needs oracle/factpp/build.sh, fetch.sh,
-# and the Pellet build of docs/oracle.md (only for its owlwg test-case parser; Pellet's OWL API 4.1.4 jar is left out).
+# Output: data/results/REASONER.tsv, .log, .wall (like run_java.sh). Needs gold-standard/factpp/build.sh, fetch.sh,
+# and the Pellet build of docs/gold-standard.md (only for its owlwg test-case parser; Pellet's OWL API 4.1.4 jar is left out).
 set -e
 R=${1:-factpp}; TMO=${2:-30000}; ONLY=$3
 C=$(cd "$(dirname "$0")" && pwd)
-. "$C/../oracle/lib.sh"
+. "$C/../gold-standard/lib.sh"
 TESTJAR=$PJ/src/owlapi/target/pellet-owlapi-2.4.0-SNAPSHOT-tests.jar
 ONTS=$PJ/src/owlapi/src/test/resources/test_data/owlwg/ontologies
 PL=$(ls "$PJ"/src/cli/target/pelletcli/lib/*.jar | grep -v owlapi-distribution | tr '\n' ':')

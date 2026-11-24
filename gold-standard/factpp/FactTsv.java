@@ -7,7 +7,7 @@ import org.semanticweb.owlapi.reasoner.*;
 import org.semanticweb.owlapi.reasoner.OWLReasonerFactory;
 
 /**
- * Oracle runner: classify an ontology with FaCT++ (or JFact) and print normalised TSV.
+ * Gold-standard runner: classify an ontology with FaCT++ (or JFact) and print normalised TSV.
  * Lines (sorted bytewise within each section, sections in this order):
  *   consistent TAB true|false
  *   unsat      TAB class                (unsatisfiable named classes, excl. owl:Nothing)

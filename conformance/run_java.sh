@@ -2,11 +2,11 @@
 # Run the W3C OWL 2 test cases against a Java reasoner (pellet | hermit | elk).
 # Usage: conformance/run_java.sh REASONER [TIMEOUT_MS] [ID_SUBSTRING]
 # Output: data/results/REASONER.tsv (one row per test), data/results/REASONER.log, data/results/REASONER.wall (seconds)
-# Needs: Docker image maven:3.6-jdk-8, the Pellet build of docs/oracle.md, and `fetch.sh` run once.
+# Needs: Docker image maven:3.6-jdk-8, the Pellet build of docs/gold-standard.md, and `fetch.sh` run once.
 set -e
 R=$1; TMO=${2:-30000}; ONLY=$3
 C=$(cd "$(dirname "$0")" && pwd)
-. "$C/../oracle/lib.sh"
+. "$C/../gold-standard/lib.sh"
 TESTJAR=/pj/src/owlapi/target/pellet-owlapi-2.4.0-SNAPSHOT-tests.jar
 ONTS=/pj/src/owlapi/src/test/resources/test_data/owlwg/ontologies
 case $R in

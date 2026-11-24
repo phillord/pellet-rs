@@ -1,4 +1,4 @@
-//! Ontologies from `oracle/sat-repros` that once made the tableau slow, with the answers Pellet
+//! Ontologies from `gold-standard/sat-repros` that once made the tableau slow, with the answers Pellet
 //! and HermiT give.
 
 use horned_owl::io::{ofn, ParserConfiguration};
@@ -7,7 +7,10 @@ use pellet::kb::load::load;
 use pellet::reasoner::Ontology;
 
 fn consistent(file: &str) -> bool {
-    let path = format!("{}/oracle/sat-repros/{file}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/gold-standard/sat-repros/{file}",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let text = std::fs::read_to_string(path).unwrap();
     let cfg = ParserConfiguration::<RcStr>::default();
     let (ontology, _): (Ontology, _) = ofn::reader::read(&mut text.as_bytes(), cfg).unwrap();

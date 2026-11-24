@@ -6,7 +6,7 @@ import org.semanticweb.owlapi.reasoner.*;
 import com.clarkparsia.pellet.owlapiv3.PelletReasonerFactory;
 
 /**
- * Oracle runner: classify an ontology with Pellet and print normalised TSV.
+ * Gold-standard runner: classify an ontology with Pellet and print normalised TSV.
  * Lines (sorted bytewise within each section, sections in this order):
  *   consistent TAB true|false
  *   unsat      TAB class                (unsatisfiable named classes, excl. owl:Nothing)

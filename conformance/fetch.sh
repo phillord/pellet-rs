@@ -5,7 +5,7 @@
 #      the live exports/ URL is gone). Override with W3C_ALL_RDF.
 #  - data/jars/hermit  : HermiT 1.4.3.456 + OWL API 4.5.6 (Maven Central, via docker maven)
 #  - data/jars/elk     : ELK 0.6.0 (GitHub release) on top of the same OWL API 4.5.6
-# Pellet itself comes from the build in docs/oracle.md.
+# Pellet itself comes from the build in docs/gold-standard.md.
 set -e
 C=$(cd "$(dirname "$0")" && pwd)
 HR=${HERMIT_RS:-$HOME/src/rust/reasoners/hermit-rs}

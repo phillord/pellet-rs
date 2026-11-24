@@ -202,8 +202,8 @@ fn a_long_chain_classifies() {
 /// Pellet's `RoleChainCache.createSuperRoleFor` reuses an existing super role as the stand-in for a
 /// chain prefix, which is unsound here: `a o b <= c` and `c2 <= c` make the cache believe
 /// `c2 o d <= e`, so `A <= D` is derived although the axioms do not entail it. Pellet 2.4 gives
-/// the same answer (checked with oracle/run.sh, TASK-100), so pellet-rs keeps it. If this test
-/// fails, pellet-rs has started to differ from Pellet; check against the oracle before changing it.
+/// the same answer (checked with gold-standard/run.sh, TASK-100), so pellet-rs keeps it. If this test
+/// fails, pellet-rs has started to differ from Pellet; check against the gold standard before changing it.
 ///
 /// The answer depends on whether the chain for `c` is processed before the one for `e`, that is
 /// on role ids, which follow the order axioms are loaded. The loader sorts axioms, so the order

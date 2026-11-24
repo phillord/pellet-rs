@@ -1,8 +1,8 @@
 //! The reasoner interface used by the conformance runner, and the result model
-//! shared with the Pellet oracle.
+//! shared with the Pellet gold standard.
 //!
-//! [`Classification`] mirrors the TSV printed by `oracle/PelletTsv.java`, so an
-//! oracle result and a pellet-rs result compare with `==`.
+//! [`Classification`] mirrors the TSV printed by `gold-standard/PelletTsv.java`, so an
+//! gold standard result and a pellet-rs result compare with `==`.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -22,7 +22,7 @@ pub const OWL_NOTHING: &str = "http://www.w3.org/2002/07/owl#Nothing";
 /// The ontology type reasoners are given (the corpus loaders produce this).
 pub type Ontology = SetOntology<RcStr>;
 
-/// Everything the oracle reports about one ontology. Class and individual
+/// Everything the gold standard reports about one ontology. Class and individual
 /// names are full IRIs.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Classification {
@@ -37,7 +37,7 @@ pub struct Classification {
 }
 
 impl Classification {
-    /// Parse the oracle TSV, which must have a `consistent` line (an inconsistent
+    /// Parse the gold standard TSV, which must have a `consistent` line (an inconsistent
     /// ontology has only that line), so an empty or truncated file is an error.
     pub fn from_tsv(text: &str) -> Result<Self, String> {
         let mut c = Self::default();
@@ -192,8 +192,8 @@ impl Reasoner for NullReasoner {
 }
 
 /// pellet-rs as the conformance runner's [`Reasoner`]: [`api::classify`]
-/// with the hierarchy printed as the oracle TSV and parsed back, so the result
-/// is exactly what `oracle/PelletTsv.java` would print. Classification is EL only. The
+/// with the hierarchy printed as the gold standard TSV and parsed back, so the result
+/// is exactly what `gold-standard/PelletTsv.java` would print. Classification is EL only. The
 /// consistency and subsumption queries use the EL classifier where it accepts the ontology and
 /// otherwise the DL tableau ([`KnowledgeBase`]), which is [`Unsupported`] for what it has no
 /// rules for (nominals, individuals, datatypes, `Self`, ...) or for any axiom the loader skipped.
@@ -304,10 +304,10 @@ mod tests {
     use super::*;
     use crate::test_support::parse_ofn;
 
-    const SAMPLE: &str = include_str!("../oracle/samples/unsat.tsv");
+    const SAMPLE: &str = include_str!("../gold-standard/samples/unsat.tsv");
 
     #[test]
-    fn parses_oracle_sample() {
+    fn parses_gold_standard_sample() {
         let c = Classification::from_tsv(SAMPLE).unwrap();
         assert!(c.consistent);
         assert_eq!(c.unsat.len(), 2);

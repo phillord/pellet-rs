@@ -1,8 +1,8 @@
 //! Taxonomy printers (Pellet `taxonomy.printer`).
 //!
 //! [`tree`] is Pellet's `TreeTaxonomyPrinter` format. [`tsv`] is the
-//! normalised oracle format of `oracle/PelletTsv.java`, for diffing against
-//! the oracle's output.
+//! normalised gold standard format of `gold-standard/PelletTsv.java`, for diffing against
+//! the gold standard's output.
 
 use super::Taxonomy;
 use std::fmt::{Display, Write};
@@ -71,7 +71,7 @@ fn tree_nodes<T: Clone + Eq + Hash + Ord>(
     }
 }
 
-/// The oracle TSV (see `oracle/PelletTsv.java`) for a consistent ontology:
+/// The gold standard TSV (see `gold-standard/PelletTsv.java`) for a consistent ontology:
 /// `consistent TAB true`, then `unsat` lines (elements equivalent to bottom),
 /// then `sub TAB a TAB b` for every satisfiable `a` and every `b` that is a
 /// strict or equivalent super of it other than `a` and bottom. Sections in

@@ -1,5 +1,5 @@
 //! Prints what the tableau says about the TBox of each `.ofn` file given, in the layout of
-//! `oracle/SatBatch.java` (Pellet's answers), so the two outputs can be compared with `diff`:
+//! `gold-standard/SatBatch.java` (Pellet's answers), so the two outputs can be compared with `diff`:
 //!   FILE TAB path
 //!   consistent TAB true|false|unsupported
 //!   unsat TAB class IRI            (sorted)

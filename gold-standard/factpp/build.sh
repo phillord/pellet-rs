@@ -12,7 +12,7 @@ git -C "$FACT/src" checkout -q "$PIN" 2>/dev/null || { git -C "$FACT/src" fetch 
 cmake -S "$FACT/src" -B "$FACT/build" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_CXX_FLAGS="-include cstdint -w"
 cmake --build "$FACT/build" -j"$(nproc)"
-# Java wrapper (needs JDK 8 + Maven 3.6; use the same docker image as the Pellet oracle).
+# Java wrapper (needs JDK 8 + Maven 3.6; use the same docker image as the Pellet gold standard).
 # Maven runs as the current user; its repository is $FACT/m2.
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$FACT":/w -w /w/src/FaCT++.Java maven:3.6-jdk-8 sh -c \
   "mvn -q -Dmaven.repo.local=/w/m2 -DskipTests package &&

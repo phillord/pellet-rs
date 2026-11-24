@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Download the owl:imports closure of every corpus ontology once, so that the Pellet oracle and
+"""Download the owl:imports closure of every corpus ontology once, so that the Pellet gold standard and
 pellet-rs (horned-owl) resolve imports locally and see the same axioms.
 
   corpus/fetch_imports.py            walk the closure, fetch what is missing, rewrite the catalog
 
 Inputs: every file under data/ontology-corpus and data/owl2-wg (the whelk-rs fixtures have no imports).
-Imports are listed by oracle/ListImports.java (OWL API, so entities, xml:base and every syntax are
+Imports are listed by gold-standard/ListImports.java (OWL API, so entities, xml:base and every syntax are
 handled), run in docker with no network. New imports are fetched one at a time, with a pause between
 requests and a generic User-Agent, then walked in turn until nothing new turns up.
 
@@ -15,7 +15,7 @@ Outputs:
                                 day of the download (delete a row to refetch it).
   data/imports/files/*          the downloaded documents (gitignored with the rest of data/)
   data/imports/catalog.xml      OASIS XML catalog, import IRI -> file, for ok rows. Read by horned-owl
-                                (horned-catalog) and by oracle/LocalImports.java.
+                                (horned-catalog) and by gold-standard/LocalImports.java.
 Rows with status other than ok (unavailable, unparseable) are not in the catalog, so loading an
 ontology that needs one fails the same way in both reasoners.
 """
@@ -27,7 +27,7 @@ DATA = HERE / "data"
 OUT = DATA / "imports"
 FILES = OUT / "files"
 LOCK = HERE / "imports.lock.tsv"
-ORACLE = HERE.parent / "oracle"
+GOLD_STANDARD = HERE.parent / "gold-standard"
 PELLET_JAVA = Path(os.environ.get("PELLET_JAVA", Path.home() / "src/rust/reasoners/pellet-java"))
 LIB = "/pj/src/cli/target/pelletcli/lib"
 UA = "owl-corpus-import-cache/1.0 (one-off download of owl:imports for reproducible reasoner tests)"
@@ -40,7 +40,7 @@ COLS = ["iri", "status", "final_url", "sha256", "bytes", "file", "first_seen_in"
 def docker(script, extra_mounts=()):
     cmd = ["docker", "run", "--rm", "--network", "none", "--memory=6g", "--memory-swap=6g",
            "-u", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
-           "-v", f"{PELLET_JAVA}:/pj", "-v", f"{ORACLE}:/h", "-v", f"{DATA}:/d:ro",
+           "-v", f"{PELLET_JAVA}:/pj", "-v", f"{GOLD_STANDARD}:/h", "-v", f"{DATA}:/d:ro",
            "-v", f"{OUT}/.cls:/cls", "-w", "/tmp", "--entrypoint", "sh", "maven:3.6-jdk-8", "-c", script]
     return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
 

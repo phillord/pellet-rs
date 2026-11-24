@@ -165,7 +165,7 @@ fn unsat_equivalent_to_bottom() {
 }
 
 fn thing_tax() -> Taxonomy<&'static str> {
-    // Mirrors oracle/samples/small: A < B = E < C, D free.
+    // Mirrors gold-standard/samples/small: A < B = E < C, D free.
     let mut t = tax();
     t.add_leaf("C");
     t.add_node(vec!["B", "E"], &["C"], &[], false);
@@ -190,7 +190,7 @@ fn tree_printer_shows_unsat_last() {
 }
 
 #[test]
-fn tsv_matches_oracle_sample() {
+fn tsv_matches_gold_standard_sample() {
     let iri = |s: &&str| format!("http://example.org/t#{s}");
     let t = thing_tax();
     let got = printer::tsv(&t, |s| {
@@ -202,15 +202,15 @@ fn tsv_matches_oracle_sample() {
     });
     let want = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/oracle/samples/small.tsv"
+        "/gold-standard/samples/small.tsv"
     ))
     .unwrap();
     assert_eq!(got, want);
 }
 
 #[test]
-fn tsv_unsat_matches_oracle_sample() {
-    // oracle/samples/unsat: E < A, B free, C and D unsatisfiable.
+fn tsv_unsat_matches_gold_standard_sample() {
+    // gold-standard/samples/unsat: E < A, B free, C and D unsatisfiable.
     let mut t = tax();
     t.add_leaf("A");
     t.add_leaf("B");
@@ -223,7 +223,7 @@ fn tsv_unsat_matches_oracle_sample() {
     });
     let want = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/oracle/samples/unsat.tsv"
+        "/gold-standard/samples/unsat.tsv"
     ))
     .unwrap();
     assert_eq!(got, want);

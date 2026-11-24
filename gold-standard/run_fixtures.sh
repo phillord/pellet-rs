@@ -1,16 +1,16 @@
 #!/bin/bash
-# Usage: oracle/run_fixtures.sh
-# Pellet oracle TSVs for the small manifest entries run_corpus.sh does not cover: W3C OWL 2 WG
+# Usage: gold-standard/run_fixtures.sh
+# Pellet gold standard TSVs for the small manifest entries run_corpus.sh does not cover: W3C OWL 2 WG
 # premises and inputs (`wg/...`, root data) and whelk-rs inference fixtures (`whelk/...`, asserted file only).
-# Writes corpus/data/oracle/<id>.tsv (resumable: existing TSVs are skipped). One docker container
-# (--memory=6g, no swap, no network), one java (-Xmx2g, 60 s) at a time. Failures: corpus/data/oracle/fixture-failures.tsv.
+# Writes corpus/data/gold-standard/<id>.tsv (resumable: existing TSVs are skipped). One docker container
+# (--memory=6g, no swap, no network), one java (-Xmx2g, 60 s) at a time. Failures: corpus/data/gold-standard/fixture-failures.tsv.
 # Env: TIMEOUT (per ontology, default 60), PELLET_JAVA, WHELK_RS_FIXTURES.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib.sh"
 CORPUS=$HERE/../corpus
 TIMEOUT=${TIMEOUT:-60}
-OUT=$CORPUS/data/oracle
+OUT=$CORPUS/data/gold-standard
 DATA=$(readlink -f "$CORPUS/data")
 ROOT=$HERE; while [ ! -d "$ROOT/whelk-rs" ] && [ "$ROOT" != / ]; do ROOT=$(dirname "$ROOT"); done   # worktrees are at varying depths
 WHELK=$(readlink -f "${WHELK_RS_FIXTURES:-$ROOT/whelk-rs/master/src/data/inference-tests}")
@@ -39,6 +39,6 @@ pj_docker 0 "
       rm -f \"/o/\$id.tsv.part\"; printf '%s\t%s\n' \"\$id\" \"\$(grep -iE 'exception|error' /tmp/err | head -1 | tr '\t' ' ')\" >>/o/fixture-failures.tsv
     fi
   done </o/.todo" \
-  --name pellet-oracle-fixtures -v "$HERE":/h -v "$DATA":/d:ro -v "$WHELK":/w:ro -v "$OUT":/o
+  --name pellet-gold-standard-fixtures -v "$HERE":/h -v "$DATA":/d:ro -v "$WHELK":/w:ro -v "$OUT":/o
 rm -f "$OUT/.todo"
 echo "TSVs: $(find "$OUT/wg" "$OUT/whelk" -name '*.tsv' | wc -l); failures: $(wc -l <"$FAIL") (see $FAIL)"

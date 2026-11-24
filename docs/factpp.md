@@ -5,13 +5,13 @@ tools only; nothing is copied from them. Pellet remains the ground truth.
 
 ## Run
 
-    oracle/factpp/build.sh                 # once; about 70 s
-    oracle/factpp/run.sh ONT.ofn           # TSV on stdout
-    REASONER=jfact oracle/factpp/run.sh ONT.ofn
-    TIMEOUT=60 oracle/factpp/run.sh ONT.ofn
+    gold-standard/factpp/build.sh                 # once; about 70 s
+    gold-standard/factpp/run.sh ONT.ofn           # TSV on stdout
+    REASONER=jfact gold-standard/factpp/run.sh ONT.ofn
+    TIMEOUT=60 gold-standard/factpp/run.sh ONT.ofn
 
-Output is exactly the Pellet oracle format (`oracle/PelletTsv.java`): `consistent`,
-`unsat`, `sub`, `type` lines. `oracle/factpp/FactTsv.java` is a copy of that runner
+Output is exactly the Pellet gold standard format (`gold-standard/PelletTsv.java`): `consistent`,
+`unsat`, `sub`, `type` lines. `gold-standard/factpp/FactTsv.java` is a copy of that runner
 with the reasoner factory swapped, so normalisation is identical (unsatisfiable
 classes are listed under `unsat` and excluded from `sub`; bottom equivalence is
 therefore not an issue). One JVM per ontology; `timeout` (default 300 s, env
@@ -31,7 +31,7 @@ outside the pellet-rs repo, never committed).
    and a missing `<cstdint>` include; no source edits. Output:
    `build/FaCT++.JNI/libFaCTPlusPlusJNI.so`.
 3. Java wrapper (OWL API 4.3.1): `mvn package` in `FaCT++.Java` inside docker
-   `maven:3.6-jdk-8` (the same image as the Pellet oracle), repository
+   `maven:3.6-jdk-8` (the same image as the Pellet gold standard), repository
    `$FACT_DIR/m2`; classpath written to `cp.txt`. Only Java compilation runs in
    docker; the `.so` is built on the host.
 4. Harness compiled and run on **host JDK 11** (`JAVA11_HOME` to override). The
@@ -40,7 +40,7 @@ outside the pellet-rs repo, never committed).
 5. JFact 4.0.4 (the OWL API 4 release, LGPL) is downloaded from Maven Central into
    `$FACT_DIR/jfact/`; it is selected by `-Dreasoner=jfact`.
 
-## Results on oracle/samples (2026-11-21)
+## Results on gold-standard/samples (2026-11-21)
 
 `small`, `unsat`, `indiv`: FaCT++ output is byte-identical to the Pellet TSVs, and so
 is JFact's. About 0.5 s each. The W3C suite is run by `conformance/run_factpp.sh` (TASK-80).

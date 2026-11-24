@@ -1,7 +1,7 @@
 #!/bin/sh
-# Usage: oracle/explain.sh ONTOLOGY_FILE
+# Usage: gold-standard/explain.sh ONTOLOGY_FILE
 # Prints Pellet's consistency verdict and, if inconsistent, one minimal explanation (axioms). Same
-# loading and docker limits as run.sh; diagnostic only, not part of the oracle output.
+# loading and docker limits as run.sh; diagnostic only, not part of the gold standard output.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib.sh"

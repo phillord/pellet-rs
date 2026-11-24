@@ -409,7 +409,7 @@ mod tests {
     use crate::test_support::parse_ofn;
 
     /// Saturate an ontology given in functional syntax and read the result
-    /// as the oracle would report it (classes and subsumption only).
+    /// as the gold standard would report it (classes and subsumption only).
     fn classify(body: &str) -> Result<Classification, NotEl> {
         let ontology = parse_ofn(body);
         let mut kb = load(&ontology).kb;
@@ -468,15 +468,15 @@ mod tests {
     }
 
     #[test]
-    fn matches_the_oracle_samples() {
+    fn matches_the_gold_standard_samples() {
         for (ofn_text, tsv) in [
             (
-                include_str!("../../oracle/samples/small.ofn"),
-                include_str!("../../oracle/samples/small.tsv"),
+                include_str!("../../gold-standard/samples/small.ofn"),
+                include_str!("../../gold-standard/samples/small.tsv"),
             ),
             (
-                include_str!("../../oracle/samples/unsat.ofn"),
-                include_str!("../../oracle/samples/unsat.tsv"),
+                include_str!("../../gold-standard/samples/unsat.ofn"),
+                include_str!("../../gold-standard/samples/unsat.tsv"),
             ),
         ] {
             // classify() adds its own prefix and ontology header.

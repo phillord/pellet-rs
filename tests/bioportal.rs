@@ -1,4 +1,4 @@
-//! Stage 2: pellet-rs against the Pellet oracle over every BioPortal ontology in the corpus,
+//! Stage 2: pellet-rs against the Pellet gold standard over every BioPortal ontology in the corpus,
 //! with a time limit and a size cap (TASK-76).
 //!
 //! Opt-in: `BIOPORTAL_FULL=1 cargo test --release --test bioportal -- --nocapture`. Each ontology
@@ -6,12 +6,12 @@
 //! case over its limit is really killed, its peak memory is measured, and a crash or abort in
 //! one ontology cannot take the run down. The parent classifies each outcome:
 //!
-//! - `agree`: consistency and the whole classification equal the oracle's.
+//! - `agree`: consistency and the whole classification equal the gold standard's.
 //! - `disagree`: they differ (a finding, never loosened; `corpus/known_failures.txt` lists the
 //!   understood ones, which report as `known`).
 //! - `timeout`: over the limit; not a failure, reported separately.
 //! - `declined`: the EL gate says the ontology is not EL (pellet-rs does not answer).
-//! - `skipped`: not attempted: over the size cap, no oracle result, dead imports, manifest skip.
+//! - `skipped`: not attempted: over the size cap, no gold standard result, dead imports, manifest skip.
 //! - `failed`: load error, panic, or child killed (for example out of memory).
 //!
 //! Consistency is checked first and reported on its own (a consistency disagreement is also a
@@ -35,7 +35,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use common::runner::{
-    declared_skip, known_failures, load_entry_file, oracle_result, CaseLimits, SLOW_CASES,
+    declared_skip, gold_standard_result, known_failures, load_entry_file, CaseLimits, SLOW_CASES,
 };
 use common::{corpus_dir, env_u64, read_manifest, resolve, selected};
 use pellet::reasoner::{GoldStandardAdapter, Reasoner};
@@ -56,7 +56,7 @@ struct ChildReport {
     detail: Vec<String>,
 }
 
-/// The child: load, classify, compare with the oracle, print the report lines.
+/// The child: load, classify, compare with the gold standard, print the report lines.
 #[test]
 fn bioportal_child() {
     let Ok(id) = std::env::var(CHILD_ENV) else {
@@ -117,11 +117,11 @@ fn child(id: &str) {
     );
     say("SUBS", &got.subs.len().to_string());
     say("UNSAT", &got.unsat.len().to_string());
-    let want = match oracle_result(id) {
+    let want = match gold_standard_result(id) {
         Ok(Some(w)) => w,
         Ok(None) => {
             say("VERDICT", "skipped");
-            say("DETAIL", "no oracle result");
+            say("DETAIL", "no gold standard result");
             return;
         }
         Err(m) => {
@@ -275,8 +275,8 @@ impl Row {
 }
 
 fn skip_reason(entry: &Value, id: &str) -> Option<String> {
-    declared_skip(entry).or_else(|| match oracle_result(id) {
-        Ok(None) => Some("no oracle result".into()),
+    declared_skip(entry).or_else(|| match gold_standard_result(id) {
+        Ok(None) => Some("no gold standard result".into()),
         _ => None,
     })
 }

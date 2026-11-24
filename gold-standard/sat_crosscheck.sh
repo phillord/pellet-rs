@@ -1,6 +1,6 @@
 #!/bin/bash
-# Usage: oracle/sat_crosscheck.sh DIR
-# Compares Pellet (oracle/SatBatch.java, one JVM in one capped container) with the tableau
+# Usage: gold-standard/sat_crosscheck.sh DIR
+# Compares Pellet (gold-standard/SatBatch.java, one JVM in one capped container) with the tableau
 # (examples/sat_dump.rs) on every DIR/*.ofn, e.g. those written by random_alc.py.
 # Prints the number of ontologies and the diff of the two outputs (empty when they agree; a
 # timeout, 30 s, is `error timeout` on either side);

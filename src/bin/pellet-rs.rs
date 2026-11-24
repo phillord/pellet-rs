@@ -32,7 +32,7 @@ enum Command {
     Classify {
         #[command(flatten)]
         input: Input,
-        /// Output format: Pellet's class tree, or the oracle TSV for diffing with Pellet
+        /// Output format: Pellet's class tree, or the gold standard TSV for diffing with Pellet
         #[arg(long, value_enum, default_value_t = Output::Tree)]
         format: Output,
     },

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: oracle/tbox_dump.sh ONTOLOGY_FILE
+# Usage: gold-standard/tbox_dump.sh ONTOLOGY_FILE
 # Prints Pellet's prepared TBox (Tu: name -> unfoldings; Tg: UC) after absorption. Diagnostic only; same
 # loading and docker limits as run.sh. Used to check src/tbox against Pellet.
 set -e

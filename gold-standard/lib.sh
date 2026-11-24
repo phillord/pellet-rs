@@ -1,4 +1,4 @@
-# Shared by the oracle and conformance scripts; source it, do not run it. POSIX sh, so it
+# Shared by the gold standard and conformance scripts; source it, do not run it. POSIX sh, so it
 # works from both sh and bash scripts.
 #
 # Provides the Pellet build location (PJ, LIB, PLIB), the FaCT++ locations (FACT, J11), and for
@@ -28,7 +28,7 @@ pj_docker() {
   if [ "$_secs" -gt 0 ]; then timeout -k 10 "$_secs" docker "$@"; else docker "$@"; fi
 }
 
-# Compile oracle/*.java (mounted at /h) against the Pellet jars into CLASSDIR: LocalImports plus the given classes.
+# Compile gold-standard/*.java (mounted at /h) against the Pellet jars into CLASSDIR: LocalImports plus the given classes.
 pj_javac_cmd() {
   _dir=$1; shift
   _srcs=/h/LocalImports.java
