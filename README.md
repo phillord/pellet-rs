@@ -5,7 +5,8 @@ A port of the [Pellet](https://github.com/stardog-union/pellet) OWL 2 reasoner
 5.0.0. Status: EL ontologies are classified with the EL fast path, other ontologies
 without individuals, nominals or datatypes with the tableau (top-down search with told
 subsumers; `pellet::classify`, `pellet::PelletReasoner`, and the `pellet-rs classify` and
-`consistency` commands). What neither handles is declined, not answered.
+`consistency` commands; `pellet::classify_properties` and `pellet-rs properties` give the property
+hierarchies, inverses, domains and ranges). What neither handles is declined, not answered.
 
 Layout: library crate `pellet` (`src/`), binary `pellet-rs`, modules mirroring
 the Pellet packages (see `docs/plan.md` and `docs/architecture.md`). Tests,

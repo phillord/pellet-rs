@@ -70,6 +70,10 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// The roles that stand for data properties (loaded as roles over unconstrained literals).
     /// Only the expressivity checker tells them from object roles.
     pub data_roles: BTreeSet<RoleId>,
+    /// The roles declared as data properties. Unlike [`Self::data_roles`] a declaration alone
+    /// leaves the expressivity unchanged (see `kb::load`); it only types the role for the
+    /// property taxonomy.
+    pub declared_data_roles: BTreeSet<RoleId>,
     /// Whether satisfiability and subsumption tests use the concept caches and pseudo-models
     /// (Pellet `USE_CACHING` and `USE_ADVANCED_CACHING`). They change no satisfiability answer,
     /// only how fast it comes, and (as in Pellet) what [`Self::is_subclass_of`] says about a
@@ -115,6 +119,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             abox: Assertions::default(),
             has_nominal_expressions: false,
             data_roles: BTreeSet::new(),
+            declared_data_roles: BTreeSet::new(),
             caching: true,
             classes: Interner::default(),
             roles: Interner::default(),
@@ -161,6 +166,11 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// Named roles in registration order.
     pub fn roles(&self) -> impl Iterator<Item = (RoleId, &IRI<A>)> {
         (0..).map(RoleId).zip(&self.roles.keys)
+    }
+
+    /// Is `r` a data property: declared as one, or used as one by an axiom?
+    pub fn is_data_role(&self, r: RoleId) -> bool {
+        self.data_roles.contains(&r) || self.declared_data_roles.contains(&r)
     }
 
     /// The named role with this IRI, if the ontology mentions it.

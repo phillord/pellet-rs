@@ -1,6 +1,6 @@
 //! Command line front end, after Pellet's `pellet` script (`cli/`).
 //!
-//! `pellet-rs classify FILE` prints the class hierarchy, `pellet-rs consistency FILE`
+//! `pellet-rs classify FILE` prints the class hierarchy, `pellet-rs properties FILE` the property hierarchies, `pellet-rs consistency FILE`
 //! says whether the ontology has a model, `pellet-rs expressivity FILE` prints its DL name. EL ontologies
 //! are classified with the EL classifier, the rest with the tableau (no individuals, nominals or
 //! datatypes yet); what neither handles is declined, not answered.
@@ -15,7 +15,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use pellet::imports::load_with_imports;
 use pellet::reasoner::Ontology;
 use pellet::syntax::{is_incomplete_parse, read_file, Syntax};
-use pellet::{classify_with, expressivity, ClassHierarchy, Options};
+use pellet::{classify_properties_with, classify_with, expressivity, ClassHierarchy, Options};
 
 #[derive(Parser)]
 #[command(
@@ -36,6 +36,12 @@ enum Command {
         /// Output format: Pellet's class tree, or the gold standard TSV for diffing with Pellet
         #[arg(long, value_enum, default_value_t = Output::Tree)]
         format: Output,
+    },
+    /// Print the property hierarchies, inverses, domains and ranges as the gold standard TSV
+    /// (`gold-standard/PropertyTsv.java`) for diffing with Pellet's
+    Properties {
+        #[command(flatten)]
+        input: Input,
     },
     /// Print whether the ontology is consistent
     Consistency {
@@ -94,12 +100,15 @@ impl Input {
         .map_err(fail)
     }
 
+    fn options(&self) -> Options {
+        Options {
+            caching: !self.no_caches,
+        }
+    }
+
     /// Load and classify, declining what neither classifier handles.
     fn classify(&self) -> Result<ClassHierarchy<horned_owl::model::RcStr>, Failure> {
-        let options = Options {
-            caching: !self.no_caches,
-        };
-        classify_with(&self.load()?, options)
+        classify_with(&self.load()?, self.options())
             .map_err(|e| Failure(2, format!("{}: {e}", self.file.display())))
     }
 }
@@ -120,6 +129,12 @@ fn run(cli: Cli) -> Result<(), Failure> {
                     }
                 },
             }
+        }
+        Command::Properties { input } => {
+            let (classes, properties) =
+                classify_properties_with(&input.load()?, input.options())
+                    .map_err(|e| Failure(2, format!("{}: {e}", input.file.display())))?;
+            print!("{}", properties.to_tsv(classes.is_consistent()));
         }
         Command::Consistency { input } => {
             let consistent = input.classify()?.is_consistent();

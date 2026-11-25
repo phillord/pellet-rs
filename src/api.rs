@@ -20,6 +20,8 @@ use crate::el::classifier::{self, Classified, Types};
 use crate::expressivity::{self, Expressivity};
 use crate::kb::abox::Identities;
 use crate::kb::load::{load, LoadWarning, Loaded};
+use crate::kb::KnowledgeBase;
+use crate::properties::PropertyHierarchy;
 use crate::reasoner::{Classification, Unsupported, OWL_NOTHING, OWL_THING};
 use crate::taxonomy::{cd, printer, Taxonomy};
 use crate::terms::{IndividualId, TermId};
@@ -57,6 +59,33 @@ pub fn classify_with<A: ForIRI, O: Ontology<A>>(
     ontology: &O,
     options: Options,
 ) -> Result<ClassHierarchy<A>, Unsupported> {
+    classify_kb(ontology, options).map(|(_, hierarchy)| hierarchy)
+}
+
+/// Classify `ontology` and also give the property hierarchies (object and data property
+/// taxonomies, inverses, and the entailed domains and ranges). The domains and ranges cost
+/// subsumption tests for every property, so this is separate from [`classify`].
+pub fn classify_properties<A: ForIRI, O: Ontology<A>>(
+    ontology: &O,
+) -> Result<(ClassHierarchy<A>, PropertyHierarchy<A>), Unsupported> {
+    classify_properties_with(ontology, Options::default())
+}
+
+/// [`classify_properties`] with `options`.
+pub fn classify_properties_with<A: ForIRI, O: Ontology<A>>(
+    ontology: &O,
+    options: Options,
+) -> Result<(ClassHierarchy<A>, PropertyHierarchy<A>), Unsupported> {
+    let (mut kb, classes) = classify_kb(ontology, options)?;
+    let properties = PropertyHierarchy::new(&mut kb, &classes)?;
+    Ok((classes, properties))
+}
+
+/// Load and classify, keeping the knowledge base.
+fn classify_kb<A: ForIRI, O: Ontology<A>>(
+    ontology: &O,
+    options: Options,
+) -> Result<(KnowledgeBase<A>, ClassHierarchy<A>), Unsupported> {
     let loaded = load(ontology);
     if let Some(w) = loaded.warnings.first() {
         return Err(Unsupported(format!("{:?}: {}", w.kind, w.message)));
@@ -95,7 +124,7 @@ pub fn classify_with<A: ForIRI, O: Ontology<A>>(
             Individual::Anonymous(_) => None,
         })
         .collect();
-    Ok(ClassHierarchy {
+    let hierarchy = ClassHierarchy {
         taxonomy,
         individuals,
         types,
@@ -104,7 +133,8 @@ pub fn classify_with<A: ForIRI, O: Ontology<A>>(
         names,
         thing,
         nothing,
-    })
+    };
+    Ok((kb, hierarchy))
 }
 
 /// The classification of an ontology: its named classes and their entailed
@@ -118,9 +148,9 @@ pub fn classify_with<A: ForIRI, O: Ontology<A>>(
 #[derive(Debug)]
 pub struct ClassHierarchy<A: ForIRI> {
     /// `None` when the ontology is inconsistent.
-    taxonomy: Option<Taxonomy<TermId>>,
+    pub(crate) taxonomy: Option<Taxonomy<TermId>>,
     terms: HashMap<IRI<A>, TermId>,
-    names: HashMap<TermId, IRI<A>>,
+    pub(crate) names: HashMap<TermId, IRI<A>>,
     /// The named individuals; anonymous ones are not reported.
     individuals: HashMap<IRI<A>, IndividualId>,
     /// Every individual's named classes, empty if inconsistent.

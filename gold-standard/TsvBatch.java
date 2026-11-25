@@ -2,7 +2,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 
 /**
- * Gold standard runner for the DL classifier (TASK-24): PelletTsv on each ontology file given,
+ * Gold standard runner for the DL classifier (TASK-24): PelletTsv (or the class named by
+ * -Dtsv.main, e.g. PropertyTsv for TASK-27) on each ontology file given,
  * in one JVM, 60 s for each, in the layout
  *   FILE TAB path
  *   (PelletTsv's lines, or a single "error TAB message" if it fails or times out)
@@ -25,9 +26,11 @@ public class TsvBatch {
             Thread worker = new Thread(() -> {
                 try {
                     System.setOut(captured);
-                    PelletTsv.main(new String[] {path});
+                    Class.forName(System.getProperty("tsv.main", "PelletTsv")).getMethod("main", String[].class)
+                        .invoke(null, (Object) new String[] {path});
                 } catch (Throwable t) {
-                    error[0] = String.valueOf(t.getMessage()).replace('\n', ' ');
+                    Throwable c = t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null ? t.getCause() : t;
+                    error[0] = String.valueOf(c.getMessage()).replace('\n', ' ');
                 }
             });
             worker.start();

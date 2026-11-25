@@ -10,6 +10,7 @@ pub mod expressivity;
 pub mod fsm;
 pub mod imports;
 pub mod kb;
+pub mod properties;
 pub mod reasoner;
 pub mod syntax;
 pub mod tableau;
@@ -20,5 +21,9 @@ pub mod terms;
 #[cfg(test)]
 mod test_support;
 
-pub use api::{classify, classify_with, expressivity, ClassHierarchy, Options, PelletReasoner};
+pub use api::{
+    classify, classify_properties, classify_properties_with, classify_with, expressivity,
+    ClassHierarchy, Options, PelletReasoner,
+};
+pub use properties::{PropertyHierarchy, PropertyTaxonomy};
 pub use reasoner::Unsupported;

@@ -11,8 +11,8 @@
 
 use horned_owl::model::{
     AnnotatedComponent, ClassExpression, Component, ComponentKind, DataProperty, DataRange,
-    DeclareClass, DeclareNamedIndividual, DeclareObjectProperty, ForIRI, Individual, Kinded,
-    ObjectPropertyExpression, Ontology, SubObjectPropertyExpression,
+    DeclareClass, DeclareDataProperty, DeclareNamedIndividual, DeclareObjectProperty, ForIRI,
+    Individual, Kinded, ObjectPropertyExpression, Ontology, SubObjectPropertyExpression,
 };
 
 use super::abox::Assertion;
@@ -87,14 +87,13 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         // tableau; that gives the same answers as EL saturation when no data restriction or
         // data axiom occurs. Those axioms stay deferred below, so the gate still declines them.
         DeclareDatatype => Ignored("a declared datatype has no logical content"),
-        DeclareDataProperty => Ignored("a declared data property has no logical content"),
+        DeclareDataProperty | SubDataPropertyOf | EquivalentDataProperties | DataPropertyDomain => {
+            Loaded
+        }
 
         NegativeObjectPropertyAssertion | HasKey => Deferred(ABOX),
 
-        SubDataPropertyOf
-        | EquivalentDataProperties
-        | DisjointDataProperties
-        | DataPropertyDomain
+        DisjointDataProperties
         | DataPropertyRange
         | DatatypeDefinition
         | DataPropertyAssertion
@@ -161,6 +160,32 @@ impl<A: ForIRI> Loader<A> {
             }
             Component::DeclareObjectProperty(DeclareObjectProperty(p)) => {
                 self.kb.role(&p.0);
+            }
+            // A declaration has no logical content; it types the role for the property taxonomy
+            // and, unlike an axiom, leaves the expressivity alone (`el-data-property-decls`).
+            Component::DeclareDataProperty(DeclareDataProperty(p)) => {
+                let id = self.kb.role(&p.0);
+                self.kb.declared_data_roles.insert(id);
+            }
+            // Data properties are roles over unconstrained literals (see `data_role`), so their
+            // hierarchy is the object role machinery.
+            Component::SubDataPropertyOf(ax) => {
+                let (sub, sup) = (self.data_property(&ax.sub), self.data_property(&ax.sup));
+                self.kb.rbox.add(RoleAxiom::SubRole { sub, sup });
+            }
+            Component::EquivalentDataProperties(dps) => {
+                let rs: Vec<_> = dps.0.iter().map(|p| self.data_property(p)).collect();
+                for pair in rs.windows(2) {
+                    self.kb
+                        .rbox
+                        .add(RoleAxiom::EquivalentRoles(pair[0], pair[1]));
+                }
+            }
+            Component::DataPropertyDomain(ax) => {
+                let role = self.data_property(&ax.dp);
+                if let Some(ts) = self.terms(kind, [&ax.ce]) {
+                    self.kb.rbox.add(RoleAxiom::Domain { role, class: ts[0] });
+                }
             }
             Component::DeclareNamedIndividual(DeclareNamedIndividual(i)) => {
                 self.kb.individual(&Individual::Named(i.clone()));
@@ -250,9 +275,8 @@ impl<A: ForIRI> Loader<A> {
             }
             // A data property is a role over unconstrained literal nodes (see `data_role`).
             Component::FunctionalDataProperty(p) => {
-                let id = self.kb.role(&p.0 .0);
-                self.kb.data_roles.insert(id);
-                self.kb.rbox.add(RoleAxiom::Functional(RoleExpr::Named(id)));
+                let role = self.data_property(&p.0);
+                self.kb.rbox.add(RoleAxiom::Functional(role));
             }
             Component::InverseFunctionalObjectProperty(r) => {
                 let role = self.role_expr(&r.0);
@@ -353,6 +377,13 @@ impl<A: ForIRI> Loader<A> {
 
     fn individuals(&mut self, inds: &[Individual<A>]) -> Vec<IndividualId> {
         inds.iter().map(|i| self.kb.individual(i)).collect()
+    }
+
+    /// The role of a data property used by an axiom (which makes it a data role).
+    fn data_property(&mut self, dp: &DataProperty<A>) -> RoleExpr {
+        let id = self.kb.role(&dp.0);
+        self.kb.data_roles.insert(id);
+        RoleExpr::Named(id)
     }
 
     fn role_expr(&mut self, ope: &ObjectPropertyExpression<A>) -> RoleExpr {
@@ -1007,12 +1038,12 @@ mod tests {
             .iter()
             .filter(|&&k| coverage(k) == Coverage::Loaded)
             .collect();
-        assert_eq!(loaded.len(), 25);
+        assert_eq!(loaded.len(), 29);
         let ignored = kinds
             .iter()
             .filter(|&&k| matches!(coverage(k), Coverage::Ignored(_)))
             .count();
-        assert_eq!(ignored, 11);
+        assert_eq!(ignored, 10);
         // Non-EL role and ABox axioms are deferred, never loaded or ignored.
         assert!(matches!(
             coverage(ComponentKind::NegativeObjectPropertyAssertion),
@@ -1020,6 +1051,11 @@ mod tests {
         ));
         assert!(matches!(
             coverage(ComponentKind::HasKey),
+            Coverage::Deferred(_)
+        ));
+        // Data ranges need the datatype reasoner (TASK-22); the data property hierarchy does not.
+        assert!(matches!(
+            coverage(ComponentKind::DataPropertyRange),
             Coverage::Deferred(_)
         ));
     }
