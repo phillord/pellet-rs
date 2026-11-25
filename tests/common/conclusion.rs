@@ -15,6 +15,15 @@
 //!
 //! - `ObjectPropertyDomain(r C)` is `r some Thing SubClassOf C`; `ObjectPropertyRange(r C)` is
 //!   `Thing SubClassOf r only C`.
+//! - Role characteristics: `Reflexive(r)` is `Thing SubClassOf r some Self`; `Irreflexive(r)` is
+//!   `r some Self` disjoint from `Thing`; `Functional(r)` is `Thing SubClassOf r max 1 Thing` (with
+//!   `r` inverted for `InverseFunctional`); `Symmetric(r)` is `r SubPropertyOf inverse r`;
+//!   `InverseObjectProperties(r s)` is `r SubPropertyOf inverse s` and the converse. `r` and `s` are
+//!   disjoint exactly when a fresh role `t` with `t SubPropertyOf r` and `t SubPropertyOf s` makes
+//!   `t some Thing` unsatisfiable (a counter-model's common edges can be named `t`). `Asymmetric(r)`
+//!   is the same with a fresh symmetric `t SubPropertyOf r` (the tableau, like Pellet's
+//!   `checkReflexivitySymmetry`, finds an asymmetric clash only on one role's edge both ways, not on
+//!   `t SubPropertyOf r` with `t SubPropertyOf inverse r`).
 //!
 //! Annotation axioms (annotation assertions, annotation property axioms) have no semantics under
 //! the OWL 2 Direct Semantics, so they constrain no model and are entailed by every ontology:
@@ -39,6 +48,10 @@ pub enum Check {
     Disjoint(Ce, Ce),
     /// `chain SubPropertyOf sup`; a plain sub-property is a chain of one.
     RoleSub(Vec<Ope>, Ope),
+    /// The two roles have no edge in common.
+    DisjointRoles(Ope, Ope),
+    /// The role has no edge back along itself.
+    Asymmetric(Ope),
     /// `individual : class`, for a named individual (an anonymous one in a conclusion is
     /// existential, which negation cannot decide).
     Type(String, Ce),
@@ -46,6 +59,25 @@ pub enum Check {
 
 fn thing() -> Ce {
     ClassExpression::Class(Build::new_rc().class(OWL_THING))
+}
+
+fn inverse(r: &Ope) -> Ope {
+    match r {
+        Ope::ObjectProperty(p) => Ope::InverseObjectProperty(p.clone()),
+        Ope::InverseObjectProperty(p) => Ope::ObjectProperty(p.clone()),
+    }
+}
+
+/// `Thing SubClassOf r max 1 Thing`.
+fn at_most_one(r: &Ope) -> Check {
+    Check::Sub(
+        thing(),
+        ClassExpression::ObjectMaxCardinality {
+            n: 1,
+            ope: r.clone(),
+            bce: Box::new(thing()),
+        },
+    )
 }
 
 fn named(ce: &Ce) -> Option<&str> {
@@ -93,6 +125,37 @@ pub fn checks(o: &Ontology) -> Result<Vec<Check>, String> {
                     bce: Box::new(r.ce.clone()),
                 },
             )),
+            Component::ReflexiveObjectProperty(r) => out.push(Check::Sub(
+                thing(),
+                ClassExpression::ObjectHasSelf(r.0.clone()),
+            )),
+            Component::IrreflexiveObjectProperty(r) => out.push(Check::Disjoint(
+                ClassExpression::ObjectHasSelf(r.0.clone()),
+                thing(),
+            )),
+            Component::FunctionalObjectProperty(r) => out.push(at_most_one(&r.0)),
+            Component::InverseFunctionalObjectProperty(r) => out.push(at_most_one(&inverse(&r.0))),
+            Component::SymmetricObjectProperty(r) => {
+                out.push(Check::RoleSub(vec![r.0.clone()], inverse(&r.0)))
+            }
+            Component::AsymmetricObjectProperty(r) => out.push(Check::Asymmetric(r.0.clone())),
+            Component::InverseObjectProperties(i) => {
+                let (a, b) = (
+                    Ope::ObjectProperty(i.0.clone()),
+                    Ope::ObjectProperty(i.1.clone()),
+                );
+                out.push(Check::RoleSub(vec![a.clone()], inverse(&b)));
+                out.push(Check::RoleSub(vec![b], inverse(&a)));
+            }
+            Component::DisjointObjectProperties(d) => {
+                for (i, a) in d.0.iter().enumerate() {
+                    out.extend(
+                        d.0[i + 1..]
+                            .iter()
+                            .map(|b| Check::DisjointRoles(a.clone(), b.clone())),
+                    );
+                }
+            }
             Component::EquivalentObjectProperties(e) => {
                 for (a, b) in ordered_pairs(&e.0) {
                     out.push(Check::RoleSub(vec![a.clone()], b.clone()));
@@ -142,6 +205,8 @@ impl Check {
             Check::Sub(a, b) => format!("SubClassOf({a:?} {b:?})"),
             Check::Disjoint(a, b) => format!("DisjointClasses({a:?} {b:?})"),
             Check::RoleSub(c, s) => format!("SubObjectPropertyOf({c:?} {s:?})"),
+            Check::Asymmetric(r) => format!("AsymmetricObjectProperty({r:?})"),
+            Check::DisjointRoles(r, s) => format!("DisjointObjectProperties({r:?} {s:?})"),
             Check::Type(i, c) => format!("ClassAssertion({c:?} {i})"),
         }
     }
@@ -181,6 +246,18 @@ impl Check {
                 ])))
             }
             Check::Type(i, c) => Probe::Type(i.clone(), ext.define(c)),
+            Check::Asymmetric(r) => {
+                let t = ext.fresh_role();
+                ext.sub_role(&t, r);
+                ext.sub_role(&t, &inverse(&t));
+                Probe::Unsat(ext.define(&some(&t, &thing())))
+            }
+            Check::DisjointRoles(r, s) => {
+                let t = ext.fresh_role();
+                ext.sub_role(&t, r);
+                ext.sub_role(&t, s);
+                Probe::Unsat(ext.define(&some(&t, &thing())))
+            }
             Check::RoleSub(chain, sup) => {
                 let nodes: Vec<Ce> = (0..=chain.len()).map(|_| ext.fresh()).collect();
                 for (i, r) in chain.iter().enumerate() {
@@ -239,6 +316,22 @@ impl Extension {
         self.next += 1;
         let iri = format!("urn:pellet-rs:w3c-check#F{}", self.next);
         ClassExpression::Class(self.build.class(iri))
+    }
+
+    fn fresh_role(&mut self) -> Ope {
+        self.next += 1;
+        let iri = format!("urn:pellet-rs:w3c-check#t{}", self.next);
+        Ope::ObjectProperty(self.build.object_property(iri))
+    }
+
+    fn sub_role(&mut self, sub: &Ope, sup: &Ope) {
+        self.ontology
+            .insert(AnnotatedComponent::from(Component::from(
+                horned_owl::model::SubObjectPropertyOf {
+                    sub: SubObjectPropertyExpression::ObjectPropertyExpression(sub.clone()),
+                    sup: sup.clone(),
+                },
+            )));
     }
 
     fn sub(&mut self, sub: Ce, sup: Ce) {

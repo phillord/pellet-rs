@@ -112,3 +112,44 @@ fn conclusions_on_non_el_premises_go_to_the_tableau() {
     ));
     assert!(entails(premise, "Declaration(Class(:Z))"));
 }
+
+#[test]
+fn role_characteristic_conclusions_are_decided_by_the_tableau() {
+    // The premise is not EL, so these all go to the tableau.
+    let premise = "InverseObjectProperties(:r :ri) SymmetricObjectProperty(:s) \
+                   AsymmetricObjectProperty(:a) ReflexiveObjectProperty(:p) \
+                   FunctionalObjectProperty(:f) SubObjectPropertyOf(:q :a) \
+                   DisjointObjectProperties(:d :e) SubObjectPropertyOf(:e2 :e)";
+    for yes in [
+        "SymmetricObjectProperty(:s)",
+        "InverseObjectProperties(:ri :r)",
+        "InverseFunctionalObjectProperty(ObjectInverseOf(:f))",
+        "AsymmetricObjectProperty(:a)",
+        "AsymmetricObjectProperty(:q)",
+        "DisjointObjectProperties(:d :e)",
+        "DisjointObjectProperties(:d :e2)",
+        "IrreflexiveObjectProperty(:a)",
+        "IrreflexiveObjectProperty(:q)",
+        "ReflexiveObjectProperty(:p)",
+        "FunctionalObjectProperty(:f)",
+    ] {
+        assert!(entails(premise, yes), "{yes}");
+    }
+    for no in [
+        "SymmetricObjectProperty(:r)",
+        "SymmetricObjectProperty(:a)",
+        "InverseObjectProperties(:r :s)",
+        "InverseFunctionalObjectProperty(:f)",
+        "FunctionalObjectProperty(:r)",
+        "AsymmetricObjectProperty(:s)",
+        "DisjointObjectProperties(:s :r)",
+        "DisjointObjectProperties(:a :q)",
+        "DisjointObjectProperties(:d :s)",
+        "AsymmetricObjectProperty(:p)",
+        "IrreflexiveObjectProperty(:s)",
+        "IrreflexiveObjectProperty(:p)",
+        "ReflexiveObjectProperty(:s)",
+    ] {
+        assert!(!entails(premise, no), "{no}");
+    }
+}

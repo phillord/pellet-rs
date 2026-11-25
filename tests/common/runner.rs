@@ -131,11 +131,18 @@ pub fn gold_standard_result(id: &str) -> Result<Option<Classification>, String> 
 
 /// Cases that legitimately need longer than the default limit: `(id, seconds, reason)`.
 /// Sized for a release build. FTC is over 15 minutes in a debug build (TASK-89).
-pub const SLOW_CASES: &[(&str, u64, &str)] = &[(
-    "corpus/FTC",
-    900,
-    "836,341 subsumptions; far too slow for a debug build (TASK-89)",
-)];
+pub const SLOW_CASES: &[(&str, u64, &str)] = &[
+    (
+        "corpus/FTC",
+        900,
+        "836,341 subsumptions; far too slow for a debug build (TASK-89)",
+    ),
+    (
+        "whelk/go-extract",
+        120,
+        "its inverse-role conclusions go to the tableau over the whole ontology (TASK-134); over a minute in a debug build",
+    ),
+];
 
 pub struct Runner {
     pub manifest: Arc<Value>,

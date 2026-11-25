@@ -61,7 +61,8 @@ assertion is inconsistent).
 TASK-109: annotation axioms in a conclusion have no Direct Semantics, so they are entailed by every
 ontology and add no checks; a conclusion with no logical axioms is entailed (and as a non-conclusion it fails);
 object property domain and range conclusions are subsumptions, and role axiom conclusions on non-EL premises go to the tableau
-by the fresh-node reduction. EL group 47, other-DL group 122 pass.
+by the fresh-node reduction. TASK-134: so are reflexive, irreflexive, functional, inverse-functional, symmetric, asymmetric,
+inverse and disjoint-property conclusions (no W3C case in scope has one; whelk's `go-extract` does). EL group 47, other-DL group 122 pass.
 It still declines nominals, role assertions, datatype ranges, `Self`, and any axiom the loader skipped,
 and conclusions made of individual or data assertions (TASK-26, TASK-22).
 Each case has `W3C_TIMEOUT_SECS` (default 10)
