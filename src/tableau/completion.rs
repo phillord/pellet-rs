@@ -5,6 +5,7 @@
 //! rule cursor ([`crate::tableau::graph::Node::apply_next`]): a rule looks only at concepts
 //! added since it last ran, and a restore resets the cursors.
 
+pub mod caching;
 pub mod merge;
 pub mod rule;
 pub mod strategy;

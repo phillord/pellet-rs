@@ -10,8 +10,11 @@ use std::hash::Hash;
 
 use horned_owl::model::{ForIRI, Individual, IRI};
 
+use crate::expressivity::{self, Expressivity};
 use crate::reasoner::Unsupported;
-use crate::tableau::session;
+use crate::tableau::cache::{self, ConceptCache, Safety};
+use crate::tableau::session::{self, Caches};
+use crate::taxonomy::Bool;
 use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
 use crate::tbox::{Axiom, Axioms};
@@ -67,6 +70,12 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// The roles that stand for data properties (loaded as roles over unconstrained literals).
     /// Only the expressivity checker tells them from object roles.
     pub data_roles: BTreeSet<RoleId>,
+    /// Whether satisfiability and subsumption tests use the concept caches and pseudo-models
+    /// (Pellet `USE_CACHING` and `USE_ADVANCED_CACHING`). They change no satisfiability answer,
+    /// only how fast it comes, and (as in Pellet) what [`Self::is_subclass_of`] says about a
+    /// subsumption when the cached models decide it. On by default; off when the ontology has
+    /// nominals, which the caches do not cover yet.
+    pub caching: bool,
     classes: Interner<IRI<A>>,
     roles: Interner<IRI<A>>,
     individuals: Interner<Individual<A>>,
@@ -84,6 +93,11 @@ pub(crate) struct Prepared {
     /// How many terms are closed under transitivity for `roles` (see
     /// [`session::is_satisfiable_closed`]).
     chains_closed: usize,
+    /// What the tests have found out about concepts (Pellet `ABox.cache`), lost with the rest of
+    /// this when an axiom is added.
+    cache: ConceptCache,
+    /// Expressivity of the KB, computed when the caches first need it.
+    expressivity: Option<Expressivity>,
 }
 
 impl<A: ForIRI> Default for KnowledgeBase<A> {
@@ -101,6 +115,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             abox: Assertions::default(),
             has_nominal_expressions: false,
             data_roles: BTreeSet::new(),
+            caching: true,
             classes: Interner::default(),
             roles: Interner::default(),
             individuals: Interner::default(),
@@ -222,19 +237,34 @@ impl<A: ForIRI> KnowledgeBase<A> {
                     .with_top(self.role_named(TOP_OBJECT_PROPERTY)),
                 ranges: absorbed.ranges,
                 chains_closed: 0,
+                cache: ConceptCache::default(),
+                expressivity: None,
             });
         }
     }
 
     /// Is the class expression `c` satisfiable with respect to the TBox and role box? The
-    /// unfolding TBox and role box are built on the first call and kept; no results are cached.
-    /// `Err` for what the tableau has no rules for yet (see [`session::is_satisfiable`]). Axioms
-    /// the loader skipped with a warning are not part of the KB, so the answer holds for the
-    /// loaded part.
+    /// unfolding TBox and role box are built on the first call and kept, and with
+    /// [`Self::caching`] so is what the tests find out about concepts (Pellet
+    /// `KnowledgeBase.isSatisfiable`). `Err` for what the tableau has no rules for yet (see
+    /// [`session::is_satisfiable`]). Axioms the loader skipped with a warning are not part of
+    /// the KB, so the answer holds for the loaded part.
     pub fn is_satisfiable(&mut self, c: TermId) -> Result<bool, Unsupported> {
+        self.satisfiable(c, true)
+    }
+
+    /// [`Self::is_satisfiable`]; `cache_model` is whether to look the concept up in the cache
+    /// and cache its pseudo-model (Pellet `ABox.isSatisfiable(c, cacheModel)`).
+    fn satisfiable(&mut self, c: TermId, cache_model: bool) -> Result<bool, Unsupported> {
         self.ensure_prepared();
         let c = self.terms.nnf(c);
+        let safety = self.cache_safety(c);
         let p = self.prepared.as_mut().expect("ensured");
+        let caches = safety.map(|safety| Caches {
+            cache: &mut p.cache,
+            safety,
+            cache_model,
+        });
         session::is_satisfiable_closed(
             &mut self.terms,
             &p.unfolder,
@@ -242,14 +272,68 @@ impl<A: ForIRI> KnowledgeBase<A> {
             &p.ranges,
             c,
             &mut p.chains_closed,
+            caches,
         )
     }
 
+    /// Whether the caches may be used, once the KB is prepared. Not with nominals (not ported,
+    /// TASK-19), and not with `owl:topObjectProperty`: `all(top, C)` reaches nodes a cached
+    /// answer was not made for (Pellet's caches go wrong there, with `Caching inconsistent
+    /// results` errors and timeouts on random ontologies with the top role).
+    fn caches_usable(&self) -> bool {
+        self.caching
+            && !self.has_nominal_expressions
+            && self.prepared.as_ref().is_some_and(|p| !p.roles.has_top())
+    }
+
+    /// How safe it is to use the caches for a test of `c`, or `None` if they are off.
+    fn cache_safety(&mut self, c: TermId) -> Option<Safety> {
+        if !self.caches_usable() {
+            return None;
+        }
+        if self.prepared.as_ref()?.expressivity.is_none() {
+            let ex = expressivity::expressivity(self);
+            self.prepared.as_mut()?.expressivity = Some(ex);
+        }
+        let p = self.prepared.as_ref()?;
+        let ex = p.expressivity.as_ref()?.with_term(self, c);
+        (!ex.has_nominal()).then(|| Safety::new(&ex, &p.roles))
+    }
+
     /// Does the TBox entail `sub subClassOf sup`, that is, is `sub and not(sup)` unsatisfiable?
+    /// As in Pellet (`ABox.isSubClassOf`) the cached models of `sub` and `not(sup)` answer first
+    /// if they can, and the tableau is the fallback.
     pub fn is_subclass_of(&mut self, sub: TermId, sup: TermId) -> Result<bool, Unsupported> {
+        self.ensure_prepared();
+        let (sub, sup) = (self.terms.nnf(sub), self.terms.nnf(sup));
+        if sub == sup {
+            return Ok(true);
+        }
+        if let Some(known) = self.known_subclass_of(sub, sup) {
+            return Ok(known);
+        }
         let not_sup = self.terms.not(sup);
         let test = self.terms.and([sub, not_sup]);
-        self.is_satisfiable(test).map(|sat| !sat)
+        self.satisfiable(test, false).map(|sat| !sat)
+    }
+
+    /// Whether the concept cache alone settles `sub subClassOf sup` (Pellet `isKnownSubClassOf`).
+    fn known_subclass_of(&mut self, sub: TermId, sup: TermId) -> Option<bool> {
+        if !self.caches_usable() {
+            return None;
+        }
+        let not_sup = self.terms.complement(sup);
+        let p = self.prepared.as_mut()?;
+        let env = cache::Env {
+            terms: &self.terms,
+            roles: &p.roles,
+            unfolder: &p.unfolder,
+        };
+        match cache::is_known_subclass_of(&mut p.cache, env, sub, sup, Some(not_sup)) {
+            Bool::True => Some(true),
+            Bool::False => Some(false),
+            Bool::Unknown => None,
+        }
     }
 
     /// Is the ontology consistent? Role assertions, `SameIndividual` and nominals need the ABox

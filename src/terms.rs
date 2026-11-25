@@ -583,6 +583,18 @@ impl Terms {
         self.nary(operands, Self::TOP, Self::BOTTOM, Term::And)
     }
 
+    /// The conjunction of `operands` (at least two, none itself a conjunction, `Top` or
+    /// `Bottom`) if the arena has it; never interns.
+    pub fn find_and(&self, operands: &[TermId]) -> Option<TermId> {
+        let mut flat = operands.to_vec();
+        flat.sort_unstable();
+        flat.dedup();
+        let ordered = self.in_order(&flat, true);
+        self.index
+            .get(&Term::And(ordered.into_boxed_slice()))
+            .copied()
+    }
+
     /// Dual of [`Terms::and`]: `Top` absorbs, `Bottom` is dropped, empty is
     /// `Bottom`.
     pub fn or(&mut self, operands: impl IntoIterator<Item = TermId>) -> TermId {

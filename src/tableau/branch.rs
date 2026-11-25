@@ -180,8 +180,11 @@ impl Completion<'_> {
     /// clash, so that its next alternative starts afresh.
     fn undo_alternative(&mut self, index: usize) {
         let mark = self.branches()[index].mark;
+        let clash_node = self.graph().clash().map(|c| c.node);
         self.graph_mut().restore(mark);
         self.graph_mut().clear_clash();
+        let kept = self.graph().len();
+        self.forget_cached_nodes(clash_node, kept);
     }
 
     /// The alternative being tried by branch `index` alone caused the clash `clash_ds`: undo it

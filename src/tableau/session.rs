@@ -3,6 +3,8 @@
 
 use crate::kb::rbox::RoleBox;
 use crate::reasoner::Unsupported;
+use crate::tableau::cache::{key_of, CachedNode, ConceptCache, Safety};
+use crate::tableau::completion::caching::Caching;
 use crate::tableau::completion::rule::all_values;
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
@@ -27,12 +29,23 @@ pub fn is_satisfiable(
     ranges: &[Range],
     concept: TermId,
 ) -> Result<bool, Unsupported> {
-    is_satisfiable_closed(terms, unfolder, roles, ranges, concept, &mut 0)
+    is_satisfiable_closed(terms, unfolder, roles, ranges, concept, &mut 0, None)
+}
+
+/// What a test needs to use the concept cache.
+pub struct Caches<'a> {
+    pub cache: &'a mut ConceptCache,
+    /// For the expressivity of the KB and the concept tested.
+    pub safety: Safety,
+    /// Look the concept up first, and cache what is found about it (Pellet's `cacheModel`);
+    /// otherwise only the nodes of the tableau use the cache (a subsumption test).
+    pub cache_model: bool,
 }
 
 /// [`is_satisfiable`] for a caller that tests many concepts against one role box: `closed`
 /// counts the terms already closed under transitivity (see
-/// [`all_values::close_under_chains`]) and must start at 0 for each role box.
+/// [`all_values::close_under_chains`]) and must start at 0 for each role box. `caches` is the
+/// concept cache to use, if any (Pellet `ABox.isSatisfiable`).
 pub fn is_satisfiable_closed(
     terms: &mut Terms,
     unfolder: &Unfolder,
@@ -40,32 +53,49 @@ pub fn is_satisfiable_closed(
     ranges: &[Range],
     concept: TermId,
     closed: &mut usize,
+    mut caches: Option<Caches<'_>>,
 ) -> Result<bool, Unsupported> {
     all_values::close_under_chains(terms, roles, closed)?;
     intern_complements(terms);
     let terms = &*terms;
+    let key = key_of(terms, concept);
+    if let Some(c) = caches.as_mut().filter(|c| c.cache_model) {
+        if let Some(known) = c.cache.get(&key).filter(|k| k.is_complete()) {
+            return Ok(!known.is_bottom());
+        }
+    }
     let mut graph = Graph::new();
     let root = graph.add_fresh_individual(terms, None, DepSet::independent());
     graph.set_concept_root(root, true);
     let mut completion = Completion::new(graph, terms, unfolder, roles, ranges);
+    if let Some(c) = caches.as_mut() {
+        completion = completion.with_caching(Caching::new(&mut *c.cache, c.safety.clone()));
+    }
     completion.apply_universal_restrictions(root);
     completion.add_type(root, concept, DepSet::independent());
-    if !completion.complete() {
-        return Ok(false);
-    }
+    let satisfiable = completion.complete();
     let graph = completion.into_graph();
-    let unexpanded = graph.node_ids().any(|n| {
-        graph
-            .node(n)
-            .label()
-            .types()
-            .any(|c| !is_expanded(terms, c))
-    });
-    if unexpanded {
-        Err(Unsupported("satisfiability of nominals".into()))
-    } else {
-        Ok(true)
+    if satisfiable {
+        let unexpanded = graph.node_ids().any(|n| {
+            graph
+                .node(n)
+                .label()
+                .types()
+                .any(|c| !is_expanded(terms, c))
+        });
+        if unexpanded {
+            return Err(Unsupported("satisfiability of nominals".into()));
+        }
     }
+    if let Some(c) = caches.filter(|c| c.cache_model) {
+        if satisfiable {
+            c.cache
+                .put(terms, key, CachedNode::from_graph(&graph, root));
+        } else {
+            c.cache.put_sat(terms, &key, false);
+        }
+    }
+    Ok(satisfiable)
 }
 
 /// Intern the complement of every filler of an existential or number restriction: the choose

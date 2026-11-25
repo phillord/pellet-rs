@@ -15,7 +15,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use pellet::imports::load_with_imports;
 use pellet::reasoner::Ontology;
 use pellet::syntax::{is_incomplete_parse, read_file, Syntax};
-use pellet::{classify, expressivity, ClassHierarchy};
+use pellet::{classify_with, expressivity, ClassHierarchy, Options};
 
 #[derive(Parser)]
 #[command(
@@ -61,6 +61,10 @@ struct Input {
     /// it imports are ignored. The syntax of each document is then detected, not `--input-format`.
     #[arg(long, value_name = "PATH", conflicts_with = "syntax")]
     catalog: Option<PathBuf>,
+    /// Do not use the concept caches and pseudo-models of the tableau (answers are the same,
+    /// only slower; a debugging switch)
+    #[arg(long)]
+    no_caches: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -92,7 +96,11 @@ impl Input {
 
     /// Load and classify, declining what neither classifier handles.
     fn classify(&self) -> Result<ClassHierarchy<horned_owl::model::RcStr>, Failure> {
-        classify(&self.load()?).map_err(|e| Failure(2, format!("{}: {e}", self.file.display())))
+        let options = Options {
+            caching: !self.no_caches,
+        };
+        classify_with(&self.load()?, options)
+            .map_err(|e| Failure(2, format!("{}: {e}", self.file.display())))
     }
 }
 

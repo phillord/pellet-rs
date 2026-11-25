@@ -6,7 +6,8 @@
 //!   unsupported TAB class IRI      (the tableau declines this class)
 //! An ontology the loader could not fully translate prints `skipped` instead, since the
 //! answers would not be about the whole ontology.
-//! Usage: cargo run --release --example sat_dump FILE.ofn...
+//! Usage: [SAT_DUMP_NO_CACHE=1] cargo run --release --example sat_dump FILE.ofn...
+//! (the variable turns the concept caches off, TASK-25; the output must not change)
 use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::RcStr;
 use pellet::kb::load::load;
@@ -29,6 +30,7 @@ fn main() {
             continue;
         }
         let mut kb = loaded.kb;
+        kb.caching = std::env::var_os("SAT_DUMP_NO_CACHE").is_none();
         match kb.is_consistent() {
             Err(_) => println!("consistent\tunsupported"),
             Ok(false) => println!("consistent\tfalse"),

@@ -3,4 +3,4 @@
 corpus/EPIE # horned-owl owx reader expands relative IRIs against the default prefix, OWL API against xml:base; same classes, different IRIs (TASK-86)
 corpus/EPIP # as corpus/EPIE (TASK-86)
 corpus/NPDX # as corpus/EPIE; also gives a double slash in term IRIs (TASK-86)
-whelk/go-extract # not EL, so now classified by the tableau (TASK-24): over 120 s without caches or the CD optimisations (TASK-25, TASK-71)
+whelk/go-extract # not EL, so now classified by the tableau (TASK-24): still over 120 s with the concept caches (TASK-25): the tableau tests take under a millisecond, the time goes in each class's bottom search of the taxonomy (seconds per class), which the CD flags of TASK-71 avoid

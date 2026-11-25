@@ -20,5 +20,5 @@ pub mod terms;
 #[cfg(test)]
 mod test_support;
 
-pub use api::{classify, expressivity, ClassHierarchy, PelletReasoner};
+pub use api::{classify, classify_with, expressivity, ClassHierarchy, Options, PelletReasoner};
 pub use reasoner::Unsupported;

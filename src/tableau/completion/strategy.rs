@@ -12,6 +12,7 @@ use std::collections::{HashSet, VecDeque};
 use crate::kb::rbox::RoleBox;
 use crate::tableau::blocking::Blocking;
 use crate::tableau::branch::{Branch, DisjunctStats};
+use crate::tableau::completion::caching::Caching;
 use crate::tableau::completion::rule::{
     all_values, choose, disjunction, max, min, role_properties, some_values, unfolding,
 };
@@ -39,23 +40,25 @@ const PENDING: [Bucket; 5] = [
 type Rule = for<'a, 'b> fn(&'a mut Completion<'b>, NodeId);
 
 pub struct Completion<'a> {
-    graph: Graph,
-    terms: &'a Terms,
-    unfolder: &'a Unfolder,
-    roles: &'a RoleBox,
+    pub(super) graph: Graph,
+    pub(super) terms: &'a Terms,
+    pub(super) unfolder: &'a Unfolder,
+    pub(super) roles: &'a RoleBox,
     /// Ranges absorbed from the TBox (`Top subClassOf all(r, C)`), beyond those of the role box.
-    ranges: &'a [Range],
+    pub(super) ranges: &'a [Range],
     blocking: Blocking<'a>,
     branches: Vec<Branch>,
     /// Failure counts per disjunction, kept across backtracking (Pellet `disjBranchStats`).
     disjunct_stats: DisjunctStats,
     /// The nodes that may need rules applied, the next to expand first (Pellet
     /// `mayNeedExpanding`).
-    queue: VecDeque<NodeId>,
+    pub(super) queue: VecDeque<NodeId>,
     /// Whether a merge is running, and the ones asked for meanwhile (Pellet `merging`,
     /// `mergeList`); see `merge.rs`.
     pub(super) merging: bool,
     pub(super) merge_list: VecDeque<(NodeId, NodeId, DepSet)>,
+    /// The concept cache, when it is on (Pellet `USE_ADVANCED_CACHING`).
+    pub(super) caching: Option<Caching<'a>>,
 }
 
 impl<'a> Completion<'a> {
@@ -79,7 +82,15 @@ impl<'a> Completion<'a> {
             queue: VecDeque::new(),
             merging: false,
             merge_list: VecDeque::new(),
+            caching: None,
         }
+    }
+
+    /// Use `caching` to stop expanding nodes whose concept has a cached answer, and to cache the
+    /// answers this test finds.
+    pub fn with_caching(mut self, caching: Caching<'a>) -> Self {
+        self.caching = Some(caching);
+        self
     }
 
     /// Give a node the facts every node has (Pellet `applyUniversalRestrictions`): the self
@@ -278,6 +289,7 @@ impl<'a> Completion<'a> {
             // parent, may have work after all (its blocker was itself blocked since).
             self.queue = self.nodes_with_work();
             if self.queue.is_empty() {
+                self.cache_satisfiable_concepts();
                 return true;
             }
         }
@@ -288,7 +300,11 @@ impl<'a> Completion<'a> {
         let mut nodes = VecDeque::new();
         for x in self.graph.node_ids().collect::<Vec<_>>() {
             let n = self.graph.node(x);
-            if n.is_individual() && self.can_apply(x, &PENDING) && !self.is_dead_or_blocked(x) {
+            if n.is_individual()
+                && self.can_apply(x, &PENDING)
+                && !self.is_dead_or_blocked(x)
+                && !self.is_satisfiable_by_cache(x)
+            {
                 nodes.push_back(x);
             }
         }
@@ -316,6 +332,9 @@ impl<'a> Completion<'a> {
     /// the existential and minimum rules, then choose and max, round again while anything
     /// new came up. A node that is blocked, merged or pruned is dropped with its subtree.
     fn expand(&mut self, x: NodeId) {
+        if self.expand_from_cache(x) {
+            return;
+        }
         loop {
             if self.is_dead_or_blocked(x) {
                 self.queue.pop_front();

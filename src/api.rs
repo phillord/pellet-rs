@@ -31,15 +31,38 @@ pub fn expressivity<A: ForIRI, O: Ontology<A>>(ontology: &O) -> (Expressivity, V
     (expressivity::expressivity(&mut kb), warnings)
 }
 
+/// What the tableau may use (Pellet's `PelletOptions`, the ones ported so far).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Options {
+    /// Use the concept caches and pseudo-models (`USE_CACHING`, `USE_ADVANCED_CACHING`; see
+    /// [`crate::kb::KnowledgeBase::caching`]).
+    pub caching: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options { caching: true }
+    }
+}
+
 /// Classify `ontology`: the named classes arranged by entailed subsumption.
 ///
 /// Returns [`Unsupported`] if the ontology has an axiom the reasoner has no rules for.
 pub fn classify<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Result<ClassHierarchy<A>, Unsupported> {
+    classify_with(ontology, Options::default())
+}
+
+/// [`classify`] with `options`.
+pub fn classify_with<A: ForIRI, O: Ontology<A>>(
+    ontology: &O,
+    options: Options,
+) -> Result<ClassHierarchy<A>, Unsupported> {
     let loaded = load(ontology);
     if let Some(w) = loaded.warnings.first() {
         return Err(Unsupported(format!("{:?}: {}", w.kind, w.message)));
     }
     let mut kb = loaded.kb;
+    kb.caching = options.caching;
     let classified = if classifier::is_el(&kb) {
         classifier::classify(&mut kb).map_err(|e| Unsupported(e.0))?
     } else {
