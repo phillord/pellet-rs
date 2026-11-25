@@ -5,7 +5,7 @@
 //! ([`crate::classify_with`]), so two runs in one process cannot affect each other, and nothing
 //! is global. It carries
 //!
-//! - the switches ported so far (`caching`),
+//! - the switches ported so far (`caching`, `full_datatype_reasoning`),
 //! - a `timeout` for the whole run (Pellet `KnowledgeBase.setTimeout`),
 //! - an [`Interrupt`] handle to cancel it from another thread (Pellet `Timeout`/`isCanceled`),
 //! - a [`ProgressMonitor`] that is told how far it has got (Pellet `ProgressMonitor`).
@@ -26,6 +26,9 @@ pub struct Options {
     /// Use the concept caches and pseudo-models (`USE_CACHING`, `USE_ADVANCED_CACHING`; see
     /// [`crate::kb::KnowledgeBase::caching`]).
     pub caching: bool,
+    /// Pellet's `USE_FULL_DATATYPE_REASONING` (on by default): a KB with data cardinalities or
+    /// keys is not tested by the caching strategy (see [`crate::tableau::choice`]).
+    pub full_datatype_reasoning: bool,
     /// Give up after this long. The clock starts when a call such as [`crate::classify_with`]
     /// starts, and covers the whole call.
     pub timeout: Option<Duration>,
@@ -39,6 +42,7 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             caching: true,
+            full_datatype_reasoning: true,
             timeout: None,
             interrupt: Interrupt::default(),
             monitor: None,
@@ -50,6 +54,7 @@ impl fmt::Debug for Options {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Options")
             .field("caching", &self.caching)
+            .field("full_datatype_reasoning", &self.full_datatype_reasoning)
             .field("timeout", &self.timeout)
             .field("interrupt", &self.interrupt)
             .field("monitor", &self.monitor.as_ref().map(|_| "..."))

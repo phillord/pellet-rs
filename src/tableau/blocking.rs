@@ -14,6 +14,7 @@
 //! nodes' flags matter in one place, as in Pellet: a node whose flag is set cannot be a blocker
 //! found by the downward search.
 
+use crate::expressivity::Expressivity;
 use crate::kb::rbox::RoleBox;
 use crate::tableau::completion::rule::all_values;
 use crate::tableau::graph::{Graph, NodeId};
@@ -62,18 +63,16 @@ impl Blocked {
 }
 
 impl<'a> Blocking<'a> {
-    /// The blocking for a KB (Pellet `BlockingFactory.createBlocking`): once inverse roles occur,
-    /// equality blocking, or optimised double blocking if there are number restrictions or
-    /// functional roles too; subset blocking otherwise.
-    pub fn choose(terms: &'a Terms, roles: &'a RoleBox) -> Self {
-        if roles.has_inverse_roles() || terms.has_inverse_roles() {
-            if terms.number_restrictions().0 || roles.has_functional_roles() {
-                Blocking::Double(Context { terms, roles })
-            } else {
-                Blocking::Equality(Context { terms, roles })
-            }
-        } else {
+    /// The blocking for a KB (Pellet `BlockingFactory.createBlocking`): with inverse roles,
+    /// optimised double blocking if there is functionality or any number restriction, equality
+    /// blocking otherwise; subset blocking without inverse roles.
+    pub fn for_expressivity(expr: &Expressivity, terms: &'a Terms, roles: &'a RoleBox) -> Self {
+        if !expr.inverse {
             Blocking::Subset
+        } else if expr.functionality || expr.cardinality || expr.cardinality_q {
+            Blocking::Double(Context { terms, roles })
+        } else {
+            Blocking::Equality(Context { terms, roles })
         }
     }
 

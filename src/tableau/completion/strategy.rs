@@ -10,6 +10,7 @@
 use rustc_hash::FxHashSet as HashSet;
 use std::collections::VecDeque;
 
+use crate::expressivity::Expressivity;
 use crate::kb::rbox::RoleBox;
 use crate::options::{Control, Interruption};
 use crate::tableau::blocking::Blocking;
@@ -80,8 +81,10 @@ pub struct Completion<'a> {
 }
 
 impl<'a> Completion<'a> {
-    /// A strategy over `graph`, whose concepts must be in negation normal form.
+    /// A strategy over `graph`, whose concepts must be in negation normal form, for a KB of
+    /// expressivity `expressivity`: it decides the blocking and whether the guess rule is on.
     pub fn new(
+        expressivity: &Expressivity,
         graph: Graph,
         terms: &'a Terms,
         unfolder: &'a Unfolder,
@@ -94,7 +97,7 @@ impl<'a> Completion<'a> {
             unfolder,
             roles,
             ranges,
-            blocking: Blocking::choose(terms, roles),
+            blocking: Blocking::for_expressivity(expressivity, terms, roles),
             branches: Vec::new(),
             disjunct_stats: DisjunctStats::default(),
             queue: VecDeque::new(),
@@ -102,7 +105,7 @@ impl<'a> Completion<'a> {
             merge_list: VecDeque::new(),
             caching: None,
             control: None,
-            guesses: terms.number_restrictions().1,
+            guesses: expressivity.cardinality_q,
             rules: Vec::new(),
             individual_count: 0,
         }

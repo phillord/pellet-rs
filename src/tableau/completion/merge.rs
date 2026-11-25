@@ -125,6 +125,7 @@ impl Completion<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::expressivity::Expressivity;
     use crate::kb::rbox::RoleBox;
     use crate::tableau::clash::ClashKind;
     use crate::tableau::graph::{Graph, Restore};
@@ -160,7 +161,14 @@ mod tests {
         fn completion(&self) -> (Completion<'_>, NodeId) {
             let mut graph = Graph::new();
             let root = graph.add_fresh_individual(&self.terms, None, DepSet::independent());
-            let c = Completion::new(graph, &self.terms, &self.unfolder, &self.roles, &[]);
+            let c = Completion::new(
+                &Expressivity::default(),
+                graph,
+                &self.terms,
+                &self.unfolder,
+                &self.roles,
+                &[],
+            );
             (c, root)
         }
     }

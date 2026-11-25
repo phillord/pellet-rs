@@ -107,7 +107,7 @@ pub(crate) struct Prepared {
     /// What the tests have found out about concepts (Pellet `ABox.cache`), lost with the rest of
     /// this when an axiom is added.
     cache: ConceptCache,
-    /// Expressivity of the KB, computed when the caches first need it.
+    /// Expressivity of the KB, computed when a test first needs it.
     expressivity: Option<Expressivity>,
 }
 
@@ -294,7 +294,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
         self.check_rules_supported()?;
         self.ensure_prepared();
         let c = self.terms.nnf(c);
-        let safety = self.cache_safety(c);
+        let ex = self.expressivity_for(Some(c));
+        let safety = self.cache_safety(&ex);
         let p = self.prepared.as_mut().expect("ensured");
         let caches = safety.map(|safety| Caches {
             cache: &mut p.cache,
@@ -310,6 +311,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             rules: self.rules.usable(),
         });
         let test = Test {
+            expressivity: &ex,
             unfolder: &p.unfolder,
             roles: &p.roles,
             ranges: &p.ranges,
@@ -344,18 +346,34 @@ impl<A: ForIRI> KnowledgeBase<A> {
             && self.prepared.as_ref().is_some_and(|p| !p.roles.has_top())
     }
 
+    /// The expressivity of the KB (computed once per preparation), with `c` taken into account
+    /// for a test of that concept (Pellet `getExpressivityWith`). The KB must be prepared.
+    fn expressivity_for(&mut self, c: Option<TermId>) -> Expressivity {
+        if self
+            .prepared
+            .as_ref()
+            .is_some_and(|p| p.expressivity.is_none())
+        {
+            let ex = expressivity::expressivity(self);
+            self.prepared.as_mut().expect("prepared").expressivity = Some(ex);
+        }
+        let ex = self
+            .prepared
+            .as_ref()
+            .and_then(|p| p.expressivity.as_ref())
+            .expect("computed");
+        match c {
+            Some(c) => ex.with_term(self, c),
+            None => ex.clone(),
+        }
+    }
+
     /// How safe it is to use the caches for a test of `c`, or `None` if they are off.
-    fn cache_safety(&mut self, c: TermId) -> Option<Safety> {
-        if !self.caches_usable() {
+    fn cache_safety(&self, ex: &Expressivity) -> Option<Safety> {
+        if !self.caches_usable() || ex.has_nominal() {
             return None;
         }
-        if self.prepared.as_ref()?.expressivity.is_none() {
-            let ex = expressivity::expressivity(self);
-            self.prepared.as_mut()?.expressivity = Some(ex);
-        }
-        let p = self.prepared.as_ref()?;
-        let ex = p.expressivity.as_ref()?.with_term(self, c);
-        (!ex.has_nominal()).then(|| Safety::new(&ex, &p.roles))
+        Some(Safety::new(ex, &self.prepared.as_ref()?.roles))
     }
 
     /// Does the TBox entail `sub subClassOf sup`, that is, is `sub and not(sup)` unsatisfiable?
@@ -447,6 +465,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         extra: Option<(IndividualId, TermId)>,
     ) -> Result<bool, Unsupported> {
         self.ensure_prepared();
+        let ex = self.expressivity_for(None);
         let p = self.prepared.as_mut().expect("ensured");
         let individuals = Individuals {
             count: self.individuals.keys.len(),
@@ -456,6 +475,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             rules: self.rules.usable(),
         };
         let test = Test {
+            expressivity: &ex,
             unfolder: &p.unfolder,
             roles: &p.roles,
             ranges: &p.ranges,

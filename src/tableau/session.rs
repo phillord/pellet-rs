@@ -2,12 +2,14 @@
 //! with the strategy choice of `KnowledgeBase.chooseStrategy` reduced to the only strategy so
 //! far).
 
+use crate::expressivity::Expressivity;
 use crate::kb::abox::{Assertion, Assertions};
 use crate::kb::rbox::RoleBox;
 use crate::options::Control;
 use crate::reasoner::Unsupported;
 use crate::rules::Rule;
 use crate::tableau::cache::{key_of, CachedNode, ConceptCache, Safety};
+use crate::tableau::choice::{Choice, Strategy};
 use crate::tableau::completion::caching::Caching;
 use crate::tableau::completion::rule::{all_values, swrl};
 use crate::tableau::completion::strategy::Completion;
@@ -26,6 +28,7 @@ use crate::terms::{IndividualId, RoleExpr, RoleId, TermId, Terms};
 /// individual it names, so a test that mentions one needs the asserted individuals too (see
 /// [`Individuals`]); this function has none. Role chains that are not regular are `Unsupported`.
 pub fn is_satisfiable(
+    expressivity: &Expressivity,
     terms: &mut Terms,
     unfolder: &Unfolder,
     roles: &RoleBox,
@@ -33,6 +36,7 @@ pub fn is_satisfiable(
     concept: TermId,
 ) -> Result<bool, Unsupported> {
     let test = Test {
+        expressivity,
         unfolder,
         roles,
         ranges,
@@ -76,6 +80,8 @@ impl Individuals<'_> {
 
 /// The pieces of a test, which the knowledge base prepares once and a test only reads.
 pub struct Test<'a> {
+    /// The expressivity of the KB, and of the concept tested: it chooses strategy and blocking.
+    pub expressivity: &'a Expressivity,
     pub unfolder: &'a Unfolder,
     pub roles: &'a RoleBox,
     pub ranges: &'a [Range],
@@ -99,8 +105,19 @@ pub fn run(
     if let Some(control) = control {
         control.test_started()?;
     }
-    let rules = test
-        .individuals
+    let individuals = test.individuals;
+    let strategy = Strategy::choose(
+        test.expressivity,
+        Choice {
+            rules: individuals.is_some_and(|i| !i.rules.is_empty()),
+            concept_satisfiability: test.concept.is_some() && individuals.is_none(),
+            full_datatype_reasoning: control.is_none_or(|c| c.options().full_datatype_reasoning),
+        },
+    );
+    // Only the caching strategy looks concepts up and caches them.
+    caches = caches.filter(|_| strategy == Strategy::EmptySriq);
+    let rules = individuals
+        .filter(|_| strategy == Strategy::ContinuousRules)
         .map(|i| swrl::compile(terms, test.unfolder, test.roles, i.rules, i.count))
         .unwrap_or_default();
     all_values::close_under_chains(terms, test.roles, closed)?;
@@ -126,7 +143,14 @@ pub fn run(
         graph.set_concept_root(root, true);
         root
     });
-    let mut completion = Completion::new(graph, terms, test.unfolder, test.roles, test.ranges);
+    let mut completion = Completion::new(
+        test.expressivity,
+        graph,
+        terms,
+        test.unfolder,
+        test.roles,
+        test.ranges,
+    );
     if let Some(control) = control {
         completion = completion.with_control(control);
     }
@@ -260,6 +284,15 @@ mod tests {
     use crate::tbox::Axiom;
     use crate::terms::{ClassId, IndividualId, Term};
 
+    /// The expressivity that asks for the most careful blocking, right for any test.
+    fn worst_case() -> Expressivity {
+        Expressivity {
+            inverse: true,
+            cardinality_q: true,
+            ..Default::default()
+        }
+    }
+
     const R: RoleExpr = RoleExpr::Named(RoleId(0));
     const S: RoleExpr = RoleExpr::Named(RoleId(1));
     const T: RoleExpr = RoleExpr::Named(RoleId(2));
@@ -292,7 +325,7 @@ mod tests {
             let ranges = absorbed.ranges;
             let roles = RoleBox::prepare(role_axioms, 5);
             let c = self.t.nnf(c);
-            is_satisfiable(&mut self.t, &u, &roles, &ranges, c)
+            is_satisfiable(&worst_case(), &mut self.t, &u, &roles, &ranges, c)
         }
     }
 
@@ -408,12 +441,12 @@ mod tests {
         let some_r = f.t.some(R, top);
         let with_range = f.t.and([some_r, all_b]);
         assert_eq!(
-            is_satisfiable(&mut f.t, &u, &roles, &ranges, with_range),
+            is_satisfiable(&worst_case(), &mut f.t, &u, &roles, &ranges, with_range),
             Ok(false)
         );
         let plain = f.t.and([some_r, all_not_b]);
         assert_eq!(
-            is_satisfiable(&mut f.t, &u, &roles, &ranges, plain),
+            is_satisfiable(&worst_case(), &mut f.t, &u, &roles, &ranges, plain),
             Ok(true)
         );
         // A range from the TBox: Top subClassOf all(r, A).
@@ -426,7 +459,7 @@ mod tests {
         let not_a = f.t.not(a);
         let some_not_a = f.t.some(R, not_a);
         assert_eq!(
-            is_satisfiable(&mut f.t, &u, &roles, &ranges, some_not_a),
+            is_satisfiable(&worst_case(), &mut f.t, &u, &roles, &ranges, some_not_a),
             Ok(false)
         );
     }
@@ -1001,7 +1034,9 @@ mod tests {
             rules: &[],
         };
         let concept = concept.map(|c| f.t.nnf(c));
+        let ex = worst_case();
         let test = Test {
+            expressivity: &ex,
             unfolder: &u,
             roles: &roles,
             ranges: &absorbed.ranges,
