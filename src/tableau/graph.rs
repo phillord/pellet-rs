@@ -20,7 +20,7 @@
 //! `add_edge`: the top role is a real, reflexive super-role of every role, and the bottom role has
 //! range `Nothing`, so its edge clashes (`KnowledgeBase::built_in_role_axioms`). Pellet's
 //! `getMaxCard`, `getMinCard` and `hasObviousType` have no caller yet (guess rule, TASK-19;
-//! instance checks). Literals carry no datatype value yet (TASK-22, 23).
+//! instance checks). Literals carry no datatype value yet (TASK-70).
 
 use rustc_hash::FxHashMap as HashMap;
 use std::collections::BTreeMap;

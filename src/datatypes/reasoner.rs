@@ -1,0 +1,685 @@
+//! The datatype map and the satisfiability algorithm (Pellet `DatatypeReasonerImpl`).
+//!
+//! The question is: given literal nodes, each with a conjunction-of-disjunctions of data
+//! ranges it must be in, some already holding a value (constants) and some not
+//! (variables), and pairs of nodes that must differ, is there an assignment of values?
+//! Each node's ranges are put in DNF and each conjunction is evaluated to a [`Range`]
+//! ([`DatatypeReasoner::normalize`]); an infinite range always has a value to spare, so only
+//! finite ranges and constants constrain anything. A variable whose range is larger
+//! than the number of nodes it must differ from is dropped; a one-value range makes
+//! a constant; what is left is searched exhaustively.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+use super::boolean::XsdBoolean;
+use super::text::{PlainText, Undefined};
+use super::{DataExpr, DatatypeError, Range, Restricted, UndefinedDatatypeHandling, Value};
+use crate::terms::{DatatypeId, Literal};
+
+pub const RDFS_LITERAL: &str = "http://www.w3.org/2000/01/rdf-schema#Literal";
+pub const RDF_PLAIN_LITERAL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral";
+pub const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
+pub const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
+
+/// A built-in datatype (Pellet `Datatype`).
+pub trait Datatype: Send + Sync {
+    /// The primitive datatype whose value space contains this one's.
+    fn primitive(&self) -> DatatypeId;
+    /// The value of a literal of this datatype.
+    fn value(&self, literal: &Literal) -> Result<Value, DatatypeError>;
+    /// The whole value space of the datatype.
+    fn range(&self) -> Arc<dyn Restricted>;
+}
+
+/// A literal node of the completion graph, as the reasoner sees it (Pellet `Literal`).
+#[derive(Clone, Debug, Default)]
+pub struct DataNode {
+    /// The value of a node that is a constant.
+    pub value: Option<Value>,
+    /// The data ranges the node is in; all of them.
+    pub types: Vec<DataExpr>,
+}
+
+enum Entry {
+    /// `rdfs:Literal`.
+    Top,
+    Core(Arc<dyn Datatype>),
+    Defined(DataExpr),
+    /// Named in the ontology without a definition.
+    Declared,
+}
+
+/// The datatype map and the reasoner (Pellet `DatatypeReasonerImpl`).
+pub struct DatatypeReasoner {
+    iris: Vec<Box<str>>,
+    entries: Vec<Entry>,
+    by_iri: HashMap<Box<str>, DatatypeId>,
+    undefined: UndefinedDatatypeHandling,
+}
+
+impl Default for DatatypeReasoner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DatatypeReasoner {
+    /// A reasoner knowing the core datatypes.
+    pub fn new() -> Self {
+        let mut r = DatatypeReasoner {
+            iris: Vec::new(),
+            entries: Vec::new(),
+            by_iri: HashMap::new(),
+            undefined: UndefinedDatatypeHandling::default(),
+        };
+        r.add(RDFS_LITERAL, Entry::Top);
+        let plain = DatatypeId(r.entries.len() as u32);
+        let boolean = DatatypeId(plain.0 + 2);
+        let text = |tagged| PlainText { plain, tagged };
+        r.add(RDF_PLAIN_LITERAL, Entry::Core(Arc::new(text(true))));
+        r.add(XSD_STRING, Entry::Core(Arc::new(text(false))));
+        r.add(XSD_BOOLEAN, Entry::Core(Arc::new(XsdBoolean(boolean))));
+        r
+    }
+
+    pub fn with_undefined_handling(mut self, handling: UndefinedDatatypeHandling) -> Self {
+        self.undefined = handling;
+        self
+    }
+
+    fn add(&mut self, iri: &str, entry: Entry) -> DatatypeId {
+        let id = DatatypeId(self.entries.len() as u32);
+        self.iris.push(iri.into());
+        self.entries.push(entry);
+        self.by_iri.insert(iri.into(), id);
+        id
+    }
+
+    /// The id of a datatype by IRI.
+    pub fn lookup(&self, iri: &str) -> Option<DatatypeId> {
+        self.by_iri.get(iri).copied()
+    }
+
+    /// The id of the datatype with this IRI, naming it as an undefined datatype if it is new
+    /// (Pellet `declare`).
+    pub fn declare(&mut self, iri: &str) -> DatatypeId {
+        match self.lookup(iri) {
+            Some(id) => id,
+            None => self.add(iri, Entry::Declared),
+        }
+    }
+
+    pub fn iri(&self, id: DatatypeId) -> Option<&str> {
+        self.iris.get(id.0 as usize).map(|s| &**s)
+    }
+
+    /// Whether the datatype has a definition: it is a core datatype or defined by an axiom.
+    pub fn is_defined(&self, id: DatatypeId) -> bool {
+        !matches!(self.entry(id), Entry::Declared)
+    }
+
+    /// Give a declared datatype a definition (`DatatypeDefinition`). False if it is already
+    /// defined, core or `rdfs:Literal`. The definition may use other defined datatypes,
+    /// but not the datatype itself, directly or not: that is an error when it is evaluated.
+    pub fn define(&mut self, id: DatatypeId, definition: DataExpr) -> bool {
+        assert_ne!(
+            definition,
+            DataExpr::Named(id),
+            "a datatype defined as itself"
+        );
+        match self.entries.get_mut(id.0 as usize) {
+            Some(e @ Entry::Declared) => {
+                *e = Entry::Defined(definition);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The definition of a datatype defined by an axiom.
+    pub fn definition(&self, id: DatatypeId) -> Option<&DataExpr> {
+        match self.entry(id) {
+            Entry::Defined(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    fn entry(&self, id: DatatypeId) -> &Entry {
+        self.entries.get(id.0 as usize).unwrap_or(&Entry::Declared)
+    }
+
+    // ---- values ----
+
+    /// The value of a literal (Pellet `getValue`).
+    pub fn value(&self, literal: &Literal) -> Result<Value, DatatypeError> {
+        let id = literal.datatype;
+        match self.entry(id) {
+            Entry::Core(dt) => dt.value(literal),
+            Entry::Defined(def) => {
+                if let Range::Restricted(range) = self.range(def, &mut vec![id])? {
+                    let Entry::Core(dt) = self.entry(range.primitive()) else {
+                        unreachable!("the primitive datatype of a range is a core datatype")
+                    };
+                    let value = dt.value(literal)?;
+                    return if range.contains(&value) {
+                        Ok(value)
+                    } else {
+                        Err(DatatypeError::InvalidLiteral {
+                            datatype: id,
+                            lexical: literal.lexical.clone(),
+                        })
+                    };
+                }
+                self.undefined_value(literal)
+            }
+            Entry::Top | Entry::Declared => self.undefined_value(literal),
+        }
+    }
+
+    fn undefined_value(&self, literal: &Literal) -> Result<Value, DatatypeError> {
+        match self.undefined {
+            UndefinedDatatypeHandling::InfiniteString => {
+                Ok(Undefined(literal.datatype).value(literal))
+            }
+            UndefinedDatatypeHandling::Empty => Err(DatatypeError::InvalidLiteral {
+                datatype: literal.datatype,
+                lexical: literal.lexical.clone(),
+            }),
+            UndefinedDatatypeHandling::Exception => {
+                Err(DatatypeError::UnrecognizedDatatype(literal.datatype))
+            }
+        }
+    }
+
+    /// Whether the literal is in the lexical space of its datatype (Pellet `validLiteral`).
+    pub fn is_valid_literal(&self, literal: &Literal) -> Result<bool, DatatypeError> {
+        match self.value(literal) {
+            Ok(_) => Ok(true),
+            Err(DatatypeError::InvalidLiteral { .. }) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    // ---- data ranges ----
+
+    /// Replace each defined datatype by its definition, recursively.
+    fn expand(&self, e: DataExpr, active: &mut Vec<DatatypeId>) -> Result<DataExpr, DatatypeError> {
+        let all = |ops: Vec<DataExpr>, active: &mut Vec<DatatypeId>| {
+            ops.into_iter()
+                .map(|o| self.expand(o, active))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        Ok(match e {
+            DataExpr::Named(id) => match self.entry(id) {
+                Entry::Defined(def) => {
+                    if active.contains(&id) {
+                        return Err(DatatypeError::CyclicDefinition(id));
+                    }
+                    active.push(id);
+                    let expanded = self.expand(def.clone(), active)?;
+                    active.pop();
+                    expanded
+                }
+                _ => DataExpr::Named(id),
+            },
+            DataExpr::Not(x) => DataExpr::Not(Box::new(self.expand(*x, active)?)),
+            DataExpr::And(ops) => DataExpr::And(all(ops, active)?),
+            DataExpr::Or(ops) => DataExpr::Or(all(ops, active)?),
+            e => e,
+        })
+    }
+
+    /// The range of one data range expression that is not a conjunction or a disjunction
+    /// (Pellet `getDataRange`). `active` guards the definitions being evaluated.
+    fn range(&self, e: &DataExpr, active: &mut Vec<DatatypeId>) -> Result<Range, DatatypeError> {
+        match e {
+            DataExpr::Top => Ok(Range::Trivial),
+            DataExpr::Bottom => Ok(Range::Empty),
+            DataExpr::Named(id) => match self.entry(*id) {
+                Entry::Top => Ok(Range::Trivial),
+                Entry::Core(dt) => Ok(Range::Restricted(dt.range())),
+                Entry::Defined(def) => {
+                    if active.contains(id) {
+                        return Err(DatatypeError::CyclicDefinition(*id));
+                    }
+                    active.push(*id);
+                    let r = self.range(def, active);
+                    active.pop();
+                    r
+                }
+                Entry::Declared => match self.undefined {
+                    UndefinedDatatypeHandling::InfiniteString => {
+                        Ok(Range::Restricted(Undefined(*id).range()))
+                    }
+                    UndefinedDatatypeHandling::Empty => Ok(Range::Empty),
+                    UndefinedDatatypeHandling::Exception => {
+                        Err(DatatypeError::UnrecognizedDatatype(*id))
+                    }
+                },
+            },
+            DataExpr::Restricted(base, facets) => {
+                let Range::Restricted(mut range) = self.range(&DataExpr::Named(*base), active)?
+                else {
+                    return Err(DatatypeError::InvalidFacet {
+                        facet: facets.first().map_or("", |f| &*f.iri).into(),
+                    });
+                };
+                for f in facets {
+                    let value = self
+                        .value(&f.value)
+                        .map_err(|_| DatatypeError::InvalidFacet {
+                            facet: f.iri.clone(),
+                        })?;
+                    range = range.apply_facet(&f.iri, &value)?;
+                }
+                Ok(Range::Restricted(range))
+            }
+            DataExpr::Not(x) => Ok(Range::Negated(Box::new(self.range(x, active)?))),
+            DataExpr::Value(l) => Ok(Range::Enumeration(vec![self.value(l)?])),
+            DataExpr::And(_) | DataExpr::Or(_) => Err(DatatypeError::NotADataRange),
+        }
+    }
+
+    fn atom_range(&self, e: &DataExpr) -> Result<Range, DatatypeError> {
+        self.range(e, &mut Vec::new())
+    }
+
+    /// The DNF of the conjunction of the ranges, with defined datatypes expanded.
+    fn dnf(&self, ranges: &[DataExpr]) -> Result<Vec<DataExpr>, DatatypeError> {
+        let and = DataExpr::and(ranges.to_vec());
+        Ok(self.expand(and, &mut Vec::new())?.dnf())
+    }
+
+    /// The values common to the operands of a conjunction, as a range (Pellet
+    /// `normalizeVarRanges`). An infinite result is [`Range::Trivial`]: it has values to spare
+    /// for any number of inequalities. One that is not provably infinite is exact.
+    fn normalize(&self, conjunction: &DataExpr) -> Result<Range, DatatypeError> {
+        let ret = match conjunction {
+            DataExpr::And(ops) => {
+                let mut ranges = Vec::with_capacity(ops.len());
+                for op in ops {
+                    let r = self.atom_range(op)?;
+                    if r.is_empty() {
+                        return Ok(Range::Empty);
+                    }
+                    ranges.push(r);
+                }
+                self.intersect_all(&ranges)
+            }
+            e => self.atom_range(e)?,
+        };
+        Ok(if ret.is_empty() {
+            Range::Empty
+        } else if !ret.is_finite() {
+            Range::Trivial
+        } else {
+            ret
+        })
+    }
+
+    fn intersect_all(&self, ranges: &[Range]) -> Range {
+        let mut pos_enums: Vec<(usize, &[Value])> = Vec::new();
+        let mut neg_enums: Vec<&[Value]> = Vec::new();
+        let mut pos_restrictions: Vec<&Arc<dyn Restricted>> = Vec::new();
+        let mut neg_restrictions: Vec<&Arc<dyn Restricted>> = Vec::new();
+        for (i, r) in ranges.iter().enumerate() {
+            match r {
+                Range::Enumeration(vs) => pos_enums.push((i, vs)),
+                Range::Restricted(x) => pos_restrictions.push(x),
+                Range::Negated(inner) => match &**inner {
+                    Range::Enumeration(vs) => neg_enums.push(vs),
+                    Range::Restricted(x) => neg_restrictions.push(x),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+
+        // An enumeration is tested value by value against the other conjuncts.
+        if let Some(&(smallest, values)) = pos_enums.iter().min_by_key(|(_, vs)| vs.len()) {
+            let kept: Vec<Value> = values
+                .iter()
+                .filter(|v| {
+                    ranges
+                        .iter()
+                        .enumerate()
+                        .all(|(i, r)| i == smallest || r.contains(v))
+                })
+                .cloned()
+                .collect();
+            return Range::enumeration(kept);
+        }
+
+        // Only negative restrictions leave infinitely many values, as the domain is infinite.
+        let Some((first, rest)) = pos_restrictions.split_first() else {
+            return Range::Trivial;
+        };
+        // The primitive datatypes are disjoint.
+        let primitive = first.primitive();
+        if rest.iter().any(|r| r.primitive() != primitive) {
+            return Range::Empty;
+        }
+        let mut rd = rest.iter().fold(Arc::clone(first), |rd, other| {
+            rd.intersect(&***other, false)
+        });
+        for other in neg_restrictions {
+            if !other.is_empty() && other.primitive() == primitive {
+                rd = rd.intersect(&**other, true);
+            }
+        }
+        if !neg_enums.is_empty() {
+            let excluded: Vec<Value> = neg_enums.concat();
+            rd = rd.exclude(&excluded);
+        }
+        Range::Restricted(rd)
+    }
+
+    /// The union of normalised disjuncts (Pellet `getDisjunction`): restricted ranges of one
+    /// primitive datatype merged, enumerated values left out when a range has them.
+    fn disjunction(mut ranges: Vec<Range>) -> Range {
+        if ranges.len() == 1 {
+            return ranges.remove(0);
+        }
+        if ranges.iter().any(|r| matches!(r, Range::Trivial)) {
+            return Range::Trivial;
+        }
+        let mut by_primitive: Vec<Arc<dyn Restricted>> = Vec::new();
+        let mut one_of: Vec<Value> = Vec::new();
+        for r in ranges {
+            match r {
+                Range::Restricted(rd) => {
+                    match by_primitive
+                        .iter_mut()
+                        .find(|m| m.primitive() == rd.primitive())
+                    {
+                        Some(m) => *m = m.union(&*rd),
+                        None => by_primitive.push(rd),
+                    }
+                }
+                Range::Enumeration(vs) => {
+                    for v in vs {
+                        if !one_of.contains(&v) {
+                            one_of.push(v);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        one_of.retain(|v| !by_primitive.iter().any(|rd| rd.contains(v)));
+        Range::Union {
+            ranges: by_primitive,
+            values: one_of,
+        }
+    }
+
+    /// The range of the conjunction of the data ranges, or [`Range::Empty`].
+    fn conjunction_range(&self, ranges: &[DataExpr]) -> Result<Range, DatatypeError> {
+        let mut disjuncts = Vec::new();
+        for d in self.dnf(ranges)? {
+            let r = self.normalize(&d)?;
+            if !r.is_empty() {
+                disjuncts.push(r);
+            }
+        }
+        Ok(if disjuncts.is_empty() {
+            Range::Empty
+        } else {
+            Self::disjunction(disjuncts)
+        })
+    }
+
+    /// Whether at least `n` values are in all the ranges (Pellet `containsAtLeast`).
+    pub fn contains_at_least(&self, n: usize, ranges: &[DataExpr]) -> Result<bool, DatatypeError> {
+        Ok(self.conjunction_range(ranges)?.contains_at_least(n))
+    }
+
+    /// The values in all the ranges (Pellet `valueIterator`).
+    ///
+    /// Errors with [`DatatypeError::Unsupported`] if the ranges hold infinitely many values
+    /// that cannot be listed, or are not known to be finite.
+    pub fn values(
+        &self,
+        ranges: &[DataExpr],
+    ) -> Result<Box<dyn Iterator<Item = Value>>, DatatypeError> {
+        let r = self.conjunction_range(ranges)?;
+        if r.is_enumerable() {
+            Ok(r.values())
+        } else {
+            Err(DatatypeError::Unsupported(
+                "listing the values of an infinite range",
+            ))
+        }
+    }
+
+    // ---- satisfiability ----
+
+    /// Whether some value is in all the ranges (Pellet `isSatisfiable(Collection)`).
+    pub fn is_satisfiable(&self, ranges: &[DataExpr]) -> Result<bool, DatatypeError> {
+        self.is_satisfiable_nodes(
+            &[DataNode {
+                value: None,
+                types: ranges.to_vec(),
+            }],
+            &[],
+        )
+    }
+
+    /// Whether `value` is in all the ranges (Pellet `isSatisfiable(Collection, Object)`).
+    pub fn is_satisfiable_with(
+        &self,
+        ranges: &[DataExpr],
+        value: &Value,
+    ) -> Result<bool, DatatypeError> {
+        self.is_satisfiable_nodes(
+            &[DataNode {
+                value: Some(value.clone()),
+                types: ranges.to_vec(),
+            }],
+            &[],
+        )
+    }
+
+    /// Whether the nodes can take values in their ranges, the nodes of each pair in `neqs`
+    /// (indices into `nodes`) taking different values (Pellet
+    /// `isSatisfiable(Set<Literal>, Map<Literal, Set<Literal>>)`).
+    pub fn is_satisfiable_nodes(
+        &self,
+        nodes: &[DataNode],
+        neqs: &[(usize, usize)],
+    ) -> Result<bool, DatatypeError> {
+        let n = nodes.len();
+        let mut ne: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
+        for &(a, b) in neqs {
+            if a == b {
+                return Ok(false);
+            }
+            ne[a].insert(b);
+            ne[b].insert(a);
+        }
+        let mut dnfs = Vec::with_capacity(n);
+        for node in nodes {
+            dnfs.push(self.dnf(&node.types)?);
+        }
+        let values: Vec<Option<Value>> = nodes.iter().map(|n| n.value.clone()).collect();
+        self.solve(dnfs, values, ne)
+    }
+
+    /// Pellet's private `isSatisfiable(consts, vars, dnfTypes, constValues, ne)`: `values[i]`
+    /// is the value of constant `i` and `None` for a variable.
+    fn solve(
+        &self,
+        mut dnfs: Vec<Vec<DataExpr>>,
+        mut values: Vec<Option<Value>>,
+        mut ne: Vec<BTreeSet<usize>>,
+    ) -> Result<bool, DatatypeError> {
+        let n = dnfs.len();
+
+        // 1. Obvious unsatisfiability: a node with no disjunct left.
+        for drs in &mut dnfs {
+            drs.retain(|d| *d != DataExpr::Bottom);
+            if drs.is_empty() {
+                return Ok(false);
+            }
+        }
+
+        // 2. The range of each variable; a constant must be in one of its node's disjuncts.
+        let mut normalized: Vec<Range> = Vec::with_capacity(n);
+        for i in 0..n {
+            if let Some(value) = &values[i] {
+                if !self.contained_in_any(value, &dnfs[i])? {
+                    return Ok(false);
+                }
+                normalized.push(Range::Trivial);
+            } else {
+                let mut drs = Vec::new();
+                for d in &dnfs[i] {
+                    let r = self.normalize(d)?;
+                    if matches!(r, Range::Trivial) {
+                        drs = vec![Range::Trivial];
+                        break;
+                    }
+                    if !r.is_empty() {
+                        drs.push(r);
+                    }
+                }
+                if drs.is_empty() {
+                    return Ok(false);
+                }
+                normalized.push(Self::disjunction(drs));
+            }
+        }
+
+        let mut vars: BTreeSet<usize> = (0..n).filter(|&i| values[i].is_none()).collect();
+
+        // A variable with a range bigger than its inequalities can always be given a value
+        // last, so it and its inequalities go; one with a single value is a constant.
+        for i in vars.clone() {
+            let dr = &normalized[i];
+            if matches!(dr, Range::Trivial) || dr.contains_at_least(ne[i].len() + 1) {
+                vars.remove(&i);
+                remove_inequalities(&mut ne, i);
+            } else if dr.is_empty() {
+                return Ok(false);
+            } else if dr.is_finite() && dr.is_enumerable() && !dr.contains_at_least(2) {
+                values[i] = dr.values().next();
+                vars.remove(&i);
+                normalized[i] = Range::Trivial;
+            }
+        }
+
+        // Constants differ from the constants they must differ from.
+        for i in 0..n {
+            if values[i].is_none() {
+                continue;
+            }
+            for j in ne[i].clone() {
+                if values[j].is_some() {
+                    if values[i] == values[j] {
+                        return Ok(false);
+                    }
+                    ne[i].remove(&j);
+                    ne[j].remove(&i);
+                }
+            }
+        }
+
+        // The sizes may have changed with the constants taken out.
+        for i in vars.clone() {
+            if normalized[i].contains_at_least(ne[i].len() + 1) {
+                vars.remove(&i);
+                remove_inequalities(&mut ne, i);
+            }
+        }
+
+        // What is left are finite ranges, tied together by inequalities. Each connected group
+        // is searched exhaustively.
+        let mut remaining = vars;
+        while let Some(&first) = remaining.iter().next() {
+            let mut group = vec![first];
+            remaining.remove(&first);
+            let mut next = 0;
+            while next < group.len() {
+                for &j in &ne[group[next]] {
+                    if remaining.remove(&j) {
+                        group.push(j);
+                    }
+                }
+                next += 1;
+            }
+            let domains: Vec<Vec<Value>> = group
+                .iter()
+                .map(|&i| normalized[i].values().collect())
+                .collect();
+            let mut assigned: Vec<Option<&Value>> = vec![None; group.len()];
+            if !assign(0, &group, &domains, &ne, &values, &mut assigned) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn contained_in_any(
+        &self,
+        value: &Value,
+        disjuncts: &[DataExpr],
+    ) -> Result<bool, DatatypeError> {
+        for d in disjuncts {
+            let mut all = true;
+            for op in d.conjuncts() {
+                if !self.atom_range(op)?.contains(value) {
+                    all = false;
+                    break;
+                }
+            }
+            if all {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// Take variable `x` out of the inequalities of the others (the inequalities are symmetric).
+fn remove_inequalities(ne: &mut [BTreeSet<usize>], x: usize) {
+    for y in std::mem::take(&mut ne[x]) {
+        ne[y].remove(&x);
+    }
+}
+
+/// Backtracking search for values for `group[k..]`, differing from their neighbours that are
+/// constants or assigned already. `ne` only holds neighbours that are variables of the same
+/// group or constants.
+fn assign<'a>(
+    k: usize,
+    group: &[usize],
+    domains: &'a [Vec<Value>],
+    ne: &[BTreeSet<usize>],
+    consts: &[Option<Value>],
+    assigned: &mut Vec<Option<&'a Value>>,
+) -> bool {
+    if k == group.len() {
+        return true;
+    }
+    'values: for v in &domains[k] {
+        for &j in &ne[group[k]] {
+            let other = match consts[j].as_ref() {
+                Some(c) => Some(c),
+                None => group.iter().position(|&g| g == j).and_then(|p| assigned[p]),
+            };
+            if other == Some(v) {
+                continue 'values;
+            }
+        }
+        assigned[k] = Some(v);
+        if assign(k + 1, group, domains, ne, consts, assigned) {
+            return true;
+        }
+        assigned[k] = None;
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests;

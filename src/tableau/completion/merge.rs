@@ -8,7 +8,7 @@
 //! A merge requested while another is running (the edges moved by one can make a functional
 //! role or a maximum restriction merge two more nodes, [`Completion::add_edge`]) waits in the
 //! merge list until the running one is done (Pellet `mergeList`, `mergeAll`). Not ported:
-//! merging literals (TASK-22), and raising the nominal level of the target, which is a no-op
+//! merging literals (TASK-70), and raising the nominal level of the target, which is a no-op
 //! while the target is always the node of the lower level, as the max rule and the branch
 //! arrange.
 

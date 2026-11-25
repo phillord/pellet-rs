@@ -1,1 +1,115 @@
 //! OWL 2 datatype reasoner (Pellet `datatypes`).
+//!
+//! Decides whether a conjunction of data ranges, or a set of literal nodes with
+//! inequalities between them, has a solution in the value spaces of the datatypes
+//! (Pellet `DatatypeReasoner` and `DatatypeReasonerImpl`). The pieces:
+//!
+//! - [`DataExpr`] is a data range as an expression (named datatype, restriction,
+//!   one value, complement, intersection, union), with Pellet's negation normal form and DNF
+//!   ([`expr`]).
+//! - [`Value`] is an element of a value space; [`Restricted`] is a value space with
+//!   facets applied (Pellet `RestrictedDatatype`), and [`Range`] the closed set of ranges the
+//!   reasoner computes with: trivial, empty, an enumeration, a complement, a restricted
+//!   datatype or a union of those ([`range`]).
+//! - [`DatatypeReasoner`] is the datatype map (IRI to [`DatatypeId`], core and user
+//!   defined datatypes) and the satisfiability algorithm ([`reasoner`]).
+//!
+//! Core datatypes in this module: `rdfs:Literal`, `rdf:PlainLiteral`, `xsd:string` and
+//! `xsd:boolean`. Numbers, date and time, durations, `xsd:anyURI` and the string
+//! subtypes with patterns are added by the numeric and later datatype tasks: a new
+//! datatype is a [`Datatype`] and a [`Restricted`] implementation plus a [`Value`]
+//! variant, and registers in [`DatatypeReasoner::new`]. Datatypes the reasoner does not know
+//! are, as in Pellet (`UndefinedDatatypeHandling`), by default infinite sets of values
+//! that only equal themselves.
+
+mod boolean;
+mod expr;
+mod range;
+mod reasoner;
+mod text;
+
+pub use expr::DataExpr;
+pub use range::{Range, Restricted};
+pub use reasoner::{DataNode, Datatype, DatatypeReasoner};
+
+use crate::terms::{DatatypeId, Literal};
+
+/// An element of the value space of some datatype (Pellet's Java value objects).
+///
+/// Values of different datatypes are never equal. `xsd:string` and `rdf:PlainLiteral`
+/// share [`Value::Text`], as in Pellet where an `xsd:string` value is the plain literal
+/// of the same text.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Value {
+    Bool(bool),
+    /// A plain literal: text and language tag (empty for none).
+    Text {
+        lexical: Box<str>,
+        lang: Box<str>,
+    },
+    /// The value of a literal of a datatype the reasoner does not know: the literal itself.
+    Opaque(Literal),
+}
+
+impl Value {
+    /// A plain literal without a language tag, the value of an `xsd:string`.
+    pub fn string(lexical: &str) -> Value {
+        Value::Text {
+            lexical: lexical.into(),
+            lang: "".into(),
+        }
+    }
+}
+
+/// What to do with a datatype the reasoner does not know (Pellet `UndefinedDatatypeHandling`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UndefinedDatatypeHandling {
+    /// An infinite set of values, one per lexical form (Pellet's default).
+    #[default]
+    InfiniteString,
+    /// An empty value space: every literal of the datatype is invalid.
+    Empty,
+    /// An error.
+    Exception,
+}
+
+/// Why a data range could not be evaluated (Pellet's checked datatype exceptions).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DatatypeError {
+    /// The lexical form is not in the lexical space of the datatype.
+    InvalidLiteral {
+        datatype: DatatypeId,
+        lexical: Box<str>,
+    },
+    /// The facet does not apply to the datatype, or its value is not valid for it.
+    InvalidFacet { facet: Box<str> },
+    /// The datatype is not defined and undefined datatypes are an error.
+    UnrecognizedDatatype(DatatypeId),
+    /// A datatype defined in terms of itself.
+    CyclicDefinition(DatatypeId),
+    /// Not supported yet (Pellet throws `UnsupportedOperationException`).
+    Unsupported(&'static str),
+    /// The term is not a data range.
+    NotADataRange,
+}
+
+impl std::fmt::Display for DatatypeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DatatypeError::InvalidLiteral { lexical, .. } => {
+                write!(f, "invalid literal \"{lexical}\"")
+            }
+            DatatypeError::InvalidFacet { facet } => {
+                write!(f, "invalid constraining facet {facet}")
+            }
+            DatatypeError::UnrecognizedDatatype(d) => write!(f, "unrecognised datatype #{}", d.0),
+            DatatypeError::CyclicDefinition(d) => {
+                write!(f, "datatype #{} defined in terms of itself", d.0)
+            }
+            DatatypeError::Unsupported(what) => write!(f, "{what} is not supported"),
+            DatatypeError::NotADataRange => write!(f, "not a data range"),
+        }
+    }
+}
+
+impl std::error::Error for DatatypeError {}

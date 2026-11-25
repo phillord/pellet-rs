@@ -1,0 +1,351 @@
+use super::*;
+use crate::terms::Facet;
+
+struct Fixture {
+    r: DatatypeReasoner,
+    string: DataExpr,
+    plain: DataExpr,
+    boolean: DataExpr,
+}
+
+fn fixture() -> Fixture {
+    let r = DatatypeReasoner::new();
+    let named = |iri| DataExpr::Named(r.lookup(iri).unwrap());
+    Fixture {
+        string: named(XSD_STRING),
+        plain: named(RDF_PLAIN_LITERAL),
+        boolean: named(XSD_BOOLEAN),
+        r,
+    }
+}
+
+fn not(e: &DataExpr) -> DataExpr {
+    DataExpr::Not(Box::new(e.clone()))
+}
+
+fn lit(r: &DatatypeReasoner, lexical: &str, iri: &str) -> Literal {
+    Literal {
+        lexical: lexical.into(),
+        lang: "".into(),
+        datatype: r.lookup(iri).unwrap(),
+    }
+}
+
+fn one_of(r: &DatatypeReasoner, lexical: &str, iri: &str) -> DataExpr {
+    DataExpr::Value(lit(r, lexical, iri))
+}
+
+fn sat(f: &Fixture, ranges: &[DataExpr]) -> bool {
+    f.r.is_satisfiable(ranges).unwrap()
+}
+
+#[test]
+fn trivial_ranges() {
+    let f = fixture();
+    assert!(sat(&f, &[]));
+    assert!(sat(&f, &[DataExpr::Top]));
+    assert!(!sat(&f, &[DataExpr::Bottom]));
+    assert!(!sat(&f, &[not(&DataExpr::Top)]));
+    assert!(sat(&f, &[f.string.clone(), DataExpr::Top]));
+    assert!(!sat(&f, &[f.string.clone(), DataExpr::Bottom]));
+}
+
+#[test]
+fn named_datatypes() {
+    let f = fixture();
+    assert!(sat(&f, std::slice::from_ref(&f.string)));
+    assert!(sat(&f, std::slice::from_ref(&f.boolean)));
+    assert!(sat(&f, &[f.string.clone(), f.plain.clone()]));
+    // Different primitive datatypes are disjoint.
+    assert!(!sat(&f, &[f.string.clone(), f.boolean.clone()]));
+    assert!(!sat(&f, &[f.plain.clone(), f.boolean.clone()]));
+}
+
+#[test]
+fn complements() {
+    let f = fixture();
+    assert!(!sat(&f, &[f.boolean.clone(), not(&f.boolean)]));
+    assert!(!sat(&f, &[f.string.clone(), not(&f.string)]));
+    // Everything outside a datatype is satisfiable, as the domain is infinite.
+    assert!(sat(&f, &[not(&f.boolean)]));
+    assert!(sat(&f, &[not(&f.boolean), not(&f.string)]));
+    assert!(sat(&f, &[f.string.clone(), not(&f.boolean)]));
+    // Plain literals with a language tag are not strings, and every string is a plain literal.
+    assert!(sat(&f, &[f.plain.clone(), not(&f.string)]));
+    assert!(!sat(&f, &[f.string.clone(), not(&f.plain)]));
+    // Pellet answers satisfiable for `boolean and not(boolean)` from the datatype reasoner
+    // because `RestrictedBooleanDatatype.intersect` ignores `negated`; this is the exact answer.
+    assert!(!sat(
+        &f,
+        &[DataExpr::And(vec![f.boolean.clone(), not(&f.boolean)])]
+    ));
+}
+
+#[test]
+fn enumerations() {
+    let f = fixture();
+    let r = &f.r;
+    let t = one_of(r, "true", XSD_BOOLEAN);
+    let fl = one_of(r, "false", XSD_BOOLEAN);
+    let a = one_of(r, "a", XSD_STRING);
+    assert!(sat(&f, &[t.clone(), f.boolean.clone()]));
+    assert!(!sat(&f, &[t.clone(), not(&f.boolean)]));
+    assert!(!sat(&f, &[t.clone(), f.string.clone()]));
+    assert!(!sat(&f, &[t.clone(), fl.clone()]));
+    assert!(!sat(&f, &[t.clone(), not(&t)]));
+    assert!(sat(&f, &[t.clone(), not(&fl)]));
+    assert!(sat(&f, &[a.clone(), f.string.clone(), f.plain.clone()]));
+    assert!(!sat(&f, &[a.clone(), f.boolean.clone()]));
+    // "1" is a boolean lexical form of true.
+    assert!(!sat(&f, &[one_of(r, "1", XSD_BOOLEAN), fl.clone()]));
+    assert!(sat(&f, &[one_of(r, "1", XSD_BOOLEAN), t.clone()]));
+    // Exclusions from a finite range: boolean without true and without false is empty.
+    assert!(sat(&f, &[f.boolean.clone(), not(&t)]));
+    assert!(!sat(&f, &[f.boolean.clone(), not(&t), not(&fl)]));
+    // A string range stays satisfiable with any number of strings taken out.
+    assert!(sat(&f, &[f.string.clone(), not(&a)]));
+}
+
+#[test]
+fn unions_and_distribution() {
+    let f = fixture();
+    let t = one_of(&f.r, "true", XSD_BOOLEAN);
+    let a = one_of(&f.r, "a", XSD_STRING);
+    // (boolean or string) and not boolean
+    let either = DataExpr::Or(vec![f.boolean.clone(), f.string.clone()]);
+    assert!(sat(&f, &[either.clone(), not(&f.boolean)]));
+    assert!(!sat(&f, &[either.clone(), not(&f.boolean), not(&f.string)]));
+    // not (a and b) is not a or not b.
+    let both = DataExpr::And(vec![f.boolean.clone(), f.string.clone()]);
+    assert!(sat(&f, &[not(&both)]));
+    assert!(!sat(&f, &[not(&both), f.boolean.clone(), f.string.clone()]));
+    assert!(!sat(
+        &f,
+        &[DataExpr::Or(vec![t.clone(), a.clone()]), not(&t), not(&a)]
+    ));
+    assert!(sat(
+        &f,
+        &[DataExpr::Or(vec![t.clone(), a.clone()]), not(&t)]
+    ));
+}
+
+#[test]
+fn value_checks() {
+    let f = fixture();
+    let t = Value::Bool(true);
+    assert!(f
+        .r
+        .is_satisfiable_with(std::slice::from_ref(&f.boolean), &t)
+        .unwrap());
+    assert!(!f
+        .r
+        .is_satisfiable_with(std::slice::from_ref(&f.string), &t)
+        .unwrap());
+    assert!(f.r.is_satisfiable_with(&[not(&f.string)], &t).unwrap());
+    assert!(f
+        .r
+        .is_satisfiable_with(&[f.string.clone(), f.plain.clone()], &Value::string("x"))
+        .unwrap());
+    // A language-tagged text is not an xsd:string.
+    let tagged = Value::Text {
+        lexical: "x".into(),
+        lang: "en".into(),
+    };
+    assert!(!f
+        .r
+        .is_satisfiable_with(std::slice::from_ref(&f.string), &tagged)
+        .unwrap());
+    assert!(f
+        .r
+        .is_satisfiable_with(std::slice::from_ref(&f.plain), &tagged)
+        .unwrap());
+}
+
+#[test]
+fn literals() {
+    let f = fixture();
+    let r = &f.r;
+    assert_eq!(
+        r.value(&lit(r, " true ", XSD_BOOLEAN)),
+        Ok(Value::Bool(true))
+    );
+    assert_eq!(r.value(&lit(r, "0", XSD_BOOLEAN)), Ok(Value::Bool(false)));
+    assert!(matches!(
+        r.value(&lit(r, "maybe", XSD_BOOLEAN)),
+        Err(DatatypeError::InvalidLiteral { .. })
+    ));
+    assert_eq!(r.is_valid_literal(&lit(r, "maybe", XSD_BOOLEAN)), Ok(false));
+    assert_eq!(r.is_valid_literal(&lit(r, "x", XSD_STRING)), Ok(true));
+    // An xsd:string value equals the plain literal of the same text.
+    assert_eq!(
+        r.value(&lit(r, "x", XSD_STRING)),
+        r.value(&lit(r, "x", RDF_PLAIN_LITERAL))
+    );
+    // A facet on a boolean is invalid, on text unsupported, as in Pellet.
+    let facet = Facet {
+        iri: "http://www.w3.org/2001/XMLSchema#minLength".into(),
+        value: lit(r, "1", XSD_STRING),
+    };
+    let on_bool = DataExpr::Restricted(r.lookup(XSD_BOOLEAN).unwrap(), vec![facet.clone()]);
+    assert!(matches!(
+        r.is_satisfiable(&[on_bool]),
+        Err(DatatypeError::InvalidFacet { .. })
+    ));
+    let on_text = DataExpr::Restricted(r.lookup(XSD_STRING).unwrap(), vec![facet]);
+    assert!(matches!(
+        r.is_satisfiable(&[on_text]),
+        Err(DatatypeError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn undefined_datatypes() {
+    let mut r = DatatypeReasoner::new();
+    let (d, e) = (r.declare("urn:d"), r.declare("urn:e"));
+    assert_eq!(r.declare("urn:d"), d);
+    assert!(!r.is_defined(d));
+    let lit = |l: &str, dt| {
+        DataExpr::Value(Literal {
+            lexical: l.into(),
+            lang: "".into(),
+            datatype: dt,
+        })
+    };
+    let (nd, ne) = (DataExpr::Named(d), DataExpr::Named(e));
+    let sat = |r: &DatatypeReasoner, v: &[DataExpr]| r.is_satisfiable(v).unwrap();
+    // Infinite sets of their own literals by default.
+    assert!(sat(&r, std::slice::from_ref(&nd)));
+    assert!(sat(&r, &[nd.clone(), lit("x", d)]));
+    assert!(!sat(&r, &[nd.clone(), lit("x", e)]));
+    assert!(!sat(&r, &[nd.clone(), ne.clone()]));
+    assert!(!sat(&r, &[nd.clone(), not(&nd)]));
+    assert!(sat(&r, &[nd.clone(), not(&lit("x", d))]));
+    assert!(!sat(&r, &[lit("x", d), not(&lit("x", d))]));
+    // As an empty value space.
+    let mut r2 = DatatypeReasoner::new().with_undefined_handling(UndefinedDatatypeHandling::Empty);
+    let d2 = r2.declare("urn:d");
+    assert!(!r2.is_satisfiable(&[DataExpr::Named(d2)]).unwrap());
+    // As an error.
+    let mut r3 =
+        DatatypeReasoner::new().with_undefined_handling(UndefinedDatatypeHandling::Exception);
+    let d3 = r3.declare("urn:d");
+    assert_eq!(
+        r3.is_satisfiable(&[DataExpr::Named(d3)]),
+        Err(DatatypeError::UnrecognizedDatatype(d3))
+    );
+}
+
+#[test]
+fn defined_datatypes() {
+    let mut r = DatatypeReasoner::new();
+    let (string, boolean) = (
+        r.lookup(XSD_STRING).unwrap(),
+        r.lookup(XSD_BOOLEAN).unwrap(),
+    );
+    let t = DataExpr::Value(Literal {
+        lexical: "true".into(),
+        lang: "".into(),
+        datatype: boolean,
+    });
+    let (d, e) = (r.declare("urn:d"), r.declare("urn:e"));
+    assert!(r.define(d, DataExpr::Or(vec![t.clone(), DataExpr::Named(string)])));
+    assert!(!r.define(d, DataExpr::Top), "already defined");
+    assert!(
+        !r.define(boolean, DataExpr::Top),
+        "core datatypes cannot be redefined"
+    );
+    assert!(r.is_defined(d));
+    assert!(r.define(e, DataExpr::Named(d)));
+    let nd = DataExpr::Named(d);
+    let ne = DataExpr::Named(e);
+    let sat = |v: &[DataExpr]| r.is_satisfiable(v).unwrap();
+    assert!(sat(std::slice::from_ref(&nd)));
+    assert!(sat(&[ne.clone(), DataExpr::Named(boolean)]));
+    assert!(!sat(&[ne.clone(), not(&t), not(&DataExpr::Named(string))]));
+    assert!(sat(&[nd.clone(), not(&t)]));
+    assert!(!sat(&[nd.clone(), not(&nd)]));
+}
+
+#[test]
+fn cyclic_definitions_are_errors() {
+    let mut r = DatatypeReasoner::new();
+    let (a, b) = (r.declare("urn:a"), r.declare("urn:b"));
+    r.define(a, DataExpr::Or(vec![DataExpr::Named(b), DataExpr::Top]));
+    r.define(b, DataExpr::Named(a));
+    assert!(matches!(
+        r.is_satisfiable(&[DataExpr::Named(a)]),
+        Err(DatatypeError::CyclicDefinition(_))
+    ));
+}
+
+#[test]
+fn constants_and_inequalities() {
+    let f = fixture();
+    let b = || DataNode {
+        value: None,
+        types: vec![f.boolean.clone()],
+    };
+    let s = || DataNode {
+        value: None,
+        types: vec![f.string.clone()],
+    };
+    let c = |v| DataNode {
+        value: Some(Value::Bool(v)),
+        types: vec![f.boolean.clone()],
+    };
+    let nodes =
+        |ns: &[DataNode], neq: &[(usize, usize)]| f.r.is_satisfiable_nodes(ns, neq).unwrap();
+    // Two booleans can differ, three cannot.
+    assert!(nodes(&[b(), b()], &[(0, 1)]));
+    assert!(!nodes(&[b(), b(), b()], &[(0, 1), (1, 2), (0, 2)]));
+    assert!(nodes(&[b(), b(), b()], &[(0, 1), (1, 2)]));
+    // A variable differing from both boolean constants has nowhere to go.
+    assert!(nodes(&[b(), c(true)], &[(0, 1)]));
+    assert!(!nodes(&[b(), c(true), c(false)], &[(0, 1), (0, 2)]));
+    // Constants.
+    assert!(!nodes(&[c(true), c(true)], &[(0, 1)]));
+    assert!(nodes(&[c(true), c(false)], &[(0, 1)]));
+    assert!(!nodes(&[c(true), c(true)], &[(0, 0)]));
+    // A constant outside its range.
+    let wrong = DataNode {
+        value: Some(Value::Bool(true)),
+        types: vec![f.string.clone()],
+    };
+    assert!(!nodes(&[wrong], &[]));
+    // Strings never run out.
+    assert!(nodes(
+        &[s(), s(), s(), s()],
+        &[(0, 1), (1, 2), (2, 3), (0, 3), (0, 2), (1, 3)]
+    ));
+    // A constant boolean and two variables: one variable takes the other value, the second
+    // has none left.
+    assert!(!nodes(&[b(), b(), c(true)], &[(0, 1), (0, 2), (1, 2)]));
+    assert!(nodes(&[b(), b(), c(true)], &[(0, 1), (0, 2)]));
+}
+
+#[test]
+fn counting_and_listing_values() {
+    let f = fixture();
+    let boolean = [f.boolean.clone()];
+    assert!(f.r.contains_at_least(2, &boolean).unwrap());
+    assert!(!f.r.contains_at_least(3, &boolean).unwrap());
+    let one = [f.boolean.clone(), not(&one_of(&f.r, "true", XSD_BOOLEAN))];
+    assert!(f.r.contains_at_least(1, &one).unwrap());
+    assert!(!f.r.contains_at_least(2, &one).unwrap());
+    assert!(f
+        .r
+        .contains_at_least(1_000_000, std::slice::from_ref(&f.string))
+        .unwrap());
+    let vals: Vec<_> = f.r.values(&boolean).unwrap().collect();
+    assert_eq!(vals.len(), 2);
+    let vals: Vec<_> = f.r.values(&one).unwrap().collect();
+    assert_eq!(vals, vec![Value::Bool(false)]);
+    assert!(f.r.values(std::slice::from_ref(&f.string)).is_err());
+    // A union of finite ranges.
+    let t = one_of(&f.r, "true", XSD_BOOLEAN);
+    let a = one_of(&f.r, "a", XSD_STRING);
+    let either = [DataExpr::Or(vec![t, a])];
+    assert!(f.r.contains_at_least(2, &either).unwrap());
+    assert!(!f.r.contains_at_least(3, &either).unwrap());
+    assert_eq!(f.r.values(&either).unwrap().count(), 2);
+}

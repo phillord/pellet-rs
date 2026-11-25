@@ -40,7 +40,8 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
     use ComponentKind::*;
     use Coverage::*;
     const ABOX: &str = "individual axioms beyond EL wait for the DL phase";
-    const DATA: &str = "datatypes and data properties wait for the DL phase";
+    const DATA: &str =
+        "data ranges and data assertions wait for the data rules of the tableau (TASK-70)";
     match kind {
         DeclareClass
         | DeclareObjectProperty
@@ -87,14 +88,15 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         // tableau; that gives the same answers as EL saturation when no data restriction or
         // data axiom occurs. Those axioms stay deferred below, so the gate still declines them.
         DeclareDatatype => Ignored("a declared datatype has no logical content"),
-        DeclareDataProperty | SubDataPropertyOf | EquivalentDataProperties | DataPropertyDomain => {
-            Loaded
-        }
+        DeclareDataProperty
+        | SubDataPropertyOf
+        | EquivalentDataProperties
+        | DisjointDataProperties
+        | DataPropertyDomain => Loaded,
 
         NegativeObjectPropertyAssertion | HasKey => Deferred(ABOX),
 
-        DisjointDataProperties
-        | DataPropertyRange
+        DataPropertyRange
         | DatatypeDefinition
         | DataPropertyAssertion
         | NegativeDataPropertyAssertion => Deferred(DATA),
@@ -296,11 +298,13 @@ impl<A: ForIRI> Loader<A> {
             }
             Component::DisjointObjectProperties(ax) => {
                 let rs: Vec<RoleExpr> = ax.0.iter().map(|r| self.role_expr(r)).collect();
-                for (i, &r) in rs.iter().enumerate() {
-                    for &s in &rs[i + 1..] {
-                        self.kb.rbox.add(RoleAxiom::Disjoint(r, s));
-                    }
-                }
+                self.disjoint_roles(&rs);
+            }
+            // Over unconstrained literals (see `data_role`) disjoint data properties are
+            // disjoint roles: two roles clash on a pair of the same node and literal.
+            Component::DisjointDataProperties(ax) => {
+                let rs: Vec<RoleExpr> = ax.0.iter().map(|p| self.data_property(p)).collect();
+                self.disjoint_roles(&rs);
             }
             Component::ObjectPropertyDomain(ax) => {
                 let role = self.role_expr(&ax.ope);
@@ -377,6 +381,14 @@ impl<A: ForIRI> Loader<A> {
 
     fn individuals(&mut self, inds: &[Individual<A>]) -> Vec<IndividualId> {
         inds.iter().map(|i| self.kb.individual(i)).collect()
+    }
+
+    fn disjoint_roles(&mut self, rs: &[RoleExpr]) {
+        for (i, &r) in rs.iter().enumerate() {
+            for &s in &rs[i + 1..] {
+                self.kb.rbox.add(RoleAxiom::Disjoint(r, s));
+            }
+        }
     }
 
     /// The role of a data property used by an axiom (which makes it a data role).
@@ -475,7 +487,7 @@ impl<A: ForIRI> Loader<A> {
     /// A data property restricted only by `rdfs:Literal` is a role whose successors are
     /// unconstrained literal nodes: there are infinitely many distinct values and nothing
     /// to clash on, so the object-role rules are sound and complete for it. Any other data
-    /// range needs a datatype reasoner (TASK-22) and is refused.
+    /// range needs the tableau data rules (TASK-70) and is refused.
     fn data_role(
         &mut self,
         dp: &DataProperty<A>,
@@ -1038,7 +1050,7 @@ mod tests {
             .iter()
             .filter(|&&k| coverage(k) == Coverage::Loaded)
             .collect();
-        assert_eq!(loaded.len(), 29);
+        assert_eq!(loaded.len(), 30);
         let ignored = kinds
             .iter()
             .filter(|&&k| matches!(coverage(k), Coverage::Ignored(_)))
@@ -1053,7 +1065,8 @@ mod tests {
             coverage(ComponentKind::HasKey),
             Coverage::Deferred(_)
         ));
-        // Data ranges need the datatype reasoner (TASK-22); the data property hierarchy does not.
+        // Data ranges need the tableau's data rules (TASK-70) on top of the datatype reasoner;
+        // the data property hierarchy and disjointness do not.
         assert!(matches!(
             coverage(ComponentKind::DataPropertyRange),
             Coverage::Deferred(_)

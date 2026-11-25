@@ -23,7 +23,7 @@
 //! What the loader does not carry yet (individual data properties apart from `rdfs:Literal`
 //! ranges, datatypes, `HasKey`, data ranges) cannot set `datatype`, `user_defined_datatype`,
 //! `keys`; those flags exist and the visitor handles the terms that would set them, but they
-//! stay false until TASK-22 loads datatypes. Data properties that are loaded (functional,
+//! stay false until TASK-70 loads data ranges. Data properties that are loaded (functional,
 //! cardinalities over `rdfs:Literal`) are told from object roles by [`KnowledgeBase::data_roles`],
 //! so they set the `_d` flags. A declared data property nothing else mentions is not loaded,
 //! so it does not set `datatype` as it does in Pellet.
