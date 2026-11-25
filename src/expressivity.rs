@@ -389,6 +389,11 @@ enum Norm {
     Class(TermId),
     Nominal(IndividualId),
     SelfRestriction,
+    /// A named datatype, a literal value and a restricted datatype, kept as the term (two
+    /// different ones are different operands of an `and`).
+    Datatype(TermId),
+    DataValue(TermId),
+    RestrictedDatatype(TermId),
     Not(Box<Norm>),
     And(Vec<Norm>),
     /// `None` for a list of roles, which the checker does not look at.
@@ -454,6 +459,9 @@ impl Norm {
             Term::Class(_) => Norm::Class(t),
             Term::Nominal(i) => Norm::Nominal(*i),
             Term::SelfRestriction(_) => Norm::SelfRestriction,
+            Term::Datatype(_) => Norm::Datatype(t),
+            Term::DataValue(_) => Norm::DataValue(t),
+            Term::RestrictedDatatype(..) => Norm::RestrictedDatatype(t),
             Term::Not(x) => Norm::of_not(terms, *x),
             Term::And(ops) => {
                 Norm::And(ops.iter().map(|&o| Norm::of(terms, o)).collect()).simplified()
@@ -522,7 +530,14 @@ impl<'a> Visitor<'a> {
 
     fn walk(&mut self, n: &Norm) {
         match n {
-            Norm::Top | Norm::Bottom | Norm::Class(_) => {}
+            Norm::Top | Norm::Bottom | Norm::Class(_) | Norm::Datatype(_) => {}
+            // Pellet `visitValue` on a literal.
+            Norm::DataValue(_) => self.ex.user_defined_datatype = true,
+            // Pellet `visitRestrictedDatatype`.
+            Norm::RestrictedDatatype(_) => {
+                self.ex.datatype = true;
+                self.ex.user_defined_datatype = true;
+            }
             Norm::Nominal(i) => {
                 self.ex.nominals.insert(*i);
             }
@@ -864,6 +879,47 @@ mod tests {
         assert!(e.disjoint_roles && !e.individual);
         let e = ex("ClassAssertion(:A :i)\nSubClassOf(:A ObjectComplementOf(:B))");
         assert!(e.individual);
+    }
+
+    #[test]
+    fn data_range_terms_set_the_datatype_flags() {
+        use crate::terms::{DatatypeId, Facet, Literal};
+        let lit = |v: &str| Literal {
+            lexical: v.into(),
+            lang: "".into(),
+            datatype: DatatypeId(0),
+        };
+        let d = RoleId(0);
+        let flags = |build: &dyn Fn(&mut Terms) -> TermId| {
+            let mut terms = Terms::new();
+            let t = build(&mut terms);
+            let roles = BTreeSet::from([d]);
+            let mut ex = Expressivity::default();
+            Visitor::new(&terms, &roles, &mut ex).visit(t);
+            ex
+        };
+        // A named datatype sets nothing; a value is a user-defined datatype (Pellet `visitValue`).
+        let e = flags(&|t| {
+            let dt = t.datatype(DatatypeId(0));
+            t.some(RoleExpr::Named(d), dt)
+        });
+        assert!(!e.datatype && !e.user_defined_datatype && e.negation);
+        let e = flags(&|t| t.data_has_value(RoleExpr::Named(d), lit("1")));
+        assert!(e.user_defined_datatype && !e.datatype);
+        let e = flags(&|t| {
+            let r = t.restricted_datatype(
+                DatatypeId(0),
+                vec![Facet {
+                    iri: "minInclusive".into(),
+                    value: lit("1"),
+                }],
+            );
+            t.all(RoleExpr::Named(d), r)
+        });
+        assert!(e.datatype && e.user_defined_datatype && e.all_values);
+        // `DataOneOf` is a union, so it counts as negation.
+        let e = flags(&|t| t.data_one_of([lit("1"), lit("2")]));
+        assert!(e.negation && e.user_defined_datatype);
     }
 
     #[test]

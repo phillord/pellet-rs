@@ -234,7 +234,7 @@ pub(super) fn is_name(terms: &Terms, t: TermId) -> bool {
 }
 
 /// Add every name in `t` to `out`, under restrictions too (Pellet `findPrimitives`).
-/// `Bottom` is `not(Top)` in Pellet, so it contributes `Top`. Nominals and `Self` have none.
+/// `Bottom` is `not(Top)` in Pellet, so it contributes `Top`. Nominals, `Self` and data ranges have none (a datatype has no definition to unfold).
 fn collect_names(terms: &Terms, t: TermId, out: &mut HashSet<TermId>) {
     match terms.get(t) {
         Term::Top | Term::Class(_) => {
@@ -243,7 +243,11 @@ fn collect_names(terms: &Terms, t: TermId, out: &mut HashSet<TermId>) {
         Term::Bottom => {
             out.insert(terms.top());
         }
-        Term::Nominal(_) | Term::SelfRestriction(_) => {}
+        Term::Nominal(_)
+        | Term::SelfRestriction(_)
+        | Term::Datatype(_)
+        | Term::DataValue(_)
+        | Term::RestrictedDatatype(..) => {}
         Term::Not(c)
         | Term::Some(_, c)
         | Term::All(_, c)

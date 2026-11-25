@@ -40,9 +40,12 @@ impl Bucket {
     /// The bucket of an NNF concept, or `None` for a conjunction or a negated self restriction.
     pub fn of(terms: &Terms, t: TermId) -> Option<Bucket> {
         match terms.get(t) {
-            Term::Top | Term::Bottom | Term::Class(_) | Term::SelfRestriction(_) => {
-                Some(Bucket::Atom)
-            }
+            Term::Top
+            | Term::Bottom
+            | Term::Class(_)
+            | Term::SelfRestriction(_)
+            | Term::Datatype(_)
+            | Term::RestrictedDatatype(..) => Some(Bucket::Atom),
             Term::Not(inner) => match terms.get(*inner) {
                 Term::SelfRestriction(_) => None,
                 _ => Some(Bucket::Atom),
@@ -53,7 +56,7 @@ impl Bucket {
             Term::All(..) | Term::AllChain(..) => Some(Bucket::All),
             Term::Min(..) => Some(Bucket::Min),
             Term::Max(..) => Some(Bucket::Max),
-            Term::Nominal(_) => Some(Bucket::Nom),
+            Term::Nominal(_) | Term::DataValue(_) => Some(Bucket::Nom),
         }
     }
 }

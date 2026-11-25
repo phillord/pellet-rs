@@ -6,11 +6,20 @@
 //! and individuals are `u32` ids assigned by the caller (the loader interns
 //! IRIs into them).
 //!
+//! Data restrictions and data ranges follow Pellet, which builds them from the same functions as
+//! class expressions (`ATermUtils`): `DataSomeValuesFrom`, `DataAllValuesFrom` and the data
+//! cardinalities are [`Term::Some`], [`Term::All`], [`Term::Min`] and [`Term::Max`] over a data
+//! role, with a data range as filler; `DataHasValue` is `some(p, value(literal))`
+//! ([`Terms::data_has_value`]); `DataIntersectionOf`, `DataUnionOf` and `DataComplementOf` are
+//! `And`, `Or` and `Not` over data ranges; `DataOneOf` is an `Or` of [`Term::DataValue`]s. Only
+//! the data range leaves are new: [`Term::Datatype`], [`Term::DataValue`] and
+//! [`Term::RestrictedDatatype`]. Which roles are data roles is not recorded here (the knowledge
+//! base keeps that set). No satisfiability semantics live in this module.
+//!
 //! `Top` and `Bottom` are explicit variants (Java Pellet encodes bottom as
 //! `not(TOP)`). The `and` and `or` operands are kept deduplicated and in Pellet's order (see
-//! [`pellet_hash`]), so `and(a, b)` and `and(b, a)` are the same term. Data restrictions and
-//! data ranges are not here yet (DL phase); adding variants appends to the
-//! enum and does not change existing ids.
+//! [`pellet_hash`]), so `and(a, b)` and `and(b, a)` are the same term. Adding variants appends
+//! to the enum and does not change existing ids.
 
 pub(crate) mod pellet_hash;
 
@@ -27,6 +36,28 @@ pub struct RoleId(pub u32);
 /// Id of a named individual, assigned by the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct IndividualId(pub u32);
+
+/// Id of a named datatype (including `rdfs:Literal` and `rdf:PlainLiteral`), assigned by the
+/// caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DatatypeId(pub u32);
+
+/// A literal as Pellet's `literal(value, lang, datatype)` term: lexical form, language tag
+/// (empty for none) and datatype (`rdf:PlainLiteral` for a plain literal).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Literal {
+    pub lexical: Box<str>,
+    pub lang: Box<str>,
+    pub datatype: DatatypeId,
+}
+
+/// One facet restriction of a restricted datatype: Pellet's `facet(name, literal)`, the facet
+/// named by its IRI (e.g. `xsd:minInclusive`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Facet {
+    pub iri: Box<str>,
+    pub value: Literal,
+}
 
 /// An object property expression: a named role or its inverse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -101,6 +132,13 @@ pub enum Term {
     Max(u32, RoleExpr, TermId),
     /// `ObjectHasSelf`.
     SelfRestriction(RoleExpr),
+    /// A named datatype, as a data range.
+    Datatype(DatatypeId),
+    /// `value(literal)`: a one-element `DataOneOf`, and what `DataHasValue` is filled with.
+    DataValue(Literal),
+    /// `restrictedDatatype(base, [facet(..), ..])`: the facets in the given order (Pellet keeps
+    /// the list as written), at least one.
+    RestrictedDatatype(DatatypeId, Box<[Facet]>),
 }
 
 /// Arena of hash-consed terms.
@@ -119,6 +157,7 @@ pub struct Terms {
     class_names: Vec<i32>,
     role_names: Vec<i32>,
     individual_names: Vec<i32>,
+    datatype_names: Vec<i32>,
     /// What the arena holds, kept as terms are interned so asking is not a scan.
     summary: Summary,
 }
@@ -182,6 +221,7 @@ impl Terms {
             class_names: Vec::new(),
             role_names: Vec::new(),
             individual_names: Vec::new(),
+            datatype_names: Vec::new(),
             summary: Summary::default(),
         };
         let top = t.intern(Term::Top);
@@ -255,6 +295,17 @@ impl Terms {
         set_name(&mut self.individual_names, i.0, name);
     }
 
+    /// As [`Terms::set_class_name`] for a datatype.
+    pub fn set_datatype_name(&mut self, d: DatatypeId, iri: &str) {
+        set_name(&mut self.datatype_names, d.0, iri);
+    }
+
+    fn literal_hash(&self, l: &Literal) -> i32 {
+        use pellet_hash::{afun, appl, name};
+        let dt = Self::name_hash(&self.datatype_names, l.datatype.0, "datatype");
+        appl(afun("literal", 3), &[name(&l.lexical), name(&l.lang), dt])
+    }
+
     fn name_hash(names: &[i32], id: u32, kind: &str) -> i32 {
         names
             .get(id as usize)
@@ -295,6 +346,21 @@ impl Terms {
                 positive(appl(afun("value", 1), &[name]))
             }
             Term::SelfRestriction(r) => positive(appl(afun("self", 1), &[self.role_hash(*r)])),
+            Term::Datatype(d) => positive(Self::name_hash(&self.datatype_names, d.0, "datatype")),
+            Term::DataValue(l) => positive(appl(afun("value", 1), &[self.literal_hash(l)])),
+            Term::RestrictedDatatype(base, facets) => {
+                let facets: Vec<i32> = facets
+                    .iter()
+                    .map(|f| {
+                        appl(
+                            afun("facet", 2),
+                            &[pellet_hash::name(&f.iri), self.literal_hash(&f.value)],
+                        )
+                    })
+                    .collect();
+                let base = Self::name_hash(&self.datatype_names, base.0, "datatype");
+                positive(appl(afun("restrictedDatatype", 2), &[base, list(&facets)]))
+            }
             Term::Not(x) => Keys {
                 term: key(x).negation,
                 negation: key(x).term,
@@ -422,6 +488,9 @@ impl Terms {
             | Term::Class(_)
             | Term::Nominal(_)
             | Term::SelfRestriction(_)
+            | Term::Datatype(_)
+            | Term::DataValue(_)
+            | Term::RestrictedDatatype(..)
             | Term::Not(_) => self.find_not(t),
             _ => self.complements.get(&t).copied(),
         }
@@ -588,6 +657,39 @@ impl Terms {
         self.intern(Term::SelfRestriction(r))
     }
 
+    /// The named datatype `d` as a data range.
+    pub fn datatype(&mut self, d: DatatypeId) -> TermId {
+        self.intern(Term::Datatype(d))
+    }
+
+    /// `value(literal)`, also a one-element `DataOneOf`.
+    pub fn data_value(&mut self, literal: Literal) -> TermId {
+        self.intern(Term::DataValue(literal))
+    }
+
+    /// `DataOneOf`: Pellet's `or` of `value(literal)` terms, so none is `Bottom` and one is the
+    /// value itself. (Pellet takes the order of the literals from the OWL API set it iterates;
+    /// here, as for every `or`, the operands are in the order of their hash codes.)
+    pub fn data_one_of(&mut self, literals: impl IntoIterator<Item = Literal>) -> TermId {
+        let values: Vec<TermId> = literals.into_iter().map(|l| self.data_value(l)).collect();
+        self.or(values)
+    }
+
+    /// `DataHasValue(p, literal)`: `some(p, value(literal))`.
+    pub fn data_has_value(&mut self, p: RoleExpr, literal: Literal) -> TermId {
+        let v = self.data_value(literal);
+        self.some(p, v)
+    }
+
+    /// `DatatypeRestriction(base, facets...)`. With no facets Pellet warns and keeps the
+    /// unrestricted base, which is what this returns.
+    pub fn restricted_datatype(&mut self, base: DatatypeId, facets: Vec<Facet>) -> TermId {
+        if facets.is_empty() {
+            return self.datatype(base);
+        }
+        self.intern(Term::RestrictedDatatype(base, facets.into_boxed_slice()))
+    }
+
     /// True for a named class (Pellet's `isPrimitive`).
     pub fn is_class(&self, t: TermId) -> bool {
         matches!(self.get(t), Term::Class(_))
@@ -605,10 +707,24 @@ impl Terms {
         match (term, positive) {
             (Term::Top, true) | (Term::Bottom, false) => Self::TOP,
             (Term::Bottom, true) | (Term::Top, false) => Self::BOTTOM,
-            (Term::Class(_) | Term::Nominal(_) | Term::SelfRestriction(_), true) => t,
-            (Term::Class(_) | Term::Nominal(_) | Term::SelfRestriction(_), false) => {
-                self.intern(Term::Not(t))
-            }
+            (
+                Term::Class(_)
+                | Term::Nominal(_)
+                | Term::SelfRestriction(_)
+                | Term::Datatype(_)
+                | Term::DataValue(_)
+                | Term::RestrictedDatatype(..),
+                true,
+            ) => t,
+            (
+                Term::Class(_)
+                | Term::Nominal(_)
+                | Term::SelfRestriction(_)
+                | Term::Datatype(_)
+                | Term::DataValue(_)
+                | Term::RestrictedDatatype(..),
+                false,
+            ) => self.intern(Term::Not(t)),
             (Term::Not(inner), p) => self.nnf_polarity(inner, !p),
             (Term::AllChain(..), true) => t,
             (Term::AllChain(..), false) => {
@@ -836,6 +952,125 @@ mod tests {
         assert_eq!(t.nnf(a), a);
         let top = t.top();
         assert_eq!(t.nnf(top), top);
+    }
+
+    fn lit(v: &str) -> Literal {
+        Literal {
+            lexical: v.into(),
+            lang: "".into(),
+            datatype: DatatypeId(1),
+        }
+    }
+
+    fn facet(iri: &str, v: &str) -> Facet {
+        Facet {
+            iri: iri.into(),
+            value: lit(v),
+        }
+    }
+
+    #[test]
+    fn data_terms_are_hash_consed() {
+        let mut t = Terms::new();
+        let (int, string) = (t.datatype(DatatypeId(0)), t.datatype(DatatypeId(1)));
+        assert_eq!(int, t.datatype(DatatypeId(0)));
+        assert_ne!(int, string);
+        assert_eq!(t.data_value(lit("1")), t.data_value(lit("1")));
+        assert_ne!(t.data_value(lit("1")), t.data_value(lit("2")));
+        let r = t.restricted_datatype(DatatypeId(0), vec![facet("min", "1"), facet("max", "5")]);
+        assert_eq!(
+            r,
+            t.restricted_datatype(DatatypeId(0), vec![facet("min", "1"), facet("max", "5")])
+        );
+        // The facet list keeps its order, as Pellet's does.
+        assert_ne!(
+            r,
+            t.restricted_datatype(DatatypeId(0), vec![facet("max", "5"), facet("min", "1")])
+        );
+        // No facets: the base datatype.
+        assert_eq!(t.restricted_datatype(DatatypeId(0), vec![]), int);
+    }
+
+    #[test]
+    fn data_ranges_combine_with_the_boolean_constructors() {
+        let mut t = Terms::new();
+        let (int, string) = (t.datatype(DatatypeId(0)), t.datatype(DatatypeId(1)));
+        assert_eq!(t.and([int, string]), t.and([string, int]));
+        assert_ne!(t.and([int, string]), t.or([int, string]));
+        let n = t.not(int);
+        assert_eq!(t.and([int, n]), Terms::BOTTOM);
+        assert_eq!(t.or([int, n]), Terms::TOP);
+        // The complement of a data range is the negation, found without interning.
+        assert_eq!(t.complement(int), n);
+        let v = t.data_value(lit("1"));
+        let r = t.restricted_datatype(DatatypeId(0), vec![facet("min", "1")]);
+        for x in [v, r] {
+            let nx = t.not(x);
+            assert_eq!(t.nnf(nx), nx);
+            assert_eq!(t.find_complement(x), Some(nx));
+            assert_eq!(t.nnf(x), x);
+        }
+    }
+
+    #[test]
+    fn data_one_of_is_a_union_of_values() {
+        let mut t = Terms::new();
+        assert_eq!(t.data_one_of([]), Terms::BOTTOM);
+        let one = t.data_value(lit("1"));
+        assert_eq!(t.data_one_of([lit("1")]), one);
+        let two = t.data_value(lit("2"));
+        let any = t.data_one_of([lit("1"), lit("2")]);
+        assert_eq!(any, t.or([one, two]));
+        assert_eq!(any, t.data_one_of([lit("2"), lit("1"), lit("1")]));
+        // not(oneOf) is the conjunction of the negated values.
+        let n = t.not(any);
+        let (n1, n2) = (t.not(one), t.not(two));
+        assert_eq!(t.nnf(n), t.and([n1, n2]));
+    }
+
+    #[test]
+    fn data_restrictions_are_restrictions_over_data_ranges() {
+        let mut t = Terms::new();
+        let int = t.datatype(DatatypeId(0));
+        let v = t.data_value(lit("1"));
+        assert_eq!(t.data_has_value(R, lit("1")), t.some(R, v));
+        // Same normal form as the object restrictions.
+        let some = t.some(R, int);
+        let n = t.not(some);
+        let not_int = t.not(int);
+        assert_eq!(t.nnf(n), t.all(R, not_int));
+        let max = t.max(2, R, int);
+        let n = t.not(max);
+        assert_eq!(t.nnf(n), t.min(3, R, int));
+        assert_eq!(t.number_restrictions(), (true, true));
+    }
+
+    #[test]
+    fn data_terms_leave_existing_ids_alone() {
+        let mut t = Terms::new();
+        let a = t.class(ClassId(0));
+        t.datatype(DatatypeId(0));
+        assert_eq!((t.top(), t.bottom(), a), (TermId(0), TermId(1), TermId(2)));
+    }
+
+    #[test]
+    fn data_value_hashes_like_a_nominal_over_a_literal() {
+        use pellet_hash::{afun, appl, name};
+        let mut t = Terms::new();
+        t.set_datatype_name(DatatypeId(1), "http://www.w3.org/2001/XMLSchema#string");
+        let v = t.data_value(lit("abc"));
+        let literal = appl(
+            afun("literal", 3),
+            &[
+                name("abc"),
+                name(""),
+                name("http://www.w3.org/2001/XMLSchema#string"),
+            ],
+        );
+        assert_eq!(
+            t.keys[v.0 as usize].term,
+            appl(afun("value", 1), &[literal])
+        );
     }
 
     #[test]
