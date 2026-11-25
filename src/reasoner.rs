@@ -73,6 +73,7 @@ impl Classification {
         !self.consistent
             || sub == sup
             || sup == OWL_THING
+            || sub == OWL_NOTHING
             || self.unsat.contains(sub)
             || self.subs.contains(&(sub.to_string(), sup.to_string()))
     }
@@ -382,7 +383,10 @@ mod tests {
         );
         let iri = |x: &str| format!("http://example.org/t#{x}");
         let mut r = GoldStandardAdapter;
-        assert!(r.classify(&o).is_err());
+        let c = r.classify(&o).unwrap();
+        assert!(c.entails_subclass(&iri("A"), &iri("D")));
+        assert!(!c.entails_subclass(&iri("D"), &iri("A")));
+        assert_eq!(c.unsat, BTreeSet::from([iri("E")]));
         assert_eq!(r.is_consistent(&o), Ok(true));
         assert_eq!(r.is_subclass_of(&o, &iri("A"), &iri("D")), Ok(true));
         assert_eq!(r.is_subclass_of(&o, &iri("D"), &iri("A")), Ok(false));
@@ -437,14 +441,27 @@ mod tests {
     }
 
     #[test]
-    fn pellet_declines_what_is_not_el() {
+    fn pellet_classifies_a_dl_ontology_with_the_tableau() {
+        let c = pellet(
+            "SubClassOf(:A ObjectUnionOf(:B :C)) SubClassOf(:B :D) SubClassOf(:C :D) \
+             SubObjectPropertyOf(:r ObjectInverseOf(:s)) FunctionalObjectProperty(:r) \
+             EquivalentClasses(:F ObjectSomeValuesFrom(:r :D)) \
+             SubClassOf(:G ObjectSomeValuesFrom(:r :B))",
+        )
+        .unwrap();
+        assert!(sub(&c, "A", "D"));
+        assert!(sub(&c, "G", "F"));
+        assert!(!sub(&c, "D", "A"));
+        assert!(c.types.is_empty());
+    }
+
+    #[test]
+    fn pellet_declines_what_neither_classifier_handles() {
         for body in [
-            "SubClassOf(:A ObjectUnionOf(:B :C))",
+            // individuals need realisation; nominals and data ranges the tableau has no rules for
             "ClassAssertion(ObjectOneOf(:j) :i)",
             "SubClassOf(:A ObjectSomeValuesFrom(:r ObjectOneOf(:i)))",
-            "SubObjectPropertyOf(:r ObjectInverseOf(:s))",
-            "FunctionalObjectProperty(:r)",
-            "Declaration(DataProperty(:d)) FunctionalDataProperty(:d)",
+            "SubClassOf(:A ObjectUnionOf(:B :C)) ClassAssertion(:A :i)",
             "SubClassOf(:A DataSomeValuesFrom(:d DataOneOf(\"x\")))",
         ] {
             assert!(pellet(body).is_err(), "{body}");

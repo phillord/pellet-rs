@@ -5,10 +5,10 @@
 //! the stateful form: it owns an ontology, accepts axiom changes and
 //! classifies again on demand.
 //!
-//! This milestone covers EL ontologies, classified with the EL classifier
-//! (Pellet's choice for EL). Input outside EL is declined with
-//! [`Unsupported`], never answered wrongly. Everything is generic over
-//! horned-owl's [`ForIRI`].
+//! EL ontologies are classified with the EL classifier (Pellet's choice for EL), the rest
+//! with the tableau (top-down search, [`crate::taxonomy::cd`]). Input neither handles (nominals,
+//! datatypes, individuals outside EL, ...) is declined with [`Unsupported`], never answered
+//! wrongly. Everything is generic over horned-owl's [`ForIRI`].
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -21,7 +21,7 @@ use crate::expressivity::{self, Expressivity};
 use crate::kb::abox::Identities;
 use crate::kb::load::{load, LoadWarning, Loaded};
 use crate::reasoner::{Classification, Unsupported, OWL_NOTHING, OWL_THING};
-use crate::taxonomy::{printer, Taxonomy};
+use crate::taxonomy::{cd, printer, Taxonomy};
 use crate::terms::{IndividualId, TermId};
 
 /// The expressivity of `ontology` (Pellet's `KnowledgeBase.getExpressivity`), and the axioms
@@ -33,14 +33,21 @@ pub fn expressivity<A: ForIRI, O: Ontology<A>>(ontology: &O) -> (Expressivity, V
 
 /// Classify `ontology`: the named classes arranged by entailed subsumption.
 ///
-/// Returns [`Unsupported`] if the ontology has an axiom outside EL.
+/// Returns [`Unsupported`] if the ontology has an axiom the reasoner has no rules for.
 pub fn classify<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Result<ClassHierarchy<A>, Unsupported> {
     let loaded = load(ontology);
     if let Some(w) = loaded.warnings.first() {
         return Err(Unsupported(format!("{:?}: {}", w.kind, w.message)));
     }
     let mut kb = loaded.kb;
-    let classified = classifier::classify(&mut kb).map_err(|e| Unsupported(e.0))?;
+    let classified = if classifier::is_el(&kb) {
+        classifier::classify(&mut kb).map_err(|e| Unsupported(e.0))?
+    } else {
+        match cd::classify(&mut kb)? {
+            Some(taxonomy) => Classified::Taxonomy(taxonomy, Types::new()),
+            None => Classified::Inconsistent,
+        }
+    };
 
     let build = Build::<A>::new();
     let thing = build.iri(OWL_THING);

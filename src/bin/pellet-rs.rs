@@ -1,10 +1,11 @@
 //! Command line front end, after Pellet's `pellet` script (`cli/`).
 //!
 //! `pellet-rs classify FILE` prints the class hierarchy, `pellet-rs consistency FILE`
-//! says whether the ontology has a model, `pellet-rs expressivity FILE` prints its DL name. The EL milestone reasons about EL ontologies
-//! only; anything else is declined, not answered.
+//! says whether the ontology has a model, `pellet-rs expressivity FILE` prints its DL name. EL ontologies
+//! are classified with the EL classifier, the rest with the tableau (no individuals, nominals or
+//! datatypes yet); what neither handles is declined, not answered.
 //!
-//! Exit codes: 0 success, 1 usage, file or parse error, 2 ontology outside EL,
+//! Exit codes: 0 success, 1 usage, file or parse error, 2 ontology neither classifier handles,
 //! 3 `classify` on an inconsistent ontology (as Pellet, which reports an error).
 
 use std::path::PathBuf;
@@ -19,7 +20,7 @@ use pellet::{classify, expressivity, ClassHierarchy};
 #[derive(Parser)]
 #[command(
     version,
-    about = "A Rust port of the Pellet OWL reasoner (EL ontologies only for now)"
+    about = "A Rust port of the Pellet OWL reasoner (EL, and DL without individuals or datatypes)"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -89,7 +90,7 @@ impl Input {
         .map_err(fail)
     }
 
-    /// Load and classify, declining what is not EL.
+    /// Load and classify, declining what neither classifier handles.
     fn classify(&self) -> Result<ClassHierarchy<horned_owl::model::RcStr>, Failure> {
         classify(&self.load()?).map_err(|e| Failure(2, format!("{}: {e}", self.file.display())))
     }

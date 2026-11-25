@@ -9,10 +9,12 @@
 //! and subs one-way: the neighbour does not link back, and queries do not
 //! see or traverse them.
 //!
-//! Not ported yet (needed only by the pass-2 `CDOptimizedTaxonomyBuilder`):
-//! per-node data maps, `merge`, `computeLCA`, depth statistics.
+//! Not ported: per-node data maps and depth statistics. `merge`, `removeCycles`,
+//! `computeLCA` and the topological sort are in `merge.rs`, for the told taxonomy of [`cd`].
 
 pub mod builder;
+pub mod cd;
+mod merge;
 pub mod printer;
 
 use std::collections::{BTreeSet, HashMap, HashSet};

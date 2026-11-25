@@ -118,6 +118,11 @@ fn types<A: ForIRI>(kb: &mut KnowledgeBase<A>, sat: &Saturation) -> Types {
     types
 }
 
+/// Is `kb` EL, so that Pellet classifies it with the EL classifier (and not the tableau)?
+pub fn is_el<A: ForIRI>(kb: &KnowledgeBase<A>) -> bool {
+    expressivity::el_expressivity(kb, &kb.prepare_roles()).is_ok()
+}
+
 /// Classify the named classes of `kb`, which must be an EL ontology.
 pub fn classify<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Result<Classified, NotEl> {
     let roles = kb.prepare_roles();

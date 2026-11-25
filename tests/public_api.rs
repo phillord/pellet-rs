@@ -91,14 +91,12 @@ fn an_inconsistent_ontology_entails_everything() {
 }
 
 #[test]
-fn classify_declines_what_is_not_el() {
+fn classify_declines_what_neither_classifier_handles() {
     for body in [
-        "SubClassOf(:A ObjectUnionOf(:B :C))",
         "ClassAssertion(ObjectOneOf(:j) :i)",
         "ObjectPropertyAssertion(ObjectInverseOf(:r) :i :j)",
         "SubClassOf(:A ObjectSomeValuesFrom(<http://www.w3.org/2002/07/owl#topObjectProperty> :B))",
         "ObjectPropertyDomain(<http://www.w3.org/2002/07/owl#topObjectProperty> :A)",
-        "SubObjectPropertyOf(:r ObjectInverseOf(:s))",
     ] {
         let body = body.replace("owl:Thing", "<http://www.w3.org/2002/07/owl#Thing>");
         let err = classify(&parse::<RcStr>(&body)).unwrap_err();
@@ -210,8 +208,22 @@ fn the_reasoner_reclassifies_after_changes() {
 }
 
 #[test]
+fn classify_uses_the_tableau_outside_el() {
+    let h = classify(&parse::<RcStr>(
+        "SubClassOf(:A ObjectUnionOf(:B :C)) SubClassOf(:B :D) SubClassOf(:C :D) \
+         SubObjectPropertyOf(:r ObjectInverseOf(:s)) EquivalentClasses(:E ObjectIntersectionOf(:B :C)) \
+         DisjointClasses(:B :C)",
+    ))
+    .unwrap();
+    assert!(h.is_subclass_of(&iri("A"), &iri("D")));
+    assert!(!h.is_subclass_of(&iri("D"), &iri("A")));
+    assert_eq!(h.subsumers(&iri("A"), true), set(&["D"]));
+    assert_eq!(h.unsatisfiable(), set(&["E"]).unwrap());
+}
+
+#[test]
 fn the_reasoner_declines_and_recovers() {
-    let mut r = PelletReasoner::new(parse::<RcStr>("SubClassOf(:A ObjectUnionOf(:B :C))"));
+    let mut r = PelletReasoner::new(parse::<RcStr>("ClassAssertion(ObjectOneOf(:j) :i)"));
     assert!(r.is_consistent().is_err());
     assert!(r.hierarchy().is_err());
     // Removing the declined axiom leaves an EL ontology.

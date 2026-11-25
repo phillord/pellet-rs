@@ -249,3 +249,77 @@ fn the_tree_of_a_deep_chain_is_printed_without_recursion() {
     assert_eq!(lines[1], " Thing");
     assert_eq!(lines[n + 1], format!("{}C{}", " ".repeat(3 * n + 1), n - 1));
 }
+
+#[test]
+fn merge_makes_equivalents_and_keeps_neighbours() {
+    let mut t = diamond();
+    // C is below A and D below Thing; merging them leaves one node below A.
+    let (c, d) = (t.node_of(&"C").unwrap(), t.node_of(&"D").unwrap());
+    t.merge(c, d);
+    assert_eq!(t.equivalents(&"C"), set(&["D"]));
+    assert_eq!(t.flattened_supers(&"D", true), set(&["A"]));
+    assert_eq!(t.flattened_subs(&"Thing", true), set(&["A"]));
+    // Merging with top absorbs the node: its elements are equivalent to Thing.
+    let a = t.node_of(&"A").unwrap();
+    t.merge(t.top(), a);
+    assert_eq!(t.equivalents(&"Thing"), set(&["A"]));
+    assert_eq!(t.flattened_subs(&"A", true), set(&["B", "B2", "C", "D"]));
+}
+
+#[test]
+fn a_super_link_that_makes_a_cycle_merges_it() {
+    let mut t = tax();
+    for x in ["A", "B", "C"] {
+        t.add_leaf(x);
+    }
+    t.add_super(&"A", &"B");
+    t.add_super(&"B", &"C");
+    assert_eq!(t.flattened_supers(&"A", true), set(&["B"]));
+    t.add_super(&"C", &"A");
+    let c = t.node_of(&"C").unwrap();
+    t.remove_cycles(c);
+    assert_eq!(t.equivalents(&"A"), set(&["B", "C"]));
+    assert_eq!(t.flattened_supers(&"A", true), set(&["Thing"]));
+    assert_eq!(t.flattened_subs(&"A", true), set(&["Nothing"]));
+    // a link to bottom makes the class unsatisfiable
+    t.add_leaf("D");
+    t.add_super(&"D", &"Nothing");
+    let d = t.node_of(&"D").unwrap();
+    t.remove_cycles(d);
+    assert_eq!(t.equivalents(&"Nothing"), set(&["D"]));
+}
+
+#[test]
+fn lca_and_topological_sort() {
+    let t = diamond();
+    assert_eq!(t.compute_lca(&["B", "C"]), Some(vec!["A"]));
+    assert_eq!(t.compute_lca(&["B", "D"]), Some(vec!["Thing"]));
+    assert_eq!(t.compute_lca(&[]), None);
+    let sorted = t.topological_sort();
+    let at = |x| sorted.iter().position(|e| *e == x).unwrap();
+    assert_eq!(sorted.len(), 7);
+    assert!(at("Thing") < at("A") && at("A") < at("B") && at("A") < at("C"));
+    assert!(at("B") + 1 == at("B2") || at("B2") + 1 == at("B"));
+    assert_eq!(sorted[6], "Nothing");
+}
+
+#[test]
+fn cycles_in_a_deep_chain_are_found_without_recursion() {
+    let n: usize = 3_000;
+    let closed = crate::test_support::on_small_stack(move || {
+        let mut t: Taxonomy<usize> = Taxonomy::new(usize::MAX, usize::MAX - 1);
+        for i in 0..n {
+            t.add_leaf(i);
+        }
+        for i in 1..n {
+            t.add_super(&(i - 1), &i);
+            let node = t.node_of(&(i - 1)).unwrap();
+            t.remove_cycles(node);
+        }
+        t.add_super(&(n - 1), &0);
+        let last = t.node_of(&(n - 1)).unwrap();
+        t.remove_cycles(last);
+        t.equivalents(&0).len()
+    });
+    assert_eq!(closed, n - 1);
+}

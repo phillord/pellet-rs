@@ -11,6 +11,8 @@ const EL: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.or
                   SubClassOf(:U :A) SubClassOf(:U :Z) DisjointClasses(:A :Z))\n";
 const NON_EL: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
                       SubClassOf(:A ObjectUnionOf(:B :C)))\n";
+const NOMINAL: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
+                       SubClassOf(:A ObjectOneOf(:i)))\n";
 const INCONSISTENT: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
                             SubClassOf(<http://www.w3.org/2002/07/owl#Thing> <http://www.w3.org/2002/07/owl#Nothing>))\n";
 
@@ -107,8 +109,18 @@ fn inconsistent_classify_is_an_error_in_tree_form_only() {
 }
 
 #[test]
-fn non_el_input_is_declined() {
-    let o = run(&["classify"], &fixture("nonel.ofn", NON_EL));
+fn non_el_input_is_classified_by_the_tableau() {
+    let o = run(
+        &["classify", "--format", "tsv"],
+        &fixture("nonel.ofn", NON_EL),
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(stdout(&o).starts_with("consistent\ttrue\n"));
+}
+
+#[test]
+fn input_neither_classifier_handles_is_declined() {
+    let o = run(&["classify"], &fixture("nominal.ofn", NOMINAL));
     assert_eq!(o.status.code(), Some(2));
     assert!(stderr(&o).contains("unsupported"), "{}", stderr(&o));
     assert!(stdout(&o).is_empty());
