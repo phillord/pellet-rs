@@ -35,7 +35,7 @@
 
 use std::collections::VecDeque;
 
-use rustc_hash::FxHashSet as HashSet;
+use rustc_hash::FxHashMap as HashMap;
 
 use super::concept::{ConceptId, Concepts};
 use super::conjunctions::Conjunctions;
@@ -86,7 +86,7 @@ pub fn saturate(
         top,
         bottom,
         queue: VecDeque::new(),
-        existentials: HashSet::default(),
+        existentials: HashMap::default(),
         conjunctions: Conjunctions::default(),
     };
     c.create_concepts(tbox, classes)?;
@@ -110,8 +110,10 @@ struct Classifier<'a> {
     bottom: ConceptId,
     /// Pairs `(sub, sup)` waiting for the completion rules.
     queue: VecDeque<(ConceptId, ConceptId)>,
-    /// `(p, q)` for every existential `some(p, q)` that has a concept.
-    existentials: HashSet<(RoleExpr, ConceptId)>,
+    /// The concepts of the existentials `some(p, ..)` whose filler has the concept `q`, by `(p, q)`.
+    /// Several terms can share a filler concept (a range rewrites a filler into an alias), so
+    /// the concepts are kept, not rebuilt from the filler's term.
+    existentials: HashMap<(RoleExpr, ConceptId), Vec<ConceptId>>,
     /// The intersections each concept is a conjunct of.
     conjunctions: Conjunctions,
 }
@@ -220,7 +222,10 @@ impl Classifier<'_> {
                 }
                 let id = self.concepts.intern(t);
                 let succ = self.create_concept(filler)?;
-                self.existentials.insert((p, succ));
+                let same_filler = self.existentials.entry((p, succ)).or_default();
+                if !same_filler.contains(&id) {
+                    same_filler.push(id);
+                }
                 // Queue (id, id) so the edge id -p-> succ is made when the
                 // pair is processed. Adding it here would miss inferences
                 // through sub-roles. This is before id is its own super
@@ -311,17 +316,16 @@ impl Classifier<'_> {
         }
     }
 
-    /// The existentials `some(r, sup)` that have a concept, for every
+    /// The existentials `some(r, ..)` over `sup` that have a concept, for every
     /// super-role `r` of `p`: what a `p`-predecessor of a `sup` gets.
-    fn existentials_over(&mut self, p: RoleExpr, sup: ConceptId) -> Vec<ConceptId> {
-        let mut found = Vec::new();
-        for &r in self.roles.super_roles(p) {
-            if self.existentials.contains(&(r, sup)) {
-                let some = self.terms.some(r, self.concepts.term(sup));
-                found.push(self.known(some));
-            }
-        }
-        found
+    fn existentials_over(&self, p: RoleExpr, sup: ConceptId) -> Vec<ConceptId> {
+        self.roles
+            .super_roles(p)
+            .iter()
+            .filter_map(|&r| self.existentials.get(&(r, sup)))
+            .flatten()
+            .copied()
+            .collect()
     }
 
     /// Make the edge `pred -p-> succ`, and what follows from a new edge.
@@ -578,6 +582,17 @@ mod tests {
                     EquivalentClasses(:X ObjectSomeValuesFrom(:r :R))";
         // The domain makes A a D, and the range makes its filler an R.
         assert_eq!(supers(body, "A"), names(&["D", "X"]));
+    }
+
+    #[test]
+    fn existential_over_a_filler_rewritten_by_a_range() {
+        // The range of q rewrites the filler some(q, C) into some(q, B and C); A still gets
+        // the existential over it that the axiom names (this once panicked).
+        let body = "ObjectPropertyRange(:q :B) \
+                    SubClassOf(:A ObjectSomeValuesFrom(:p ObjectSomeValuesFrom(:q :C))) \
+                    SubClassOf(ObjectSomeValuesFrom(:p ObjectSomeValuesFrom(:q \
+                        ObjectIntersectionOf(:B :C))) :D)";
+        assert_eq!(supers(body, "A"), names(&["D"]));
     }
 
     #[test]

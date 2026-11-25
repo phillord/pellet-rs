@@ -121,3 +121,23 @@ fn card_079_minimised_is_consistent_within_a_minute() {
         Some(true)
     );
 }
+
+/// TASK-143. The EL classifier panicked (`every sub-term of a concept has a concept`) when the
+/// range of `q` rewrote the filler `some(q, C)` and a predecessor then asked for the existential
+/// over the rewritten filler. Pellet's answer: A is a D, since the range makes the two fillers equal.
+#[test]
+fn el_existential_over_a_filler_rewritten_by_a_range() {
+    use horned_owl::model::Build;
+    let path = format!(
+        "{}/gold-standard/sat-repros/el-range-rewritten-filler.ofn",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let cfg = ParserConfiguration::<RcStr>::default();
+    let (ontology, _): (Ontology, _) = ofn::reader::read(&mut text.as_bytes(), cfg).unwrap();
+    let hierarchy = pellet::api::classify(&ontology).unwrap();
+    let build = Build::<RcStr>::new();
+    let class = |name: &str| build.iri(format!("http://example.org/t#{name}"));
+    assert!(hierarchy.is_subclass_of(&class("A"), &class("D")));
+    assert!(!hierarchy.is_subclass_of(&class("D"), &class("A")));
+}
