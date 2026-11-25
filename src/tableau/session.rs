@@ -70,20 +70,10 @@ pub fn is_satisfiable_closed(
 
 /// Intern the complement of every filler of an existential or number restriction: the choose
 /// rule and the blocking conditions look for them in labels and, with the terms shared and
-/// read-only during the test, cannot make them. A complement can hold a restriction of its
-/// own, so this runs until nothing is new.
+/// read-only during the test, cannot make them.
 fn intern_complements(terms: &mut Terms) {
-    if !terms.number_restrictions().0 {
-        return;
-    }
-    loop {
-        let before = terms.len();
-        for filler in terms.restriction_fillers() {
-            terms.complement(filler);
-        }
-        if terms.len() == before {
-            return;
-        }
+    if terms.number_restrictions().0 {
+        terms.intern_filler_complements();
     }
 }
 

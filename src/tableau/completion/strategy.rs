@@ -7,7 +7,7 @@
 //! all-values inside `add_type` and `add_edge`), the self rule and the role characteristics
 //! (TASK-20); the nominal rules come with TASK-19.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use crate::kb::rbox::RoleBox;
 use crate::tableau::blocking::Blocking;
@@ -55,7 +55,7 @@ pub struct Completion<'a> {
     /// Whether a merge is running, and the ones asked for meanwhile (Pellet `merging`,
     /// `mergeList`); see `merge.rs`.
     pub(super) merging: bool,
-    pub(super) merge_list: Vec<(NodeId, NodeId, DepSet)>,
+    pub(super) merge_list: VecDeque<(NodeId, NodeId, DepSet)>,
 }
 
 impl<'a> Completion<'a> {
@@ -78,7 +78,7 @@ impl<'a> Completion<'a> {
             disjunct_stats: DisjunctStats::new(),
             queue: VecDeque::new(),
             merging: false,
-            merge_list: Vec::new(),
+            merge_list: VecDeque::new(),
         }
     }
 
@@ -376,19 +376,20 @@ impl<'a> Completion<'a> {
     }
 
     /// `x` and the nodes below it along out-edges (Pellet `getDescendants`).
-    fn subtree(&self, x: NodeId) -> Vec<NodeId> {
+    fn subtree(&self, x: NodeId) -> HashSet<NodeId> {
         let mut nodes = vec![x];
+        let mut seen = HashSet::from([x]);
         let mut i = 0;
         while i < nodes.len() {
             for &e in self.graph.node(nodes[i]).out_edges() {
                 let y = self.graph.edge(e).to;
-                if self.graph.node(y).is_individual() && !nodes.contains(&y) {
+                if self.graph.node(y).is_individual() && seen.insert(y) {
                     nodes.push(y);
                 }
             }
             i += 1;
         }
-        nodes
+        seen
     }
 
     /// Jump back to the latest branch the clash depends on and try its next alternative,

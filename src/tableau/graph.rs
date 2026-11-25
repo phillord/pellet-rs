@@ -981,9 +981,6 @@ impl Graph {
         only_nominals: bool,
     ) -> bool {
         let neighbors = self.r_neighbors(roles, n, role);
-        if min == 1 && !only_nominals && c == Terms::TOP {
-            return !neighbors.is_empty();
-        }
         let candidates: Vec<NodeId> = neighbors
             .into_iter()
             .filter(|&y| self.node(y).has_type(c) && (!only_nominals || self.node(y).is_nominal()))

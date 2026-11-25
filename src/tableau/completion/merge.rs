@@ -26,13 +26,15 @@ impl Completion<'_> {
             return;
         }
         if self.merging {
-            self.merge_list.push((y, z, ds));
+            self.merge_list.push_back((y, z, ds));
             return;
         }
         self.merging = true;
         self.merge_individuals(y, z, ds);
-        while !self.is_closed() && !self.merge_list.is_empty() {
-            let (y, z, ds) = self.merge_list.remove(0);
+        while !self.is_closed() {
+            let Some((y, z, ds)) = self.merge_list.pop_front() else {
+                break;
+            };
             let (y, y_ds) = self.merge_representative(y);
             let (z, z_ds) = self.merge_representative(z);
             let ds = ds.union(&y_ds).union(&z_ds);

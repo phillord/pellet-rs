@@ -110,6 +110,8 @@ pub struct Terms {
     index: HashMap<Term, TermId>,
     /// The negation normal form of the complement of a compound term, once asked for, both ways.
     complements: HashMap<TermId, TermId>,
+    /// How many terms [`Terms::intern_filler_complements`] has already looked at.
+    fillers_scanned: usize,
     /// Pellet's hash codes of each term, parallel to `terms`.
     keys: Vec<Keys>,
     /// The hash code of the name of each class, role and individual, by id; ids whose name was
@@ -175,6 +177,7 @@ impl Terms {
             terms: Vec::new(),
             index: HashMap::new(),
             complements: HashMap::new(),
+            fillers_scanned: 0,
             keys: Vec::new(),
             class_names: Vec::new(),
             role_names: Vec::new(),
@@ -410,15 +413,23 @@ impl Terms {
         }
     }
 
-    /// The filler of every existential and number restriction in the arena.
-    pub fn restriction_fillers(&self) -> Vec<TermId> {
-        self.terms
-            .iter()
-            .filter_map(|t| match *t {
-                Term::Some(_, f) | Term::Min(_, _, f) | Term::Max(_, _, f) => Some(f),
-                _ => None,
-            })
-            .collect()
+    /// Intern the complement of the filler of every existential and number restriction, until
+    /// nothing is new (a complement can hold a restriction of its own). Terms are only ever
+    /// added, so each call looks at the terms added since the last one.
+    pub fn intern_filler_complements(&mut self) {
+        while self.fillers_scanned < self.terms.len() {
+            let fillers: Vec<TermId> = self.terms[self.fillers_scanned..]
+                .iter()
+                .filter_map(|t| match *t {
+                    Term::Some(_, f) | Term::Min(_, _, f) | Term::Max(_, _, f) => Some(f),
+                    _ => None,
+                })
+                .collect();
+            self.fillers_scanned = self.terms.len();
+            for filler in fillers {
+                self.complement(filler);
+            }
+        }
     }
 
     /// Whether some number restriction is in the arena, and whether one has a filler other than
