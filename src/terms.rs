@@ -23,7 +23,7 @@
 
 pub(crate) mod pellet_hash;
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 /// Id of a named class, assigned by the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -214,8 +214,8 @@ impl Terms {
     pub fn new() -> Self {
         let mut t = Terms {
             terms: Vec::new(),
-            index: HashMap::new(),
-            complements: HashMap::new(),
+            index: HashMap::default(),
+            complements: HashMap::default(),
             fillers_scanned: 0,
             keys: Vec::new(),
             class_names: Vec::new(),

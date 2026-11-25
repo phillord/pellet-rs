@@ -22,7 +22,8 @@
 //! `getMaxCard`, `getMinCard` and `hasObviousType` have no caller yet (guess rule, TASK-19;
 //! instance checks). Literals carry no datatype value yet (TASK-22, 23).
 
-use std::collections::{BTreeMap, HashMap};
+use rustc_hash::FxHashMap as HashMap;
+use std::collections::BTreeMap;
 
 use crate::tableau::clash::{Clash, ClashKind};
 use crate::tableau::depset::DepSet;

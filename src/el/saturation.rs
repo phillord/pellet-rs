@@ -33,7 +33,9 @@
 //! overflow the stack; the saturation is a function returning its result
 //! rather than state kept in the classifier.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
+
+use rustc_hash::FxHashSet as HashSet;
 
 use super::concept::{ConceptId, Concepts};
 use super::conjunctions::Conjunctions;
@@ -84,7 +86,7 @@ pub fn saturate(
         top,
         bottom,
         queue: VecDeque::new(),
-        existentials: HashSet::new(),
+        existentials: HashSet::default(),
         conjunctions: Conjunctions::default(),
     };
     c.create_concepts(tbox, classes)?;

@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use super::*;
 use crate::kb::load::load;
 use crate::kb::rbox::{RoleAxiom, RoleAxioms, RoleBox};
@@ -15,7 +13,7 @@ const S: RoleExpr = RoleExpr::Named(RoleId(1));
 
 fn model(types: &[(TermId, DepSet)], out: &[RoleExpr]) -> CachedNode {
     CachedNode::Model(Model {
-        types: types.iter().cloned().collect::<HashMap<_, _>>(),
+        types: types.iter().cloned().collect(),
         out_edges: out
             .iter()
             .enumerate()

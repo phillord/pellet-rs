@@ -8,7 +8,7 @@
 //! disjuncts where that complement is a term already: a literal's always is, a compound
 //! one's only if it was asked for ([`Terms::complement`]).
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 use super::{Branch, Kind};
 use crate::tableau::clash::Clash;
@@ -175,7 +175,7 @@ mod tests {
         let mut t = Terms::new();
         let d: Vec<TermId> = (0..3).map(|i| t.class(ClassId(i))).collect();
         let or = t.or(d.clone());
-        let mut stats = DisjunctStats::new();
+        let mut stats = DisjunctStats::default();
         let mut branch = Branch::disjunction(
             1,
             Graph::new().mark(),

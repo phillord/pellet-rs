@@ -24,7 +24,8 @@
 //! paths, with the same results. Also not ported: the told-subsumer explanations (tracing),
 //! progress monitors and realisation.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::collections::{BTreeSet, VecDeque};
 
 use horned_owl::model::ForIRI;
 
@@ -92,7 +93,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
             kb,
             classes,
             told: Taxonomy::new(top, bottom),
-            told_disjoints: HashMap::new(),
+            told_disjoints: HashMap::default(),
             union_classes: Default::default(),
             taxonomy: Taxonomy::new(top, bottom),
             marks: Vec::new(),
@@ -310,7 +311,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         value: bool,
         propagate: Propagate,
     ) -> Result<(), Unsupported> {
-        let mut seen = HashSet::from([c]);
+        let mut seen = HashSet::from_iter([c]);
         let mut pending = vec![c];
         while let Some(t) = pending.pop() {
             if let Some(node) = self.taxonomy.node_of(&t) {
@@ -382,7 +383,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         let others = self.relatives(node, top_down);
         if others.len() > 1 {
             // the nodes reached, each with the node it was reached from
-            let mut visited: HashMap<NodeId, Option<NodeId>> = HashMap::from([(node, None)]);
+            let mut visited: HashMap<NodeId, Option<NodeId>> = HashMap::from_iter([(node, None)]);
             let mut to_visit: VecDeque<(NodeId, NodeId)> =
                 others.into_iter().map(|n| (n, node)).collect();
             let mut queued: HashSet<NodeId> = to_visit.iter().map(|&(n, _)| n).collect();
@@ -477,7 +478,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         self.mark_told_subsumers(c)?;
         self.mark_told_disjoints(c)?;
         let mut supers = Vec::new();
-        self.search(true, c, top, &mut HashSet::new(), &mut supers)?;
+        self.search(true, c, top, &mut HashSet::default(), &mut supers)?;
         Ok(supers)
     }
 
@@ -500,7 +501,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
             self.mark(sup, false, Propagate::None)?;
         }
         let mut subs = Vec::new();
-        let mut visited = HashSet::new();
+        let mut visited = HashSet::default();
         for n in search_from {
             if self.sub_check_with_cache(n, c, false)? {
                 self.search(false, c, n, &mut visited, &mut subs)?;
@@ -516,7 +517,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
     fn collect_leaves(&self, node: NodeId, leaves: &mut BTreeSet<NodeId>) {
         let bottom = self.taxonomy.bottom();
         let is_leaf = |n: NodeId| self.taxonomy.node(n).subs() == &BTreeSet::from([bottom]);
-        let mut seen = HashSet::from([node]);
+        let mut seen = HashSet::from_iter([node]);
         let mut pending = vec![node];
         while let Some(n) = pending.pop() {
             for &sub in self.taxonomy.node(n).subs() {

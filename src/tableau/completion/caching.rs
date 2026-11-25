@@ -7,7 +7,7 @@
 //! remembered concept is satisfiable; when a restore throws away the node where the clash was
 //! found, that node's concept is unsatisfiable.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 use crate::tableau::cache::merge::{is_mergable, Env};
 use crate::tableau::cache::{CachedNode, ConceptCache, Key, Safety};
@@ -34,7 +34,7 @@ impl<'a> Caching<'a> {
         Caching {
             cache,
             safety,
-            nodes: HashMap::new(),
+            nodes: HashMap::default(),
             scratch: Vec::new(),
         }
     }

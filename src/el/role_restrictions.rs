@@ -7,7 +7,7 @@
 //! role itself; [`RoleBox::domains`] already includes those of its
 //! super-roles, which is entailed and so only makes the result more direct.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 use crate::kb::rbox::RoleBox;
 use crate::terms::{RoleExpr, RoleId, TermId, Terms};

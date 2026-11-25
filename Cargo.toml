@@ -26,6 +26,9 @@ horned-catalog = "1.1.0"
 # Command line parsing for the pellet-rs binary (MIT OR Apache-2.0).
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 
+# Fast hashing for the integer-keyed maps of the saturation (rustc's FxHash; MIT OR Apache-2.0).
+rustc-hash = "1"
+
 [dev-dependencies]
 serde_json = "1"
 # Only for examples/profile_compare.rs (TASK-87), which compares its EL verdicts with the EL gate.

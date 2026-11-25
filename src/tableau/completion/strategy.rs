@@ -7,7 +7,8 @@
 //! all-values inside `add_type` and `add_edge`), the self rule and the role characteristics
 //! (TASK-20); the nominal rules come with TASK-19.
 
-use std::collections::{HashSet, VecDeque};
+use rustc_hash::FxHashSet as HashSet;
+use std::collections::VecDeque;
 
 use crate::kb::rbox::RoleBox;
 use crate::options::{Control, Interruption};
@@ -81,7 +82,7 @@ impl<'a> Completion<'a> {
             ranges,
             blocking: Blocking::choose(terms, roles),
             branches: Vec::new(),
-            disjunct_stats: DisjunctStats::new(),
+            disjunct_stats: DisjunctStats::default(),
             queue: VecDeque::new(),
             merging: false,
             merge_list: VecDeque::new(),
@@ -414,7 +415,7 @@ impl<'a> Completion<'a> {
     /// `x` and the nodes below it along out-edges (Pellet `getDescendants`).
     fn subtree(&self, x: NodeId) -> HashSet<NodeId> {
         let mut nodes = vec![x];
-        let mut seen = HashSet::from([x]);
+        let mut seen = HashSet::from_iter([x]);
         let mut i = 0;
         while i < nodes.len() {
             for &e in self.graph.node(nodes[i]).out_edges() {

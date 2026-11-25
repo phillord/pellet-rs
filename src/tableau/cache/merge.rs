@@ -13,7 +13,7 @@
 //! (unfoldings with a condition other than `Top`) and `checkSelfClash` (Pellet compares the
 //! neighbour's name with the concept's, which never match) never find anything.
 
-use std::collections::HashSet;
+use rustc_hash::FxHashSet as HashSet;
 
 use crate::kb::rbox::RoleBox;
 use crate::tableau::cache::{key_of, CachedNode, ConceptCache, Model};
@@ -167,7 +167,7 @@ fn max_clash(env: Env<'_>, max: u32, role: RoleExpr, root: &Model, other: &Model
 /// An edge of `root` over a functional role that `other` has a neighbour for as well
 /// (`checkFunctionalityClash`).
 fn functionality_clash(roles: &RoleBox, root: &Model, other: &Model) -> bool {
-    let mut checked: HashSet<RoleExpr> = HashSet::new();
+    let mut checked: HashSet<RoleExpr> = HashSet::default();
     let out = root.out_edges.iter().map(|e| e.role);
     let inn = root.in_edges.iter().map(|e| e.role.inverse());
     for role in out.chain(inn) {

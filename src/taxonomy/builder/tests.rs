@@ -18,7 +18,7 @@ impl Told {
 impl Subsumption<&'static str> for Told {
     fn is_subsumed_by(&mut self, sub: &&'static str, sup: &&'static str) -> bool {
         let mut stack = vec![*sub];
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         while let Some(x) = stack.pop() {
             if x == *sup {
                 return true;

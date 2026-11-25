@@ -6,7 +6,7 @@
 //! intersections, so the other conjuncts are stored as concept ids, ready to
 //! test, rather than found through the terms on every check.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 use super::concept::ConceptId;
 

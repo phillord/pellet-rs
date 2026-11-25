@@ -6,7 +6,7 @@
 //! The bucket decides which rule looks at a concept. A conjunction is kept in the label but in
 //! no bucket (its conjuncts are added separately), and so is the negated self restriction.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 use crate::tableau::depset::DepSet;
 use crate::terms::{Term, TermId, Terms};

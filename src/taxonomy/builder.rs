@@ -11,7 +11,8 @@
 //! Not ported (pass 2 / TASK-24): the CD-optimised tableau-driven search,
 //! told taxonomy and disjoints, and realisation.
 
-use std::collections::{HashSet, VecDeque};
+use rustc_hash::FxHashSet as HashSet;
+use std::collections::VecDeque;
 use std::hash::Hash;
 
 use super::{NodeId, Taxonomy};
@@ -212,7 +213,7 @@ impl<T: Clone + Eq + Hash + Ord, O: PartialOrder<T>> PoTaxonomyBuilder<T, O> {
     /// `x` turned out equivalent to an existing element (now recorded).
     fn search(&mut self, x: &T, dir: Dir) -> Option<Vec<T>> {
         let mut found = Vec::new();
-        let mut visited: HashSet<NodeId> = HashSet::new();
+        let mut visited: HashSet<NodeId> = HashSet::default();
         let mut pending: VecDeque<(Option<T>, Vec<T>)> = VecDeque::new();
         pending.push_back((None, self.start(dir)));
 

@@ -1,7 +1,7 @@
 //! Asserted individual axioms (Pellet `ABox`, assertions only; the tableau's
 //! node and edge graph is DL-phase work).
 
-use std::collections::HashSet;
+use rustc_hash::FxHashSet as HashSet;
 
 use crate::terms::{IndividualId, RoleExpr, TermId};
 
@@ -87,7 +87,7 @@ impl Identities {
         for i in 0..individual_count as u32 {
             representative[i as usize] = find(&mut representative, i);
         }
-        let mut different = HashSet::new();
+        let mut different = HashSet::default();
         for a in assertions.iter() {
             if let Assertion::Different(members) = a {
                 for (n, x) in members.iter().enumerate() {

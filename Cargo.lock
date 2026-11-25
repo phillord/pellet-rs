@@ -425,6 +425,7 @@ dependencies = [
  "horned-catalog",
  "horned-owl",
  "horned-profile",
+ "rustc-hash",
  "serde_json",
 ]
 

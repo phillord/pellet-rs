@@ -20,7 +20,7 @@
 //!   individuals) is ported, so the caches are not used when the ontology has a nominal
 //!   (TASK-19). Pellet's `CacheSafetyAlwaysSafe` and `Never` are `Safety::Always` and `Never`.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
 
 use crate::tableau::depset::DepSet;
@@ -198,8 +198,8 @@ fn is_primitive_or_negated(terms: &Terms, key: &[TermId]) -> bool {
 impl ConceptCache {
     pub fn new(max_size: usize) -> Self {
         ConceptCache {
-            primitive: HashMap::new(),
-            other: HashMap::new(),
+            primitive: HashMap::default(),
+            other: HashMap::default(),
             max_size,
             clock: 0,
         }

@@ -5,7 +5,7 @@
 //! by [`ConceptId`], so the edge updates that need two concepts at once
 //! (`addSuccessor`) need no shared mutable references.
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::terms::{RoleExpr, TermId};
 
@@ -45,7 +45,7 @@ impl Concepts {
         Concepts {
             store_successors,
             infos: Vec::new(),
-            index: HashMap::new(),
+            index: HashMap::default(),
         }
     }
 
@@ -65,10 +65,10 @@ impl Concepts {
         let id = ConceptId(u32::try_from(self.infos.len()).expect("more than u32::MAX concepts"));
         self.infos.push(ConceptInfo {
             term,
-            super_classes: HashSet::new(),
-            direct_super_classes: HashSet::new(),
-            predecessors: Edges::new(),
-            successors: self.store_successors.then(Edges::new),
+            super_classes: HashSet::default(),
+            direct_super_classes: HashSet::default(),
+            predecessors: Edges::default(),
+            successors: self.store_successors.then(Edges::default),
         });
         self.index.insert(term, id);
         id

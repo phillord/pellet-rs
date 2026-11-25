@@ -10,7 +10,7 @@
 //! unfolded in negation normal form ([`Terms::nnf`]), where Pellet uses its own
 //! `normalize` (`some` as `not all not`, `or` as `not and not`).
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::terms::{RoleExpr, Term, TermId, Terms};
 
@@ -117,12 +117,12 @@ impl TuBox {
                 return false;
             }
         }
-        let mut dependencies = HashSet::new();
+        let mut dependencies = HashSet::default();
         collect_names(terms, body, &mut dependencies);
         // Fast check: nothing new, and the existing dependencies passed the check already.
         let known = self.defs.get(&name).map(|d| &d.dependencies);
         if !known.is_some_and(|k| dependencies.is_subset(k)) {
-            let mut seen = HashSet::new();
+            let mut seen = HashSet::default();
             if dependencies
                 .iter()
                 .any(|&d| self.reaches(d, name, &mut seen))

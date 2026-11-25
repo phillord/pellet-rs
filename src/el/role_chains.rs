@@ -9,7 +9,8 @@
 //! Pellet names anonymous roles `anonRoleN` and detects them by prefix; here
 //! they are [`RoleId`]s numbered from the box's role count upwards.
 
-use std::collections::{BTreeSet, HashMap};
+use rustc_hash::FxHashMap as HashMap;
+use std::collections::BTreeSet;
 
 use crate::kb::rbox::RoleBox;
 use crate::terms::{RoleExpr, RoleId};
@@ -28,7 +29,7 @@ impl RoleChainCache {
         let mut cache = RoleChainCache {
             first_anon,
             anon_count: 0,
-            inclusions: HashMap::new(),
+            inclusions: HashMap::default(),
         };
         for id in 0..first_anon {
             for sup in [RoleExpr::Named(RoleId(id)), RoleExpr::Inverse(RoleId(id))] {
