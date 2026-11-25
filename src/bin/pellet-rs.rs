@@ -145,6 +145,10 @@ struct Input {
     /// only slower; a debugging switch)
     #[arg(long)]
     no_caches: bool,
+    /// Place every class with both taxonomy searches, as Pellet does with USE_CD_CLASSIFICATION
+    /// off (default: skip the searches told subsumers make unnecessary; a debugging switch)
+    #[arg(long)]
+    no_cd: bool,
     /// Stop after this many seconds (exit code 4)
     #[arg(long, value_name = "SECONDS")]
     timeout: Option<f64>,
@@ -195,6 +199,7 @@ impl Input {
     fn options(&self) -> Options {
         Options {
             caching: !self.no_caches,
+            cd_classification: !self.no_cd,
             timeout: self.timeout.map(Duration::from_secs_f64),
             monitor: self
                 .progress

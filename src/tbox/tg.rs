@@ -34,6 +34,10 @@ pub type Typing = (IndividualId, TermId);
 pub struct Absorption {
     pub domains: Vec<Domain>,
     pub individuals: Vec<Typing>,
+    /// The subclass axioms absorption made, `sub subClassOf sup`: a name's definition from
+    /// step II, or the general axiom kept by step VII. Pellet adds them to the TBox's axioms
+    /// (`addAxiomExplanation`), so the classifier's told information sees them.
+    pub derived: Vec<(TermId, TermId)>,
 }
 
 /// Says whether a role may take an absorbed domain (it must have no complex sub-role).
@@ -231,6 +235,7 @@ impl Absorber<'_> {
         let name = set.remove(i);
         let body = self.none_of(set);
         self.tu.add_def(self.terms, DefKind::SubClassOf, name, body);
+        self.absorbed.derived.push((name, body));
         true
     }
 
@@ -328,6 +333,7 @@ impl Absorber<'_> {
             self.none_of(&set[1..])
         };
         let sup = self.terms.nnf(sup);
+        self.absorbed.derived.push((sub, sup));
         self.left.push(General::Sub(sub, sup));
     }
 }

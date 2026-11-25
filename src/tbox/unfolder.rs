@@ -38,6 +38,8 @@ pub struct Unfolder {
     tg: TgBox,
     /// Axioms already added, after disjointness expansion; Pellet ignores repeats.
     seen: HashSet<Axiom>,
+    /// The subclass axioms absorption derived (see [`Absorption::derived`]).
+    derived: Vec<Axiom>,
 }
 
 impl Unfolder {
@@ -54,6 +56,12 @@ impl Unfolder {
         }
         let absorbed = unfolder.prepare(terms, domain_roles);
         (unfolder, absorbed)
+    }
+
+    /// The subclass axioms that absorption derived from the general axioms, which Pellet's TBox
+    /// lists beside the asserted ones.
+    pub fn derived_axioms(&self) -> &[Axiom] {
+        &self.derived
     }
 
     /// The definitions.
@@ -151,6 +159,11 @@ impl Unfolder {
     /// `prepare`). Returns what the caller must add to the role box.
     pub fn prepare(&mut self, terms: &mut Terms, domain_roles: DomainRoles) -> Absorbed {
         let absorbed = self.tg.absorb(terms, &mut self.tu, domain_roles);
+        self.derived = absorbed
+            .derived
+            .iter()
+            .map(|&(sub, sup)| Axiom::SubClassOf { sub, sup })
+            .collect();
         self.tg.internalize(terms);
         let ranges = self.tu.normalize(terms);
         Absorbed {

@@ -29,6 +29,10 @@ pub struct Options {
     /// Pellet's `USE_FULL_DATATYPE_REASONING` (on by default): a KB with data cardinalities or
     /// keys is not tested by the caching strategy (see [`crate::tableau::choice`]).
     pub full_datatype_reasoning: bool,
+    /// Pellet's `USE_CD_CLASSIFICATION` (on by default): classify the completely defined and
+    /// primitive classes without the searches their told subsumers make unnecessary. It is
+    /// ignored (off) for a KB with general axioms left after absorption or with nominals.
+    pub cd_classification: bool,
     /// Give up after this long. The clock starts when a call such as [`crate::classify_with`]
     /// starts, and covers the whole call.
     pub timeout: Option<Duration>,
@@ -43,6 +47,7 @@ impl Default for Options {
         Options {
             caching: true,
             full_datatype_reasoning: true,
+            cd_classification: true,
             timeout: None,
             interrupt: Interrupt::default(),
             monitor: None,
@@ -55,6 +60,7 @@ impl fmt::Debug for Options {
         f.debug_struct("Options")
             .field("caching", &self.caching)
             .field("full_datatype_reasoning", &self.full_datatype_reasoning)
+            .field("cd_classification", &self.cd_classification)
             .field("timeout", &self.timeout)
             .field("interrupt", &self.interrupt)
             .field("monitor", &self.monitor.as_ref().map(|_| "..."))

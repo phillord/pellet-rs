@@ -418,6 +418,11 @@ impl Terms {
         terms.dedup();
     }
 
+    /// The hash code Pellet gives the normalised term (the order of `Comparators.termComparator`).
+    pub(crate) fn pellet_key(&self, t: TermId) -> i32 {
+        self.keys[t.0 as usize].term
+    }
+
     /// `operands` in Pellet's order (`ATermUtils.toSet`): by signed hash code of the normalised
     /// operand for `and`, of its negation for `or`; ties by id.
     fn in_order(&self, operands: &[TermId], is_and: bool) -> Vec<TermId> {

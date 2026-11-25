@@ -16,19 +16,20 @@
 //!
 //! Subsumption is `kb.is_subclass_of`, the tableau (`sub and not(sup)` unsatisfiable).
 //!
-//! What is not ported, and what TASK-71 adds: the completely-defined and primitive concept
-//! flags (`useCD`) that skip the top or the bottom search for classes whose position the told
-//! subsumers settle, and the definition order built from the unfolded definitions (here the
-//! order is a topological sort of the told taxonomy, as in Pellet's legacy
-//! `TaxonomyBasedDefinitionOrder`). Classification with `useCD` off is one of Pellet's own
-//! paths, with the same results. Also not ported: the told-subsumer explanations (tracing),
-//! progress monitors and realisation.
+//! With `useCD` (the default, see [`crate::Options::cd_classification`]) the classes are
+//! flagged (`definition::concept_flags`) and placed in two phases: first the completely
+//! defined, primitive and role-domain classes, the completely defined ones with no top search
+//! (their position is that of their told subsumers) and the primitive ones with no bottom
+//! search; then the rest with both. The order is the one the unfolded definitions give
+//! (`definition::DefinitionOrder`). With `useCD` off every class is placed in that order with
+//! both searches. Not ported: the told-subsumer explanations (tracing) and realisation.
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::collections::{BTreeSet, VecDeque};
 
 use horned_owl::model::ForIRI;
 
+use super::definition::{concept_flags, ConceptFlag, DefinitionOrder};
 use super::{NodeId, Taxonomy};
 use crate::kb::KnowledgeBase;
 use crate::reasoner::Unsupported;
@@ -52,7 +53,14 @@ pub fn classify<A: ForIRI>(
     let classes: Vec<_> = kb.classes().map(|(c, _)| c).collect();
     let classes: Vec<_> = classes.into_iter().map(|c| kb.terms.class(c)).collect();
     kb.control().classes_to_place(classes.len());
-    let mut builder = Builder::new(kb, classes);
+    kb.ensure_prepared();
+    let has_inverses = kb.expressivity_for(None).inverse;
+    // Pellet `reset`: CD classification needs no general axioms left and no nominals.
+    let use_cd = kb.control().options().cd_classification
+        && kb.expressivity_for(None).nominals.is_empty()
+        && !kb.unfolds_top();
+    let mut builder = Builder::new(kb, classes, use_cd);
+    builder.has_inverses = has_inverses;
     builder.run()?;
     Ok(Some(builder.taxonomy))
 }
@@ -80,6 +88,9 @@ struct Builder<'a, A: ForIRI> {
     /// `c` -> the classes of the union `c` is told to be equivalent to, or subsumed by.
     union_classes: std::collections::BTreeMap<TermId, Vec<TermId>>,
     taxonomy: Taxonomy<TermId>,
+    use_cd: bool,
+    has_inverses: bool,
+    flags: HashMap<TermId, ConceptFlag>,
     /// The mark of each node of `taxonomy` (by node index): `Some(true)` is a known subsumer
     /// (or subsumee), `Some(false)` a known non-subsumer.
     marks: Vec<Option<bool>>,
@@ -87,7 +98,7 @@ struct Builder<'a, A: ForIRI> {
 }
 
 impl<'a, A: ForIRI> Builder<'a, A> {
-    fn new(kb: &'a mut KnowledgeBase<A>, classes: Vec<TermId>) -> Self {
+    fn new(kb: &'a mut KnowledgeBase<A>, classes: Vec<TermId>, use_cd: bool) -> Self {
         let (top, bottom) = (kb.terms.top(), kb.terms.bottom());
         Builder {
             kb,
@@ -96,6 +107,9 @@ impl<'a, A: ForIRI> Builder<'a, A> {
             told_disjoints: HashMap::default(),
             union_classes: Default::default(),
             taxonomy: Taxonomy::new(top, bottom),
+            use_cd,
+            has_inverses: false,
+            flags: HashMap::default(),
             marks: Vec::new(),
             marked: Vec::new(),
         }
@@ -103,11 +117,21 @@ impl<'a, A: ForIRI> Builder<'a, A> {
 
     fn run(&mut self) -> Result<(), Unsupported> {
         self.compute_told_information();
-        for c in self.told.topological_sort() {
-            if !self.taxonomy.contains(&c) {
-                self.classify(c)?;
+        let order = DefinitionOrder::new(self.kb, &self.classes, self.has_inverses);
+        let (phase_one, phase_two): (Vec<TermId>, Vec<TermId>) = if self.use_cd {
+            self.flags = concept_flags(self.kb, &order, &self.told);
+            order
+                .order
+                .iter()
+                .partition(|c| ConceptFlag::in_phase_one(self.flags.get(c).copied()))
+        } else {
+            (Vec::new(), order.order)
+        };
+        for (phase, require_top_search) in [(phase_one, false), (phase_two, true)] {
+            for c in phase {
+                self.classify(c, require_top_search)?;
+                self.kb.control().class_placed();
             }
-            self.kb.control().class_placed();
         }
         Ok(())
     }
@@ -118,7 +142,15 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         for c in self.classes.clone() {
             self.told.add_leaf(c);
         }
-        let axioms: Vec<Axiom> = self.kb.tbox.iter().cloned().collect();
+        // Pellet's told information reads the TBox's axioms, the derived ones included.
+        let derived = self
+            .kb
+            .prepared
+            .as_ref()
+            .expect("prepared KB")
+            .unfolder
+            .derived_axioms();
+        let axioms: Vec<Axiom> = self.kb.tbox.iter().chain(derived).cloned().collect();
         for axiom in axioms {
             match axiom {
                 Axiom::SubClassOf { sub, sup } => self.add_told_relation(sub, sup, false),
@@ -435,7 +467,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         Ok(self.taxonomy.node_of(&c))
     }
 
-    fn classify(&mut self, c: TermId) -> Result<NodeId, Unsupported> {
+    fn classify(&mut self, c: TermId, require_top_search: bool) -> Result<NodeId, Unsupported> {
         if let Some(node) = self.taxonomy.node_of(&c) {
             return Ok(node);
         }
@@ -443,16 +475,32 @@ impl<'a, A: ForIRI> Builder<'a, A> {
             return Ok(node);
         }
         self.clear_marks();
-        let supers = self.top_search(c)?;
-        if let [only] = supers[..] {
-            // One super that c is also a super of: c is equivalent to it.
-            let sup = *self.taxonomy.node(only).name();
-            if self.subsumes(c, sup)? {
-                self.taxonomy.add_equivalent(&sup, c);
-                return Ok(only);
+        let flag = self.flags.get(&c).copied().unwrap_or(ConceptFlag::Other);
+        let skip_top_search =
+            !require_top_search && self.use_cd && flag == ConceptFlag::CompletelyDefined;
+        let (supers, skip_bottom_search) = if skip_top_search {
+            (self.cd_supers(c)?, true)
+        } else {
+            let skip_bottom = self.use_cd
+                && matches!(
+                    flag,
+                    ConceptFlag::Primitive | ConceptFlag::CompletelyDefined
+                );
+            (self.top_search(c)?, skip_bottom)
+        };
+        let subs = if skip_bottom_search {
+            vec![self.taxonomy.bottom()]
+        } else {
+            if let [only] = supers[..] {
+                // One super that c is also a super of: c is equivalent to it.
+                let sup = *self.taxonomy.node(only).name();
+                if self.subsumes(c, sup)? {
+                    self.taxonomy.add_equivalent(&sup, c);
+                    return Ok(only);
+                }
             }
-        }
-        let subs = self.bottom_search(c, &supers)?;
+            self.bottom_search(c, &supers)?
+        };
         let names = |b: &Self, nodes: &[NodeId]| -> Vec<TermId> {
             nodes.iter().map(|&n| *b.taxonomy.node(n).name()).collect()
         };
@@ -468,6 +516,47 @@ impl<'a, A: ForIRI> Builder<'a, A> {
             }
         }
         Ok(node)
+    }
+
+    /// The supers of a completely defined class: its told subsumers already in the taxonomy
+    /// that are not above another of them (top if there are none).
+    fn cd_supers(&mut self, c: TermId) -> Result<Vec<NodeId>, Unsupported> {
+        let told_top = self.told.top();
+        let defs: Vec<NodeId> = self
+            .told
+            .node(self.told_node(c))
+            .supers()
+            .iter()
+            .copied()
+            .filter(|&d| d != told_top)
+            .collect();
+        // a told subsumer that is not placed (a tautological definition) counts as top
+        let placed: Vec<NodeId> = defs
+            .iter()
+            .filter_map(|&d| self.taxonomy.node_of(self.told.node(d).name()))
+            .collect();
+        let mut supers = Vec::new();
+        if let [only] = defs[..] {
+            supers.extend(self.taxonomy.node_of(self.told.node(only).name()));
+        } else {
+            for &candidate in &placed {
+                let ancestors: Vec<NodeId> = self
+                    .taxonomy
+                    .node(candidate)
+                    .supers()
+                    .iter()
+                    .copied()
+                    .collect();
+                for ancestor in ancestors {
+                    self.mark(ancestor, true, Propagate::Up)?;
+                }
+            }
+            supers.extend(placed.into_iter().filter(|&n| self.mark_of(n).is_none()));
+        }
+        if supers.is_empty() {
+            supers.push(self.taxonomy.top());
+        }
+        Ok(supers)
     }
 
     fn top_search(&mut self, c: TermId) -> Result<Vec<NodeId>, Unsupported> {

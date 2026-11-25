@@ -346,9 +346,19 @@ impl<A: ForIRI> KnowledgeBase<A> {
             && self.prepared.as_ref().is_some_and(|p| !p.roles.has_top())
     }
 
+    /// Does `Top` unfold to anything (general axioms left after absorption)? The KB must be
+    /// prepared.
+    pub(crate) fn unfolds_top(&self) -> bool {
+        let p = self.prepared.as_ref().expect("prepared KB");
+        p.unfolder
+            .unfold(&self.terms, self.terms.top())
+            .next()
+            .is_some()
+    }
+
     /// The expressivity of the KB (computed once per preparation), with `c` taken into account
     /// for a test of that concept (Pellet `getExpressivityWith`). The KB must be prepared.
-    fn expressivity_for(&mut self, c: Option<TermId>) -> Expressivity {
+    pub(crate) fn expressivity_for(&mut self, c: Option<TermId>) -> Expressivity {
         if self
             .prepared
             .as_ref()

@@ -169,3 +169,31 @@ fn the_taxonomy_is_the_tableau_subsumption() {
     }
     assert!(placed > 60, "{placed} consistent cases");
 }
+
+/// The subclass axioms absorption derives are told information (Pellet lists them beside the
+/// asserted ones): `Disjoint(not C0, C3 or C4)` is absorbed as `C3 < C0` and `C4 < C0`, so the
+/// completely defined C3 and C4 are placed below C0 without a top search.
+#[test]
+fn absorbed_axioms_are_told_subsumers() {
+    let body = "DisjointClasses(ObjectComplementOf(:C0) ObjectUnionOf(:C4 :C3)) \
+                SubClassOf(:C2 ObjectUnionOf(:C3 ObjectIntersectionOf(:C0 :C1)))";
+    let got = tsv(body);
+    let got = lines(&got);
+    assert!(got.contains(&"sub\tC3\tC0") && got.contains(&"sub\tC4\tC0"));
+    let mut kb = kb(body);
+    let with_cd = kb.control().options().cd_classification;
+    assert!(with_cd);
+    let cd = classify(&mut kb).unwrap().unwrap();
+    kb.set_options(crate::Options {
+        cd_classification: false,
+        ..Default::default()
+    });
+    let plain = classify(&mut kb).unwrap().unwrap();
+    let ids: Vec<_> = kb.classes().map(|(c, _)| c).collect();
+    let classes: Vec<_> = ids.iter().map(|&c| kb.terms.class(c)).collect();
+    for a in &classes {
+        for b in &classes {
+            assert_eq!(cd.is_sub_node_of(a, b), plain.is_sub_node_of(a, b));
+        }
+    }
+}

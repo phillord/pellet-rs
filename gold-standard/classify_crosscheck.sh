@@ -4,7 +4,7 @@
 # with `pellet-rs classify --format tsv` on every DIR/*.ofn (or DIR/$PATTERN), e.g. those written by random_alc.py
 # (TASK-24). The TSV is PelletTsv's. A file Pellet cannot load or that takes over 60 s is
 # `error ...`; one pellet-rs declines (exit 2) is `unsupported`, a timeout (60 s) `error timeout`.
-# NO_CD=1 runs Pellet with USE_CD_CLASSIFICATION off, the path pellet-rs ports so far (TASK-71 adds the rest).
+# NO_CD=1 runs Pellet with USE_CD_CLASSIFICATION off, and pellet-rs with --no-cd (both default to CD on).
 # Prints the number of ontologies and the diff of the two outputs (empty when they agree);
 # the outputs stay in DIR/pellet.out and DIR/rust.out. Needs a release build (`cargo build --release`).
 # TSV_CLASS (default PelletTsv) and RUST_COMMAND (default `classify --format tsv`) choose what is compared;
@@ -14,7 +14,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib.sh"
 DIR=$(readlink -f "$1")
 TSV_CLASS=${TSV_CLASS:-PelletTsv}
-RUST_COMMAND=${RUST_COMMAND:-classify --format tsv}
+RUST_COMMAND=${RUST_COMMAND:-classify --format tsv ${NO_CD:+--no-cd}}
 cd "$DIR"
 PATTERN=${PATTERN:-*.ofn}   # e.g. PATTERN='*.owl'
 files=$(ls $PATTERN | sort)
