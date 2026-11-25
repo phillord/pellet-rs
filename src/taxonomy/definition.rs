@@ -121,6 +121,9 @@ impl Graph {
         }
     }
 
+    /// A class that uses itself adds no edge and is not cyclic: Pellet's
+    /// `JGraphBasedDefinitionOrder.addUses` skips `c == usedByC`, and only components of more
+    /// than one class count as cycles.
     fn add_edge(&mut self, from: usize, to: usize) {
         if from != to {
             self.out[from].insert(to);
