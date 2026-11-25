@@ -1,83 +1,172 @@
-//! Expressivity of a knowledge base (Pellet `expressivity` package and
-//! `ELExpressivityChecker`).
+//! Expressivity of a knowledge base (Pellet `expressivity` package).
 //!
-//! [`el_expressivity`] decides whether an ontology is within EL, so that the
-//! EL classifier is used only then, and reports the features it found. It
-//! collects the flags Pellet's `ELExpressivityChecker` sets; the flags the
-//! full `DLExpressivityChecker` adds (negation, universal restrictions,
-//! cardinalities, datatypes and so on, which drive strategy and blocking
-//! selection) arrive with the DL phase.
+//! [`expressivity`] is Pellet's `ExpressivityChecker.prepare`: [`el_expressivity`]
+//! (`ELExpressivityChecker`) first, which decides whether the ontology is within EL, so that
+//! the EL classifier is used only then, and collects the flags of an EL ontology; if it is not
+//! EL, [`dl_expressivity`] (`DLExpressivityChecker`) visits every term the tableau will see
+//! and collects the flags that drive strategy and blocking selection and the DL name
+//! ([`Expressivity`]'s `Display`: `ALC`, `SHOIN(D)`, ...). [`Expressivity::with_term`] is
+//! Pellet's `getExpressivityWith(c)`.
 //!
-//! One deliberate difference from Pellet: its `Expressivity.isEL()` is false
-//! when the ontology has individuals, and the tableau then classifies it.
-//! Here individuals do not make [`el_expressivity`] fail (the EL saturation
-//! gives the same answers, see `el::classifier`); they are reported in
-//! [`Expressivity::individual`], and [`Expressivity::is_el`] follows Pellet.
+//! Pellet quirks kept on purpose, because the printed name depends on them:
+//! - every object role has `owl:bottomObjectProperty` below it, so any ontology with a role
+//!   has `role_hierarchy` (`ELH`, `ALCH`);
+//! - the non-EL checker starts with `all_values` set, so a non-EL ontology is never printed
+//!   as `EL`;
+//! - the terms are visited in the form of `ATermUtils.normalize` ([`Norm`]), which has only
+//!   `not`, `and`, `all` and `min`: a union, an existential restriction, a maximum cardinality
+//!   or an enumeration is negation, and `max n r` counts as `min (n+1) r` (so `ALCHN`, never
+//!   `ALHF`, for a plain `ObjectMaxCardinality(1 r)`; only `FunctionalObjectProperty` sets
+//!   `functionality`);
+//! - `ObjectHasSelf` sets `reflexivity` and `irreflexivity`.
+//!
+//! What the loader does not carry yet (individual data properties apart from `rdfs:Literal`
+//! ranges, datatypes, `HasKey`, data ranges) cannot set `datatype`, `user_defined_datatype`,
+//! `keys`; those flags exist and the visitor handles the terms that would set them, but they
+//! stay false until TASK-22 loads datatypes. Data properties that are loaded (functional,
+//! cardinalities over `rdfs:Literal`) are told from object roles by [`KnowledgeBase::data_roles`],
+//! so they set the `_d` flags. A declared data property nothing else mentions is not loaded,
+//! so it does not set `datatype` as it does in Pellet.
 
+use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::fmt;
 
 use crate::kb::abox::Assertion;
 use crate::kb::rbox::{RoleAxiom, RoleBox};
 use crate::kb::{KnowledgeBase, BOTTOM_OBJECT_PROPERTY, TOP_OBJECT_PROPERTY};
 use crate::tbox::Axiom;
-use crate::terms::{RoleExpr, Term, TermId, Terms};
+use crate::terms::{IndividualId, RoleExpr, RoleId, Term, TermId, Terms};
 use horned_owl::model::ForIRI;
 
 /// An expression or axiom outside EL was found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NotEl(pub String);
 
-/// The features found in an EL ontology (Pellet `Expressivity`, the flags
-/// `ELExpressivityChecker` sets).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// The features of a knowledge base (Pellet `Expressivity`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Expressivity {
+    /// Complement, union or an enumeration of two or more individuals, directly or after
+    /// normalisation (a subclass axiom with a complex left side is a union).
+    pub negation: bool,
+    pub all_values: bool,
     /// `DisjointClasses`, or a class subsumed by or equivalent to `Nothing`.
     pub disjoint_classes: bool,
-    /// An inverse role anywhere in the role axioms or role assertions.
+    /// An inverse role anywhere, or a named role that is inverse-functional.
     pub inverse: bool,
+    /// A functional (or inverse-functional) object role.
+    pub functionality: bool,
+    /// Unqualified number restriction (`min n r`, `max n r` with `n > 1`, over `Thing`).
+    pub cardinality: bool,
+    /// Qualified number restriction.
+    pub cardinality_q: bool,
+    /// A functional data role.
+    pub functionality_d: bool,
+    /// A number restriction over a data role.
+    pub cardinality_d: bool,
     pub transitivity: bool,
+    /// Some user role has a sub-role besides itself (always, in Pellet, see the module notes).
+    pub role_hierarchy: bool,
     pub reflexivity: bool,
+    pub irreflexivity: bool,
+    pub disjoint_roles: bool,
+    pub asymmetry: bool,
     /// Some role has a sub-role chain that is not just `s o s`.
     pub complex_sub_roles: bool,
-    /// Some user role has a proper sub-role.
-    pub role_hierarchy: bool,
+    pub datatype: bool,
+    pub user_defined_datatype: bool,
+    /// `HasKey`, or an inverse-functional data role.
+    pub keys: bool,
     /// A role domain or range.
     pub domain: bool,
     pub range: bool,
-    /// The ontology has individuals.
+    /// The ontology has individuals (set by the non-EL checker only, as in Pellet).
     pub individual: bool,
-    /// A class expression mentions an individual (`ObjectOneOf`,
-    /// `ObjectHasValue`).
-    pub nominal: bool,
+    /// The individuals used in class expressions (`ObjectOneOf`, `ObjectHasValue`).
+    pub nominals: BTreeSet<IndividualId>,
+    /// The roles whose anonymous inverse is used.
+    pub anon_inverses: BTreeSet<RoleId>,
 }
 
 impl Expressivity {
-    /// Pellet's `isEL()`: within EL, with no individuals.
+    /// Pellet's `isEL()`.
     pub fn is_el(&self) -> bool {
-        !self.inverse && !self.individual && !self.nominal
+        !self.negation
+            && !self.all_values
+            && !self.inverse
+            && !self.functionality
+            && !self.cardinality
+            && !self.cardinality_q
+            && !self.functionality_d
+            && !self.cardinality_d
+            && !self.irreflexivity
+            && !self.disjoint_roles
+            && !self.asymmetry
+            && !self.datatype
+            && !self.keys
+            && !self.individual
+            && self.nominals.is_empty()
+    }
+
+    pub fn has_nominal(&self) -> bool {
+        !self.nominals.is_empty()
+    }
+
+    /// The flags with `c` taken into account (Pellet `getExpressivityWith`).
+    pub fn with_term<A: ForIRI>(&self, kb: &KnowledgeBase<A>, c: TermId) -> Expressivity {
+        let mut ex = self.clone();
+        Visitor::new(&kb.terms, &kb.data_roles, &mut ex).visit(c);
+        ex
     }
 }
 
-/// The DL name Pellet prints, restricted to the flags collected so far:
-/// `EL`, `ELH` or `EL+` when [`Self::is_el`], else `NotEL`.
+/// The DL name Pellet prints (`Expressivity.toString`).
 impl fmt::Display for Expressivity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if !self.is_el() {
-            return f.write_str("NotEL");
+        if self.is_el() {
+            f.write_str("EL")?;
+            return if self.complex_sub_roles
+                || self.reflexivity
+                || self.domain
+                || self.range
+                || self.disjoint_classes
+            {
+                f.write_str("+")
+            } else if self.role_hierarchy {
+                f.write_str("H")
+            } else {
+                Ok(())
+            };
         }
-        f.write_str("EL")?;
-        if self.complex_sub_roles
-            || self.reflexivity
-            || self.domain
-            || self.range
-            || self.disjoint_classes
-        {
-            f.write_str("+")
+        let mut dl = String::from(if self.negation { "ALC" } else { "AL" });
+        if self.transitivity {
+            dl.push_str("R+");
+        }
+        if dl == "ALCR+" {
+            dl = "S".into();
+        }
+        if self.complex_sub_roles {
+            dl = "SR".into();
         } else if self.role_hierarchy {
-            f.write_str("H")
-        } else {
-            Ok(())
+            dl.push('H');
         }
+        if self.has_nominal() {
+            dl.push('O');
+        }
+        if self.inverse {
+            dl.push('I');
+        }
+        if self.cardinality_q {
+            dl.push('Q');
+        } else if self.cardinality {
+            dl.push('N');
+        } else if self.functionality {
+            dl.push('F');
+        }
+        if self.datatype {
+            dl.push_str(if self.keys { "(Dk)" } else { "(D)" });
+        }
+        f.write_str(&dl)
     }
 }
 
@@ -154,6 +243,39 @@ fn check_tbox<A: ForIRI>(kb: &KnowledgeBase<A>, ex: &mut Expressivity) -> Result
     Ok(())
 }
 
+/// The user roles: every named role but the built-in top and bottom.
+fn user_roles<A: ForIRI>(kb: &KnowledgeBase<A>) -> Vec<RoleId> {
+    let built_in = [TOP_OBJECT_PROPERTY, BOTTOM_OBJECT_PROPERTY].map(|iri| kb.role_named(iri));
+    kb.roles()
+        .map(|(id, _)| id)
+        .filter(|id| !built_in.contains(&Some(*id)))
+        .collect()
+}
+
+/// The roles Pellet forces to be simple: those of number restrictions, `ObjectHasSelf` and
+/// functional, inverse-functional, irreflexive, asymmetric and disjoint role axioms, and
+/// their sub-roles. Pellet's loader drops the transitivity and chain axioms of such a role
+/// (`PelletVisitor.verify`, `RBox.ignoreTransitivity`), so they set no flags.
+fn force_simple<A: ForIRI>(kb: &KnowledgeBase<A>, roles: &RoleBox) -> BTreeSet<RoleId> {
+    let mut forced: BTreeSet<RoleId> = kb.terms.restricted_roles().collect();
+    for axiom in kb.rbox.iter() {
+        match axiom {
+            RoleAxiom::Functional(r) | RoleAxiom::Irreflexive(r) | RoleAxiom::Asymmetric(r) => {
+                forced.insert(r.role());
+            }
+            RoleAxiom::Disjoint(r, s) => forced.extend([r.role(), s.role()]),
+            _ => {}
+        }
+    }
+    forced.retain(|r| !kb.data_roles.contains(r));
+    let subs: Vec<RoleId> = forced
+        .iter()
+        .flat_map(|&r| roles.sub_roles(RoleExpr::Named(r)).iter().map(|s| s.role()))
+        .collect();
+    forced.extend(subs);
+    forced
+}
+
 /// Check the role axioms and collect the role flags. `roles` is the prepared
 /// closure of `kb`'s role axioms.
 fn check_rbox<A: ForIRI>(
@@ -183,17 +305,13 @@ fn check_rbox<A: ForIRI>(
             _ => {}
         }
     }
-    let built_in = [TOP_OBJECT_PROPERTY, BOTTOM_OBJECT_PROPERTY].map(|iri| kb.role_named(iri));
-    for (id, _) in kb.roles().filter(|(id, _)| !built_in.contains(&Some(*id))) {
+    for id in user_roles(kb) {
         let r = RoleExpr::Named(id);
         ex.transitivity |= roles.is_transitive(r);
         ex.reflexivity |= roles.is_reflexive(r);
         ex.complex_sub_roles |= roles.has_complex_sub_role(r);
-        // The sub-roles include the role itself, and the bottom role if used.
-        ex.role_hierarchy |= roles.sub_roles(r).iter().any(|&s| match s {
-            RoleExpr::Named(n) => n != id && built_in[1] != Some(n),
-            RoleExpr::Inverse(_) => true,
-        });
+        // Pellet puts `owl:bottomObjectProperty` below every role.
+        ex.role_hierarchy = true;
     }
     Ok(())
 }
@@ -201,9 +319,9 @@ fn check_rbox<A: ForIRI>(
 /// Decide whether `kb` is within EL and collect the features found (Pellet
 /// `ELExpressivityChecker.compute`). `roles` is [`KnowledgeBase::prepare_roles`].
 ///
-/// Individuals are accepted (see the module documentation) when their types
-/// are EL. Irreflexive, asymmetric and disjoint roles are refused; data properties are not
-/// representable in the knowledge base yet.
+/// Individuals are accepted when their types are EL, and are not a feature here (Pellet's EL
+/// checker does not set it either). Irreflexive, asymmetric and disjoint roles are refused;
+/// data properties are told by [`KnowledgeBase::data_roles`] and refused.
 pub fn el_expressivity<A: ForIRI>(
     kb: &KnowledgeBase<A>,
     roles: &RoleBox,
@@ -211,10 +329,10 @@ pub fn el_expressivity<A: ForIRI>(
     if kb.has_nominal_expressions {
         return Err(NotEl("nominals are not EL".into()));
     }
-    let mut ex = Expressivity {
-        individual: kb.individual_count() > 0,
-        ..Expressivity::default()
-    };
+    if !kb.data_roles.is_empty() {
+        return Err(NotEl("data roles are not EL".into()));
+    }
+    let mut ex = Expressivity::default();
     for assertion in kb.abox.iter() {
         match assertion {
             Assertion::Class { class, .. } => not_el_term(&kb.terms, *class)?,
@@ -227,6 +345,319 @@ pub fn el_expressivity<A: ForIRI>(
     check_tbox(kb, &mut ex)?;
     check_rbox(kb, roles, &mut ex)?;
     Ok(ex)
+}
+
+/// Pellet's `ExpressivityChecker.prepare`: the EL flags if `kb` is EL, else the flags of
+/// [`dl_expressivity`].
+///
+/// One more rule than [`el_expressivity`], which gates the EL classifier and so keeps the
+/// ontologies it can handle: Pellet's EL checker looks at the individuals' types after
+/// normalisation, where an existential restriction is a negation, so an individual with such
+/// a type makes the ontology non-EL here (`ALC...`, not `EL...`).
+pub fn expressivity<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Expressivity {
+    let roles = kb.prepare_roles();
+    el_expressivity(kb, &roles)
+        .ok()
+        .filter(|_| individual_types_are_el(kb))
+        .unwrap_or_else(|| dl_expressivity(kb))
+}
+
+/// Pellet's `ELSyntaxUtils.isEL` of each individual type in its normalised form: names and
+/// conjunctions of them.
+fn individual_types_are_el<A: ForIRI>(kb: &KnowledgeBase<A>) -> bool {
+    fn is_el(n: &Norm) -> bool {
+        match n {
+            Norm::Top | Norm::Bottom | Norm::Class(_) => true,
+            Norm::And(operands) => operands.iter().all(is_el),
+            _ => false,
+        }
+    }
+    kb.abox.iter().all(|a| match a {
+        Assertion::Class { class, .. } => is_el(&Norm::of(&kb.terms, *class)),
+        _ => true,
+    })
+}
+
+/// A term in the form Pellet's `ATermUtils.normalize` gives it, which is the form its
+/// expressivity checker visits: only negation, conjunction, `all` and `min` are left. `Or`
+/// becomes `not(and(not ..))`, `Some` `not(all(r, not ..))` and `Max` `not(min(n+1, ..))`, so
+/// each of them counts as negation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Norm {
+    Top,
+    Bottom,
+    Class(TermId),
+    Nominal(IndividualId),
+    SelfRestriction,
+    Not(Box<Norm>),
+    And(Vec<Norm>),
+    /// `None` for a list of roles, which the checker does not look at.
+    All(Option<RoleExpr>, Box<Norm>),
+    Min(u32, RoleExpr, Box<Norm>),
+}
+
+impl Norm {
+    fn not(inner: Norm) -> Norm {
+        Norm::Not(Box::new(inner)).simplified()
+    }
+
+    /// Pellet `ATermUtils.simplify` for the node at the top (its children are simplified).
+    fn simplified(self) -> Norm {
+        match self {
+            Norm::Not(inner) => match *inner {
+                Norm::Not(twice) => twice.simplified(),
+                Norm::Min(0, ..) => Norm::Bottom,
+                inner => Norm::Not(Box::new(inner)),
+            },
+            Norm::And(conjuncts) => Norm::simplified_and(conjuncts),
+            Norm::All(_, filler) if *filler == Norm::Top => Norm::Top,
+            Norm::Min(0, ..) => Norm::Top,
+            Norm::Min(_, _, filler) if *filler == Norm::Bottom => Norm::Bottom,
+            other => other,
+        }
+    }
+
+    fn simplified_and(conjuncts: Vec<Norm>) -> Norm {
+        let (mut negations, mut set) = (Vec::new(), Vec::new());
+        let mut pending: Vec<Norm> = conjuncts.into_iter().rev().collect();
+        while let Some(c) = pending.pop() {
+            match c {
+                Norm::Top => {}
+                Norm::Bottom => return Norm::Bottom,
+                Norm::And(inner) => pending.extend(inner.into_iter().rev()),
+                Norm::Not(_) => negations.push(c),
+                c if !set.contains(&c) => set.push(c),
+                _ => {}
+            }
+        }
+        if negations
+            .iter()
+            .any(|n| matches!(n, Norm::Not(c) if set.contains(c)))
+        {
+            return Norm::Bottom;
+        }
+        match (set.len(), negations.len()) {
+            (0, 0) => return Norm::Top,
+            (0, 1) => return negations.remove(0),
+            (1, 0) => return set.remove(0),
+            _ => {}
+        }
+        negations.extend(set);
+        Norm::And(negations)
+    }
+
+    /// Pellet `ATermUtils.normalize` of `t`.
+    fn of(terms: &Terms, t: TermId) -> Norm {
+        match terms.get(t) {
+            Term::Top => Norm::Top,
+            Term::Bottom => Norm::Bottom,
+            Term::Class(_) => Norm::Class(t),
+            Term::Nominal(i) => Norm::Nominal(*i),
+            Term::SelfRestriction(_) => Norm::SelfRestriction,
+            Term::Not(x) => Norm::of_not(terms, *x),
+            Term::And(ops) => {
+                Norm::And(ops.iter().map(|&o| Norm::of(terms, o)).collect()).simplified()
+            }
+            // not(and(negation of each operand))
+            Term::Or(ops) => Norm::not(
+                Norm::And(ops.iter().map(|&o| Norm::of_not(terms, o)).collect()).simplified(),
+            ),
+            Term::All(r, f) => Norm::All(Some(*r), Box::new(Norm::of(terms, *f))).simplified(),
+            Term::AllChain(_, f) => Norm::All(None, Box::new(Norm::of(terms, *f))).simplified(),
+            // not(all(r, not f))
+            Term::Some(r, f) => {
+                Norm::not(Norm::All(Some(*r), Box::new(Norm::of_not(terms, *f))).simplified())
+            }
+            Term::Min(n, r, f) => Norm::min(terms, *n, *r, *f),
+            // not(min(n + 1, r, f))
+            Term::Max(n, r, f) => Norm::not(Norm::min(terms, n + 1, *r, *f)),
+        }
+    }
+
+    /// The normal form of `not t`.
+    fn of_not(terms: &Terms, t: TermId) -> Norm {
+        match terms.get(t) {
+            Term::Class(_) => Norm::Not(Box::new(Norm::Class(t))),
+            _ => Norm::not(Norm::of(terms, t)),
+        }
+    }
+
+    fn min(terms: &Terms, n: u32, r: RoleExpr, f: TermId) -> Norm {
+        Norm::Min(n, r, Box::new(Norm::of(terms, f))).simplified()
+    }
+}
+
+/// Pellet's `DLExpressivityChecker.Visitor`.
+struct Visitor<'a> {
+    terms: &'a Terms,
+    data_roles: &'a BTreeSet<RoleId>,
+    ex: &'a mut Expressivity,
+    /// Terms already visited: the flags only grow, so a second visit adds nothing.
+    seen: HashSet<TermId>,
+}
+
+impl<'a> Visitor<'a> {
+    fn new(terms: &'a Terms, data_roles: &'a BTreeSet<RoleId>, ex: &'a mut Expressivity) -> Self {
+        Visitor {
+            terms,
+            data_roles,
+            ex,
+            seen: HashSet::new(),
+        }
+    }
+
+    fn visit(&mut self, t: TermId) {
+        if self.seen.insert(t) {
+            self.walk(&Norm::of(self.terms, t));
+        }
+    }
+
+    /// Pellet `visitRole`: an anonymous inverse is an inverse.
+    fn role(&mut self, r: RoleExpr) {
+        if let RoleExpr::Inverse(id) = r {
+            self.ex.inverse = true;
+            self.ex.anon_inverses.insert(id);
+        }
+    }
+
+    fn walk(&mut self, n: &Norm) {
+        match n {
+            Norm::Top | Norm::Bottom | Norm::Class(_) => {}
+            Norm::Nominal(i) => {
+                self.ex.nominals.insert(*i);
+            }
+            Norm::SelfRestriction => {
+                self.ex.reflexivity = true;
+                self.ex.irreflexivity = true;
+            }
+            Norm::Not(inner) => {
+                self.ex.negation = true;
+                self.walk(inner);
+            }
+            Norm::And(operands) => operands.iter().for_each(|o| self.walk(o)),
+            Norm::All(r, filler) => {
+                self.ex.all_values = true;
+                if let Some(r) = *r {
+                    self.role(r);
+                }
+                self.walk(filler);
+            }
+            Norm::Min(_, r, filler) => {
+                self.role(*r);
+                // A qualified restriction is `cardinality_q`, an unqualified one
+                // `cardinality`; over a data role either is `cardinality_d`.
+                if self.data_roles.contains(&r.role()) {
+                    self.ex.cardinality_d = true;
+                } else if **filler == Norm::Top {
+                    self.ex.cardinality = true;
+                } else {
+                    self.ex.cardinality_q = true;
+                }
+                self.walk(filler);
+            }
+        }
+    }
+}
+
+/// The flags of `kb` as the non-EL checker sets them (Pellet `DLExpressivityChecker.compute`,
+/// after `ExpressivityChecker.prepare` forces `all_values`). Needs the prepared TBox and role
+/// box, so builds them if they are stale.
+pub fn dl_expressivity<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Expressivity {
+    kb.ensure_prepared();
+    let mut ex = Expressivity {
+        all_values: true,
+        individual: kb.individual_count() > 0,
+        ..Expressivity::default()
+    };
+    let class_terms: Vec<TermId> = kb
+        .classes()
+        .filter_map(|(c, _)| kb.terms.find_class(c))
+        .chain([kb.terms.top()])
+        .collect();
+    let user_roles = user_roles(kb);
+    let forced_simple = force_simple(kb, &kb.prepared.as_ref().expect("prepared").roles);
+    let bottom = kb.role_named(BOTTOM_OBJECT_PROPERTY);
+    let prepared = kb.prepared.as_ref().expect("prepared");
+    let roles = &prepared.roles;
+    let mut visitor = Visitor::new(&kb.terms, &kb.data_roles, &mut ex);
+
+    for assertion in kb.abox.iter() {
+        if let Assertion::Class { class, .. } = assertion {
+            visitor.visit(*class);
+        }
+    }
+    // What the tableau adds to a node of each class, and for `Top` the general axioms.
+    for c in class_terms {
+        for t in prepared
+            .unfolder
+            .unfold(visitor.terms, c)
+            .collect::<Vec<_>>()
+        {
+            visitor.visit(t);
+        }
+    }
+    for id in user_roles {
+        let data = kb.data_roles.contains(&id);
+        // A data role has no inverse.
+        let forms: &[RoleExpr] = if data {
+            &[RoleExpr::Named(id)]
+        } else {
+            &[RoleExpr::Named(id), RoleExpr::Inverse(id)]
+        };
+        for &r in forms {
+            let ex = &mut *visitor.ex;
+            if data {
+                ex.datatype = true;
+            }
+            if r.is_inverse() {
+                // A named role below an anonymous inverse (`s <= r-`) is an inverse; so is an
+                // inverse-functional role (its inverse is functional).
+                ex.inverse |= roles
+                    .sub_roles(r)
+                    .iter()
+                    .any(|s| matches!(s, RoleExpr::Named(n) if Some(*n) != bottom));
+                ex.inverse |= roles.is_functional(r);
+            }
+            if roles.is_functional(r) {
+                if data {
+                    ex.functionality_d = true;
+                } else {
+                    ex.functionality = true;
+                }
+            }
+            if !forced_simple.contains(&id) {
+                ex.transitivity |= roles.is_transitive(r);
+                ex.complex_sub_roles |= roles.has_complex_sub_role(r);
+            }
+            ex.reflexivity |= roles.is_reflexive(r);
+            ex.irreflexivity |= roles.is_irreflexive(r);
+            ex.asymmetry |= roles.is_asymmetric(r);
+            ex.disjoint_roles |= !roles.disjoint_roles(r).is_empty();
+            // Pellet puts `owl:bottomObjectProperty` below every role.
+            ex.role_hierarchy = true;
+
+            let top = visitor.terms.top();
+            let (domains, ranges) = (roles.domains(r), roles.ranges(r));
+            if !domains.is_empty() && domains != [top] {
+                visitor.ex.domain = true;
+                domains.iter().for_each(|&d| visitor.visit(d));
+            }
+            if !ranges.is_empty() && ranges != [top] {
+                visitor.ex.range = true;
+                ranges.iter().for_each(|&d| visitor.visit(d));
+            }
+        }
+    }
+    // Ranges the TBox absorbed (`Top subClassOf all(r, C)`) are ranges of `r`.
+    for &(r, c) in &prepared.ranges {
+        if r.is_inverse() {
+            visitor.ex.domain = true;
+        } else {
+            visitor.ex.range = true;
+        }
+        visitor.visit(c);
+    }
+    ex
 }
 
 #[cfg(test)]
@@ -247,7 +678,9 @@ mod tests {
     #[test]
     fn plain_el() {
         let body = "SubClassOf(:A ObjectSomeValuesFrom(:r ObjectIntersectionOf(:B :C)))";
-        assert_eq!(name(body), "EL");
+        // Pellet puts the bottom role under every role, so any role makes a hierarchy.
+        assert_eq!(name(body), "ELH");
+        assert_eq!(name("SubClassOf(:A :B)"), "EL");
         assert!(check(body).unwrap().is_el());
     }
 
@@ -293,10 +726,11 @@ mod tests {
     }
 
     #[test]
-    fn individuals_are_accepted_but_not_pellet_el() {
+    fn individuals_are_not_a_feature_of_an_el_ontology() {
+        // Pellet's EL checker does not set `hasIndividual`, and prints `EL`.
         let ex = check("ClassAssertion(:A :i)").unwrap();
-        assert!(ex.individual && !ex.is_el());
-        assert_eq!(ex.to_string(), "NotEL");
+        assert!(!ex.individual && ex.is_el());
+        assert_eq!(ex.to_string(), "EL");
     }
 
     #[test]
@@ -332,5 +766,139 @@ mod tests {
     fn top_and_bottom_roles_are_not_a_hierarchy() {
         let body = "SubClassOf(:A ObjectSomeValuesFrom(<http://www.w3.org/2002/07/owl#bottomObjectProperty> :B))";
         assert_eq!(name(body), "EL");
+    }
+
+    /// Pellet's DL name for each, from `pellet consistency -v` on the same axioms (gold
+    /// standard build, see docs/gold-standard.md).
+    #[test]
+    fn dl_names_agree_with_pellet() {
+        let cases: &[(&str, &str)] = &[
+        ("ClassAssertion(ObjectSomeValuesFrom(:r :B) :i)", "ALCH"), // x1
+        ("ClassAssertion(ObjectIntersectionOf(:A :B) :i)", "EL"), // x2
+        ("SubClassOf(:A ObjectAllValuesFrom(ObjectInverseOf(:r) :B))", "ALHI"), // all_inv
+        ("AsymmetricObjectProperty(:r)", "ALH"), // asym
+        ("AsymmetricObjectProperty(ObjectInverseOf(:r))", "ALH"), // asym_inv
+        ("SubClassOf(:A ObjectSomeValuesFrom(<http://www.w3.org/2002/07/owl#bottomObjectProperty> :B))", "EL"), // bot_role
+        ("ClassAssertion(ObjectAllValuesFrom(:r :A) :i)", "ALH"), // ca_all
+        ("ClassAssertion(:A :i)\nSubClassOf(:B ObjectOneOf(:i))", "ALO"), // ca_nominal
+        ("ClassAssertion(ObjectUnionOf(:A :B) :i)", "ALC"), // ca_union
+        ("SubObjectPropertyOf(ObjectPropertyChain(:r :s) :t)\nSubClassOf(:A ObjectSomeValuesFrom(:r :B))", "EL+"), // chain_el
+        ("SubObjectPropertyOf(ObjectPropertyChain(:r :s) :t)\nSubClassOf(:A ObjectUnionOf(:B :C))", "SR"), // chain_union
+        ("Declaration(DataProperty(:d))\nFunctionalDataProperty(:d)", "ALH(D)"), // data_func
+        ("Declaration(DataProperty(:d))\nSubClassOf(:A DataMaxCardinality(1 :d <http://www.w3.org/2000/01/rdf-schema#Literal>))", "ALCH(D)"), // data_max1
+        ("Declaration(DataProperty(:d))\nSubClassOf(:A DataMinCardinality(2 :d <http://www.w3.org/2000/01/rdf-schema#Literal>))", "ALH(D)"), // data_min
+        ("DifferentIndividuals(:i :j)", "EL"), // diff
+        ("DisjointObjectProperties(:r :s)", "ALH"), // disj_props
+        ("DisjointClasses(:A :B)", "EL+"), // disjcls
+        ("DisjointClasses(:A :B)\nSubClassOf(:C ObjectAllValuesFrom(:r :A))", "ALCH"), // disjcls_all
+        ("DisjointUnion(:A :B :C)", "ALC"), // disjunion
+        ("ObjectPropertyDomain(:r :A)", "EL+"), // dom_only
+        ("ObjectPropertyDomain(:r :A)\nObjectPropertyRange(:r :B)\nSubClassOf(:A ObjectUnionOf(:B :C))", "ALCH"), // dom_range_union
+        ("EquivalentObjectProperties(:r ObjectInverseOf(:s))", "ALHI"), // eq_inv
+        ("EquivalentObjectProperties(:r :s)", "ELH"), // eqprops
+        ("EquivalentClasses(:A ObjectComplementOf(:B))", "ALC"), // equiv_not
+        ("SubClassOf(:A ObjectExactCardinality(3 :r))", "ALCHN"), // exact
+        ("SubClassOf(:A ObjectExactCardinality(1 :r))", "ALCHN"), // exact1
+        ("SubClassOf(:A ObjectExactCardinality(2 :r :B))", "ALCHQ"), // exactq
+        ("FunctionalObjectProperty(:r)\nSubClassOf(:A ObjectSomeValuesFrom(:r :B))", "ALCHF"), // func_el
+        ("FunctionalObjectProperty(:r)\nInverseFunctionalObjectProperty(:r)", "ALHIF"), // func_inv_both
+        ("FunctionalObjectProperty(:r)\nSubClassOf(:A ObjectUnionOf(:B :C))", "ALCHF"), // func_union
+        ("SubClassOf(ObjectIntersectionOf(:A :B) :C)", "EL"), // gci_and
+        ("SubClassOf(ObjectSomeValuesFrom(:r :A) :C)", "ELH"), // gci_some
+        ("SubClassOf(:A ObjectHasValue(:r :i))", "ALCHO"), // hasvalue
+        ("SubClassOf(:A ObjectHasValue(ObjectInverseOf(:r) :i))", "ALCHOI"), // hasvalue_inv
+        ("InverseObjectProperties(:r :s)\nSubClassOf(:A ObjectSomeValuesFrom(:r :B))", "ALCHI"), // inv_axiom
+        ("SubClassOf(:A ObjectSomeValuesFrom(ObjectInverseOf(:r) :B))", "ALCHI"), // inv_some
+        ("InverseFunctionalObjectProperty(:r)\nSubClassOf(:A ObjectUnionOf(:B :C))", "ALCHIF"), // invfunc
+        ("IrreflexiveObjectProperty(:r)", "ALH"), // irrefl
+        ("SubClassOf(:A ObjectMaxCardinality(0 :r :B))", "ALCHQ"), // max0q
+        ("SubClassOf(:A ObjectMaxCardinality(1 :r))", "ALCHN"), // max1
+        ("SubClassOf(:A ObjectMaxCardinality(2 :r))", "ALCHN"), // max2
+        ("SubClassOf(:A ObjectMinCardinality(1 :r))", "ALHN"), // min1
+        ("SubClassOf(:A ObjectMinCardinality(2 :r))", "ALHN"), // min2
+        ("SubClassOf(ObjectComplementOf(ObjectAllValuesFrom(:r :B)) :A)", "ALCH"), // not_all
+        ("SubClassOf(:A ObjectComplementOf(ObjectMinCardinality(2 :r)))", "ALCHN"), // not_min
+        ("SubClassOf(:A ObjectComplementOf(ObjectSomeValuesFrom(:r :B)))", "ALCH"), // not_some
+        ("Declaration(ObjectProperty(:r))\nSubClassOf(:A :B)", "ELH"), // obj_decl_only
+        ("SubClassOf(:A ObjectOneOf(:i))", "ALO"), // oneof1
+        ("SubClassOf(:A ObjectOneOf(:i :j))", "ALCO"), // oneof2
+        ("SubClassOf(:A ObjectMaxCardinality(1 :r :B))", "ALCHQ"), // qmax1
+        ("SubClassOf(:A ObjectMinCardinality(2 :r :B))", "ALHQ"), // qmin
+        ("ObjectPropertyAssertion(:r :i :j)\nClassAssertion(ObjectComplementOf(:A) :j)", "ALCH"), // ra_only
+        ("SubClassOf(<http://www.w3.org/2002/07/owl#Thing> ObjectAllValuesFrom(:r :A))", "ALH"), // range_all
+        ("ObjectPropertyRange(:r :A)", "EL+"), // range_only
+        ("ReflexiveObjectProperty(:r)", "EL+"), // refl_only
+        ("ReflexiveObjectProperty(:r)\nSubClassOf(:A ObjectUnionOf(:B :C))", "ALCH"), // refl_union
+        ("TransitiveObjectProperty(:r)\nSubClassOf(:A ObjectUnionOf(:B :C))", "SH"), // s
+        ("SameIndividual(:i :j)", "EL"), // same
+        ("SubClassOf(:A ObjectHasSelf(:r))", "ALH"), // self
+        ("TransitiveObjectProperty(:t)\nSubObjectPropertyOf(ObjectPropertyChain(:r :s) :q)\nSubClassOf(:A ObjectMinCardinality(2 :q :B))\nSubClassOf(:B ObjectOneOf(:i))\nSubObjectPropertyOf(:s ObjectInverseOf(:u))\nIrreflexiveObjectProperty(:q)", "ALR+HOIQ"), // sroiq
+        ("SubObjectPropertyOf(:s :r)\nSubClassOf(:A ObjectUnionOf(:B :C))", "ALCH"), // sub_h_union
+        ("SubObjectPropertyOf(:s ObjectInverseOf(:r))\nSubClassOf(:A ObjectUnionOf(:B :C))", "ALCHI"), // sub_inv
+        ("SymmetricObjectProperty(:r)\nSubClassOf(:A ObjectSomeValuesFrom(:r :B))", "ALCHI"), // sym
+        ("SymmetricObjectProperty(:r)\nSubClassOf(:A ObjectUnionOf(:B :C))", "ALCHI"), // sym_union
+        ("SubClassOf(:A ObjectSomeValuesFrom(<http://www.w3.org/2002/07/owl#topObjectProperty> :B))", "EL"), // top_role
+        ("SubClassOf(:A ObjectAllValuesFrom(<http://www.w3.org/2002/07/owl#topObjectProperty> :B))", "AL"), // top_role_all
+        ("TransitiveObjectProperty(:r)\nSubClassOf(:A ObjectAllValuesFrom(:r :B))", "ALR+H"), // trans_all
+        ("TransitiveObjectProperty(ObjectInverseOf(:r))\nSubClassOf(:A ObjectAllValuesFrom(:r :B))", "ALR+H"), // trans_inv_all
+        ("TransitiveObjectProperty(:r)", "ELH"), // trans_only
+        ];
+        for (body, expected) in cases {
+            let kb = load(&parse_ofn(body)).kb;
+            assert_eq!(expressivity(&mut { kb }).to_string(), *expected, "{body}");
+        }
+    }
+
+    #[test]
+    fn the_flags_behind_the_name() {
+        let ex = |body: &str| expressivity(&mut load(&parse_ofn(body)).kb);
+        let e = ex("SubClassOf(:A ObjectOneOf(:i :j))");
+        assert!(e.negation && e.all_values && e.has_nominal() && e.nominals.len() == 2);
+        let e = ex("SubClassOf(:A ObjectAllValuesFrom(ObjectInverseOf(:r) :B))");
+        assert!(e.inverse && e.anon_inverses.len() == 1 && !e.negation);
+        let e = ex("SubClassOf(:A ObjectHasSelf(:r))");
+        assert!(e.reflexivity && e.irreflexivity);
+        let e = ex("InverseFunctionalObjectProperty(:r)");
+        assert!(e.inverse && e.functionality);
+        let e = ex("DisjointObjectProperties(:r :s)");
+        assert!(e.disjoint_roles && !e.individual);
+        let e = ex("ClassAssertion(:A :i)\nSubClassOf(:A ObjectComplementOf(:B))");
+        assert!(e.individual);
+    }
+
+    #[test]
+    fn data_roles_set_the_data_flags() {
+        let ex = |body: &str| expressivity(&mut load(&parse_ofn(body)).kb);
+        let literal = "<http://www.w3.org/2000/01/rdf-schema#Literal>";
+        let e = ex(&format!(
+            "SubClassOf(:A DataMinCardinality(2 :d {literal}))"
+        ));
+        assert!(e.datatype && e.cardinality_d && !e.cardinality);
+        let e = ex("FunctionalDataProperty(:d)");
+        assert!(e.datatype && e.functionality_d && !e.functionality);
+    }
+
+    #[test]
+    fn simple_roles_ignore_their_chains_and_transitivity() {
+        let ex = |body: &str| expressivity(&mut load(&parse_ofn(body)).kb);
+        let e = ex("TransitiveObjectProperty(:q)\nSubClassOf(:A ObjectMinCardinality(2 :q :B))");
+        assert!(!e.transitivity);
+        let e = ex("TransitiveObjectProperty(:q)\nSubClassOf(:A ObjectUnionOf(:B :C))");
+        assert!(e.transitivity);
+    }
+
+    #[test]
+    fn with_term_adds_the_flags_of_a_concept() {
+        let mut kb = load(&parse_ofn("SubClassOf(:A :B)")).kb;
+        let base = expressivity(&mut kb);
+        assert!(base.is_el());
+        let (a, r) = (
+            kb.terms.find_class(crate::terms::ClassId(0)).unwrap(),
+            RoleExpr::Named(crate::terms::RoleId(0)),
+        );
+        let some = kb.terms.some(r.inverse(), a);
+        let with = base.with_term(&kb, some);
+        assert!(with.inverse && with.negation && !with.is_el());
+        assert!(base.is_el(), "the base is unchanged");
     }
 }

@@ -1,7 +1,7 @@
 //! Command line front end, after Pellet's `pellet` script (`cli/`).
 //!
 //! `pellet-rs classify FILE` prints the class hierarchy, `pellet-rs consistency FILE`
-//! says whether the ontology has a model. The EL milestone reasons about EL ontologies
+//! says whether the ontology has a model, `pellet-rs expressivity FILE` prints its DL name. The EL milestone reasons about EL ontologies
 //! only; anything else is declined, not answered.
 //!
 //! Exit codes: 0 success, 1 usage, file or parse error, 2 ontology outside EL,
@@ -14,7 +14,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use pellet::imports::load_with_imports;
 use pellet::reasoner::Ontology;
 use pellet::syntax::{is_incomplete_parse, read_file, Syntax};
-use pellet::{classify, ClassHierarchy};
+use pellet::{classify, expressivity, ClassHierarchy};
 
 #[derive(Parser)]
 #[command(
@@ -38,6 +38,11 @@ enum Command {
     },
     /// Print whether the ontology is consistent
     Consistency {
+        #[command(flatten)]
+        input: Input,
+    },
+    /// Print the DL expressivity of the ontology, as Pellet's `Expressivity: ...` line
+    Expressivity {
         #[command(flatten)]
         input: Input,
     },
@@ -110,6 +115,16 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::Consistency { input } => {
             let consistent = input.classify()?.is_consistent();
             println!("Consistent: {}", if consistent { "Yes" } else { "No" });
+        }
+        Command::Expressivity { input } => {
+            let (ex, warnings) = expressivity(&input.load()?);
+            for w in warnings {
+                eprintln!(
+                    "pellet-rs: not covered by the expressivity: {:?}: {}",
+                    w.kind, w.message
+                );
+            }
+            println!("Expressivity: {ex}");
         }
     }
     Ok(())

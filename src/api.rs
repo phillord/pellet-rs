@@ -17,11 +17,19 @@ use horned_owl::model::{MutableOntology, Ontology};
 use horned_owl::ontology::set::SetOntology;
 
 use crate::el::classifier::{self, Classified, Types};
+use crate::expressivity::{self, Expressivity};
 use crate::kb::abox::Identities;
-use crate::kb::load::load;
+use crate::kb::load::{load, LoadWarning, Loaded};
 use crate::reasoner::{Classification, Unsupported, OWL_NOTHING, OWL_THING};
 use crate::taxonomy::{printer, Taxonomy};
 use crate::terms::{IndividualId, TermId};
+
+/// The expressivity of `ontology` (Pellet's `KnowledgeBase.getExpressivity`), and the axioms
+/// the loader left out, which the flags do not cover.
+pub fn expressivity<A: ForIRI, O: Ontology<A>>(ontology: &O) -> (Expressivity, Vec<LoadWarning>) {
+    let Loaded { mut kb, warnings } = load(ontology);
+    (expressivity::expressivity(&mut kb), warnings)
+}
 
 /// Classify `ontology`: the named classes arranged by entailed subsumption.
 ///

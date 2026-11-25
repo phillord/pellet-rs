@@ -250,8 +250,9 @@ impl<A: ForIRI> Loader<A> {
             }
             // A data property is a role over unconstrained literal nodes (see `data_role`).
             Component::FunctionalDataProperty(p) => {
-                let role = RoleExpr::Named(self.kb.role(&p.0 .0));
-                self.kb.rbox.add(RoleAxiom::Functional(role));
+                let id = self.kb.role(&p.0 .0);
+                self.kb.data_roles.insert(id);
+                self.kb.rbox.add(RoleAxiom::Functional(RoleExpr::Named(id)));
             }
             Component::InverseFunctionalObjectProperty(r) => {
                 let role = self.role_expr(&r.0);
@@ -451,7 +452,9 @@ impl<A: ForIRI> Loader<A> {
     ) -> Result<(RoleExpr, TermId), String> {
         match dr {
             DataRange::Datatype(dt) if dt.0.as_ref() == RDFS_LITERAL => {
-                Ok((RoleExpr::Named(self.kb.role(&dp.0)), self.kb.terms.top()))
+                let id = self.kb.role(&dp.0);
+                self.kb.data_roles.insert(id);
+                Ok((RoleExpr::Named(id), self.kb.terms.top()))
             }
             _ => Err("data ranges wait for the datatype reasoner".into()),
         }

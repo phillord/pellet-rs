@@ -202,6 +202,15 @@ impl Terms {
             .any(|t| matches!(t, Term::Some(RoleExpr::Named(p), _) if *p == r))
     }
 
+    /// The roles of the number restrictions and `ObjectHasSelf` restrictions: ones that must be
+    /// simple in OWL 2 DL.
+    pub fn restricted_roles(&self) -> impl Iterator<Item = RoleId> + '_ {
+        self.terms.iter().filter_map(|t| match t {
+            Term::Min(_, r, _) | Term::Max(_, r, _) | Term::SelfRestriction(r) => Some(r.role()),
+            _ => None,
+        })
+    }
+
     /// Whether some restriction is over an inverse role.
     pub fn has_inverse_roles(&self) -> bool {
         self.summary.inverse_restriction
@@ -359,6 +368,11 @@ impl Terms {
 
     pub fn class(&mut self, c: ClassId) -> TermId {
         self.intern(Term::Class(c))
+    }
+
+    /// The term of named class `c`, if one was interned.
+    pub fn find_class(&self, c: ClassId) -> Option<TermId> {
+        self.index.get(&Term::Class(c)).copied()
     }
 
     pub fn nominal(&mut self, i: IndividualId) -> TermId {

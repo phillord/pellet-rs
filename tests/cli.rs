@@ -263,3 +263,12 @@ fn unreadable_catalog_is_an_error() {
     assert_eq!(o.status.code(), Some(1));
     assert!(stderr(&o).contains("/nonexistent/catalog.xml"));
 }
+
+#[test]
+fn expressivity_prints_the_dl_name() {
+    let o = run(&["expressivity"], &fixture("el.ofn", EL));
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(stdout(&o), "Expressivity: EL+\n");
+    let o = run(&["expressivity"], &fixture("nonel.ofn", NON_EL));
+    assert_eq!(stdout(&o), "Expressivity: ALC\n");
+}

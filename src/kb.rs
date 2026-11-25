@@ -5,7 +5,7 @@
 //! so everything downstream is independent of the IRI representation `A`.
 //! [`load`] fills it from a horned-owl ontology.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::Hash;
 
 use horned_owl::model::{ForIRI, Individual, IRI};
@@ -64,20 +64,23 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// Whether a class expression (not an assertion) mentions an individual,
     /// as `ObjectOneOf` or `ObjectHasValue` do. Neither is EL.
     pub has_nominal_expressions: bool,
+    /// The roles that stand for data properties (loaded as roles over unconstrained literals).
+    /// Only the expressivity checker tells them from object roles.
+    pub data_roles: BTreeSet<RoleId>,
     classes: Interner<IRI<A>>,
     roles: Interner<IRI<A>>,
     individuals: Interner<Individual<A>>,
-    prepared: Option<Prepared>,
+    pub(crate) prepared: Option<Prepared>,
 }
 
 /// What the tableau needs besides the terms, built from the axioms once per KB state.
 #[derive(Debug)]
-struct Prepared {
+pub(crate) struct Prepared {
     /// Number of TBox and role axioms this was built from.
     stamp: (usize, usize),
-    unfolder: Unfolder,
-    roles: RoleBox,
-    ranges: Vec<Range>,
+    pub(crate) unfolder: Unfolder,
+    pub(crate) roles: RoleBox,
+    pub(crate) ranges: Vec<Range>,
     /// How many terms are closed under transitivity for `roles` (see
     /// [`session::is_satisfiable_closed`]).
     chains_closed: usize,
@@ -97,6 +100,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             rbox: RoleAxioms::default(),
             abox: Assertions::default(),
             has_nominal_expressions: false,
+            data_roles: BTreeSet::new(),
             classes: Interner::default(),
             roles: Interner::default(),
             individuals: Interner::default(),
@@ -197,7 +201,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
 
     /// The unfolding TBox and role box for the axioms as they stand, built once and reused until
     /// the axiom counts change (the axiom lists only grow).
-    fn ensure_prepared(&mut self) {
+    pub(crate) fn ensure_prepared(&mut self) {
         let stamp = (self.tbox.len(), self.rbox.len());
         if self.prepared.as_ref().is_none_or(|p| p.stamp != stamp) {
             // Role absorption (Pellet `TgBox.absorbRole`): a general axiom `some(r, ..) and rest
