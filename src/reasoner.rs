@@ -228,15 +228,7 @@ pub struct GoldStandardAdapter {
 
 /// Load `ontology` for the tableau, refusing it if the loader left anything out.
 fn tableau_kb(ontology: &Ontology, options: &Options) -> Result<KnowledgeBase<RcStr>, Unsupported> {
-    let loaded = load(ontology);
-    match loaded.warnings.first() {
-        Some(w) => Err(Unsupported::new(format!("{:?}: {}", w.kind, w.message))),
-        None => {
-            let mut kb = loaded.kb;
-            kb.set_options(options.clone());
-            Ok(kb)
-        }
-    }
+    load(ontology).into_kb(options.clone())
 }
 
 /// The term of the class named `iri`; a class the ontology does not mention is a fresh name.

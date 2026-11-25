@@ -230,12 +230,7 @@ impl<A: ForIRI> Explainer<A> {
         for ac in &self.extra {
             test.insert(ac.clone());
         }
-        let loaded = load(&test);
-        if let Some(w) = loaded.warnings.first() {
-            return Err(Unsupported::new(format!("{:?}: {}", w.kind, w.message)));
-        }
-        let mut kb = loaded.kb;
-        kb.set_options(options);
+        let mut kb = load(&test).into_kb(options)?;
         kb.control().check()?;
         if !kb.is_consistent()? {
             return Ok(true);

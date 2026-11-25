@@ -74,12 +74,7 @@ fn classify_kb<A: ForIRI, O: Ontology<A>>(
     ontology: &O,
     options: Options,
 ) -> Result<(KnowledgeBase<A>, ClassHierarchy<A>), Unsupported> {
-    let loaded = load(ontology);
-    if let Some(w) = loaded.warnings.first() {
-        return Err(Unsupported::new(format!("{:?}: {}", w.kind, w.message)));
-    }
-    let mut kb = loaded.kb;
-    kb.set_options(options);
+    let mut kb = load(ontology).into_kb(options)?;
     kb.control().check()?;
     let classified = if classifier::is_el(&kb) {
         let classified = classifier::classify(&mut kb).map_err(|e| Unsupported::new(e.0))?;

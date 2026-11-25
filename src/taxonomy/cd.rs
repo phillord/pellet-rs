@@ -50,8 +50,7 @@ pub fn classify<A: ForIRI>(
     if !kb.is_consistent()? {
         return Ok(None);
     }
-    let classes: Vec<_> = kb.classes().map(|(c, _)| c).collect();
-    let classes: Vec<_> = classes.into_iter().map(|c| kb.terms.class(c)).collect();
+    let classes = kb.class_terms();
     kb.ensure_prepared();
     let has_inverses = kb.expressivity_for(None).inverse;
     // Pellet `reset`: CD classification needs no general axioms left and no nominals.

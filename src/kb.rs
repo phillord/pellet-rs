@@ -146,6 +146,12 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &self.control
     }
 
+    /// The terms of the named classes, in the order of [`classes`](Self::classes).
+    pub fn class_terms(&mut self) -> Vec<TermId> {
+        let ids: Vec<_> = self.classes().map(|(c, _)| c).collect();
+        ids.into_iter().map(|c| self.terms.class(c)).collect()
+    }
+
     /// Id of the named class `iri`, registering it if new. `owl:Thing` and
     /// `owl:Nothing` are not classes here; the loader maps them to `Top` and
     /// `Bottom`.

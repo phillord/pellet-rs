@@ -157,8 +157,7 @@ fn the_taxonomy_is_the_tableau_subsumption() {
             continue;
         };
         placed += 1;
-        let ids: Vec<_> = kb.classes().map(|(c, _)| c).collect();
-        let classes: Vec<_> = ids.into_iter().map(|c| kb.terms.class(c)).collect();
+        let classes = kb.class_terms();
         for &a in &classes {
             for &b in &classes {
                 let want = kb.is_subclass_of(a, b).unwrap();
@@ -189,8 +188,7 @@ fn absorbed_axioms_are_told_subsumers() {
         ..Default::default()
     });
     let plain = classify(&mut kb).unwrap().unwrap();
-    let ids: Vec<_> = kb.classes().map(|(c, _)| c).collect();
-    let classes: Vec<_> = ids.iter().map(|&c| kb.terms.class(c)).collect();
+    let classes = kb.class_terms();
     for a in &classes {
         for b in &classes {
             assert_eq!(cd.is_sub_node_of(a, b), plain.is_sub_node_of(a, b));
@@ -207,8 +205,7 @@ fn cd_supers_lists_a_node_once() {
         "SubClassOf(:D1 :D2) SubClassOf(:D2 ObjectUnionOf(:D1 :D3)) SubClassOf(:D3 :D1) \
                      SubClassOf(:C :D1) SubClassOf(:C :D2)",
     );
-    let classes: Vec<_> = kb.classes().map(|(c, _)| c).collect();
-    let classes: Vec<_> = classes.into_iter().map(|c| kb.terms.class(c)).collect();
+    let classes = kb.class_terms();
     kb.ensure_prepared();
     let c = *classes
         .iter()
@@ -248,8 +245,7 @@ fn cd_classification_agrees_with_the_plain_one() {
             ..Default::default()
         });
         let plain = classify(&mut kb).unwrap().unwrap();
-        let ids: Vec<_> = kb.classes().map(|(c, _)| c).collect();
-        let classes: Vec<_> = ids.iter().map(|&c| kb.terms.class(c)).collect();
+        let classes = kb.class_terms();
         for a in &classes {
             for b in &classes {
                 assert_eq!(

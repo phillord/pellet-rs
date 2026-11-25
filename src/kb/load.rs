@@ -20,6 +20,8 @@ use horned_owl::model::{
 use super::abox::Assertion;
 use super::rbox::RoleAxiom;
 use super::KnowledgeBase;
+use crate::options::Options;
+use crate::reasoner::Unsupported;
 use crate::rules::{explain_not_usable, Arg, Atom, Rule};
 use crate::tbox::Axiom;
 use crate::terms::{IndividualId, RoleExpr, TermId};
@@ -119,6 +121,19 @@ pub struct LoadWarning {
 pub struct Loaded<A: ForIRI> {
     pub kb: KnowledgeBase<A>,
     pub warnings: Vec<LoadWarning>,
+}
+
+impl<A: ForIRI> Loaded<A> {
+    /// The knowledge base set up with `options`, or [`Unsupported`] if the loader left anything
+    /// out.
+    pub fn into_kb(self, options: Options) -> Result<KnowledgeBase<A>, Unsupported> {
+        if let Some(w) = self.warnings.first() {
+            return Err(Unsupported::new(format!("{:?}: {}", w.kind, w.message)));
+        }
+        let mut kb = self.kb;
+        kb.set_options(options);
+        Ok(kb)
+    }
 }
 
 /// Load `ontology` into a fresh knowledge base.
