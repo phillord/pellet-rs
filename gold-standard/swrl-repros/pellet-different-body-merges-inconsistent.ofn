@@ -1,0 +1,8 @@
+Prefix(:=<http://example.org/rs#>)
+Ontology(<http://example.org/rs>
+ClassAssertion(:C4 :i0)
+ClassAssertion(:C2 :i2)
+ObjectPropertyAssertion(:r1 :i3 :i3)
+DLSafeRule(Body(ObjectPropertyAtom(:r1 Variable(:y) :i1)) Head())
+DLSafeRule(Body(ClassAtom(:C2 Variable(:y)) DifferentIndividualsAtom(Variable(:x) Variable(:z)) ClassAtom(:C4 Variable(:z))) Head())
+)

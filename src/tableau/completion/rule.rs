@@ -14,6 +14,7 @@ pub mod min;
 pub mod nominal;
 pub mod role_properties;
 pub mod some_values;
+pub mod swrl;
 pub mod unfolding;
 
 use crate::tableau::completion::strategy::Completion;

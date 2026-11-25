@@ -1,0 +1,6 @@
+Prefix(:=<http://example.org/swrl#>)
+Ontology(<http://example.org/swrl>
+ObjectPropertyAssertion(:r :a :b)
+SameIndividual(:a :b)
+DLSafeRule(Body(ObjectPropertyAtom(:r Variable(:x) Variable(:y))) Head(DifferentIndividualsAtom(Variable(:x) Variable(:y))))
+)

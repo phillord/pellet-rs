@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/swrl#>)
+Ontology(<http://example.org/swrl>
+EquivalentClasses(:D ObjectIntersectionOf(:A :B))
+ClassAssertion(:A :a)
+ClassAssertion(:B :a)
+ClassAssertion(:C :a)
+DisjointClasses(:C :E)
+DLSafeRule(Body(ClassAtom(:D Variable(:x))) Head(ClassAtom(:E Variable(:x))))
+)

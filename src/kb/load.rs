@@ -4,20 +4,23 @@
 //! `SubClassOf`, `EquivalentClasses`, `DisjointClasses` and `DisjointUnion` are
 //! loaded, as are the role and individual axioms EL needs (role hierarchy and
 //! chains, transitive, reflexive and functional roles, domain and range, class and role
-//! assertions, same and different individuals); everything else is looked up in [`coverage`], the explicit matrix
+//! assertions, same and different individuals) and DL-safe SWRL rules (see [`crate::rules`]; one with an
+//! atom the engine lacks is declined with a warning); everything else is looked up in [`coverage`], the explicit matrix
 //! over every [`ComponentKind`]. A component that is not loaded is either
 //! recorded as a [`LoadWarning`] or, for annotations and ontology metadata with
 //! no logical content, deliberately ignored. Nothing is dropped silently.
 
 use horned_owl::model::{
-    AnnotatedComponent, ClassExpression, Component, ComponentKind, DataProperty, DataRange,
-    DeclareClass, DeclareDataProperty, DeclareNamedIndividual, DeclareObjectProperty, ForIRI,
-    Individual, Kinded, ObjectPropertyExpression, Ontology, SubObjectPropertyExpression,
+    AnnotatedComponent, Atom as SwrlAtom, ClassExpression, Component, ComponentKind, DataProperty,
+    DataRange, DeclareClass, DeclareDataProperty, DeclareNamedIndividual, DeclareObjectProperty,
+    ForIRI, IArgument, Individual, Kinded, ObjectPropertyExpression, Ontology,
+    SubObjectPropertyExpression, IRI,
 };
 
 use super::abox::Assertion;
 use super::rbox::RoleAxiom;
 use super::KnowledgeBase;
+use crate::rules::{explain_not_usable, Arg, Atom, Rule};
 use crate::tbox::Axiom;
 use crate::terms::{IndividualId, RoleExpr, TermId};
 
@@ -67,7 +70,8 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         | SameIndividual
         | DifferentIndividuals
         | ClassAssertion
-        | ObjectPropertyAssertion => Loaded,
+        | ObjectPropertyAssertion
+        | Rule => Loaded,
 
         OntologyID
         | DocIRI
@@ -100,8 +104,6 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         | DatatypeDefinition
         | DataPropertyAssertion
         | NegativeDataPropertyAssertion => Deferred(DATA),
-
-        Rule => Deferred("SWRL rules wait for the DL phase"),
     }
 }
 
@@ -344,12 +346,85 @@ impl<A: ForIRI> Loader<A> {
                     self.kb.abox.add(Assertion::Different(ids));
                 }
             }
+            Component::Rule(rule) => self.rule(&rule.head, &rule.body),
             _ => match coverage(kind) {
                 Coverage::Deferred(why) => self.warn(kind, format!("not loaded: {why}")),
                 Coverage::Ignored(_) => {}
                 Coverage::Loaded => unreachable!("{kind:?} is marked Loaded but has no arm"),
             },
         }
+    }
+
+    /// A DL-safe rule (Pellet `PelletVisitor.visit(SWRLRule)`). A rule with an atom or a
+    /// variable the engine does not handle is recorded as unsupported, with a warning.
+    fn rule(&mut self, head: &[SwrlAtom<A>], body: &[SwrlAtom<A>]) {
+        let mut vars: Vec<IRI<A>> = Vec::new();
+        let translated = (|| {
+            let mut atoms = |list: &[SwrlAtom<A>]| -> Result<Vec<Atom>, String> {
+                list.iter().map(|a| self.rule_atom(a, &mut vars)).collect()
+            };
+            let body = atoms(body)?;
+            Ok::<_, String>((body, atoms(head)?))
+        })();
+        let rule = translated.map(|(body, head)| Rule {
+            body,
+            head,
+            vars: vars.len(),
+        });
+        match rule {
+            Ok(rule) => match explain_not_usable(&rule) {
+                None => self.kb.rules.add(rule),
+                Some(why) => self.decline_rule(why),
+            },
+            Err(why) => self.decline_rule(why),
+        }
+    }
+
+    fn decline_rule(&mut self, why: String) {
+        self.warn(ComponentKind::Rule, format!("rule declined: {why}"));
+        self.kb.rules.add_unsupported(why);
+    }
+
+    fn rule_atom(&mut self, atom: &SwrlAtom<A>, vars: &mut Vec<IRI<A>>) -> Result<Atom, String> {
+        let mut arg = |a: &IArgument<A>, kb: &mut KnowledgeBase<A>| match a {
+            IArgument::Individual(i) => Arg::Individual(kb.individual(i)),
+            IArgument::Variable(v) => {
+                let n = vars.iter().position(|w| *w == v.0).unwrap_or_else(|| {
+                    vars.push(v.0.clone());
+                    vars.len() - 1
+                });
+                Arg::Var(n)
+            }
+        };
+        Ok(match atom {
+            SwrlAtom::ClassAtom { pred, arg: a } => {
+                let class = self.class_expression(pred)?;
+                Atom::Class {
+                    class,
+                    arg: arg(a, &mut self.kb),
+                }
+            }
+            SwrlAtom::ObjectPropertyAtom { pred, args } => Atom::Role {
+                role: self.role_expr(pred),
+                from: arg(&args.0, &mut self.kb),
+                to: arg(&args.1, &mut self.kb),
+            },
+            SwrlAtom::SameIndividualAtom(a, b) => {
+                Atom::Same(arg(a, &mut self.kb), arg(b, &mut self.kb))
+            }
+            SwrlAtom::DifferentIndividualsAtom(a, b) => {
+                Atom::Different(arg(a, &mut self.kb), arg(b, &mut self.kb))
+            }
+            SwrlAtom::DataPropertyAtom { .. } => {
+                return Err("data property atoms need the datatype reasoner in rules".into())
+            }
+            SwrlAtom::DataRangeAtom { .. } => {
+                return Err("data range atoms need the datatype reasoner in rules".into())
+            }
+            SwrlAtom::BuiltInAtom { pred, .. } => {
+                return Err(format!("built-in atom {pred:?} is not supported"))
+            }
+        })
     }
 
     fn add_disjoint(&mut self, mut ts: Vec<TermId>) {
@@ -1049,7 +1124,7 @@ mod tests {
             .iter()
             .filter(|&&k| coverage(k) == Coverage::Loaded)
             .collect();
-        assert_eq!(loaded.len(), 30);
+        assert_eq!(loaded.len(), 31);
         let ignored = kinds
             .iter()
             .filter(|&&k| matches!(coverage(k), Coverage::Ignored(_)))

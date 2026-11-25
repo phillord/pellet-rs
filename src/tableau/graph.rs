@@ -469,6 +469,12 @@ impl Graph {
         self.trail.push(undo);
     }
 
+    /// A counter that grows with every change to the graph (and every restore) except a rule
+    /// cursor: unchanged means the graph is as it was.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
     /// Whether nothing blocking can see has changed since `n`'s blocked flag was last marked
     /// as up to date with [`Graph::mark_blocking_checked`].
     pub fn blocking_is_current(&self, n: NodeId) -> bool {

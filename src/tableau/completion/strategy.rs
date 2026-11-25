@@ -16,7 +16,7 @@ use crate::tableau::blocking::Blocking;
 use crate::tableau::branch::{Branch, DisjunctStats};
 use crate::tableau::completion::caching::Caching;
 use crate::tableau::completion::rule::{
-    all_values, choose, disjunction, guess, max, min, nominal, role_properties, some_values,
+    all_values, choose, disjunction, guess, max, min, nominal, role_properties, some_values, swrl,
     unfolding,
 };
 use crate::tableau::depset::DepSet;
@@ -74,6 +74,9 @@ pub struct Completion<'a> {
     /// Whether the guess rule is on (Pellet adds it when the KB has a qualified number
     /// restriction).
     guesses: bool,
+    /// The SWRL rules, and how many individuals they range over (see `rule::swrl`).
+    pub(super) rules: Vec<swrl::CompiledRule>,
+    pub(super) individual_count: usize,
 }
 
 impl<'a> Completion<'a> {
@@ -100,12 +103,21 @@ impl<'a> Completion<'a> {
             caching: None,
             control: None,
             guesses: terms.number_restrictions().1,
+            rules: Vec::new(),
+            individual_count: 0,
         }
     }
 
     /// Stop when `control` says so (see [`Self::complete`]).
     pub fn with_control(mut self, control: &'a Control) -> Self {
         self.control = Some(control);
+        self
+    }
+
+    /// Apply `rules` to the `individuals` of the knowledge base whenever the nodes are saturated.
+    pub fn with_rules(mut self, rules: Vec<swrl::CompiledRule>, individuals: usize) -> Self {
+        self.rules = rules;
+        self.individual_count = individuals;
         self
     }
 
@@ -360,6 +372,24 @@ impl<'a> Completion<'a> {
             // Pellet stops here, but a node dropped as blocked, or left behind by a requeued
             // parent, may have work after all (its blocker was itself blocked since).
             self.queue = self.nodes_with_work();
+            if self.queue.is_empty() && self.has_swrl_rules() {
+                // The nodes are saturated: the rules may give them more to do (Pellet runs
+                // them whenever a sweep changes nothing).
+                if self.apply_swrl_rules() {
+                    if self.is_closed() {
+                        if let Some(control) = self.control {
+                            control.backtracked();
+                        }
+                        if !self.backtrack() {
+                            return Ok(false);
+                        }
+                        self.graph.clear_clash();
+                    }
+                    self.queue = self.nodes_with_work();
+                    // What the rules did may need the rules again, after the nodes.
+                    continue;
+                }
+            }
             if self.queue.is_empty() {
                 self.cache_satisfiable_concepts();
                 return Ok(true);

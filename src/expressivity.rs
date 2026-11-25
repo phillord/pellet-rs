@@ -329,6 +329,9 @@ pub fn el_expressivity<A: ForIRI>(
     if kb.has_nominal_expressions {
         return Err(NotEl("nominals are not EL".into()));
     }
+    if !kb.rules.is_empty() {
+        return Err(NotEl("rules are not EL".into()));
+    }
     if !kb.data_roles.is_empty() {
         return Err(NotEl("data roles are not EL".into()));
     }

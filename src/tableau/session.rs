@@ -6,9 +6,10 @@ use crate::kb::abox::{Assertion, Assertions};
 use crate::kb::rbox::RoleBox;
 use crate::options::Control;
 use crate::reasoner::Unsupported;
+use crate::rules::Rule;
 use crate::tableau::cache::{key_of, CachedNode, ConceptCache, Safety};
 use crate::tableau::completion::caching::Caching;
-use crate::tableau::completion::rule::all_values;
+use crate::tableau::completion::rule::{all_values, swrl};
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::Graph;
@@ -62,6 +63,8 @@ pub struct Individuals<'a> {
     pub absorbed: &'a [(IndividualId, TermId)],
     /// One more class assertion, for an instance check.
     pub extra: Option<(IndividualId, TermId)>,
+    /// The DL-safe rules to apply to the individuals.
+    pub rules: &'a [Rule],
 }
 
 impl Individuals<'_> {
@@ -96,6 +99,10 @@ pub fn run(
     if let Some(control) = control {
         control.test_started()?;
     }
+    let rules = test
+        .individuals
+        .map(|i| swrl::compile(terms, test.unfolder, test.roles, i.rules, i.count))
+        .unwrap_or_default();
     all_values::close_under_chains(terms, test.roles, closed)?;
     intern_complements(terms);
     let classes = prepare_individuals(terms, test.roles, test.individuals);
@@ -131,6 +138,7 @@ pub fn run(
         completion.add_type(root, concept, DepSet::independent());
     }
     if let Some(individuals) = test.individuals {
+        completion = completion.with_rules(rules, individuals.count);
         load_individuals(&mut completion, individuals, &classes);
     }
     let satisfiable = completion.complete()?;
@@ -990,6 +998,7 @@ mod tests {
             assertions: &abox,
             absorbed: &absorbed.individuals,
             extra: None,
+            rules: &[],
         };
         let concept = concept.map(|c| f.t.nnf(c));
         let test = Test {

@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Random ontologies with DL-safe SWRL rules, for cross-checking the rules against Pellet (TASK-33).
+
+usage: random_swrl.py OUTDIR [COUNT] [SEED] [MODE]
+MODE is `plain` (default), `nominal` or `multihead` (rules with two head atoms). Writes OUTDIR/swrl-NNN.ofn (`nominal-NNN` with MODE
+nominal): classes C0..C4, simple roles r0, r1, a transitive role t, individuals i0..i3,
+a few TBox, role and ABox axioms (including defined classes, so that some class atoms are not
+primitive) and one to three rules. Rule atoms are named or complex class atoms, role atoms
+over r0, r1 and t (never inverted: Pellet drops those), differentFrom in bodies and sameAs,
+differentFrom, roles and classes in heads, with individuals as arguments now and then. Head
+variables are always in the body. The cross-check (`sat_crosscheck.sh OUTDIR`) compares
+consistency and the unsatisfiable classes; with MODE nominal the ontology also has a nominal,
+so Pellet applies the rules to concept satisfiability as well.
+"""
+import os
+import random
+import sys
+
+out = sys.argv[1]
+count = int(sys.argv[2]) if len(sys.argv) > 2 else 100
+rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+mode = sys.argv[4] if len(sys.argv) > 4 else "plain"
+os.makedirs(out, exist_ok=True)
+
+CLASSES = [f":C{i}" for i in range(5)]
+ROLES = [":r0", ":r1", ":t"]
+INDS = [f":i{i}" for i in range(4)]
+VARS = ["x", "y", "z"]
+
+
+def cls(depth=0):
+    r = rng.random()
+    if depth > 1 or r < 0.55:
+        return rng.choice(CLASSES)
+    if r < 0.7:
+        return f"ObjectComplementOf({cls(depth + 1)})"
+    if r < 0.8:
+        return f"ObjectIntersectionOf({cls(depth + 1)} {cls(depth + 1)})"
+    if r < 0.88:
+        return f"ObjectUnionOf({cls(depth + 1)} {cls(depth + 1)})"
+    if r < 0.96:
+        return f"ObjectSomeValuesFrom({rng.choice(ROLES)} {cls(depth + 1)})"
+    return f"ObjectAllValuesFrom({rng.choice(ROLES)} {cls(depth + 1)})"
+
+
+def iarg(vars_):
+    if rng.random() < 0.15:
+        return rng.choice(INDS)
+    return f"Variable(:{rng.choice(vars_)})"
+
+
+def pair(vars_, constants=True):
+    """Two different arguments. Pellet misjoins an atom that repeats a variable (`differentFrom(x, x)`
+    fires for any asserted difference, and two `r(x, x)` atoms match one reflexive edge), so the
+    generator never repeats one; the repros are in `swrl-repros/`."""
+    while True:
+        a, b = iarg(vars_), iarg(vars_)
+        if a != b and (constants or "Variable" in a + b):
+            return a, b
+
+
+def body_atom(vars_):
+    r = rng.random()
+    if r < 0.45:
+        return f"ClassAtom({rng.choice(CLASSES)} {iarg(vars_)})"
+    if r < 0.55:
+        return f"ClassAtom({cls(1)} {iarg(vars_)})"
+    if r < 0.9:
+        return "ObjectPropertyAtom(%s %s %s)" % ((rng.choice(ROLES),) + pair(vars_))
+    # Pellet ignores an individual argument of differentFrom in a body (any asserted difference
+    # matches), so a body atom has variables only.
+    return "DifferentIndividualsAtom(%s %s)" % pair(vars_, constants=False)
+
+
+def head_atom(vars_):
+    r = rng.random()
+    if r < 0.5:
+        return f"ClassAtom({rng.choice(CLASSES) if rng.random() < 0.8 else cls(1)} {iarg(vars_)})"
+    if r < 0.75:
+        return "ObjectPropertyAtom(%s %s %s)" % ((rng.choice(ROLES[:2]),) + pair(vars_))
+    if r < 0.88:
+        return "SameIndividualAtom(%s %s)" % pair(vars_)
+    return "DifferentIndividualsAtom(%s %s)" % pair(vars_)
+
+
+def rule():
+    body = [body_atom(VARS) for _ in range(rng.randint(1, 3))]
+    used = {v for a in body for v in VARS if f"Variable(:{v})" in a}
+    if not used:
+        body.append(f"ClassAtom({rng.choice(CLASSES)} Variable(:x))")
+        used = {"x"}
+    # A rule with two head atoms is a conjunction; Pellet turns it into a weaker disjunction when
+    # the body is not all known, so only MODE multihead has them.
+    heads = [0, 1, 1, 1, 2] if mode == "multihead" else [0, 1, 1, 1]
+    head = [head_atom(sorted(used)) for _ in range(rng.choice(heads))]
+    return f"DLSafeRule(Body({' '.join(body)}) Head({' '.join(head)}))"
+
+
+def axioms():
+    ax = []
+    for _ in range(rng.randint(1, 4)):
+        k = rng.random()
+        if k < 0.5:
+            ax.append(f"SubClassOf({cls()} {cls()})")
+        elif k < 0.7:
+            a, b = rng.sample(CLASSES, 2)
+            ax.append(f"DisjointClasses({a} {b})")
+        elif k < 0.85:
+            ax.append(f"EquivalentClasses({rng.choice(CLASSES)} {cls()})")
+        else:
+            ax.append(f"SubClassOf({rng.choice(CLASSES)} ObjectSomeValuesFrom({rng.choice(ROLES)} {rng.choice(CLASSES)}))")
+    if rng.random() < 0.3:
+        ax.append("SubObjectPropertyOf(:r0 :r1)")
+    if rng.random() < 0.15:
+        ax.append("FunctionalObjectProperty(:r1)")
+    ax.append("TransitiveObjectProperty(:t)")
+    if mode == "nominal":
+        ax.append(f"SubClassOf({rng.choice(CLASSES)} ObjectOneOf({rng.choice(INDS)}))")
+    for _ in range(rng.randint(2, 6)):
+        k = rng.random()
+        if k < 0.5:
+            ax.append(f"ClassAssertion({cls(1)} {rng.choice(INDS)})")
+        elif k < 0.9:
+            ax.append(f"ObjectPropertyAssertion({rng.choice(ROLES)} {rng.choice(INDS)} {rng.choice(INDS)})")
+        elif k < 0.95:
+            ax.append(f"DifferentIndividuals({' '.join(rng.sample(INDS, 2))})")
+        else:
+            ax.append(f"SameIndividual({' '.join(rng.sample(INDS, 2))})")
+    for _ in range(rng.randint(1, 3)):
+        ax.append(rule())
+    return ax
+
+
+prefix = "swrl" if mode == "plain" else mode
+for n in range(count):
+    decl = [f"Declaration(Class({c}))" for c in CLASSES]
+    decl += [f"Declaration(ObjectProperty({r}))" for r in ROLES]
+    decl += [f"Declaration(NamedIndividual({i}))" for i in INDS]
+    body = "\n".join(decl + axioms())
+    with open(os.path.join(out, f"{prefix}-{n:03d}.ofn"), "w") as f:
+        f.write(f"Prefix(:=<http://example.org/rs#>)\nOntology(<http://example.org/rs>\n{body}\n)\n")

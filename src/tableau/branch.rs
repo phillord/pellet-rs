@@ -8,7 +8,8 @@
 //! disjunction `not C or C` at a neighbour), the max branch, whose alternatives are the
 //! merges of two neighbours, and the guess branch, whose alternatives are how many nominal
 //! neighbours a nominal has (Pellet's `IndividualBranch` is only their common base; the nominal
-//! rule merges without a choice).
+//! rule merges without a choice), and the rule branch, whose alternatives are the atoms of a SWRL
+//! rule instance.
 //!
 //! The kinds differ in how an alternative is tried (modules [`disjunction`] and [`max`]); the
 //! bookkeeping of which one is next, why the ones before failed, and how the clash of an
@@ -17,14 +18,16 @@
 use std::collections::VecDeque;
 
 use crate::tableau::clash::Clash;
+use crate::tableau::completion::rule::swrl::Alternative;
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::{Mark, NodeId, Restore};
-use crate::terms::{RoleExpr, TermId};
+use crate::terms::{IndividualId, RoleExpr, TermId};
 
 mod disjunction;
 mod guess;
 mod max;
+mod rule;
 
 pub use disjunction::{DisjunctStats, StatsKey};
 
@@ -74,6 +77,15 @@ enum Kind {
         filler: TermId,
         min: u32,
         max: u32,
+    },
+    /// An instance of a SWRL rule that is not satisfied: each alternative negates one of the
+    /// body atoms that do not hold, or asserts the head (Pellet `RuleBranch`).
+    Rule {
+        /// The node a clash of the choice is attached to.
+        node: NodeId,
+        rule: usize,
+        binding: Vec<IndividualId>,
+        alternatives: Vec<Alternative>,
     },
 }
 
@@ -158,6 +170,26 @@ impl Branch {
         Self::new(number, mark, term_ds, tries, kind)
     }
 
+    /// A branch over the alternatives of the instance of rule number `rule` at `binding`, which
+    /// depends on `term_ds`.
+    pub fn rule(
+        number: u32,
+        mark: Mark,
+        node: NodeId,
+        instance: (usize, Vec<IndividualId>, Vec<Alternative>),
+        term_ds: DepSet,
+    ) -> Self {
+        let (rule, binding, alternatives) = instance;
+        let tries = alternatives.len();
+        let kind = Kind::Rule {
+            node,
+            rule,
+            binding,
+            alternatives,
+        };
+        Self::new(number, mark, term_ds, tries, kind)
+    }
+
     /// The branch with the queue of nodes to expand at the time it opened.
     pub fn with_pending(mut self, pending: VecDeque<NodeId>) -> Self {
         self.pending = pending;
@@ -179,9 +211,10 @@ impl Branch {
     /// The node the choice is about.
     fn node(&self) -> NodeId {
         match &self.kind {
-            Kind::Disjunction { node, .. } | Kind::Max { node, .. } | Kind::Guess { node, .. } => {
-                *node
-            }
+            Kind::Disjunction { node, .. }
+            | Kind::Max { node, .. }
+            | Kind::Guess { node, .. }
+            | Kind::Rule { node, .. } => *node,
         }
     }
 
@@ -245,6 +278,7 @@ impl Completion<'_> {
                 Kind::Disjunction { .. } => self.try_disjuncts(index),
                 Kind::Max { .. } => self.try_merges(index),
                 Kind::Guess { .. } => self.try_guesses(index),
+                Kind::Rule { .. } => self.try_rule_alternatives(index),
             }
         } else if self.is_closed() {
             let combined = branch.combined_clash.clone();

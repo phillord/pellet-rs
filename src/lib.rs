@@ -14,6 +14,7 @@ pub mod kb;
 pub mod options;
 pub mod properties;
 pub mod reasoner;
+pub mod rules;
 pub mod syntax;
 pub mod tableau;
 pub mod taxonomy;

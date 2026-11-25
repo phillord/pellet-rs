@@ -13,6 +13,7 @@ use horned_owl::model::{ForIRI, Individual, IRI};
 use crate::expressivity::{self, Expressivity};
 use crate::options::{Control, Options};
 use crate::reasoner::Unsupported;
+use crate::rules::Rules;
 use crate::tableau::cache::{self, ConceptCache, Safety};
 use crate::tableau::session::{self, Caches, Individuals, Test};
 use crate::taxonomy::Bool;
@@ -65,6 +66,8 @@ pub struct KnowledgeBase<A: ForIRI> {
     pub tbox: Axioms,
     pub rbox: RoleAxioms,
     pub abox: Assertions,
+    /// The DL-safe SWRL rules.
+    pub rules: Rules,
     /// Whether a class expression (not an assertion) mentions an individual,
     /// as `ObjectOneOf` or `ObjectHasValue` do. Neither is EL.
     pub has_nominal_expressions: bool,
@@ -121,6 +124,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             tbox: Axioms::default(),
             rbox: RoleAxioms::default(),
             abox: Assertions::default(),
+            rules: Rules::default(),
             has_nominal_expressions: false,
             data_roles: BTreeSet::new(),
             declared_data_roles: BTreeSet::new(),
@@ -287,6 +291,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// [`Self::is_satisfiable`]; `cache_model` is whether to look the concept up in the cache
     /// and cache its pseudo-model (Pellet `ABox.isSatisfiable(c, cacheModel)`).
     fn satisfiable(&mut self, c: TermId, cache_model: bool) -> Result<bool, Unsupported> {
+        self.check_rules_supported()?;
         self.ensure_prepared();
         let c = self.terms.nnf(c);
         let safety = self.cache_safety(c);
@@ -302,6 +307,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             assertions: &self.abox,
             absorbed: &p.absorbed,
             extra: None,
+            rules: self.rules.usable(),
         });
         let test = Test {
             unfolder: &p.unfolder,
@@ -317,6 +323,15 @@ impl<A: ForIRI> KnowledgeBase<A> {
             caches,
             Some(&self.control),
         )
+    }
+
+    /// `Err` if a rule was declined at load time: an answer would ignore it (Pellet ignores a
+    /// rule it cannot use; the port says so instead).
+    fn check_rules_supported(&self) -> Result<(), Unsupported> {
+        match self.rules.unsupported().first() {
+            Some(why) => Err(Unsupported::new(format!("SWRL rule declined: {why}"))),
+            None => Ok(()),
+        }
     }
 
     /// Whether the caches may be used, once the KB is prepared. Not with nominals (the models
@@ -393,11 +408,12 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         extra: Option<(IndividualId, TermId)>,
     ) -> Result<bool, Unsupported> {
+        self.check_rules_supported()?;
         let linked = self
             .abox
             .iter()
             .any(|a| matches!(a, Assertion::Role { .. } | Assertion::Same(..)));
-        if linked || self.has_nominal_expressions {
+        if linked || self.has_nominal_expressions || !self.rules.usable().is_empty() {
             return self.is_consistent_tableau(extra);
         }
         let mut types: HashMap<IndividualId, Vec<TermId>> = HashMap::new();
@@ -437,6 +453,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             assertions: &self.abox,
             absorbed: &p.absorbed,
             extra,
+            rules: self.rules.usable(),
         };
         let test = Test {
             unfolder: &p.unfolder,

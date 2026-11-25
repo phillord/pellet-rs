@@ -1,0 +1,6 @@
+Prefix(:=<http://example.org/rs#>)
+Ontology(<http://example.org/rs>
+DifferentIndividuals(:b :c)
+ClassAssertion(ObjectComplementOf(:E) :b)
+DLSafeRule(Body(DifferentIndividualsAtom(:a Variable(:y))) Head(ClassAtom(:E Variable(:y))))
+)

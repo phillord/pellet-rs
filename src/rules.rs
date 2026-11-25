@@ -1,0 +1,161 @@
+//! DL-safe SWRL rules: the model (Pellet `rules/model`) and the usability filter
+//! (`UsableRuleFilter`).
+//!
+//! A rule is a body and a head of atoms over variables and named individuals. DL-safe means the
+//! variables range over the named individuals only, so a rule is the set of its ground
+//! instances, one for each assignment of individuals to its variables. The engine that applies
+//! them lives in the tableau (`tableau::completion::rule::swrl`); this module only holds what
+//! the loader produced.
+//!
+//! Atoms Pellet supports and this port does not yet are declined, not ignored: the rule is
+//! recorded in [`Rules::unsupported`] with the reason and the knowledge base refuses every
+//! reasoning task that would have needed it (see section 22 of `docs/architecture.md`).
+
+use crate::terms::{IndividualId, RoleExpr, TermId};
+
+/// An argument of an atom: a variable of the rule (numbered from 0) or a named individual.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Arg {
+    Var(usize),
+    Individual(IndividualId),
+}
+
+/// A rule atom over individuals (Pellet `RuleAtom` without the data and built-in atoms).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Atom {
+    /// `class(arg)`; `class` is any class expression (Pellet `ClassAtom`).
+    Class { class: TermId, arg: Arg },
+    /// `role(from, to)` (Pellet `IndividualPropertyAtom`).
+    Role { role: RoleExpr, from: Arg, to: Arg },
+    /// `sameAs(a, b)` (Pellet `SameIndividualAtom`); only in a head.
+    Same(Arg, Arg),
+    /// `differentFrom(a, b)` (Pellet `DifferentIndividualsAtom`).
+    Different(Arg, Arg),
+}
+
+impl Atom {
+    /// The arguments of the atom, in order.
+    pub fn args(&self) -> [Option<Arg>; 2] {
+        match *self {
+            Atom::Class { arg, .. } => [Some(arg), None],
+            Atom::Role { from, to, .. } => [Some(from), Some(to)],
+            Atom::Same(a, b) | Atom::Different(a, b) => [Some(a), Some(b)],
+        }
+    }
+
+    /// The variables of the atom.
+    pub fn vars(&self) -> impl Iterator<Item = usize> {
+        self.args().into_iter().flatten().filter_map(|a| match a {
+            Arg::Var(v) => Some(v),
+            Arg::Individual(_) => None,
+        })
+    }
+}
+
+/// `body -> head`: every instance whose body atoms hold makes all the head atoms hold. An
+/// empty head is `false`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub body: Vec<Atom>,
+    pub head: Vec<Atom>,
+    /// How many variables the rule has.
+    pub vars: usize,
+}
+
+/// The rules of a knowledge base.
+#[derive(Clone, Debug, Default)]
+pub struct Rules {
+    usable: Vec<Rule>,
+    unsupported: Vec<String>,
+}
+
+impl Rules {
+    pub fn add(&mut self, rule: Rule) {
+        self.usable.push(rule);
+    }
+
+    /// Record a rule the port declines, and why.
+    pub fn add_unsupported(&mut self, reason: String) {
+        self.unsupported.push(reason);
+    }
+
+    /// The rules the engine applies.
+    pub fn usable(&self) -> &[Rule] {
+        &self.usable
+    }
+
+    /// Why each declined rule was.
+    pub fn unsupported(&self) -> &[String] {
+        &self.unsupported
+    }
+
+    /// Whether the knowledge base has no rule at all, usable or not.
+    pub fn is_empty(&self) -> bool {
+        self.usable.is_empty() && self.unsupported.is_empty()
+    }
+}
+
+/// Pellet's `UsableRuleFilter.explainNotUsable` for the atoms this model has: why `rule`
+/// cannot be used, or `None`. Pellet ignores such a rule with a log warning; the port declines.
+pub fn explain_not_usable(rule: &Rule) -> Option<String> {
+    if rule.body.iter().any(|a| matches!(a, Atom::Same(..))) {
+        return Some(
+            "a SameIndividual atom in a rule body is not supported (Pellet ignores the rule)"
+                .into(),
+        );
+    }
+    let in_body = |v: usize| rule.body.iter().any(|a| a.vars().any(|w| w == v));
+    if rule.head.iter().any(|a| !a.vars().all(in_body)) {
+        return Some(
+            "a head atom has a variable that is not in the body (the rule is not DL-safe)".into(),
+        );
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terms::{ClassId, Terms};
+
+    fn class_atom(v: usize) -> Atom {
+        let mut t = Terms::new();
+        Atom::Class {
+            class: t.class(ClassId(0)),
+            arg: Arg::Var(v),
+        }
+    }
+
+    #[test]
+    fn a_head_variable_must_be_in_the_body() {
+        let ok = Rule {
+            body: vec![class_atom(0)],
+            head: vec![class_atom(0)],
+            vars: 1,
+        };
+        assert_eq!(explain_not_usable(&ok), None);
+        let unsafe_rule = Rule {
+            body: vec![class_atom(0)],
+            head: vec![class_atom(1)],
+            vars: 2,
+        };
+        assert!(explain_not_usable(&unsafe_rule).is_some());
+    }
+
+    #[test]
+    fn same_individual_is_a_head_atom_only() {
+        let same = Atom::Same(Arg::Var(0), Arg::Var(0));
+        let in_body = Rule {
+            body: vec![class_atom(0), same],
+            head: vec![],
+            vars: 1,
+        };
+        assert!(explain_not_usable(&in_body).is_some());
+        let in_head = Rule {
+            body: vec![class_atom(0)],
+            head: vec![same],
+            vars: 1,
+        };
+        assert_eq!(explain_not_usable(&in_head), None);
+    }
+}

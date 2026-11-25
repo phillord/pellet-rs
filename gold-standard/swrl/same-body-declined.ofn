@@ -1,0 +1,5 @@
+Prefix(:=<http://example.org/swrl#>)
+Ontology(<http://example.org/swrl>
+ClassAssertion(:A :a)
+DLSafeRule(Body(ClassAtom(:A Variable(:x)) SameIndividualAtom(Variable(:x) Variable(:y))) Head(ClassAtom(:B Variable(:x))))
+)

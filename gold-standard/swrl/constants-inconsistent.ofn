@@ -1,0 +1,7 @@
+Prefix(:=<http://example.org/swrl#>)
+Ontology(<http://example.org/swrl>
+ClassAssertion(:A :a)
+ClassAssertion(:C :b)
+DisjointClasses(:B :C)
+DLSafeRule(Body(ClassAtom(:A Variable(:x))) Head(ClassAtom(:B :b)))
+)
