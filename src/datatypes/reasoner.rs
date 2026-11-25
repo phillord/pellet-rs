@@ -12,7 +12,10 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use num_bigint::BigInt;
+
 use super::boolean::XsdBoolean;
+use super::real::{self, NumericType, Shape};
 use super::text::{PlainText, Undefined};
 use super::{DataExpr, DatatypeError, Range, Restricted, UndefinedDatatypeHandling, Value};
 use crate::terms::{DatatypeId, Literal};
@@ -58,6 +61,14 @@ pub struct DatatypeReasoner {
     undefined: UndefinedDatatypeHandling,
 }
 
+impl std::fmt::Debug for DatatypeReasoner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DatatypeReasoner")
+            .field("datatypes", &self.iris)
+            .finish()
+    }
+}
+
 impl Default for DatatypeReasoner {
     fn default() -> Self {
         Self::new()
@@ -80,7 +91,34 @@ impl DatatypeReasoner {
         r.add(RDF_PLAIN_LITERAL, Entry::Core(Arc::new(text(true))));
         r.add(XSD_STRING, Entry::Core(Arc::new(text(false))));
         r.add(XSD_BOOLEAN, Entry::Core(Arc::new(XsdBoolean(boolean))));
+        r.add_numbers();
         r
+    }
+
+    /// The numeric datatypes, which share the primitive datatype `owl:real`.
+    fn add_numbers(&mut self) {
+        let primitive = DatatypeId(self.entries.len() as u32);
+        let number = |r: &mut Self, iri: &str, shape: Shape| {
+            let name = DatatypeId(r.entries.len() as u32);
+            let ty = NumericType {
+                primitive,
+                name,
+                shape,
+            };
+            r.add(iri, Entry::Core(Arc::new(ty)));
+        };
+        number(self, real::OWL_REAL, Shape::Real);
+        number(self, real::OWL_RATIONAL, Shape::Rational);
+        number(self, real::XSD_DECIMAL, Shape::Decimal);
+        number(self, real::XSD_INTEGER, Shape::Integer(None, None));
+        for (local, lo, hi) in real::DERIVED_INTEGERS {
+            let shape = Shape::Integer(lo.map(BigInt::from), hi.map(BigInt::from));
+            number(
+                self,
+                &format!("http://www.w3.org/2001/XMLSchema#{local}"),
+                shape,
+            );
+        }
     }
 
     pub fn with_undefined_handling(mut self, handling: UndefinedDatatypeHandling) -> Self {

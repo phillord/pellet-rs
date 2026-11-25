@@ -10,12 +10,15 @@
 use rustc_hash::FxHashSet as HashSet;
 use std::collections::VecDeque;
 
+use crate::datatypes::DatatypeReasoner;
 use crate::expressivity::Expressivity;
 use crate::kb::rbox::RoleBox;
-use crate::options::{Control, Interruption};
+use crate::options::Control;
+use crate::reasoner::Unsupported;
 use crate::tableau::blocking::Blocking;
 use crate::tableau::branch::{Branch, DisjunctStats};
 use crate::tableau::completion::caching::Caching;
+use crate::tableau::completion::data;
 use crate::tableau::completion::rule::{
     all_values, choose, disjunction, guess, max, min, nominal, role_properties, some_values, swrl,
     unfolding,
@@ -78,6 +81,13 @@ pub struct Completion<'a> {
     /// The SWRL rules, and how many individuals they range over (see `rule::swrl`).
     pub(super) rules: Vec<swrl::CompiledRule>,
     pub(super) individual_count: usize,
+    /// The datatype reasoner, for the literal nodes (see `data`).
+    pub(super) datatypes: &'a DatatypeReasoner,
+    /// Whether the data cardinality rule is on (Pellet `USE_FULL_DATATYPE_REASONING` and a KB
+    /// with data cardinalities, user defined datatypes or keys).
+    pub(super) data_cardinality: bool,
+    /// Why the datatype reasoner could not decide, which ends the run.
+    pub(super) failure: Option<Unsupported>,
 }
 
 impl<'a> Completion<'a> {
@@ -108,12 +118,24 @@ impl<'a> Completion<'a> {
             guesses: expressivity.cardinality_q,
             rules: Vec::new(),
             individual_count: 0,
+            datatypes: data::default_reasoner(),
+            data_cardinality: expressivity.user_defined_datatype
+                || expressivity.cardinality_d
+                || expressivity.keys,
+            failure: None,
         }
+    }
+
+    /// Use `datatypes` for the literals.
+    pub fn with_datatypes(mut self, datatypes: &'a DatatypeReasoner) -> Self {
+        self.datatypes = datatypes;
+        self
     }
 
     /// Stop when `control` says so (see [`Self::complete`]).
     pub fn with_control(mut self, control: &'a Control) -> Self {
         self.control = Some(control);
+        self.data_cardinality &= control.options().full_datatype_reasoning;
         self
     }
 
@@ -210,6 +232,9 @@ impl<'a> Completion<'a> {
             .add_type(self.terms, self.roles, node, concept, ds)
         {
             self.on_new_type(node, concept);
+            if self.graph.node(node).is_literal() {
+                self.check_literal(node);
+            }
         }
     }
 
@@ -335,7 +360,7 @@ impl<'a> Completion<'a> {
     /// Run the rules to completion. True if a clash-free graph was built, false if every
     /// clash is unavoidable (Pellet `EmptySRIQStrategy.complete`). `Err` if the control stopped
     /// the run first.
-    pub fn complete(&mut self) -> Result<bool, Interruption> {
+    pub fn complete(&mut self) -> Result<bool, Unsupported> {
         self.queue = self
             .graph
             .node_ids()
@@ -356,6 +381,9 @@ impl<'a> Completion<'a> {
                     control.node_expanding()?;
                 }
                 self.expand(x);
+                if let Some(failure) = self.failure.take() {
+                    return Err(failure);
+                }
                 if self.is_closed() {
                     if let Some(control) = self.control {
                         control.backtracked();
@@ -471,7 +499,7 @@ impl<'a> Completion<'a> {
             if self.can_apply(x, &ATOMIC) {
                 continue;
             }
-            if !self.apply_rules(&[choose::apply, max::apply], x) {
+            if !self.apply_rules(&[choose::apply, max::apply, data::apply], x) {
                 return;
             }
             if !self.can_apply(x, &CREATING) {

@@ -2,6 +2,7 @@
 //! with the strategy choice of `KnowledgeBase.chooseStrategy` reduced to the only strategy so
 //! far).
 
+use crate::datatypes::DatatypeReasoner;
 use crate::expressivity::Expressivity;
 use crate::kb::abox::{Assertion, Assertions};
 use crate::kb::rbox::RoleBox;
@@ -40,6 +41,7 @@ pub fn is_satisfiable(
         unfolder,
         roles,
         ranges,
+        datatypes: &DatatypeReasoner::new(),
         concept: Some(concept),
         individuals: None,
     };
@@ -85,6 +87,8 @@ pub struct Test<'a> {
     pub unfolder: &'a Unfolder,
     pub roles: &'a RoleBox,
     pub ranges: &'a [Range],
+    /// The datatype reasoner, for the literal nodes of data properties.
+    pub datatypes: &'a DatatypeReasoner,
     /// A concept to be satisfied by a node of its own; none for a consistency check.
     pub concept: Option<TermId>,
     pub individuals: Option<&'a Individuals<'a>>,
@@ -150,7 +154,8 @@ pub fn run(
         test.unfolder,
         test.roles,
         test.ranges,
-    );
+    )
+    .with_datatypes(test.datatypes);
     if let Some(control) = control {
         completion = completion.with_control(control);
     }
@@ -266,6 +271,12 @@ fn load_individuals(
             Assertion::Role { role, from, to } => {
                 let (from, to) = (node(c, *from), node(c, *to));
                 c.add_edge(from, *role, to, independent());
+            }
+            Assertion::Data { role, from, value } => {
+                let from = node(c, *from);
+                if let Some(literal) = c.valued_literal(*value, from) {
+                    c.add_edge(from, *role, literal, independent());
+                }
             }
             Assertion::Class { .. } | Assertion::Same(..) => {}
         }
@@ -1040,6 +1051,7 @@ mod tests {
             unfolder: &u,
             roles: &roles,
             ranges: &absorbed.ranges,
+            datatypes: &DatatypeReasoner::new(),
             concept,
             individuals: Some(&individuals),
         };

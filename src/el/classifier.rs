@@ -84,7 +84,8 @@ fn abox_axioms<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Axioms {
                 }
             }
             Assertion::Same(a, b) => Axiom::EquivalentClasses(terms.nominal(a), terms.nominal(b)),
-            Assertion::Different(_) => continue,
+            // A data role is never EL.
+            Assertion::Different(_) | Assertion::Data { .. } => continue,
         });
     }
     axioms

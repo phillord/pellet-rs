@@ -19,6 +19,13 @@ pub enum Assertion {
         from: IndividualId,
         to: IndividualId,
     },
+    /// `from role value`: the individual has the literal as a value of the data property; `value`
+    /// is the `DataValue` term of the literal.
+    Data {
+        role: RoleExpr,
+        from: IndividualId,
+        value: TermId,
+    },
     /// A pair; `SameIndividual(a1..an)` is stored as `n - 1` adjacent pairs.
     Same(IndividualId, IndividualId),
     /// Pairwise different, at least two members.

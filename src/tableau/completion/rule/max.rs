@@ -117,8 +117,8 @@ fn find_merge_nodes(
     let mut ds = DepSet::empty();
     for (i, &y) in neighbors.iter().enumerate() {
         for &x in &neighbors[i + 1..] {
-            if let Some(difference) = graph.node(y).difference_dependency(x) {
-                ds = ds.union(difference);
+            if let Some(difference) = graph.difference_dependency(y, x) {
+                ds = ds.union(&difference);
             } else if graph.node(x).nominal_level() < graph.node(y).nominal_level() {
                 pairs.push((y, x));
             } else if graph.node(y).is_nominal() || graph.has_successor(y, node) {
@@ -185,9 +185,9 @@ fn merge_neighbors(
             continue;
         }
         *ds = ds.union(&edge_and_filler_ds(c, e, next, filler));
-        if let Some(difference) = c.graph().node(next).difference_dependency(head) {
+        if let Some(difference) = c.graph().difference_dependency(next, head) {
             *ds = ds
-                .union(difference)
+                .union(&difference)
                 .union(&filler_ds(c, head, filler))
                 .union(&filler_ds(c, next, filler));
             let kind = if c.roles().is_functional(role) {

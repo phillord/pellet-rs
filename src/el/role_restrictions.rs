@@ -28,7 +28,8 @@ impl RoleRestrictionCache {
             if let Some(d) = Self::conjoin(terms, roles.domains(r)) {
                 cache.domains.insert(r, d);
             }
-            if let Some(d) = Self::conjoin(terms, roles.ranges(r)) {
+            // The range of a data property is a data range, which has no members to classify.
+            if let Some(d) = Self::conjoin(terms, roles.ranges(r)).filter(|_| !roles.is_data(r)) {
                 cache.ranges.insert(r, d);
             }
         }

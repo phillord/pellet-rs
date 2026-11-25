@@ -4,8 +4,8 @@
 //! The tree successors are the only nodes it creates here. With `max(1, r)` at the node, or a
 //! functional `r`, an existing neighbour is reused rather than a second one created and merged
 //! later; for a functional role that includes a neighbour over a functional super-role. With a
-//! nominal as the filler the neighbour is the node of the individual. Not covered: datatype
-//! roles.
+//! nominal as the filler the neighbour is the node of the individual. Over a data role the
+//! neighbour is a literal node, the one of the value for a data value (see `completion::data`).
 
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
@@ -32,14 +32,22 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
     // (the safety condition of the SHOIQ algorithm).
     let safe = c.graph().node(x).is_blockable();
     let graph = c.graph();
-    let found = graph
-        .r_neighbors(c.roles(), x, role)
-        .into_iter()
-        .any(|y| graph.node(y).has_type(filler) && (safe || !c.blocking().is_blocked(graph, y)));
+    let found = graph.r_neighbors(c.roles(), x, role).into_iter().any(|y| {
+        graph.node(y).has_type(filler)
+            && (safe || graph.node(y).is_literal() || !c.blocking().is_blocked(graph, y))
+    });
     if found {
         return;
     }
     let mut ds = ds;
+    let data = c.roles().is_data(role);
+    // `some(r, value)` over a data role: the literal of the value.
+    if data && matches!(c.terms().get(filler), Term::DataValue(_)) {
+        if let Some(y) = c.valued_literal(filler, x) {
+            c.add_edge(x, role, y, ds);
+        }
+        return;
+    }
     // `some(r, {o})`: the neighbour is the node of `o` itself, not a new one.
     if let Term::Nominal(individual) = *c.terms().get(filler) {
         let mut y = c.individual_node(individual, filler);
@@ -64,6 +72,7 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
     }
     let (y, ds) = match reused {
         Some((y, edge_ds)) => (y, ds.union(&edge_ds)),
+        None if data => (c.add_fresh_literal(ds.clone()), ds),
         None => (c.add_fresh_individual(x, ds.clone()), ds),
     };
     c.add_type(y, filler, ds.clone());

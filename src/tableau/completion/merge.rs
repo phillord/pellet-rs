@@ -48,7 +48,7 @@ impl Completion<'_> {
 
     /// False if `y` and `z` are the same already or different, which is a clash.
     fn merge_is_needed(&mut self, y: NodeId, z: NodeId, ds: &DepSet) -> bool {
-        if let Some(difference) = self.graph().node(y).difference_dependency(z) {
+        if let Some(difference) = self.graph().difference_dependency(y, z) {
             let clash_ds = difference.union(ds);
             self.graph_mut().set_clash(Clash::nominal(y, clash_ds, z));
             false

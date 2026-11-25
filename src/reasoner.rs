@@ -516,7 +516,7 @@ mod tests {
         assert_eq!(r.is_subclass_of(&o, &iri("D"), &iri("A")), Ok(false));
         assert_eq!(r.is_unsatisfiable(&o, &iri("E")), Ok(true));
         assert_eq!(r.is_unsatisfiable(&o, &iri("A")), Ok(false));
-        // Role assertions tie the individuals together (TASK-19); data ranges are still declined.
+        // Role assertions tie the individuals together (TASK-19); datatypes the reasoner lacks are declined.
         let i = parse_ofn("ObjectPropertyAssertion(:r :i :j) SubClassOf(:A ObjectUnionOf(:B :C))");
         assert_eq!(r.is_consistent(&i), Ok(true));
         let clash = parse_ofn(
@@ -525,7 +525,7 @@ mod tests {
         );
         assert_eq!(r.is_consistent(&clash), Ok(false));
         let d = parse_ofn(
-            "SubClassOf(:A DataSomeValuesFrom(:p <http://www.w3.org/2001/XMLSchema#byte>))",
+            "SubClassOf(:A DataSomeValuesFrom(:p <http://www.w3.org/2001/XMLSchema#float>))",
         );
         assert!(r.is_consistent(&d).is_err());
     }
@@ -601,8 +601,8 @@ mod tests {
 
     #[test]
     fn pellet_declines_what_neither_classifier_handles() {
-        // data ranges the tableau has no rules for
-        let body = "SubClassOf(:A DataSomeValuesFrom(:d DataOneOf(\"x\")))";
+        // a datatype the datatype reasoner does not have
+        let body = "SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#float>))";
         assert!(pellet(body).is_err(), "{body}");
     }
 

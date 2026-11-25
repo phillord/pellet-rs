@@ -13,8 +13,8 @@
 use horned_owl::model::{
     AnnotatedComponent, Atom as SwrlAtom, ClassExpression, Component, ComponentKind, DataProperty,
     DataRange, DeclareClass, DeclareDataProperty, DeclareNamedIndividual, DeclareObjectProperty,
-    ForIRI, IArgument, Individual, Kinded, ObjectPropertyExpression, Ontology,
-    SubObjectPropertyExpression, IRI,
+    ForIRI, IArgument, Individual, Kinded, Literal as OwlLiteral, ObjectPropertyExpression,
+    Ontology, SubObjectPropertyExpression, IRI,
 };
 
 use std::collections::HashSet;
@@ -22,13 +22,15 @@ use std::collections::HashSet;
 use super::abox::Assertion;
 use super::rbox::RoleAxiom;
 use super::KnowledgeBase;
+use crate::datatypes::{DataExpr, RDF_PLAIN_LITERAL, XSD_STRING};
 use crate::options::Options;
 use crate::reasoner::Unsupported;
 use crate::rules::{explain_not_usable, Arg, Atom, Rule};
 use crate::tbox::Axiom;
-use crate::terms::{IndividualId, RoleExpr, TermId};
+use crate::terms::{DatatypeId, Facet, IndividualId, Literal, RoleExpr, TermId};
 
 const RDFS_LITERAL: &str = "http://www.w3.org/2000/01/rdf-schema#Literal";
+const TOP_DATA_PROPERTY: &str = "http://www.w3.org/2002/07/owl#topDataProperty";
 
 /// What the loader does with a kind of component.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,8 +49,7 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
     use ComponentKind::*;
     use Coverage::*;
     const ABOX: &str = "individual axioms beyond EL wait for the DL phase";
-    const DATA: &str =
-        "data ranges and data assertions wait for the data rules of the tableau (TASK-70)";
+    const DATA: &str = "defined datatypes are not loaded yet";
     match kind {
         DeclareClass
         | DeclareObjectProperty
@@ -100,14 +101,14 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         | SubDataPropertyOf
         | EquivalentDataProperties
         | DisjointDataProperties
-        | DataPropertyDomain => Loaded,
+        | DataPropertyDomain
+        | DataPropertyRange
+        | DataPropertyAssertion
+        | NegativeDataPropertyAssertion => Loaded,
 
         NegativeObjectPropertyAssertion | HasKey => Deferred(ABOX),
 
-        DataPropertyRange
-        | DatatypeDefinition
-        | DataPropertyAssertion
-        | NegativeDataPropertyAssertion => Deferred(DATA),
+        DatatypeDefinition => Deferred(DATA),
     }
 }
 
@@ -147,6 +148,7 @@ pub fn class_term<A: ForIRI>(
     let mut loader = Loader {
         kb: std::mem::take(kb),
         warnings: Vec::new(),
+        top_data_property: false,
     };
     let term = loader.class_expression(class);
     *kb = loader.kb;
@@ -158,6 +160,7 @@ pub fn load<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Loaded<A> {
     let mut loader = Loader {
         kb: KnowledgeBase::new(),
         warnings: Vec::new(),
+        top_data_property: false,
     };
     // An ontology is a set, so its iteration order is hash order and differs from run to run.
     // Term ids are handed out in order of first appearance and some results (role chain prefix
@@ -176,6 +179,8 @@ pub fn load<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Loaded<A> {
 struct Loader<A: ForIRI> {
     kb: KnowledgeBase<A>,
     warnings: Vec<LoadWarning>,
+    /// The component being loaded used `owl:topDataProperty`.
+    top_data_property: bool,
 }
 
 impl<A: ForIRI> Loader<A> {
@@ -187,6 +192,14 @@ impl<A: ForIRI> Loader<A> {
     }
 
     fn component(&mut self, ac: &AnnotatedComponent<A>) {
+        self.load_component(ac);
+        // It relates every individual to every literal, which no finite set of edges does.
+        if std::mem::take(&mut self.top_data_property) {
+            self.warn(ac.component.kind(), "owl:topDataProperty is not supported");
+        }
+    }
+
+    fn load_component(&mut self, ac: &AnnotatedComponent<A>) {
         let kind = ac.component.kind();
         match &ac.component {
             Component::DeclareClass(DeclareClass(c)) => {
@@ -206,6 +219,11 @@ impl<A: ForIRI> Loader<A> {
             // Data properties are roles over unconstrained literals (see `data_role`), so their
             // hierarchy is the object role machinery.
             Component::SubDataPropertyOf(ax) => {
+                // Everything is below the top data property.
+                if ax.sup.0.as_ref() == TOP_DATA_PROPERTY {
+                    self.data_property(&ax.sub);
+                    return;
+                }
                 let (sub, sup) = (self.data_property(&ax.sub), self.data_property(&ax.sup));
                 self.kb.rbox.add(RoleAxiom::SubRole { sub, sup });
             }
@@ -221,6 +239,34 @@ impl<A: ForIRI> Loader<A> {
                 let role = self.data_property(&ax.dp);
                 if let Some(ts) = self.terms(kind, [&ax.ce]) {
                     self.kb.rbox.add(RoleAxiom::Domain { role, class: ts[0] });
+                }
+            }
+            Component::DataPropertyRange(ax) => {
+                let role = self.data_property(&ax.dp);
+                match self.data_range(&ax.dr) {
+                    Ok(class) => self.kb.rbox.add(RoleAxiom::Range { role, class }),
+                    Err(why) => self.warn(kind, format!("axiom skipped: {why}")),
+                }
+            }
+            Component::DataPropertyAssertion(ax) => {
+                let role = self.data_property(&ax.dp);
+                let from = self.kb.individual(&ax.from);
+                match self.data_value(&ax.to) {
+                    Ok(value) => self.kb.abox.add(Assertion::Data { role, from, value }),
+                    Err(why) => self.warn(kind, format!("axiom skipped: {why}")),
+                }
+            }
+            // `from : not(some(p, {value}))`, as Pellet adds it.
+            Component::NegativeDataPropertyAssertion(ax) => {
+                let role = self.data_property(&ax.dp);
+                let individual = self.kb.individual(&ax.from);
+                match self.data_value(&ax.to) {
+                    Ok(value) => {
+                        let has = self.kb.terms.some(role, value);
+                        let class = self.kb.terms.not(has);
+                        self.kb.abox.add(Assertion::Class { individual, class });
+                    }
+                    Err(why) => self.warn(kind, format!("axiom skipped: {why}")),
                 }
             }
             Component::DeclareNamedIndividual(DeclareNamedIndividual(i)) => {
@@ -543,6 +589,7 @@ impl<A: ForIRI> Loader<A> {
 
     /// The role of a data property used by an axiom (which makes it a data role).
     fn data_property(&mut self, dp: &DataProperty<A>) -> RoleExpr {
+        self.top_data_property |= dp.0.as_ref() == TOP_DATA_PROPERTY;
         let id = self.kb.role(&dp.0);
         self.kb.data_roles.insert(id);
         RoleExpr::Named(id)
@@ -623,8 +670,18 @@ impl<A: ForIRI> Loader<A> {
                 let (r, f) = self.data_role(dp, dr)?;
                 self.exact(*n, r, f)
             }
-            DataSomeValuesFrom { .. } | DataAllValuesFrom { .. } | DataHasValue { .. } => {
-                return Err("data restrictions wait for the DL phase".into())
+            DataSomeValuesFrom { dp, dr } => {
+                let (r, f) = self.data_role(dp, dr)?;
+                self.kb.terms.some(r, f)
+            }
+            DataAllValuesFrom { dp, dr } => {
+                let (r, f) = self.data_role(dp, dr)?;
+                self.kb.terms.all(r, f)
+            }
+            DataHasValue { dp, l } => {
+                let r = self.data_property(dp);
+                let v = self.data_value(l)?;
+                self.kb.terms.some(r, v)
             }
         })
     }
@@ -634,23 +691,132 @@ impl<A: ForIRI> Loader<A> {
         self.kb.terms.and([lo, hi])
     }
 
-    /// A data property restricted only by `rdfs:Literal` is a role whose successors are
-    /// unconstrained literal nodes: there are infinitely many distinct values and nothing
-    /// to clash on, so the object-role rules are sound and complete for it. Any other data
-    /// range needs the tableau data rules (TASK-70) and is refused.
+    /// The role of a data property and the term of the data range that restricts it.
     fn data_role(
         &mut self,
         dp: &DataProperty<A>,
         dr: &DataRange<A>,
     ) -> Result<(RoleExpr, TermId), String> {
-        match dr {
-            DataRange::Datatype(dt) if dt.0.as_ref() == RDFS_LITERAL => {
-                let id = self.kb.role(&dp.0);
-                self.kb.data_roles.insert(id);
-                Ok((RoleExpr::Named(id), self.kb.terms.top()))
-            }
-            _ => Err("data ranges wait for the datatype reasoner".into()),
+        self.kb.has_data_restrictions = true;
+        let range = self.data_range(dr)?;
+        Ok((self.data_property(dp), range))
+    }
+
+    /// The term of a data range, `Err` if the datatype reasoner cannot evaluate it. Datatypes
+    /// the reasoner does not know are not guessed at (Pellet treats them as infinite sets of
+    /// strings): the axiom is declined.
+    fn data_range(&mut self, dr: &DataRange<A>) -> Result<TermId, String> {
+        let term = self.data_range_term(dr)?;
+        // Evaluate it once, so a facet that does not apply is found here and not in a test.
+        let expr = DataExpr::from_term(&self.kb.terms, term).map_err(|e| e.to_string())?;
+        self.kb
+            .datatypes
+            .is_satisfiable(&[expr])
+            .map_err(|e| format!("data range not supported: {e}"))?;
+        if term != self.kb.terms.top() {
+            self.kb.has_data_ranges = true;
         }
+        Ok(term)
+    }
+
+    fn data_range_term(&mut self, dr: &DataRange<A>) -> Result<TermId, String> {
+        Ok(match dr {
+            DataRange::Datatype(dt) => {
+                if dt.0.as_ref() == RDFS_LITERAL {
+                    self.kb.terms.top()
+                } else {
+                    let id = self.datatype(dt.0.as_ref())?;
+                    self.kb.terms.datatype(id)
+                }
+            }
+            DataRange::DataIntersectionOf(ops) => {
+                let ts = self.data_ranges(ops)?;
+                self.kb.terms.and(ts)
+            }
+            DataRange::DataUnionOf(ops) => {
+                let ts = self.data_ranges(ops)?;
+                self.kb.terms.or(ts)
+            }
+            DataRange::DataComplementOf(r) => {
+                let t = self.data_range_term(r)?;
+                self.kb.terms.not(t)
+            }
+            DataRange::DataOneOf(literals) => {
+                let literals = literals
+                    .iter()
+                    .map(|l| self.literal(l))
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.kb.terms.data_one_of(literals)
+            }
+            DataRange::DatatypeRestriction(dt, facets) => {
+                let base = self.datatype(dt.0.as_ref())?;
+                let facets = facets
+                    .iter()
+                    .map(|f| {
+                        Ok(Facet {
+                            iri: <horned_owl::vocab::Facet as AsRef<str>>::as_ref(&f.f).into(),
+                            value: self.literal(&f.l)?,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                self.kb.terms.restricted_datatype(base, facets)
+            }
+        })
+    }
+
+    fn data_ranges(&mut self, ops: &[DataRange<A>]) -> Result<Vec<TermId>, String> {
+        ops.iter().map(|o| self.data_range_term(o)).collect()
+    }
+
+    /// The id of a datatype the reasoner knows.
+    fn datatype(&mut self, iri: &str) -> Result<DatatypeId, String> {
+        match self.kb.datatypes.lookup(iri) {
+            Some(id) if self.kb.datatypes.is_defined(id) => {
+                self.kb.terms.set_datatype_name(id, iri);
+                Ok(id)
+            }
+            _ => Err(format!("datatype {iri} is not supported")),
+        }
+    }
+
+    /// A literal of a datatype the reasoner knows, valid for it.
+    fn literal(&mut self, l: &OwlLiteral<A>) -> Result<Literal, String> {
+        let literal = match l {
+            OwlLiteral::Simple { literal } => Literal {
+                lexical: literal.as_str().into(),
+                lang: "".into(),
+                datatype: self.datatype(XSD_STRING)?,
+            },
+            OwlLiteral::Language { literal, lang } => Literal {
+                lexical: literal.as_str().into(),
+                lang: lang.to_lowercase().into(),
+                datatype: self.datatype(RDF_PLAIN_LITERAL)?,
+            },
+            OwlLiteral::Datatype {
+                literal,
+                datatype_iri,
+            } => Literal {
+                lexical: literal.as_str().into(),
+                lang: "".into(),
+                datatype: self.datatype(datatype_iri.as_ref())?,
+            },
+        };
+        match self.kb.datatypes.is_valid_literal(&literal) {
+            Ok(true) => Ok(literal),
+            Ok(false) => Err(format!(
+                "\"{}\" is not a valid literal of its datatype",
+                literal.lexical
+            )),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// The term `value(literal)` of a literal.
+    fn data_value(&mut self, l: &OwlLiteral<A>) -> Result<TermId, String> {
+        let literal = self.literal(l)?;
+        self.kb.has_data_restrictions = true;
+        self.kb.has_data_ranges = true;
+        Ok(self.kb.terms.data_value(literal))
     }
 
     fn operands(&mut self, ops: &[ClassExpression<A>]) -> Result<Vec<TermId>, String> {
@@ -853,7 +1019,29 @@ mod tests {
     }
 
     #[test]
-    fn data_restriction_skips_axiom_with_warning() {
+    fn data_restriction_over_an_unknown_datatype_skips_axiom_with_warning() {
+        let b = b();
+        let mut o = Onto::default();
+        let dp: DataProperty<ArcStr> = b.data_property("http://e.org/d");
+        o.insert(SubClassOf {
+            sub: cls(&b, "A"),
+            sup: ClassExpression::DataHasValue {
+                dp,
+                l: Literal::Datatype {
+                    literal: "1.5".into(),
+                    datatype_iri: b.iri("http://www.w3.org/2001/XMLSchema#float"),
+                },
+            },
+        });
+        let l = load(&o);
+        assert!(l.kb.tbox.is_empty());
+        assert_eq!(l.warnings.len(), 1);
+        assert_eq!(l.warnings[0].kind, ComponentKind::SubClassOf);
+        assert!(l.warnings[0].message.contains("not supported"));
+    }
+
+    #[test]
+    fn data_restrictions_over_known_datatypes_are_loaded() {
         let b = b();
         let mut o = Onto::default();
         let dp: DataProperty<ArcStr> = b.data_property("http://e.org/d");
@@ -867,10 +1055,28 @@ mod tests {
             },
         });
         let l = load(&o);
+        assert!(l.warnings.is_empty(), "{:?}", l.warnings);
+        assert_eq!(l.kb.tbox.len(), 1);
+        assert!(l.kb.has_data_ranges);
+        // An invalid literal is declined, not guessed at.
+        let mut o = Onto::default();
+        o.insert(SubClassOf {
+            sub: cls(&b, "A"),
+            sup: ClassExpression::DataHasValue {
+                dp: b.data_property("http://e.org/d"),
+                l: Literal::Datatype {
+                    literal: "abc".into(),
+                    datatype_iri: b.iri("http://www.w3.org/2001/XMLSchema#integer"),
+                },
+            },
+        });
+        let l = load(&o);
         assert!(l.kb.tbox.is_empty());
-        assert_eq!(l.warnings.len(), 1);
-        assert_eq!(l.warnings[0].kind, ComponentKind::SubClassOf);
-        assert!(l.warnings[0].message.contains("data restrictions"));
+        assert!(
+            l.warnings[0].message.contains("not a valid literal"),
+            "{:?}",
+            l.warnings
+        );
     }
 
     #[test]
@@ -1089,8 +1295,9 @@ mod tests {
             ope: ope(&b, "r"),
             ce: ClassExpression::DataHasValue {
                 dp: b.data_property("http://e.org/d"),
-                l: Literal::Simple {
-                    literal: "x".into(),
+                l: Literal::Datatype {
+                    literal: "1.5".into(),
+                    datatype_iri: b.iri("http://www.w3.org/2001/XMLSchema#float"),
                 },
             },
         });
@@ -1199,7 +1406,7 @@ mod tests {
             .iter()
             .filter(|&&k| coverage(k) == Coverage::Loaded)
             .collect();
-        assert_eq!(loaded.len(), 31);
+        assert_eq!(loaded.len(), 34);
         let ignored = kinds
             .iter()
             .filter(|&&k| matches!(coverage(k), Coverage::Ignored(_)))
@@ -1214,10 +1421,9 @@ mod tests {
             coverage(ComponentKind::HasKey),
             Coverage::Deferred(_)
         ));
-        // Data ranges need the tableau's data rules (TASK-70) on top of the datatype reasoner;
-        // the data property hierarchy and disjointness do not.
+        // Datatype definitions are not loaded yet.
         assert!(matches!(
-            coverage(ComponentKind::DataPropertyRange),
+            coverage(ComponentKind::DatatypeDefinition),
             Coverage::Deferred(_)
         ));
     }

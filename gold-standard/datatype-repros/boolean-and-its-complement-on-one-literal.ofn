@@ -1,0 +1,13 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:d0))
+Declaration(DataProperty(:d1))
+Declaration(Class(:C1))
+Declaration(Class(:C3))
+EquivalentClasses(:C1 ObjectIntersectionOf(:C3 DataAllValuesFrom(:d0 xsd:string)))
+EquivalentClasses(:C3 DataSomeValuesFrom(:d1 xsd:boolean))
+SubClassOf(DataAllValuesFrom(:d1 xsd:boolean) DataSomeValuesFrom(:d0 xsd:decimal))
+FunctionalDataProperty(:d1)
+)

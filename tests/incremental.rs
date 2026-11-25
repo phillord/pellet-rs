@@ -145,14 +145,14 @@ fn many_changes_are_classified_once_and_a_failure_keeps_them_pending() {
     let mut r = PelletReasoner::new(parse("SubClassOf(:A :B)"));
     r.flush().unwrap();
     r.insert(axiom(
-        "SubClassOf(:M DataSomeValuesFrom(:d DataOneOf(\"x\")))",
+        "SubClassOf(:M DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#float>))",
     ));
     r.insert(axiom("SubClassOf(:B :C)"));
     assert_eq!(r.pending_changes(), 2);
     assert!(r.flush().is_err());
     assert_eq!(r.pending_changes(), 2);
     r.remove(&axiom(
-        "SubClassOf(:M DataSomeValuesFrom(:d DataOneOf(\"x\")))",
+        "SubClassOf(:M DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#float>))",
     ));
     assert!(r.is_subclass_of(&iri("A"), &iri("C")).unwrap());
     assert_eq!(r.pending_changes(), 0);

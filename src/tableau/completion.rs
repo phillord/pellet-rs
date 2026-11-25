@@ -6,6 +6,7 @@
 //! added since it last ran, and a restore resets the cursors.
 
 pub mod caching;
+pub mod data;
 pub mod merge;
 pub mod rule;
 pub mod strategy;

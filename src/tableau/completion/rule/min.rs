@@ -28,7 +28,11 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
     let ds = c.graph().node(x).dependency(mc);
     let mut created: Vec<NodeId> = Vec::new();
     for _ in 0..n {
-        let y = c.add_fresh_individual(x, ds.clone());
+        let y = if c.roles().is_data(role) {
+            c.add_fresh_literal(ds.clone())
+        } else {
+            c.add_fresh_individual(x, ds.clone())
+        };
         c.add_edge(x, role, y, ds.clone());
         // A functional role merges the new node into the neighbour it already has.
         let (succ, ds) = if c.graph().node(y).is_pruned() {

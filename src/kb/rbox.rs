@@ -107,6 +107,8 @@ pub struct RoleBox {
     domains: Vec<Vec<TermId>>,
     /// `owl:topObjectProperty`, when the ontology mentions it.
     top: Option<RoleId>,
+    /// Which named roles are data properties, whose neighbours are literals.
+    data: Vec<bool>,
 }
 
 /// Dense index of a role expression: `2 * id` for named, `2 * id + 1` inverse.
@@ -300,6 +302,7 @@ impl RoleBox {
             complex,
             domains,
             top: None,
+            data: Vec::new(),
         }
     }
 
@@ -330,6 +333,22 @@ impl RoleBox {
     pub fn with_top(mut self, top: Option<RoleId>) -> Self {
         self.top = top;
         self
+    }
+
+    /// Record which roles are data properties.
+    pub fn with_data_roles<'a>(mut self, roles: impl IntoIterator<Item = &'a RoleId>) -> Self {
+        self.data = vec![false; self.role_count()];
+        for r in roles {
+            if let Some(d) = self.data.get_mut(r.0 as usize) {
+                *d = true;
+            }
+        }
+        self
+    }
+
+    /// Whether `r` is a data property: its neighbours are literal nodes.
+    pub fn is_data(&self, r: RoleExpr) -> bool {
+        self.data.get(r.role().0 as usize).copied().unwrap_or(false)
     }
 
     /// Whether `r` is the top object property or its inverse (which is the same relation).

@@ -10,6 +10,7 @@ use std::hash::Hash;
 
 use horned_owl::model::{ForIRI, Individual, IRI};
 
+use crate::datatypes::DatatypeReasoner;
 use crate::expressivity::{self, Expressivity};
 use crate::options::{Control, Options};
 use crate::reasoner::Unsupported;
@@ -30,6 +31,7 @@ pub mod rbox;
 
 pub const TOP_OBJECT_PROPERTY: &str = "http://www.w3.org/2002/07/owl#topObjectProperty";
 pub const BOTTOM_OBJECT_PROPERTY: &str = "http://www.w3.org/2002/07/owl#bottomObjectProperty";
+pub const BOTTOM_DATA_PROPERTY: &str = "http://www.w3.org/2002/07/owl#bottomDataProperty";
 
 /// Hands out dense `u32` ids to keys, in first-seen order.
 #[derive(Debug)]
@@ -78,6 +80,18 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// leaves the expressivity unchanged (see `kb::load`); it only types the role for the
     /// property taxonomy.
     pub declared_data_roles: BTreeSet<RoleId>,
+    /// The datatypes of the ontology: the ones the reasoner knows and the ids the data range
+    /// terms use. Data ranges other than `rdfs:Literal` are decided by it (TASK-70).
+    pub datatypes: DatatypeReasoner,
+    /// Whether the ontology says anything about the values of a data property: a data
+    /// restriction (also over `rdfs:Literal`) or a data assertion. Without that, data properties
+    /// only have a hierarchy, domains and ranges, which no class or individual depends on, so
+    /// the EL classifier can ignore them (Pellet sends any data property to the tableau, which
+    /// gives the same answers more slowly).
+    pub has_data_restrictions: bool,
+    /// Whether some term is a data range beyond `rdfs:Literal`, or a data assertion is made.
+    /// The concept caches ignore datatypes, so they are off then.
+    pub has_data_ranges: bool,
     /// The options of the run, with its clock and counters. [`Options::caching`] says whether
     /// satisfiability and subsumption tests use the concept caches and pseudo-models (Pellet
     /// `USE_CACHING` and `USE_ADVANCED_CACHING`). They change no satisfiability answer, only
@@ -128,6 +142,9 @@ impl<A: ForIRI> KnowledgeBase<A> {
             has_nominal_expressions: false,
             data_roles: BTreeSet::new(),
             declared_data_roles: BTreeSet::new(),
+            datatypes: DatatypeReasoner::new(),
+            has_data_restrictions: false,
+            has_data_ranges: false,
             control: Control::default(),
             classes: Interner::default(),
             roles: Interner::default(),
@@ -219,6 +236,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// (see [`Self::built_in_role_axioms`]).
     pub fn prepare_roles(&self) -> RoleBox {
         RoleBox::prepare(&self.built_in_role_axioms(), self.role_count())
+            .with_data_roles(self.data_roles.union(&self.declared_data_roles))
     }
 
     /// The asserted role axioms with those Pellet's `RBox` gives the built-in
@@ -243,6 +261,22 @@ impl<A: ForIRI> KnowledgeBase<A> {
                     sup: r,
                 });
             }
+        }
+        // `owl:bottomDataProperty` is below every data property and relates nothing.
+        if let Some(bottom) = self.role_named(BOTTOM_DATA_PROPERTY) {
+            for r in self.data_roles.union(&self.declared_data_roles) {
+                if *r != bottom {
+                    axioms.add(RoleAxiom::SubRole {
+                        sub: RoleExpr::Named(bottom),
+                        sup: RoleExpr::Named(*r),
+                    });
+                }
+            }
+            let class = self.terms.bottom();
+            axioms.add(RoleAxiom::Range {
+                role: RoleExpr::Named(bottom),
+                class,
+            });
         }
         if let Some(top) = top {
             axioms.add(RoleAxiom::Reflexive(top));
@@ -274,7 +308,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 stamp,
                 unfolder,
                 roles: RoleBox::prepare(&role_axioms, self.role_count())
-                    .with_top(self.role_named(TOP_OBJECT_PROPERTY)),
+                    .with_top(self.role_named(TOP_OBJECT_PROPERTY))
+                    .with_data_roles(self.data_roles.union(&self.declared_data_roles)),
                 ranges: absorbed.ranges,
                 absorbed: absorbed.individuals,
                 chains_closed: 0,
@@ -321,6 +356,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             unfolder: &p.unfolder,
             roles: &p.roles,
             ranges: &p.ranges,
+            datatypes: &self.datatypes,
             concept: Some(c),
             individuals: individuals.as_ref(),
         };
@@ -349,6 +385,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     fn caches_usable(&self) -> bool {
         self.control.options().caching
             && !self.has_nominal_expressions
+            && !self.has_data_ranges
             && self.prepared.as_ref().is_some_and(|p| !p.roles.has_top())
     }
 
@@ -444,10 +481,12 @@ impl<A: ForIRI> KnowledgeBase<A> {
     ) -> Result<bool, Unsupported> {
         self.check_rules_supported()?;
         let extra = extra.map(|(i, c)| (i, self.terms.nnf(c)));
-        let linked = self
-            .abox
-            .iter()
-            .any(|a| matches!(a, Assertion::Role { .. } | Assertion::Same(..)));
+        let linked = self.abox.iter().any(|a| {
+            matches!(
+                a,
+                Assertion::Role { .. } | Assertion::Data { .. } | Assertion::Same(..)
+            )
+        });
         // A nominal in the assertion ties its individual to the one it names.
         let nominal_extra = extra.is_some_and(|(_, c)| self.terms.mentions_nominal(c));
         if linked
@@ -502,6 +541,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             unfolder: &p.unfolder,
             roles: &p.roles,
             ranges: &p.ranges,
+            datatypes: &self.datatypes,
             concept: None,
             individuals: Some(&individuals),
         };

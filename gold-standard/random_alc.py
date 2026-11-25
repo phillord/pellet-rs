@@ -3,7 +3,7 @@
 
 usage: random_alc.py OUTDIR [COUNT] [SEED] [MAX_AXIOMS] [MODE]
 MAX_AXIOMS (default 7) raises the axiom count, which makes unsatisfiable classes more common.
-MODE is `alc` (default), `shi`, `card`, `shiq`, `func`, `shiqf`, `sroiq`, `top` or `shoiq`. With `top` (TASK-135)
+MODE is `alc` (default), `shi`, `card`, `shiq`, `func`, `shiqf`, `sroiq`, `top`, `shoiq` or `data`. With `top` (TASK-135)
 the `shi` mode also uses owl:topObjectProperty as a role in restrictions, domains, ranges and
 SubObjectPropertyOf (it is not simple, so never in a number restriction); files top-NNN.
 The other modes:  With `shi` (TASK-18) the roles
@@ -25,6 +25,15 @@ With `shoiq` (TASK-19) `shiqf` also gets nominals and individuals i0..i2: Object
 ObjectHasValue in class expressions, and ClassAssertion, ObjectPropertyAssertion, SameIndividual and
 DifferentIndividuals axioms; files shoiq-NNN. The cross-check then compares consistency and the
 unsatisfiable classes of the whole ontology, ABox included.
+With `data` (TASK-70) the `func` mode also has the data properties d0 and d1 and individuals i0..i2:
+DataSomeValuesFrom, DataAllValuesFrom, DataHasValue and data cardinalities over data ranges (integers,
+decimals, bytes, facet restrictions, DataOneOf and the Boolean
+combinations), DataPropertyRange, DataPropertyDomain, FunctionalDataProperty, DisjointDataProperties,
+SubDataPropertyOf, and DataPropertyAssertion, NegativeDataPropertyAssertion and ClassAssertion axioms;
+files data-NNN. Left out because Pellet answers wrongly there (see docs/architecture.md, 15.4):
+owl:rational and owl:real (Pellet gives them a different primitive datatype from xsd:decimal and
+the integers, so it finds their intersection empty), and xsd:string and xsd:boolean as named
+ranges (their `intersect` ignores the complement). The cross-check compares consistency and the unsatisfiable classes, ABox included.
 Writes OUTDIR/MODE-NNN.ofn: TBox and role axioms only (SubClassOf, EquivalentClasses,
 DisjointClasses, SubObjectPropertyOf, ObjectPropertyDomain, ObjectPropertyRange) over classes
 C0..C4 and roles r0, r1, with class expressions as the mode allows, cyclic definitions included.
@@ -39,12 +48,13 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data"), mode
 nom = mode == "shoiq"
 shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq")
 top = mode == "top"
-card = mode in ("card", "shiq", "func", "shiqf", "shoiq")
-func = mode in ("func", "shiqf", "shoiq")
+data = mode == "data"
+card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data")
+func = mode in ("func", "shiqf", "shoiq", "data")
 sroiq = mode == "sroiq"
 nroles = 3 if sroiq else 2
 os.makedirs(out, exist_ok=True)
@@ -122,8 +132,70 @@ def individual():
     return ":i%d" % rng.randrange(3)
 
 
+XSD = "http://www.w3.org/2001/XMLSchema#"
+NAMED_RANGES = ["xsd:integer", "xsd:integer", "xsd:decimal", "xsd:byte", "xsd:nonNegativeInteger"]
+
+
+def dprop():
+    return ":d%d" % rng.randrange(2)
+
+
+def number_literal(decimal=False):
+    if decimal and rng.randrange(2):
+        return '"%d.5"^^xsd:decimal' % rng.randrange(-2, 4)
+    return '"%d"^^xsd:integer' % rng.randrange(-2, 5)
+
+
+def dliteral():
+    k = rng.randrange(8)
+    if k < 6:
+        return number_literal(True)
+    if k == 6:
+        return '"a"' if rng.randrange(2) else '"b"'
+    return '"true"^^xsd:boolean'
+
+
+def drange(depth):
+    k = rng.randrange(9 if depth else 5)
+    if k < 3:
+        return rng.choice(NAMED_RANGES)
+    if k == 3:
+        base = rng.choice(["xsd:integer", "xsd:decimal", "xsd:integer"])
+        facets = rng.sample(["xsd:minInclusive", "xsd:minExclusive", "xsd:maxInclusive", "xsd:maxExclusive"],
+                            rng.randrange(1, 3))
+        return "DatatypeRestriction(%s %s)" % (base, " ".join(
+            "%s %s" % (f, number_literal(base == "xsd:decimal")) for f in facets))
+    if k == 4:
+        n = rng.randrange(1, 4)
+        if rng.randrange(4) == 0:
+            return "DataOneOf(%s)" % " ".join(sorted(set(rng.choice(['"a"', '"b"', '"true"^^xsd:boolean']) for _ in range(n))))
+        return "DataOneOf(%s)" % " ".join(sorted(set(number_literal(True) for _ in range(n))))
+    if k == 5:
+        return "DataComplementOf(%s)" % drange(depth - 1)
+    if k in (6, 7):
+        a, b = drange(depth - 1), drange(depth - 1)
+        return "DataIntersectionOf(%s %s)" % (a, b) if a != b and k == 6 else (
+            "DataUnionOf(%s %s)" % (a, b) if a != b else a)
+    return rng.choice(NAMED_RANGES)
+
+
+def dnumber(depth):
+    kind = rng.choice(["Min", "Max", "Exact"])
+    rng_ = " " + drange(depth - 1) if rng.randrange(3) else ""
+    return "Data%sCardinality(%d %s%s)" % (kind, rng.randrange(4), dprop(), rng_)
+
+
 def cls(depth):
     k = rng.randrange((16 if nom else 13 if card else 11 if sroiq else 10) if depth else 3)
+    if data and depth and rng.randrange(3) == 0:
+        k = rng.randrange(5)
+        if k == 0:
+            return "DataSomeValuesFrom(%s %s)" % (dprop(), drange(depth - 1))
+        if k == 1:
+            return "DataAllValuesFrom(%s %s)" % (dprop(), drange(depth - 1))
+        if k == 2:
+            return "DataHasValue(%s %s)" % (dprop(), dliteral())
+        return dnumber(depth)
     if nom and k >= 13:
         if k == 13:
             return "ObjectOneOf(%s)" % individual()
@@ -178,6 +250,25 @@ for n in range(count):
         else:
             kind = rng.choice(["Domain", "Range"])
             axioms.append("ObjectProperty%s(%s %s)" % (kind, role(), cls(1)))
+    if data:
+        for _ in range(rng.randrange(0, 4)):
+            k = rng.randrange(8)
+            if k == 0:
+                axioms.append("DataPropertyRange(%s %s)" % (dprop(), drange(1)))
+            elif k == 1:
+                axioms.append("FunctionalDataProperty(%s)" % dprop())
+            elif k == 2:
+                axioms.append("DisjointDataProperties(:d0 :d1)")
+            elif k == 3:
+                axioms.append("SubDataPropertyOf(:d0 :d1)")
+            elif k == 4:
+                axioms.append("DataPropertyDomain(%s %s)" % (dprop(), cls(1)))
+            elif k == 5:
+                axioms.append("DataPropertyAssertion(%s %s %s)" % (dprop(), individual(), dliteral()))
+            elif k == 6:
+                axioms.append("NegativeDataPropertyAssertion(%s %s %s)" % (dprop(), individual(), dliteral()))
+            else:
+                axioms.append("ClassAssertion(%s %s)" % (cls(1), individual()))
     if nom:
         for _ in range(rng.randrange(0, 5)):
             k = rng.randrange(7)
@@ -192,9 +283,11 @@ for n in range(count):
                 a, b = rng.sample([":i0", ":i1", ":i2"], 2)
                 axioms.append("DifferentIndividuals(%s %s)" % (a, b))
     decls = ["Declaration(Class(:C%d))" % i for i in range(5)]
-    if nom:
+    if nom or data:
         decls += ["Declaration(NamedIndividual(:i%d))" % i for i in range(3)]
     decls += ["Declaration(ObjectProperty(:r%d))" % i for i in range(nroles)]
+    if data:
+        decls += ["Declaration(DataProperty(:d%d))" % i for i in range(2)]
     with open(os.path.join(out, "%s-%03d.ofn" % (mode, n)), "w") as f:
-        f.write("Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t%d>\n" % n)
+        f.write("Prefix(:=<http://example.org/t#>)\nPrefix(xsd:=<%s>)\nPrefix(owl:=<http://www.w3.org/2002/07/owl#>)\nOntology(<http://example.org/t%d>\n" % (XSD, n))
         f.write("\n".join(decls + axioms) + "\n)\n")

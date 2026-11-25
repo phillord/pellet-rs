@@ -14,9 +14,10 @@
 //! - [`DatatypeReasoner`] is the datatype map (IRI to [`DatatypeId`], core and user
 //!   defined datatypes) and the satisfiability algorithm ([`reasoner`]).
 //!
-//! Core datatypes in this module: `rdfs:Literal`, `rdf:PlainLiteral`, `xsd:string` and
-//! `xsd:boolean`. Numbers, date and time, durations, `xsd:anyURI` and the string
-//! subtypes with patterns are added by the numeric and later datatype tasks: a new
+//! Core datatypes in this module: `rdfs:Literal`, `rdf:PlainLiteral`, `xsd:string`,
+//! `xsd:boolean` and the numbers (`owl:real`, `owl:rational`, `xsd:decimal`, `xsd:integer` and
+//! its derived types). `xsd:float` and `xsd:double`, date and time, durations, `xsd:anyURI` and the
+//! string subtypes with patterns are added by later datatype tasks: a new
 //! datatype is a [`Datatype`] and a [`Restricted`] implementation plus a [`Value`]
 //! variant, and registers in [`DatatypeReasoner::new`]. Datatypes the reasoner does not know
 //! are, as in Pellet (`UndefinedDatatypeHandling`), by default infinite sets of values
@@ -24,13 +25,19 @@
 
 mod boolean;
 mod expr;
+mod intervals;
+mod number;
 mod range;
+mod real;
 mod reasoner;
 mod text;
 
 pub use expr::DataExpr;
+pub use number::Number;
 pub use range::{Range, Restricted};
-pub use reasoner::{DataNode, Datatype, DatatypeReasoner};
+pub use reasoner::{
+    DataNode, Datatype, DatatypeReasoner, RDFS_LITERAL, RDF_PLAIN_LITERAL, XSD_BOOLEAN, XSD_STRING,
+};
 
 use crate::terms::{DatatypeId, Literal};
 
@@ -42,6 +49,9 @@ use crate::terms::{DatatypeId, Literal};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Value {
     Bool(bool),
+    /// A number of `owl:real`, `owl:rational`, `xsd:decimal`, `xsd:integer` or a type derived
+    /// from them: one value whichever of them it was written in.
+    Real(Number),
     /// A plain literal: text and language tag (empty for none).
     Text {
         lexical: Box<str>,

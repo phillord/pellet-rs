@@ -349,3 +349,150 @@ fn counting_and_listing_values() {
     assert!(!f.r.contains_at_least(3, &either).unwrap());
     assert_eq!(f.r.values(&either).unwrap().count(), 2);
 }
+
+// ---- numbers ----
+
+const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
+
+fn num(f: &Fixture, local: &str) -> DataExpr {
+    DataExpr::Named(f.r.lookup(&format!("{XSD}{local}")).unwrap())
+}
+
+fn between(f: &Fixture, base: &str, facets: &[(&str, &str)]) -> DataExpr {
+    let Some(DataExpr::Named(id)) = Some(num(f, base)) else {
+        unreachable!()
+    };
+    DataExpr::Restricted(
+        id,
+        facets
+            .iter()
+            .map(|(name, v)| Facet {
+                iri: format!("{XSD}{name}").into(),
+                value: lit(&f.r, v, &format!("{XSD}decimal")),
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn numeric_datatypes_nest_and_share_a_primitive() {
+    let f = fixture();
+    let (int, dec) = (num(&f, "integer"), num(&f, "decimal"));
+    let real = DataExpr::Named(f.r.lookup(crate::datatypes::real::OWL_REAL).unwrap());
+    let rat = DataExpr::Named(f.r.lookup(crate::datatypes::real::OWL_RATIONAL).unwrap());
+    assert!(sat(&f, &[int.clone(), dec.clone()]));
+    assert!(
+        !sat(&f, &[int.clone(), not(&dec)]),
+        "every integer is a decimal"
+    );
+    assert!(sat(&f, &[dec.clone(), not(&int)]));
+    assert!(sat(&f, &[real.clone(), dec.clone()]), "Pellet says no");
+    assert!(!sat(&f, &[dec.clone(), not(&real)]));
+    assert!(sat(&f, &[rat.clone(), not(&dec)]), "1/3");
+    assert!(!sat(&f, &[rat.clone(), not(&real)]));
+    // Numbers are not strings or booleans.
+    assert!(!sat(&f, &[int.clone(), f.string.clone()]));
+    assert!(!sat(&f, &[dec.clone(), f.boolean.clone()]));
+    // The derived integer types.
+    let (byte, short) = (num(&f, "byte"), num(&f, "short"));
+    assert!(!sat(&f, &[byte.clone(), not(&short)]));
+    assert!(sat(&f, &[short.clone(), not(&byte)]));
+    assert!(!sat(
+        &f,
+        &[num(&f, "positiveInteger"), num(&f, "nonPositiveInteger")]
+    ));
+    assert!(
+        sat(
+            &f,
+            &[num(&f, "nonNegativeInteger"), num(&f, "nonPositiveInteger")]
+        ),
+        "0"
+    );
+    assert!(!sat(
+        &f,
+        &[num(&f, "negativeInteger"), num(&f, "nonNegativeInteger")]
+    ));
+}
+
+#[test]
+fn numeric_facets_and_the_size_of_ranges() {
+    let f = fixture();
+    let r = &f.r;
+    let int = |facets: &[(&str, &str)]| between(&f, "integer", facets);
+    let dec = |facets: &[(&str, &str)]| between(&f, "decimal", facets);
+    assert!(sat(
+        &f,
+        &[int(&[("minInclusive", "1"), ("maxInclusive", "1")])]
+    ));
+    assert!(!sat(
+        &f,
+        &[int(&[("minExclusive", "1"), ("maxExclusive", "2")])]
+    ));
+    assert!(sat(
+        &f,
+        &[dec(&[("minExclusive", "1"), ("maxExclusive", "2")])]
+    ));
+    assert!(sat(
+        &f,
+        &[int(&[("minExclusive", "1"), ("maxExclusive", "3")])]
+    ));
+    let range = [int(&[("minInclusive", "1"), ("maxInclusive", "3")])];
+    assert!(r.contains_at_least(3, &range).unwrap());
+    assert!(!r.contains_at_least(4, &range).unwrap());
+    let values: Vec<Value> = r.values(&range).unwrap().collect();
+    assert_eq!(values.len(), 3);
+    // Disjoint ranges.
+    assert!(!sat(
+        &f,
+        &[int(&[("maxInclusive", "3")]), int(&[("minInclusive", "4")]),]
+    ));
+    assert!(sat(
+        &f,
+        &[
+            int(&[("maxInclusive", "3")]),
+            not(&int(&[("minInclusive", "4")])),
+        ]
+    ));
+    // Values: 1.0 is the integer 1.
+    let one = one_of(r, "1.0", &format!("{XSD}decimal"));
+    assert!(sat(&f, &[one.clone(), num(&f, "integer")]));
+    assert!(!sat(&f, &[one, not(&num(&f, "integer"))]));
+    let half = one_of(r, "1/2", crate::datatypes::real::OWL_RATIONAL);
+    assert!(!sat(&f, &[half.clone(), num(&f, "integer")]));
+    assert!(sat(&f, &[half, num(&f, "decimal")]));
+}
+
+#[test]
+fn numeric_variables_and_inequalities() {
+    let f = fixture();
+    let var = |facets: &[(&str, &str)]| DataNode {
+        value: None,
+        types: vec![between(&f, "integer", facets)],
+    };
+    let nodes =
+        |ns: &[DataNode], neq: &[(usize, usize)]| f.r.is_satisfiable_nodes(ns, neq).unwrap();
+    let small = || var(&[("minInclusive", "1"), ("maxInclusive", "2")]);
+    // Two values for two nodes, not for three.
+    assert!(nodes(&[small(), small()], &[(0, 1)]));
+    assert!(!nodes(
+        &[small(), small(), small()],
+        &[(0, 1), (1, 2), (0, 2)]
+    ));
+    let c = |v: &str| DataNode {
+        value: Some(f.r.value(&lit(&f.r, v, &format!("{XSD}integer"))).unwrap()),
+        types: vec![num(&f, "integer")],
+    };
+    assert!(!nodes(&[small(), c("1"), c("2")], &[(0, 1), (0, 2)]));
+    assert!(nodes(&[small(), c("1"), c("3")], &[(0, 1), (0, 2)]));
+    // A constant is in its types.
+    assert!(!nodes(
+        &[DataNode {
+            value: c("5").value,
+            types: small().types
+        }],
+        &[]
+    ));
+    // Unbounded ranges never run out.
+    let any = || var(&[]);
+    assert!(nodes(&[any(), any(), any()], &[(0, 1), (1, 2), (0, 2)]));
+}

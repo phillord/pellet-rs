@@ -298,6 +298,8 @@ fn check_rbox<A: ForIRI>(
                 not_el_term(&kb.terms, *class)?;
                 ex.domain = true;
             }
+            // A data range is for the values of the property, which nothing here has.
+            RoleAxiom::Range { role, .. } if kb.is_data_role(role.role()) => {}
             RoleAxiom::Range { class, .. } => {
                 not_el_term(&kb.terms, *class)?;
                 ex.range = true;
@@ -321,7 +323,8 @@ fn check_rbox<A: ForIRI>(
 ///
 /// Individuals are accepted when their types are EL, and are not a feature here (Pellet's EL
 /// checker does not set it either). Irreflexive, asymmetric and disjoint roles are refused;
-/// data properties are told by [`KnowledgeBase::data_roles`] and refused.
+/// so are data restrictions and data assertions ([`KnowledgeBase::has_data_restrictions`]), where
+/// Pellet refuses any data property.
 pub fn el_expressivity<A: ForIRI>(
     kb: &KnowledgeBase<A>,
     roles: &RoleBox,
@@ -332,8 +335,8 @@ pub fn el_expressivity<A: ForIRI>(
     if !kb.rules.is_empty() {
         return Err(NotEl("rules are not EL".into()));
     }
-    if !kb.data_roles.is_empty() {
-        return Err(NotEl("data roles are not EL".into()));
+    if kb.has_data_restrictions {
+        return Err(NotEl("data restrictions and assertions are not EL".into()));
     }
     let mut ex = Expressivity::default();
     for assertion in kb.abox.iter() {

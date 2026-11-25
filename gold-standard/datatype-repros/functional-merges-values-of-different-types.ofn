@@ -1,0 +1,10 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:d1))
+Declaration(Class(:C3))
+EquivalentClasses(:C3 DataHasValue(:d1 "a"))
+FunctionalDataProperty(:d1)
+SubClassOf(DataAllValuesFrom(:d1 DataComplementOf(DataOneOf("-2"^^xsd:integer))) DataSomeValuesFrom(:d1 xsd:decimal))
+)

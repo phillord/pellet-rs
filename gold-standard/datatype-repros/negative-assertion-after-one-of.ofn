@@ -1,0 +1,11 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:d1))
+Declaration(NamedIndividual(:i2))
+Declaration(Class(:C0))
+Declaration(Class(:C4))
+SubClassOf(owl:Thing DataSomeValuesFrom(:d1 DataIntersectionOf(xsd:byte DataOneOf("-1.5"^^xsd:decimal "-2"^^xsd:integer))))
+NegativeDataPropertyAssertion(:d1 :i2 "-2"^^xsd:integer)
+)

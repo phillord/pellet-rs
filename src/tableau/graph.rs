@@ -19,11 +19,13 @@
 //! restriction (`completion::rule::role_properties`). Top and bottom roles get no special case in
 //! `add_edge`: the top role is a real, reflexive super-role of every role, and the bottom role has
 //! range `Nothing`, so its edge clashes (`KnowledgeBase::built_in_role_axioms`). Pellet's
-//! `hasObviousType` has no caller yet (instance checks). Literals carry no datatype value yet (TASK-70).
+//! `hasObviousType` has no caller yet (instance checks). A literal is a node of the data rules
+//! (`completion::data`): `Top` stands for `rdfs:Literal`, and the rest of its label is data ranges.
 
 use rustc_hash::FxHashMap as HashMap;
 use std::collections::BTreeMap;
 
+use crate::datatypes::Value;
 use crate::tableau::clash::{Clash, ClashKind};
 use crate::tableau::depset::DepSet;
 use crate::tableau::label::{Bucket, Label};
@@ -106,8 +108,8 @@ pub enum NodeKind {
         blocked: bool,
     },
     Literal {
-        /// The data value as a nominal concept, when known. A literal with a value is a nominal.
-        value: Option<TermId>,
+        /// The data value, when known. A literal with a value is a nominal.
+        value: Option<Value>,
     },
 }
 
@@ -177,14 +179,21 @@ impl Node {
             NodeKind::Literal { .. } => 0,
         }
     }
+    /// The value of a literal node that has one.
+    pub fn value(&self) -> Option<&Value> {
+        match &self.kind {
+            NodeKind::Literal { value } => value.as_ref(),
+            NodeKind::Individual { .. } => None,
+        }
+    }
     pub fn is_blocked(&self) -> bool {
         matches!(self.kind, NodeKind::Individual { blocked: true, .. })
     }
     /// Pellet `getNominalLevel`: [`NOMINAL`] for asserted individuals, [`BLOCKABLE`] for
     /// generated ones, and for a literal by whether it has a value.
     pub fn nominal_level(&self) -> u32 {
-        match self.kind {
-            NodeKind::Individual { nominal_level, .. } => nominal_level,
+        match &self.kind {
+            NodeKind::Individual { nominal_level, .. } => *nominal_level,
             NodeKind::Literal { value: Some(_) } => NOMINAL,
             NodeKind::Literal { value: None } => BLOCKABLE,
         }
@@ -608,9 +617,12 @@ impl Graph {
         id
     }
 
-    /// Add a literal node. Datatype types are added by the datatype rules.
-    pub fn add_literal(&mut self, value: Option<TermId>) -> NodeId {
-        self.push_node(Node::new(None, NodeKind::Literal { value }))
+    /// Add a literal node, of `rdfs:Literal` (which is `Top`) and so far of nothing else. The
+    /// data range types come from the rules.
+    pub fn add_literal(&mut self, terms: &Terms, value: Option<Value>, ds: DepSet) -> NodeId {
+        let id = self.push_node(Node::new(None, NodeKind::Literal { value }));
+        self.add_type(terms, &NoHierarchy, id, terms.top(), ds);
+        id
     }
 
     pub fn set_concept_root(&mut self, n: NodeId, root: bool) {
@@ -752,8 +764,23 @@ impl Graph {
         self.same(a) == self.same(b)
     }
 
+    /// Whether `a` and `b` are different: asserted so, or literals of different values (Pellet
+    /// `Literal.isDifferent`).
     pub fn is_different(&self, a: NodeId, b: NodeId) -> bool {
-        self.node(a).is_different(b)
+        self.node(a).is_different(b) || self.values_differ(a, b)
+    }
+
+    /// The dependency set of the difference of `a` and `b`, if they are different (Pellet
+    /// `getDifferenceDependency`); literals of different values differ independently.
+    pub fn difference_dependency(&self, a: NodeId, b: NodeId) -> Option<DepSet> {
+        match self.node(a).difference_dependency(b) {
+            Some(ds) => Some(ds.clone()),
+            None => self.values_differ(a, b).then(DepSet::independent),
+        }
+    }
+
+    fn values_differ(&self, a: NodeId, b: NodeId) -> bool {
+        matches!((self.node(a).value(), self.node(b).value()), (Some(x), Some(y)) if x != y)
     }
 
     /// The dependency set of the merge of `n`; with `all`, united along the whole chain of

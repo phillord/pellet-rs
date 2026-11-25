@@ -1,0 +1,8 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:d1))
+Declaration(Class(:C2))
+EquivalentClasses(:C2 ObjectIntersectionOf(DataMinCardinality(3 :d1 xsd:nonNegativeInteger) DataMaxCardinality(0 :d1 owl:rational)))
+)
