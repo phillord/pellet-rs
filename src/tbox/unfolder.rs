@@ -14,12 +14,12 @@
 
 use std::collections::HashSet;
 
-use super::tg::{Domain, DomainRoles, TgBox};
+use super::tg::{Domain, DomainRoles, TgBox, Typing};
 use super::tu::{DefKind, Range, TuBox};
 use super::{Axiom, Axioms};
 use crate::terms::{TermId, Terms};
 
-/// What preparing the TBox moved into the role box.
+/// What preparing the TBox moved into the role box and the ABox.
 #[derive(Debug, Default)]
 pub struct Absorbed {
     /// Ranges from `Top subClassOf all(r, C)`.
@@ -27,6 +27,9 @@ pub struct Absorbed {
     /// Domains from general axioms with a `some` or `min 1` on the left; only when the
     /// caller allowed domain absorption.
     pub domains: Vec<Domain>,
+    /// Classes for individuals, from general axioms with a nominal or `some(r, {a})` on the
+    /// left; the caller adds them to the ABox.
+    pub individuals: Vec<Typing>,
 }
 
 #[derive(Debug, Default)]
@@ -147,10 +150,14 @@ impl Unfolder {
     /// Absorb the general axioms, build `UC` and normalise the unfolding map (Pellet
     /// `prepare`). Returns what the caller must add to the role box.
     pub fn prepare(&mut self, terms: &mut Terms, domain_roles: DomainRoles) -> Absorbed {
-        let domains = self.tg.absorb(terms, &mut self.tu, domain_roles);
+        let absorbed = self.tg.absorb(terms, &mut self.tu, domain_roles);
         self.tg.internalize(terms);
         let ranges = self.tu.normalize(terms);
-        Absorbed { ranges, domains }
+        Absorbed {
+            ranges,
+            domains: absorbed.domains,
+            individuals: absorbed.individuals,
+        }
     }
 
     /// What to add to a node that gets `c`: its definitions, and for `Top` the general axioms.

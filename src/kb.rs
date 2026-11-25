@@ -14,7 +14,7 @@ use crate::expressivity::{self, Expressivity};
 use crate::options::{Control, Options};
 use crate::reasoner::Unsupported;
 use crate::tableau::cache::{self, ConceptCache, Safety};
-use crate::tableau::session::{self, Caches};
+use crate::tableau::session::{self, Caches, Individuals, Test};
 use crate::taxonomy::Bool;
 use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
@@ -96,6 +96,8 @@ pub(crate) struct Prepared {
     pub(crate) unfolder: Unfolder,
     pub(crate) roles: RoleBox,
     pub(crate) ranges: Vec<Range>,
+    /// Classes of individuals absorbed from general axioms with a nominal on the left.
+    absorbed: Vec<(IndividualId, TermId)>,
     /// How many terms are closed under transitivity for `roles` (see
     /// [`session::is_satisfiable_closed`]).
     chains_closed: usize,
@@ -162,7 +164,13 @@ impl<A: ForIRI> KnowledgeBase<A> {
 
     pub fn individual(&mut self, i: &Individual<A>) -> IndividualId {
         let id = IndividualId(self.individuals.intern(i));
-        self.terms.set_individual_name(id, &format!("{i:?}"));
+        // Pellet names an individual by its IRI (a blank node by its label); the order of the
+        // operands of a disjunction depends on the hash of that name.
+        let name = match i {
+            Individual::Named(n) => n.0.to_string(),
+            Individual::Anonymous(a) => format!("_:{}", a.0.as_ref()),
+        };
+        self.terms.set_individual_name(id, &name);
         id
     }
 
@@ -258,6 +266,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 roles: RoleBox::prepare(&role_axioms, self.role_count())
                     .with_top(self.role_named(TOP_OBJECT_PROPERTY)),
                 ranges: absorbed.ranges,
+                absorbed: absorbed.individuals,
                 chains_closed: 0,
                 cache: ConceptCache::default(),
                 expressivity: None,
@@ -287,12 +296,22 @@ impl<A: ForIRI> KnowledgeBase<A> {
             safety,
             cache_model,
         });
-        session::is_satisfiable_closed(
+        // A nominal is an individual of the ABox, so a test that may meet one starts from it.
+        let individuals = self.has_nominal_expressions.then_some(Individuals {
+            assertions: &self.abox,
+            absorbed: &p.absorbed,
+            extra: None,
+        });
+        let test = Test {
+            unfolder: &p.unfolder,
+            roles: &p.roles,
+            ranges: &p.ranges,
+            concept: Some(c),
+            individuals: individuals.as_ref(),
+        };
+        session::run(
             &mut self.terms,
-            &p.unfolder,
-            &p.roles,
-            &p.ranges,
-            c,
+            test,
             &mut p.chains_closed,
             caches,
             Some(&self.control),
@@ -359,10 +378,11 @@ impl<A: ForIRI> KnowledgeBase<A> {
         }
     }
 
-    /// Is the ontology consistent? Role assertions, `SameIndividual` and nominals need the ABox
-    /// rules (TASK-26) and are `Err`. With only class assertions (and `DifferentIndividuals`) the
+    /// Is the ontology consistent? With only class assertions (and `DifferentIndividuals`) the
     /// individuals are unrelated, so the ontology is consistent exactly when the TBox is and the
-    /// classes asserted of each individual are jointly satisfiable.
+    /// classes asserted of each individual are jointly satisfiable. Role assertions,
+    /// `SameIndividual` and nominals tie the individuals together, so then the tableau starts
+    /// from all of them.
     pub fn is_consistent(&mut self) -> Result<bool, Unsupported> {
         self.is_consistent_with(None)
     }
@@ -372,20 +392,18 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         extra: Option<(IndividualId, TermId)>,
     ) -> Result<bool, Unsupported> {
+        let linked = self
+            .abox
+            .iter()
+            .any(|a| matches!(a, Assertion::Role { .. } | Assertion::Same(..)));
+        if linked || self.has_nominal_expressions {
+            return self.is_consistent_tableau(extra);
+        }
         let mut types: HashMap<IndividualId, Vec<TermId>> = HashMap::new();
         for a in self.abox.iter() {
-            match a {
-                Assertion::Class { individual, class } => {
-                    types.entry(*individual).or_default().push(*class)
-                }
-                Assertion::Different(_) => {}
-                Assertion::Role { .. } | Assertion::Same(..) => {
-                    return Err(Unsupported::new("consistency with individuals"))
-                }
+            if let Assertion::Class { individual, class } = a {
+                types.entry(*individual).or_default().push(*class);
             }
-        }
-        if self.has_nominal_expressions {
-            return Err(Unsupported::new("consistency with individuals"));
         }
         if let Some((individual, class)) = extra {
             types.entry(individual).or_default().push(class);
@@ -404,6 +422,34 @@ impl<A: ForIRI> KnowledgeBase<A> {
             }
         }
         Ok(true)
+    }
+
+    /// The consistency check by the tableau, starting from every asserted individual.
+    fn is_consistent_tableau(
+        &mut self,
+        extra: Option<(IndividualId, TermId)>,
+    ) -> Result<bool, Unsupported> {
+        self.ensure_prepared();
+        let p = self.prepared.as_mut().expect("ensured");
+        let individuals = Individuals {
+            assertions: &self.abox,
+            absorbed: &p.absorbed,
+            extra,
+        };
+        let test = Test {
+            unfolder: &p.unfolder,
+            roles: &p.roles,
+            ranges: &p.ranges,
+            concept: None,
+            individuals: Some(&individuals),
+        };
+        session::run(
+            &mut self.terms,
+            test,
+            &mut p.chains_closed,
+            None,
+            Some(&self.control),
+        )
     }
 
     /// Does the ontology entail the TBox axiom `axiom`? As in Pellet an inconsistent ontology
@@ -561,16 +607,23 @@ mod tests {
             class: c,
         });
         assert_eq!(kb.is_instance_of(j, a), Ok(true));
-        // Role assertions are declined.
+        // Role assertions tie the individuals together, so the tableau decides it: `r` has the
+        // domain `A`, so whoever has an `r` successor is an `A`.
         let (mut kb, [a, ..]) = abc();
         let r = kb.role(&Build::<ArcStr>::new().iri("http://e.org/r"));
-        let i = ind(&mut kb, "i");
+        let (i, j) = (ind(&mut kb, "i"), ind(&mut kb, "j"));
         kb.abox.add(Assertion::Role {
             role: RoleExpr::Named(r),
             from: i,
-            to: i,
+            to: j,
         });
-        assert!(kb.is_instance_of(i, a).is_err());
+        assert_eq!(kb.is_instance_of(i, a), Ok(false));
+        kb.rbox.add(RoleAxiom::Domain {
+            role: RoleExpr::Named(r),
+            class: a,
+        });
+        assert_eq!(kb.is_instance_of(i, a), Ok(true));
+        assert_eq!(kb.is_instance_of(j, a), Ok(false));
     }
 
     #[test]

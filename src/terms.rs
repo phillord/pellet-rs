@@ -150,6 +150,8 @@ pub struct Terms {
     complements: HashMap<TermId, TermId>,
     /// How many terms [`Terms::intern_filler_complements`] has already looked at.
     fillers_scanned: usize,
+    /// How many terms [`Terms::intern_guess_terms`] has already looked at.
+    guesses_scanned: usize,
     /// Pellet's hash codes of each term, parallel to `terms`.
     keys: Vec<Keys>,
     /// The hash code of the name of each class, role and individual, by id; ids whose name was
@@ -169,6 +171,7 @@ struct Summary {
     inverse_restriction: bool,
     number_restriction: bool,
     qualified_number_restriction: bool,
+    nominal: bool,
 }
 
 impl Summary {
@@ -185,6 +188,7 @@ impl Summary {
                 self.number_restriction = true;
                 self.qualified_number_restriction |= *f != Terms::TOP;
             }
+            Term::Nominal(_) => self.nominal = true,
             _ => {}
         }
     }
@@ -217,6 +221,7 @@ impl Terms {
             index: HashMap::default(),
             complements: HashMap::default(),
             fillers_scanned: 0,
+            guesses_scanned: 0,
             keys: Vec::new(),
             class_names: Vec::new(),
             role_names: Vec::new(),
@@ -445,6 +450,21 @@ impl Terms {
         self.intern(Term::Nominal(i))
     }
 
+    /// The term `{i}` if it was interned; never interns.
+    pub fn find_nominal(&self, i: IndividualId) -> Option<TermId> {
+        self.index.get(&Term::Nominal(i)).copied()
+    }
+
+    /// The term `min(n, r, filler)` if it was interned; never interns.
+    pub fn find_min(&self, n: u32, r: RoleExpr, filler: TermId) -> Option<TermId> {
+        self.index.get(&Term::Min(n, r, filler)).copied()
+    }
+
+    /// The term `max(n, r, filler)` if it was interned; never interns.
+    pub fn find_max(&self, n: u32, r: RoleExpr, filler: TermId) -> Option<TermId> {
+        self.index.get(&Term::Max(n, r, filler)).copied()
+    }
+
     /// Negation; `not(Top)` is `Bottom`, `not(Bottom)` is `Top`, and a double
     /// negation is removed.
     pub fn not(&mut self, t: TermId) -> TermId {
@@ -513,6 +533,33 @@ impl Terms {
                 self.complement(filler);
             }
         }
+    }
+
+    /// Intern the restrictions the guess rule adds to a nominal: `min(m, r, C)` and `max(m, r, C)`
+    /// for each `max(n, r, C)` in the arena and each `m` from 1 to `n` (the tableau shares the
+    /// arena read-only, so it cannot make them as it goes). Each call looks at the terms added
+    /// since the last one.
+    pub fn intern_guess_terms(&mut self) {
+        let maxima: Vec<(u32, RoleExpr, TermId)> = self.terms[self.guesses_scanned..]
+            .iter()
+            .filter_map(|t| match *t {
+                Term::Max(n, r, f) if n > 0 => Some((n, r, f)),
+                _ => None,
+            })
+            .collect();
+        for (n, r, f) in maxima {
+            for m in 1..=n {
+                self.min(m, r, f);
+                self.max(m, r, f);
+            }
+        }
+        self.guesses_scanned = self.terms.len();
+    }
+
+    /// Whether an individual is named in a class expression, as a nominal (`ObjectOneOf`,
+    /// `ObjectHasValue`).
+    pub fn has_nominals(&self) -> bool {
+        self.summary.nominal
     }
 
     /// Whether some number restriction is in the arena, and whether one has a filler other than

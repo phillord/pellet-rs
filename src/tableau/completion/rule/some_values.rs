@@ -3,8 +3,9 @@
 //!
 //! The tree successors are the only nodes it creates here. With `max(1, r)` at the node, or a
 //! functional `r`, an existing neighbour is reused rather than a second one created and merged
-//! later; for a functional role that includes a neighbour over a functional super-role. Not
-//! covered: nominal fillers (TASK-19), datatype roles .
+//! later; for a functional role that includes a neighbour over a functional super-role. With a
+//! nominal as the filler the neighbour is the node of the individual. Not covered: datatype
+//! roles.
 
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
@@ -39,6 +40,16 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
         return;
     }
     let mut ds = ds;
+    // `some(r, {o})`: the neighbour is the node of `o` itself, not a new one.
+    if let Term::Nominal(individual) = *c.terms().get(filler) {
+        let mut y = c.individual_node(individual, filler);
+        if c.graph().node(y).is_merged() {
+            ds = ds.union(&c.graph().merge_dependency(y, true));
+            y = c.graph().same(y);
+        }
+        c.add_edge(x, role, y, ds);
+        return;
+    }
     let mut reused = None;
     if let Some(max_ds) = c.graph().node(x).at_most_one(c.terms(), c.roles(), role) {
         ds = ds.union(&max_ds);

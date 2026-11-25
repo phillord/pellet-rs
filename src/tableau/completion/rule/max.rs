@@ -4,8 +4,8 @@
 //! `max(1, r, C)` takes the direct route of Pellet's `applyFunctionalMaxRule` (merge them all,
 //! no choice of pairs, so no branch); otherwise each excess neighbour is a branch over the
 //! pairs that could be merged ([`Branch::max`]). Functional roles take the direct route too.
-//! Not here: the nominal rule's guess of a fresh nominal for two blockable neighbours of a
-//! nominal (TASK-19).
+//! A nominal with two blockable predecessors over a functional role gets a fresh nominal
+//! neighbour instead (Pellet's guess in `applyFunctionalMaxRule`).
 
 use crate::tableau::branch::Branch;
 use crate::tableau::clash::{Clash, ClashKind};
@@ -198,8 +198,21 @@ fn merge_neighbors(
             c.graph_mut().set_clash(Clash::new(x, kind, ds.clone()));
             return;
         }
-        let (mut source, mut target) = (next, head);
         let graph = c.graph();
+        // A nominal with two blockable predecessors over a functional role: one of them may be
+        // a nominal the guess rule would not find, so give the nominal a fresh neighbour for
+        // them to be merged into.
+        if graph.node(x).is_nominal()
+            && graph.node(head).is_blockable()
+            && graph.node(next).is_blockable()
+            && graph.has_successor(head, x)
+            && graph.has_successor(next, x)
+        {
+            let fresh = c.add_fresh_nominal(ds.clone());
+            c.add_edge(x, role, fresh, ds.clone());
+            return;
+        }
+        let (mut source, mut target) = (next, head);
         if graph.node(next).nominal_level() < graph.node(head).nominal_level()
             || (!graph.node(head).is_nominal() && graph.has_successor(next, x))
         {

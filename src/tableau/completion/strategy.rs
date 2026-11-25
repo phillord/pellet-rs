@@ -5,7 +5,7 @@
 //! stack of branches, and runs the rules until no node has work left or a clash cannot be undone.
 //! The rules of SHIQ exist (unfolding, disjunction, some-values, min, max, choose, and
 //! all-values inside `add_type` and `add_edge`), the self rule and the role characteristics
-//! (TASK-20); the nominal rules come with TASK-19.
+//! (TASK-20), and for nominals the nominal rule and the guess rule (TASK-19).
 
 use rustc_hash::FxHashSet as HashSet;
 use std::collections::VecDeque;
@@ -16,26 +16,34 @@ use crate::tableau::blocking::Blocking;
 use crate::tableau::branch::{Branch, DisjunctStats};
 use crate::tableau::completion::caching::Caching;
 use crate::tableau::completion::rule::{
-    all_values, choose, disjunction, max, min, role_properties, some_values, unfolding,
+    all_values, choose, disjunction, guess, max, min, nominal, role_properties, some_values,
+    unfolding,
 };
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::{Graph, Mark, NodeId, Restore};
 use crate::tableau::label::Bucket;
 use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
-use crate::terms::{RoleExpr, Term, TermId, Terms};
+use crate::terms::{IndividualId, RoleExpr, Term, TermId, Terms};
 
 /// The buckets that make `expand` go round again before the existential and minimum rules ...
-const ATOMIC: [Bucket; 2] = [Bucket::Atom, Bucket::Or];
+const ATOMIC: [Bucket; 3] = [Bucket::Atom, Bucket::Or, Bucket::Nom];
 /// ... and after the whole round (Pellet's loop condition in `expand`).
-const CREATING: [Bucket; 4] = [Bucket::Atom, Bucket::Or, Bucket::Some, Bucket::Min];
+const CREATING: [Bucket; 5] = [
+    Bucket::Atom,
+    Bucket::Or,
+    Bucket::Some,
+    Bucket::Min,
+    Bucket::Nom,
+];
 /// All the buckets a node can have work in (Pellet `parentNeedsExpanding`).
-const PENDING: [Bucket; 5] = [
+const PENDING: [Bucket; 6] = [
     Bucket::Atom,
     Bucket::Or,
     Bucket::Some,
     Bucket::Min,
     Bucket::Max,
+    Bucket::Nom,
 ];
 
 /// A tableau rule applied to a node.
@@ -63,6 +71,9 @@ pub struct Completion<'a> {
     pub(super) caching: Option<Caching<'a>>,
     /// The run to stop when it says so, and to count the work of.
     control: Option<&'a Control>,
+    /// Whether the guess rule is on (Pellet adds it when the KB has a qualified number
+    /// restriction).
+    guesses: bool,
 }
 
 impl<'a> Completion<'a> {
@@ -88,6 +99,7 @@ impl<'a> Completion<'a> {
             merge_list: VecDeque::new(),
             caching: None,
             control: None,
+            guesses: terms.number_restrictions().1,
         }
     }
 
@@ -108,6 +120,11 @@ impl<'a> Completion<'a> {
     /// edge of each reflexive role. `Top` is added by the graph when the node is made.
     pub fn apply_universal_restrictions(&mut self, node: NodeId) {
         role_properties::apply_universal_restrictions(self, node);
+    }
+
+    /// Whether the guess rule is on.
+    pub fn guesses(&self) -> bool {
+        self.guesses
     }
 
     pub fn graph(&self) -> &Graph {
@@ -194,6 +211,33 @@ impl<'a> Completion<'a> {
         }
     }
 
+    /// The node of the named individual `individual`, whose nominal is `nominal`; made, with the
+    /// type `{individual}`, if no assertion mentioned it (Pellet adds every individual of the KB
+    /// up front).
+    pub fn individual_node(&mut self, individual: IndividualId, nominal: TermId) -> NodeId {
+        if let Some(node) = self.graph.node_by_name(individual) {
+            return node;
+        }
+        let node = self
+            .graph
+            .add_individual(self.terms, individual, DepSet::independent());
+        self.apply_universal_restrictions(node);
+        all_values::on_new_node(self, node);
+        self.add_type(node, nominal, DepSet::independent());
+        self.queue.push_back(node);
+        node
+    }
+
+    /// A new nominal of level 1, for the nodes the guess rule and the functional max rule make
+    /// (Pellet `createFreshIndividual(null, ds)`).
+    pub fn add_fresh_nominal(&mut self, ds: DepSet) -> NodeId {
+        let node = self.graph.add_fresh_individual(self.terms, None, ds);
+        self.apply_universal_restrictions(node);
+        all_values::on_new_node(self, node);
+        self.queue.push_back(node);
+        node
+    }
+
     /// A new successor-to-be of `parent` (Pellet `createFreshIndividual`).
     pub fn add_fresh_individual(&mut self, parent: NodeId, ds: DepSet) -> NodeId {
         let node = self
@@ -215,6 +259,9 @@ impl<'a> Completion<'a> {
             .add_edge(self.roles, from, role, to, ds.clone())
             .is_none()
         {
+            return;
+        }
+        if !guess::on_new_edge(self, from, role, to, ds.clone()) {
             return;
         }
         self.apply_domain_range(from, role, to, &ds);
@@ -281,6 +328,13 @@ impl<'a> Completion<'a> {
                 self.graph.node(n).is_individual() && self.graph.node(n).parent().is_none()
             })
             .collect();
+        // Loading the individuals can already have ended in a clash.
+        if self.is_closed() {
+            if !self.backtrack() {
+                return Ok(false);
+            }
+            self.graph.clear_clash();
+        }
         loop {
             while let Some(&x) = self.queue.front() {
                 if let Some(control) = self.control {
@@ -319,7 +373,7 @@ impl<'a> Completion<'a> {
         for x in self.graph.node_ids().collect::<Vec<_>>() {
             let n = self.graph.node(x);
             if n.is_individual()
-                && self.can_apply(x, &PENDING)
+                && (self.can_apply(x, &PENDING) || guess::pending(self, x))
                 && !self.is_dead_or_blocked(x)
                 && !self.is_satisfiable_by_cache(x)
             {
@@ -358,6 +412,14 @@ impl<'a> Completion<'a> {
                 self.queue.pop_front();
                 return;
             }
+            if !self.apply_rules(&[nominal::apply, guess::apply], x) {
+                return;
+            }
+            // The nominal rule merges the node into the one of its individual.
+            if self.is_dead_or_blocked(x) {
+                self.queue.pop_front();
+                return;
+            }
             if !self.apply_rules(&[unfolding::apply, disjunction::apply], x) {
                 return;
             }
@@ -388,7 +450,9 @@ impl<'a> Completion<'a> {
             .out_edges()
             .iter()
             .map(|&e| self.graph.edge(e).to)
-            .filter(|&y| y != x && self.graph.node(y).is_individual())
+            .filter(|&y| {
+                y != x && self.graph.node(y).is_individual() && !self.graph.node(y).is_root()
+            })
             .collect();
         self.queue.extend(successors);
     }
@@ -420,7 +484,10 @@ impl<'a> Completion<'a> {
         while i < nodes.len() {
             for &e in self.graph.node(nodes[i]).out_edges() {
                 let y = self.graph.edge(e).to;
-                if self.graph.node(y).is_individual() && seen.insert(y) {
+                if self.graph.node(y).is_individual()
+                    && !self.graph.node(y).is_root()
+                    && seen.insert(y)
+                {
                     nodes.push(y);
                 }
             }

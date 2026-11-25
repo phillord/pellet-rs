@@ -8,9 +8,7 @@
 //! A merge requested while another is running (the edges moved by one can make a functional
 //! role or a maximum restriction merge two more nodes, [`Completion::add_edge`]) waits in the
 //! merge list until the running one is done (Pellet `mergeList`, `mergeAll`). Not ported:
-//! merging literals (TASK-70), and raising the nominal level of the target, which is a no-op
-//! while the target is always the node of the lower level, as the max rule and the branch
-//! arrange.
+//! merging literals (TASK-70).
 
 use crate::tableau::clash::Clash;
 use crate::tableau::completion::strategy::Completion;
@@ -77,6 +75,14 @@ impl Completion<'_> {
         if !self.graph_mut().set_same(y, x, ds.clone()) {
             return;
         }
+        // If both are blockable the target stays blockable; otherwise it becomes a nominal of
+        // the lower level.
+        let level = self
+            .graph()
+            .node(x)
+            .nominal_level()
+            .min(self.graph().node(y).nominal_level());
+        self.graph_mut().set_nominal_level(x, level);
         // The concepts, in a fixed order so that a run is repeatable.
         let mut types: Vec<(TermId, DepSet)> = {
             let label = self.graph().node(y).label();

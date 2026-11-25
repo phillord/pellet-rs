@@ -414,9 +414,14 @@ mod tests {
         assert_eq!(r.is_subclass_of(&o, &iri("D"), &iri("A")), Ok(false));
         assert_eq!(r.is_unsatisfiable(&o, &iri("E")), Ok(true));
         assert_eq!(r.is_unsatisfiable(&o, &iri("A")), Ok(false));
-        // Role assertions and datatypes are still declined.
+        // Role assertions tie the individuals together (TASK-19); data ranges are still declined.
         let i = parse_ofn("ObjectPropertyAssertion(:r :i :j) SubClassOf(:A ObjectUnionOf(:B :C))");
-        assert!(r.is_consistent(&i).is_err());
+        assert_eq!(r.is_consistent(&i), Ok(true));
+        let clash = parse_ofn(
+            "ObjectPropertyAssertion(:r :i :j) ClassAssertion(:A :i) \
+             SubClassOf(:A ObjectAllValuesFrom(:r :B)) ClassAssertion(:C :j) DisjointClasses(:B :C)",
+        );
+        assert_eq!(r.is_consistent(&clash), Ok(false));
         let d = parse_ofn(
             "SubClassOf(:A DataSomeValuesFrom(:p <http://www.w3.org/2001/XMLSchema#byte>))",
         );

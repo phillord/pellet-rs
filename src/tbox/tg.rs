@@ -10,18 +10,31 @@
 //! Steps ported from `TgBox.absorbTerm`: II (a name becomes a primitive definition), III
 //! (a defined name is replaced by its body), V (conjunctions are split), VI (disjunctions
 //! are split, one absorption per disjunct), role (domain absorption) and VII (leftover).
-//! Not ported: nominal and has-value absorption, which put types on individuals and need
-//! the ABox, and rule absorption, which is off by default in Pellet.
+//! Nominal and has-value absorption (`absorbNominal`, tried first) put the rest of the set on
+//! the individuals instead: `{a} subClassOf C` gives `a` the type `C`, and
+//! `some(r, {a}) subClassOf C` gives `a` the type `all(r-, C)`. Not ported: rule absorption,
+//! which is off by default in Pellet.
 //!
 //! Pellet keeps the set in a hash set, so which name step II picks is arbitrary there. Here
 //! the set keeps insertion order, so the first name wins; the outcomes are equivalent but the
 //! dumps can differ in which definition holds a conjunct.
 
 use super::tu::{is_name, DefKind, TuBox};
-use crate::terms::{RoleExpr, Term, TermId, Terms};
+use crate::terms::{IndividualId, RoleExpr, Term, TermId, Terms};
 
 /// A role domain absorbed from a general axiom; the caller hands it to the role box.
 pub type Domain = (RoleExpr, TermId);
+
+/// A class absorbed onto an individual from a general axiom with a nominal or a value
+/// restriction on the left; the caller adds it to the ABox.
+pub type Typing = (IndividualId, TermId);
+
+/// What [`TgBox::absorb`] moved out of the general axioms besides definitions.
+#[derive(Debug, Default)]
+pub struct Absorption {
+    pub domains: Vec<Domain>,
+    pub individuals: Vec<Typing>,
+}
 
 /// Says whether a role may take an absorbed domain (it must have no complex sub-role).
 pub type DomainRoles<'a> = Option<&'a dyn Fn(RoleExpr) -> bool>;
@@ -79,19 +92,20 @@ impl TgBox {
         self.uc = uc;
     }
 
-    /// Absorb the general axioms into `tu` and, where `domain_roles` allows, into role
-    /// domains, which are returned. The axioms that could not be absorbed stay here.
+    /// Absorb the general axioms into `tu`, into the individuals they name and, where
+    /// `domain_roles` allows, into role domains; the last two are returned. The axioms that
+    /// could not be absorbed stay here.
     pub fn absorb(
         &mut self,
         terms: &mut Terms,
         tu: &mut TuBox,
         domain_roles: DomainRoles,
-    ) -> Vec<Domain> {
+    ) -> Absorption {
         let mut absorber = Absorber {
             terms,
             tu,
             domain_roles,
-            domains: Vec::new(),
+            absorbed: Absorption::default(),
             left: Vec::new(),
         };
         for axiom in std::mem::take(&mut self.axioms) {
@@ -104,7 +118,7 @@ impl TgBox {
             }
         }
         self.axioms = absorber.left;
-        absorber.domains
+        absorber.absorbed
     }
 }
 
@@ -128,7 +142,7 @@ struct Absorber<'a> {
     terms: &'a mut Terms,
     tu: &'a mut TuBox,
     domain_roles: DomainRoles<'a>,
-    domains: Vec<Domain>,
+    absorbed: Absorption,
     left: Vec<General>,
 }
 
@@ -150,7 +164,7 @@ impl Absorber<'_> {
 
     fn absorb_term(&mut self, mut set: Set) {
         loop {
-            if self.absorb_named(&mut set) {
+            if self.absorb_nominal(&mut set) || self.absorb_named(&mut set) {
                 return;
             }
             if self.expand_defined(&mut set) || self.split_and(&mut set) {
@@ -162,6 +176,46 @@ impl Absorber<'_> {
             self.keep_general(&set);
             return;
         }
+    }
+
+    /// Nominal and has-value absorption (Pellet `absorbNominal`): a nominal, a `oneOf`, or
+    /// `some(r, {a})` in the set means the rest cannot hold at those individuals: each gets
+    /// `not(and(rest))`, or for a value restriction `all(r-, not(and(rest)))` at `a`.
+    fn absorb_nominal(&mut self, set: &mut Set) -> bool {
+        for i in 0..set.len() {
+            let (individuals, inverse_of) = match self.terms.get(set[i]) {
+                Term::Nominal(a) => (vec![*a], None),
+                Term::Or(ops) => {
+                    let named: Option<Vec<_>> = ops
+                        .iter()
+                        .map(|&o| match self.terms.get(o) {
+                            Term::Nominal(a) => Some(*a),
+                            _ => None,
+                        })
+                        .collect();
+                    match named {
+                        Some(named) => (named, None),
+                        None => continue,
+                    }
+                }
+                Term::Some(r, f) => match self.terms.get(*f) {
+                    Term::Nominal(a) => (vec![*a], Some(r.inverse())),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            set.remove(i);
+            let rest = self.none_of(set);
+            let class = match inverse_of {
+                Some(inverse) => self.terms.all(inverse, rest),
+                None => rest,
+            };
+            self.absorbed
+                .individuals
+                .extend(individuals.into_iter().map(|a| (a, class)));
+            return true;
+        }
+        false
     }
 
     /// Step II: a name that has no equivalence definition gets `name subClassOf
@@ -250,13 +304,13 @@ impl Absorber<'_> {
             match *self.terms.get(set[i]) {
                 Term::Some(r, _) if domain_roles(r) => {
                     let domain = self.none_of(set);
-                    self.domains.push((r, domain));
+                    self.absorbed.domains.push((r, domain));
                     return true;
                 }
                 Term::Min(1, r, filler) if filler == self.terms.top() && domain_roles(r) => {
                     set.remove(i);
                     let domain = self.none_of(set);
-                    self.domains.push((r, domain));
+                    self.absorbed.domains.push((r, domain));
                     return true;
                 }
                 _ => {}

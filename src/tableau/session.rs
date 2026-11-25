@@ -1,6 +1,10 @@
-//! One satisfiability test (Pellet `ABox.isSatisfiable`, with the strategy choice of
-//! `KnowledgeBase.chooseStrategy` reduced to the only strategy so far).
+//! One satisfiability or consistency test (Pellet `ABox.isSatisfiable` and `ABox.isConsistent`,
+//! with the strategy choice of `KnowledgeBase.chooseStrategy` reduced to the only strategy so
+//! far).
 
+use rustc_hash::FxHashSet as HashSet;
+
+use crate::kb::abox::{Assertion, Assertions};
 use crate::kb::rbox::RoleBox;
 use crate::options::Control;
 use crate::reasoner::Unsupported;
@@ -12,17 +16,16 @@ use crate::tableau::depset::DepSet;
 use crate::tableau::graph::Graph;
 use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
-use crate::terms::{Term, TermId, Terms};
+use crate::terms::{IndividualId, RoleExpr, RoleId, TermId, Terms};
 
 /// Is `concept`, in negation normal form, satisfiable with respect to the TBox, the role box
 /// and the ranges the TBox absorbed?
 ///
-/// The rules cover SRIQ: ALC with sub-roles, domains and ranges, inverse, transitive, reflexive,
-/// irreflexive, asymmetric and disjoint roles, role chains, `Self`, qualified number
-/// restrictions and functional roles. Anything else is `Unsupported` rather than answered
-/// wrongly: nominals when a clash-free graph still holds one (an unavoidable clash is conclusive
-/// regardless, as ignoring a constraint can only hide a clash), and role chains that are not
-/// regular.
+/// The rules cover SHOIQ and the role axioms of SROIQ: ALC with sub-roles, domains and ranges,
+/// inverse, transitive, reflexive, irreflexive, asymmetric and disjoint roles, role chains,
+/// `Self`, qualified number restrictions, functional roles and nominals. A nominal is the
+/// individual it names, so a test that mentions one needs the asserted individuals too (see
+/// [`Individuals`]); this function has none. Role chains that are not regular are `Unsupported`.
 pub fn is_satisfiable(
     terms: &mut Terms,
     unfolder: &Unfolder,
@@ -30,7 +33,14 @@ pub fn is_satisfiable(
     ranges: &[Range],
     concept: TermId,
 ) -> Result<bool, Unsupported> {
-    is_satisfiable_closed(terms, unfolder, roles, ranges, concept, &mut 0, None, None)
+    let test = Test {
+        unfolder,
+        roles,
+        ranges,
+        concept: Some(concept),
+        individuals: None,
+    };
+    run(terms, test, &mut 0, None, None)
 }
 
 /// What a test needs to use the concept cache.
@@ -43,18 +53,34 @@ pub struct Caches<'a> {
     pub cache_model: bool,
 }
 
+/// The asserted individuals a test starts from (the ABox of the knowledge base): each is a
+/// node, with the classes and roles asserted of it, the same and different ones.
+pub struct Individuals<'a> {
+    pub assertions: &'a Assertions,
+    /// Classes the TBox absorbed onto individuals (`{a} subClassOf C`).
+    pub absorbed: &'a [(IndividualId, TermId)],
+    /// One more class assertion, for an instance check.
+    pub extra: Option<(IndividualId, TermId)>,
+}
+
+/// The pieces of a test, which the knowledge base prepares once and a test only reads.
+pub struct Test<'a> {
+    pub unfolder: &'a Unfolder,
+    pub roles: &'a RoleBox,
+    pub ranges: &'a [Range],
+    /// A concept to be satisfied by a node of its own; none for a consistency check.
+    pub concept: Option<TermId>,
+    pub individuals: Option<&'a Individuals<'a>>,
+}
+
 /// [`is_satisfiable`] for a caller that tests many concepts against one role box: `closed`
 /// counts the terms already closed under transitivity (see
 /// [`all_values::close_under_chains`]) and must start at 0 for each role box. `caches` is the
 /// concept cache to use, if any (Pellet `ABox.isSatisfiable`), and `control` the run to stop
-/// when it says so.
-#[allow(clippy::too_many_arguments)]
-pub fn is_satisfiable_closed(
+/// when it says so. A test with individuals does not use the cache.
+pub fn run(
     terms: &mut Terms,
-    unfolder: &Unfolder,
-    roles: &RoleBox,
-    ranges: &[Range],
-    concept: TermId,
+    test: Test<'_>,
     closed: &mut usize,
     mut caches: Option<Caches<'_>>,
     control: Option<&Control>,
@@ -62,42 +88,39 @@ pub fn is_satisfiable_closed(
     if let Some(control) = control {
         control.test_started()?;
     }
-    all_values::close_under_chains(terms, roles, closed)?;
+    all_values::close_under_chains(terms, test.roles, closed)?;
     intern_complements(terms);
+    let classes = prepare_individuals(terms, test.roles, test.individuals);
     let terms = &*terms;
-    let key = key_of(terms, concept);
-    if let Some(c) = caches.as_mut().filter(|c| c.cache_model) {
-        if let Some(known) = c.cache.get(&key).filter(|k| k.is_complete()) {
+    let key = test.concept.map(|c| key_of(terms, c));
+    if let (Some(c), Some(key)) = (caches.as_mut().filter(|c| c.cache_model), key.as_ref()) {
+        if let Some(known) = c.cache.get(key).filter(|k| k.is_complete()) {
             return Ok(!known.is_bottom());
         }
     }
     let mut graph = Graph::new();
-    let root = graph.add_fresh_individual(terms, None, DepSet::independent());
-    graph.set_concept_root(root, true);
-    let mut completion = Completion::new(graph, terms, unfolder, roles, ranges);
+    let root = test.concept.map(|_| {
+        let root = graph.add_fresh_individual(terms, None, DepSet::independent());
+        graph.set_concept_root(root, true);
+        root
+    });
+    let mut completion = Completion::new(graph, terms, test.unfolder, test.roles, test.ranges);
     if let Some(control) = control {
         completion = completion.with_control(control);
     }
     if let Some(c) = caches.as_mut() {
         completion = completion.with_caching(Caching::new(&mut *c.cache, c.safety.clone()));
     }
-    completion.apply_universal_restrictions(root);
-    completion.add_type(root, concept, DepSet::independent());
+    if let (Some(root), Some(concept)) = (root, test.concept) {
+        completion.apply_universal_restrictions(root);
+        completion.add_type(root, concept, DepSet::independent());
+    }
+    if let Some(individuals) = test.individuals {
+        load_individuals(&mut completion, individuals, &classes);
+    }
     let satisfiable = completion.complete()?;
     let graph = completion.into_graph();
-    if satisfiable {
-        let unexpanded = graph.node_ids().any(|n| {
-            graph
-                .node(n)
-                .label()
-                .types()
-                .any(|c| !is_expanded(terms, c))
-        });
-        if unexpanded {
-            return Err(Unsupported::new("satisfiability of nominals"));
-        }
-    }
-    if let Some(c) = caches.filter(|c| c.cache_model) {
+    if let (Some(c), Some(key), Some(root)) = (caches.filter(|c| c.cache_model), key, root) {
         if satisfiable {
             c.cache
                 .put(terms, key, CachedNode::from_graph(&graph, root));
@@ -117,17 +140,126 @@ fn intern_complements(terms: &mut Terms) {
     }
 }
 
-/// Whether the concept is one the rules give a meaning to.
-fn is_expanded(terms: &Terms, c: TermId) -> bool {
-    !matches!(terms.get(c), Term::Nominal(_))
+/// What the test makes of the asserted individuals before the terms become read-only: their
+/// class assertions in negation normal form, and the terms the nominal and guess rules need.
+fn prepare_individuals(
+    terms: &mut Terms,
+    roles: &RoleBox,
+    individuals: Option<&Individuals<'_>>,
+) -> Vec<(IndividualId, TermId)> {
+    if terms.has_nominals() || individuals.is_some() {
+        // The guess rule adds `min(m, r, C)` and `max(m, r, C)` to a nominal, and one
+        // `min(1, s, Top)` and `max(1, s, Top)` for each inverse functional role.
+        if terms.number_restrictions().1 {
+            terms.intern_guess_terms();
+        }
+        for id in 0..roles.role_count() as u32 {
+            for s in [RoleExpr::Named(RoleId(id)), RoleExpr::Inverse(RoleId(id))] {
+                if roles.is_functional(s) {
+                    terms.min(1, s, Terms::TOP);
+                    terms.max(1, s, Terms::TOP);
+                }
+            }
+        }
+    }
+    let Some(individuals) = individuals else {
+        return Vec::new();
+    };
+    let mut classes = individuals.absorbed.to_vec();
+    for a in individuals.assertions.iter() {
+        if let Assertion::Class { individual, class } = a {
+            classes.push((*individual, terms.nnf(*class)));
+        }
+    }
+    if let Some((individual, class)) = individuals.extra {
+        classes.push((individual, terms.nnf(class)));
+    }
+    let mut named: HashSet<IndividualId> = HashSet::default();
+    named.extend(individuals.extra.map(|(i, _)| i));
+    named.extend(individuals.absorbed.iter().map(|&(i, _)| i));
+    for a in individuals.assertions.iter() {
+        match a {
+            Assertion::Class { individual, .. } => named.insert(*individual),
+            Assertion::Role { from, to, .. } => named.insert(*from) | named.insert(*to),
+            Assertion::Same(a, b) => named.insert(*a) | named.insert(*b),
+            Assertion::Different(members) => {
+                members.iter().fold(false, |any, m| named.insert(*m) | any)
+            }
+        };
+    }
+    for &i in &named {
+        terms.nominal(i);
+    }
+    classes
+}
+
+/// Make the asserted individuals nodes of the graph (Pellet `CompletionStrategy.initialize`
+/// over the ABox): the ones asserted the same are merged, then differences, classes and roles
+/// are added to the nodes that stand for them.
+fn load_individuals(
+    c: &mut Completion<'_>,
+    individuals: &Individuals<'_>,
+    classes: &[(IndividualId, TermId)],
+) {
+    let terms = c.terms();
+    let node = |c: &mut Completion<'_>, i: IndividualId| {
+        let nominal = terms
+            .find_nominal(i)
+            .expect("interned by `prepare_individuals`");
+        let n = c.individual_node(i, nominal);
+        c.graph().same(n)
+    };
+    let independent = DepSet::independent;
+    for a in individuals.assertions.iter() {
+        match a {
+            Assertion::Same(x, y) => {
+                let (x, y) = (node(c, *x), node(c, *y));
+                c.merge_to(x, y, independent());
+            }
+            Assertion::Class { individual, .. } => {
+                node(c, *individual);
+            }
+            Assertion::Role { from, to, .. } => {
+                node(c, *from);
+                node(c, *to);
+            }
+            Assertion::Different(members) => {
+                for m in members {
+                    node(c, *m);
+                }
+            }
+        }
+    }
+    for a in individuals.assertions.iter() {
+        match a {
+            Assertion::Different(members) => {
+                for (k, &x) in members.iter().enumerate() {
+                    for &y in &members[k + 1..] {
+                        let (x, y) = (node(c, x), node(c, y));
+                        c.graph_mut().set_different(x, y, independent());
+                    }
+                }
+            }
+            Assertion::Role { role, from, to } => {
+                let (from, to) = (node(c, *from), node(c, *to));
+                c.add_edge(from, *role, to, independent());
+            }
+            Assertion::Class { .. } | Assertion::Same(..) => {}
+        }
+    }
+    for &(i, class) in classes {
+        let n = node(c, i);
+        c.add_type(n, class, independent());
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kb::abox::Assertions;
     use crate::kb::rbox::RoleAxioms;
     use crate::tbox::Axiom;
-    use crate::terms::{ClassId, RoleExpr, RoleId};
+    use crate::terms::{ClassId, IndividualId, Term};
 
     const R: RoleExpr = RoleExpr::Named(RoleId(0));
     const S: RoleExpr = RoleExpr::Named(RoleId(1));
@@ -849,17 +981,165 @@ mod tests {
         assert!(sat > 20 && unsat > 20, "{sat} satisfiable, {unsat} not");
     }
 
+    /// Satisfiability of `c` with the individuals `assertions` (and the TBox of the fixture).
+    fn sat_individuals(
+        f: &mut Fx,
+        role_axioms: &RoleAxioms,
+        assertions: &[Assertion],
+        concept: Option<TermId>,
+    ) -> bool {
+        let (u, absorbed) = Unfolder::from_axioms(&mut f.t, &f.axioms, None);
+        let roles = RoleBox::prepare(role_axioms, 5);
+        let mut abox = Assertions::default();
+        for a in assertions {
+            abox.add(a.clone());
+        }
+        let individuals = Individuals {
+            assertions: &abox,
+            absorbed: &absorbed.individuals,
+            extra: None,
+        };
+        let concept = concept.map(|c| f.t.nnf(c));
+        let test = Test {
+            unfolder: &u,
+            roles: &roles,
+            ranges: &absorbed.ranges,
+            concept,
+            individuals: Some(&individuals),
+        };
+        run(&mut f.t, test, &mut 0, None, None).unwrap()
+    }
+
+    const A_: IndividualId = IndividualId(0);
+    const B_: IndividualId = IndividualId(1);
+
+    fn class_of(i: IndividualId, class: TermId) -> Assertion {
+        Assertion::Class {
+            individual: i,
+            class,
+        }
+    }
+
     #[test]
-    fn nominals_are_declined() {
+    fn a_nominal_is_the_individual_it_names() {
         let mut f = Fx::new();
-        let nominal = f.t.nominal(crate::terms::IndividualId(0));
-        assert!(f.sat(nominal).is_err());
-        // But a clash is conclusive whatever else the concept says.
-        let mut g = Fx::new();
-        let bottom = g.t.bottom();
-        let nominal = g.t.nominal(crate::terms::IndividualId(0));
-        let clash = g.t.and([nominal, bottom]);
-        assert_eq!(g.sat(clash), Ok(false));
+        let (a, b) = (f.c(0), f.c(1));
+        let nom_a = f.t.nominal(A_);
+        let nom_b = f.t.nominal(B_);
+        let not_nom_a = f.t.not(nom_a);
+        let none = RoleAxioms::default();
+        // Alone, with no assertions, a nominal is just a node.
+        let clash = f.t.and([nom_a, not_nom_a]);
+        assert!(sat_individuals(&mut f, &none, &[], Some(nom_a)));
+        assert!(!sat_individuals(&mut f, &none, &[], Some(clash)));
+        // The node is merged into the individual, so it has what is asserted of it.
+        f.axioms.add(Axiom::DisjointClasses(vec![a, b]));
+        let nom_and_b = f.t.and([nom_a, b]);
+        let assertion = [class_of(A_, a)];
+        assert!(sat_individuals(&mut f, &none, &[], Some(nom_and_b)));
+        assert!(!sat_individuals(&mut f, &none, &assertion, Some(nom_and_b)));
+        // No unique name assumption: two nominals may name one individual unless told apart.
+        let both = f.t.and([nom_a, nom_b]);
+        assert!(sat_individuals(&mut f, &none, &[], Some(both)));
+        let different = [Assertion::Different(vec![A_, B_])];
+        assert!(!sat_individuals(&mut f, &none, &different, Some(both)));
+        let same_and_different = [Assertion::Same(A_, B_), Assertion::Different(vec![A_, B_])];
+        assert!(!sat_individuals(&mut f, &none, &same_and_different, None));
+    }
+
+    #[test]
+    fn value_restrictions_reach_the_individual_and_what_is_asserted_of_it() {
+        let mut f = Fx::new();
+        let a = f.c(0);
+        let not_a = f.t.not(a);
+        let nom_a = f.t.nominal(A_);
+        let nom_b = f.t.nominal(B_);
+        let none = RoleAxioms::default();
+        let has_a = f.t.some(R, nom_a);
+        let has_b = f.t.some(R, nom_b);
+        let all_not_a = f.t.all(R, not_a);
+        let clash = f.t.and([has_a, all_not_a]);
+        let assertion = [class_of(A_, a)];
+        assert!(sat_individuals(&mut f, &none, &[], Some(clash)));
+        assert!(!sat_individuals(&mut f, &none, &assertion, Some(clash)));
+        // A functional role makes the two values one individual, which cannot then differ.
+        let at_most_one = f.t.max(1, R, Terms::TOP);
+        let two_values = f.t.and([has_a, has_b, at_most_one]);
+        assert!(sat_individuals(&mut f, &none, &[], Some(two_values)));
+        let different = [Assertion::Different(vec![A_, B_])];
+        assert!(!sat_individuals(
+            &mut f,
+            &none,
+            &different,
+            Some(two_values)
+        ));
+    }
+
+    #[test]
+    fn role_assertions_and_sameness_make_the_individuals_one_graph() {
+        let mut f = Fx::new();
+        let (a, b) = (f.c(0), f.c(1));
+        let not_b = f.t.not(b);
+        let none = RoleAxioms::default();
+        let all_b = f.t.all(R, b);
+        f.sub(a, all_b);
+        let edge = Assertion::Role {
+            role: R,
+            from: A_,
+            to: B_,
+        };
+        let a_not_b = [class_of(A_, a), class_of(B_, not_b), edge.clone()];
+        assert!(!sat_individuals(&mut f, &none, &a_not_b, None));
+        let a_unrelated = [class_of(A_, a), class_of(B_, not_b)];
+        assert!(sat_individuals(&mut f, &none, &a_unrelated, None));
+        // The same individual is the successor of itself.
+        let same = [
+            class_of(A_, a),
+            class_of(B_, not_b),
+            Assertion::Same(A_, B_),
+        ];
+        assert!(sat_individuals(&mut f, &none, &same, None));
+        let looped = [
+            class_of(A_, a),
+            class_of(B_, not_b),
+            Assertion::Same(A_, B_),
+            edge,
+        ];
+        assert!(!sat_individuals(&mut f, &none, &looped, None));
+    }
+
+    #[test]
+    fn absorbed_nominal_axioms_type_the_individual() {
+        // `{a} subClassOf A` puts A on a; `some(r, {a}) subClassOf B` puts all(r-, B) on a.
+        let mut f = Fx::new();
+        let (a, b) = (f.c(0), f.c(1));
+        let not_a = f.t.not(a);
+        let nom_a = f.t.nominal(A_);
+        f.sub(nom_a, a);
+        let none = RoleAxioms::default();
+        let with_not_a = f.t.and([nom_a, not_a]);
+        assert!(!sat_individuals(&mut f, &none, &[], Some(with_not_a)));
+        let has_a = f.t.some(R, nom_a);
+        f.sub(has_a, b);
+        let not_b = f.t.not(b);
+        let has_a_not_b = f.t.and([has_a, not_b]);
+        assert!(!sat_individuals(&mut f, &none, &[], Some(has_a_not_b)));
+        assert!(sat_individuals(&mut f, &none, &[], Some(has_a)));
+    }
+
+    #[test]
+    fn two_blockable_predecessors_of_a_nominal_over_an_inverse_functional_role_are_one() {
+        // Two s-successors that both have an r-edge to the nominal {a}.
+        let mut f = Fx::new();
+        let nom_a = f.t.nominal(A_);
+        let has_a = f.t.some(R, nom_a);
+        let two = f.t.min(2, S, has_a);
+        let none = RoleAxioms::default();
+        assert!(sat_individuals(&mut f, &none, &[], Some(two)));
+        // If r is inverse functional, {a} has only one r-predecessor: the two are one node.
+        let mut axioms = RoleAxioms::default();
+        axioms.add(crate::kb::rbox::RoleAxiom::Functional(R.inverse()));
+        assert!(!sat_individuals(&mut f, &axioms, &[], Some(two)));
     }
 
     /// A reference decision procedure for K (ALC without a TBox, any roles): the textbook

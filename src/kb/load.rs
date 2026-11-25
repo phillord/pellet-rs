@@ -694,13 +694,12 @@ mod tests {
         let Some(Axiom::DisjointClasses(ts)) = l.kb.tbox.iter().next() else {
             panic!()
         };
-        assert!(matches!(l.kb.terms.get(ts[0]), Term::Nominal(_)));
-        assert!(matches!(
-            l.kb.terms.get(ts[1]),
-            Term::Some(RoleExpr::Inverse(_), _)
-        ));
-        assert!(matches!(l.kb.terms.get(ts[2]), Term::And(ops) if ops.len() == 2));
-        assert!(matches!(l.kb.terms.get(ts[3]), Term::Not(_)));
+        // Which operand is first depends on Pellet's hash of each.
+        let has = |f: &dyn Fn(&Term) -> bool| ts.iter().any(|&t| f(l.kb.terms.get(t)));
+        assert!(has(&|t| matches!(t, Term::Nominal(_))));
+        assert!(has(&|t| matches!(t, Term::Some(RoleExpr::Inverse(_), _))));
+        assert!(has(&|t| matches!(t, Term::And(ops) if ops.len() == 2)));
+        assert!(has(&|t| matches!(t, Term::Not(_))));
     }
 
     #[test]

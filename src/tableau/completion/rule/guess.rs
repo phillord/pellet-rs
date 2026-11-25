@@ -1,0 +1,132 @@
+//! `GuessRule`: a nominal `x` with `max(n, r, C)` and a blockable node that is an
+//! `inv(r)`-predecessor of `x` (so `x` is an `r`-neighbour of a blockable node) cannot tell
+//! whether that node is one of the nominals it needs, so it guesses how many nominal
+//! `r`-neighbours with `C` it has, from `n` down to the least its label already demands (Pellet
+//! `GuessRule`, with [`Branch::guess`] as its `GuessBranch`).
+//!
+//! As in Pellet the rule is only on when some restriction is qualified (`hasCardinalityQ`); a
+//! nominal's unqualified restrictions get the fresh nominal of the functional max rule and the
+//! guess on inverse functional roles ([`on_new_edge`]) instead.
+//!
+//! Where Pellet's rule runs over every maximum restriction at each sweep, here
+//! [`pending`] says whether it would do anything at a node, so the strategy can look for nodes
+//! that need it after an edge arrives. Deviation: `max(0, ..)` is not guessed (the SHOIQ rule
+//! has `1 <= m <= n`); Pellet would claim a clash with no dependency.
+
+use crate::tableau::branch::Branch;
+use crate::tableau::completion::strategy::Completion;
+use crate::tableau::depset::DepSet;
+use crate::tableau::graph::NodeId;
+use crate::tableau::label::Bucket;
+use crate::terms::{RoleExpr, Term, TermId, Terms};
+
+/// What a guess is about.
+struct Guess {
+    role: RoleExpr,
+    filler: TermId,
+    /// The most nominal neighbours, and the fewest the label already needs.
+    max: u32,
+    min: u32,
+    ds: DepSet,
+}
+
+pub fn apply(c: &mut Completion<'_>, x: NodeId) {
+    if !c.guesses() || c.graph().node(x).is_blockable() {
+        return;
+    }
+    let mut i = 0;
+    while let Some(&mc) = c.graph().node(x).label().bucket(Bucket::Max).get(i) {
+        i += 1;
+        if let Some(guess) = plan(c, x, mc) {
+            c.open_branch(|number, mark| {
+                Branch::guess(
+                    number,
+                    mark,
+                    x,
+                    (guess.role, guess.min, guess.max, guess.filler),
+                    guess.ds,
+                )
+            });
+        }
+        if c.is_closed() {
+            return;
+        }
+    }
+}
+
+/// Whether the guess rule has something to do at `x`.
+pub fn pending(c: &Completion<'_>, x: NodeId) -> bool {
+    let node = c.graph().node(x);
+    c.guesses()
+        && node.is_nominal()
+        && node
+            .label()
+            .bucket(Bucket::Max)
+            .iter()
+            .any(|&mc| plan(c, x, mc).is_some())
+}
+
+/// The guess to make for the maximum restriction `mc` of the nominal `x`, if one is due.
+fn plan(c: &Completion<'_>, x: NodeId, mc: TermId) -> Option<Guess> {
+    let Term::Max(n, role, filler) = *c.terms().get(mc) else {
+        unreachable!("the max bucket holds maximum restrictions")
+    };
+    let graph = c.graph();
+    let node = graph.node(x);
+    // x must be an r-neighbour of some blockable node.
+    let blockable_neighbor = graph
+        .r_predecessor_edges(c.roles(), x, role.inverse())
+        .any(|e| graph.node(graph.edge(e).from).is_blockable());
+    if n == 0
+        || !blockable_neighbor
+        || node.max_card(c.terms(), c.roles(), role) < n
+        || graph.has_distinct_r_neighbors_for_min(c.roles(), x, role, n, Terms::TOP, true)
+    {
+        return None;
+    }
+    let min = node.min_card(c.terms(), c.roles(), role, filler).max(1);
+    // Not clear which dependencies are the right ones; like Pellet take everything.
+    let ds = graph
+        .r_neighbor_edges(c.roles(), x, role)
+        .fold(node.dependency(mc), |ds, e| ds.union(&graph.edge(e).ds));
+    Some(Guess {
+        role,
+        filler,
+        max: n,
+        min,
+        ds,
+    })
+}
+
+/// A new edge `from -role-> to` to a nominal over an inverse functional role: `to` has at most
+/// one `inv(role)`-neighbour, and `from` may be it, so guess whether there already is a nominal
+/// one (Pellet's check in `addEdge`). False if the edge is not to be processed further.
+pub fn on_new_edge(
+    c: &mut Completion<'_>,
+    from: NodeId,
+    role: RoleExpr,
+    to: NodeId,
+    ds: DepSet,
+) -> bool {
+    let inverse = role.inverse();
+    let graph = c.graph();
+    if !(graph.node(from).is_blockable()
+        && graph.node(to).is_nominal()
+        && graph.node(to).is_individual()
+        && c.roles().is_functional(inverse))
+        || graph.has_distinct_r_neighbors_for_min(c.roles(), to, inverse, 1, Terms::TOP, true)
+    {
+        return true;
+    }
+    let min = graph
+        .node(to)
+        .min_card(c.terms(), c.roles(), inverse, Terms::TOP)
+        .max(1);
+    if min > 1 {
+        return false;
+    }
+    let opened = c.open_branch(|number, mark| {
+        Branch::guess(number, mark, to, (inverse, min, 1, Terms::TOP), ds)
+    });
+    opened && !c.graph().node(from).is_pruned()
+}

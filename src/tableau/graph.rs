@@ -290,6 +290,48 @@ impl Node {
         }
     }
 
+    /// The smallest maximum the label sets on `r` (Pellet `getMaxCard`): over the restrictions
+    /// `max(n, s, _)` with `r` below `s`, and 1 for a functional `r`; `u32::MAX` if none.
+    pub fn max_card(&self, terms: &Terms, roles: &impl RoleHierarchy, r: RoleExpr) -> u32 {
+        let smallest = self
+            .label
+            .bucket(Bucket::Max)
+            .iter()
+            .filter_map(|&t| match *terms.get(t) {
+                Term::Max(n, s, _) if roles.is_sub_role_of(r, s) => Some(n),
+                _ => None,
+            })
+            .min()
+            .unwrap_or(u32::MAX);
+        if roles.is_functional(r) {
+            smallest.min(1)
+        } else {
+            smallest
+        }
+    }
+
+    /// The largest minimum the label sets on a sub-role of `r` with filler `q` or, when `q` is
+    /// `Top`, any filler (Pellet `getMinCard`); 0 if none.
+    pub fn min_card(
+        &self,
+        terms: &Terms,
+        roles: &impl RoleHierarchy,
+        r: RoleExpr,
+        q: TermId,
+    ) -> u32 {
+        self.label
+            .bucket(Bucket::Min)
+            .iter()
+            .filter_map(|&t| match *terms.get(t) {
+                Term::Min(n, s, f) if roles.is_sub_role_of(s, r) && (f == q || q == Terms::TOP) => {
+                    Some(n)
+                }
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
     /// The dependency set of an unqualified `max(1, s)` at this node with `r` below `s` (Pellet
     /// `hasMax1`): at most one `r`-neighbour.
     pub fn has_max1(
@@ -364,6 +406,7 @@ enum Undo {
     RemoveOutEdge(NodeId, usize, EdgeId),
     SetBlocked(NodeId, bool),
     SetConceptRoot(NodeId, bool),
+    SetNominalLevel(NodeId, u32),
 }
 
 /// Position in the undo trail.
@@ -570,6 +613,17 @@ impl Graph {
         if old != root {
             self.node_mut(n).concept_root = root;
             self.trail.push(Undo::SetConceptRoot(n, old));
+        }
+    }
+
+    /// Set the nominal level of an individual (Pellet `Node.setNominalLevel`); a merge gives the
+    /// node it merges into the lower of the two levels.
+    pub fn set_nominal_level(&mut self, n: NodeId, level: u32) {
+        if let NodeKind::Individual { nominal_level, .. } = &mut self.node_mut(n).kind {
+            if *nominal_level != level {
+                let old = std::mem::replace(nominal_level, level);
+                self.record(Undo::SetNominalLevel(n, old));
+            }
         }
     }
 
@@ -1085,6 +1139,11 @@ impl Graph {
                 }
             }
             Undo::SetConceptRoot(n, old) => self.node_mut(n).concept_root = old,
+            Undo::SetNominalLevel(n, old) => {
+                if let NodeKind::Individual { nominal_level, .. } = &mut self.node_mut(n).kind {
+                    *nominal_level = old;
+                }
+            }
         }
     }
 }

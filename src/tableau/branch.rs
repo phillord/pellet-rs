@@ -5,8 +5,10 @@
 //! depend on. Where Pellet's `restore` scans the graph, a branch remembers a trail [`Mark`]
 //! taken before its first alternative and the graph is restored to it (architecture,
 //! section 12). The kinds are the disjunction (also Pellet's `ChooseBranch`, which is a
-//! disjunction `not C or C` at a neighbour) and the max branch, whose alternatives are the
-//! merges of two neighbours; guess and nominal branches come with TASK-19.
+//! disjunction `not C or C` at a neighbour), the max branch, whose alternatives are the
+//! merges of two neighbours, and the guess branch, whose alternatives are how many nominal
+//! neighbours a nominal has (Pellet's `IndividualBranch` is only their common base; the nominal
+//! rule merges without a choice).
 //!
 //! The kinds differ in how an alternative is tried (modules [`disjunction`] and [`max`]); the
 //! bookkeeping of which one is next, why the ones before failed, and how the clash of an
@@ -21,6 +23,7 @@ use crate::tableau::graph::{Mark, NodeId, Restore};
 use crate::terms::{RoleExpr, TermId};
 
 mod disjunction;
+mod guess;
 mod max;
 
 pub use disjunction::{DisjunctStats, StatsKey};
@@ -62,6 +65,15 @@ enum Kind {
         filler: TermId,
         /// (source, target): the source is merged into the target.
         pairs: Vec<(NodeId, NodeId)>,
+    },
+    /// The nominal `node` has between `min` and `max` nominal `role`-neighbours with `filler`:
+    /// each alternative is a number, the largest first.
+    Guess {
+        node: NodeId,
+        role: RoleExpr,
+        filler: TermId,
+        min: u32,
+        max: u32,
     },
 }
 
@@ -121,6 +133,31 @@ impl Branch {
         Self::new(number, mark, term_ds, tries, kind)
     }
 
+    /// A branch over the numbers of nominal `role`-neighbours with `filler` that `node` may have,
+    /// from `max` down to `min` (Pellet `GuessBranch`); no alternatives if `min` exceeds `max`.
+    pub fn guess(
+        number: u32,
+        mark: Mark,
+        node: NodeId,
+        guess: (RoleExpr, u32, u32, TermId),
+        term_ds: DepSet,
+    ) -> Self {
+        let (role, min, max, filler) = guess;
+        let tries = if max >= min {
+            (max - min + 1) as usize
+        } else {
+            0
+        };
+        let kind = Kind::Guess {
+            node,
+            role,
+            filler,
+            min,
+            max,
+        };
+        Self::new(number, mark, term_ds, tries, kind)
+    }
+
     /// The branch with the queue of nodes to expand at the time it opened.
     pub fn with_pending(mut self, pending: VecDeque<NodeId>) -> Self {
         self.pending = pending;
@@ -142,7 +179,9 @@ impl Branch {
     /// The node the choice is about.
     fn node(&self) -> NodeId {
         match &self.kind {
-            Kind::Disjunction { node, .. } | Kind::Max { node, .. } => *node,
+            Kind::Disjunction { node, .. } | Kind::Max { node, .. } | Kind::Guess { node, .. } => {
+                *node
+            }
         }
     }
 
@@ -205,6 +244,7 @@ impl Completion<'_> {
             match branch.kind {
                 Kind::Disjunction { .. } => self.try_disjuncts(index),
                 Kind::Max { .. } => self.try_merges(index),
+                Kind::Guess { .. } => self.try_guesses(index),
             }
         } else if self.is_closed() {
             let combined = branch.combined_clash.clone();
