@@ -6,6 +6,16 @@ use horned_owl::model::RcStr;
 use pellet::kb::load::load;
 use pellet::reasoner::Ontology;
 
+/// Answer of `consistent`, or None if it takes longer than `limit` (a search that does not end
+/// must not hang the test run; the worker thread is left behind).
+fn consistent_within(file: &'static str, limit: std::time::Duration) -> Option<bool> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(consistent(file));
+    });
+    rx.recv_timeout(limit).ok()
+}
+
 fn consistent(file: &str) -> bool {
     let path = format!(
         "{}/gold-standard/sat-repros/{file}",
@@ -37,4 +47,19 @@ fn card_454_is_inconsistent_quickly() {
 #[test]
 fn a_reflexive_role_and_a_self_axiom_are_consistent() {
     assert!(consistent("pellet-self-clash-ds.ofn"));
+}
+
+/// Found by `random_alc.py` in card mode (card-079, 12 axioms in `slow-card-079.ofn`, which
+/// Pellet and pellet-rs both leave unanswered after 30 s); these six axioms are what is left
+/// when the others are dropped. The ontology is consistent. The search ends, after millions of
+/// clashes (up to 140 nodes and 80 open branches at once), 9 s in a release build and Pellet
+/// takes about as long: it is slow, not a loop (TASK-137). Release builds only.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "too slow without optimisation")]
+fn card_079_minimised_is_consistent_within_a_minute() {
+    let limit = std::time::Duration::from_secs(60);
+    assert_eq!(
+        consistent_within("slow-card-079-min.ofn", limit),
+        Some(true)
+    );
 }
