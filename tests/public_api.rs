@@ -8,6 +8,7 @@ use horned_owl::model::{ClassExpression, Component};
 use horned_owl::ontology::set::SetOntology;
 mod common;
 use common::chain_axioms;
+use pellet::reasoner::{GoldStandardAdapter, Reasoner};
 use pellet::reasoner::{OWL_NOTHING as NOTHING, OWL_THING as THING};
 use pellet::{classify, PelletReasoner};
 
@@ -149,6 +150,43 @@ fn the_top_role_is_above_the_other_roles() {
     assert!(h.is_subclass_of(&iri("B"), &iri("Z")));
     assert!(h.is_subclass_of(&iri("A"), &iri("Z")));
     assert!(!h.is_subclass_of(&iri("A"), &iri("B")));
+}
+
+/// Whether `class` is unsatisfiable in `body`, by the tableau (the top role is not EL).
+fn tableau_unsatisfiable(body: &str, class: &str) -> bool {
+    let ont = parse::<RcStr>(body);
+    GoldStandardAdapter
+        .is_unsatisfiable(&ont, &format!("http://example.org/t#{class}"))
+        .unwrap()
+}
+
+#[test]
+fn all_values_over_the_top_role_reaches_every_node() {
+    // `A` puts `B` on every node, including one two edges away.
+    let body = format!(
+        "SubClassOf(:A ObjectAllValuesFrom({TOP} :B))
+         SubClassOf(:A ObjectSomeValuesFrom(:r ObjectSomeValuesFrom(:s :N)))
+         SubClassOf(:N ObjectComplementOf(:B))
+         SubClassOf(:C ObjectAllValuesFrom(ObjectInverseOf({TOP}) :D))
+         SubClassOf(:C ObjectSomeValuesFrom(:r :E))
+         SubClassOf(:E ObjectComplementOf(:D))
+         SubClassOf(:F ObjectAllValuesFrom({TOP} :B))
+         SubClassOf(:F ObjectSomeValuesFrom(:r :B))"
+    );
+    assert!(tableau_unsatisfiable(&body, "A"));
+    assert!(tableau_unsatisfiable(&body, "C"));
+    assert!(!tableau_unsatisfiable(&body, "F"));
+    assert!(!tableau_unsatisfiable(&body, "N"));
+}
+
+#[test]
+fn all_values_over_the_top_role_applies_to_the_whole_ontology() {
+    let body = format!(
+        "SubClassOf(<http://www.w3.org/2002/07/owl#Thing> ObjectAllValuesFrom({TOP} :B))
+         SubClassOf(:C ObjectComplementOf(:B))"
+    );
+    assert!(tableau_unsatisfiable(&body, "C"));
+    assert!(!tableau_unsatisfiable(&body, "B"));
 }
 
 #[test]

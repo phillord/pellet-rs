@@ -3,7 +3,10 @@
 
 usage: random_alc.py OUTDIR [COUNT] [SEED] [MAX_AXIOMS] [MODE]
 MAX_AXIOMS (default 7) raises the axiom count, which makes unsatisfiable classes more common.
-MODE is `alc` (default), `shi`, `card`, `shiq`, `func`, `shiqf` or `sroiq`. With `shi` (TASK-18) the roles
+MODE is `alc` (default), `shi`, `card`, `shiq`, `func`, `shiqf`, `sroiq` or `top`. With `top` (TASK-135)
+the `shi` mode also uses owl:topObjectProperty as a role in restrictions, domains, ranges and
+SubObjectPropertyOf (it is not simple, so never in a number restriction); files top-NNN.
+The other modes:  With `shi` (TASK-18) the roles
 also appear inverted (ObjectInverseOf) in restrictions, domains, ranges and SubObjectPropertyOf, and the
 role axioms TransitiveObjectProperty, SymmetricObjectProperty and InverseObjectProperties are
 added; files are named shi-NNN.ofn. With `card` (TASK-69) the class expressions also have min,
@@ -32,8 +35,9 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq"), mode
-shi = mode in ("shi", "shiq", "shiqf")
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top"), mode
+shi = mode in ("shi", "shiq", "shiqf", "top")
+top = mode == "top"
 card = mode in ("card", "shiq", "func", "shiqf")
 func = mode in ("func", "shiqf")
 sroiq = mode == "sroiq"
@@ -41,8 +45,11 @@ nroles = 3 if sroiq else 2
 os.makedirs(out, exist_ok=True)
 
 
-def role():
-    r = ":r%d" % rng.randrange(nroles)
+TOP = "<http://www.w3.org/2002/07/owl#topObjectProperty>"
+
+
+def role(simple_only=False):
+    r = TOP if top and not simple_only and rng.randrange(5) == 0 else ":r%d" % rng.randrange(nroles)
     return "ObjectInverseOf(%s)" % r if (shi or sroiq) and rng.randrange(3) == 0 else r
 
 
@@ -103,7 +110,7 @@ def number(depth):
     """A min, max or exact cardinality, qualified (Thing is the unqualified one in the OWL API)."""
     kind = rng.choice(["Min", "Max", "Exact"])
     filler = " " + cls(depth - 1) if rng.randrange(3) else ""
-    return "Object%sCardinality(%d %s%s)" % (kind, rng.randrange(4), role(), filler)
+    return "Object%sCardinality(%d %s%s)" % (kind, rng.randrange(4), role(True), filler)
 
 
 def cls(depth):

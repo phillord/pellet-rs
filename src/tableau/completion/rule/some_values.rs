@@ -4,7 +4,7 @@
 //! The tree successors are the only nodes it creates here. With `max(1, r)` at the node, or a
 //! functional `r`, an existing neighbour is reused rather than a second one created and merged
 //! later; for a functional role that includes a neighbour over a functional super-role. Not
-//! covered: nominal fillers (TASK-19), datatype roles and the top object property.
+//! covered: nominal fillers (TASK-19), datatype roles .
 
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;

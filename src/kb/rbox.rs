@@ -105,6 +105,8 @@ pub struct RoleBox {
     functional_supers: Vec<Vec<RoleExpr>>,
     complex: Vec<bool>,
     domains: Vec<Vec<TermId>>,
+    /// `owl:topObjectProperty`, when the ontology mentions it.
+    top: Option<RoleId>,
 }
 
 /// Dense index of a role expression: `2 * id` for named, `2 * id + 1` inverse.
@@ -297,6 +299,7 @@ impl RoleBox {
             functional_supers,
             complex,
             domains,
+            top: None,
         }
     }
 
@@ -321,6 +324,22 @@ impl RoleBox {
             }
         }
         maximal
+    }
+
+    /// Record which role is `owl:topObjectProperty`, so the tableau can tell it from the rest.
+    pub fn with_top(mut self, top: Option<RoleId>) -> Self {
+        self.top = top;
+        self
+    }
+
+    /// Whether `r` is the top object property or its inverse (which is the same relation).
+    pub fn is_top(&self, r: RoleExpr) -> bool {
+        self.top == Some(r.role())
+    }
+
+    /// Whether the ontology has the top object property.
+    pub fn has_top(&self) -> bool {
+        self.top.is_some()
     }
 
     /// Number of named roles this box was prepared for.

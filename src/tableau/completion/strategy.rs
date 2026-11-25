@@ -178,6 +178,7 @@ impl<'a> Completion<'a> {
             .graph
             .add_fresh_individual(self.terms, Some(parent), ds);
         self.apply_universal_restrictions(node);
+        all_values::on_new_node(self, node);
         node
     }
 

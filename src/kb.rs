@@ -214,7 +214,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
             self.prepared = Some(Prepared {
                 stamp,
                 unfolder,
-                roles: RoleBox::prepare(&role_axioms, self.role_count()),
+                roles: RoleBox::prepare(&role_axioms, self.role_count())
+                    .with_top(self.role_named(TOP_OBJECT_PROPERTY)),
                 ranges: absorbed.ranges,
                 chains_closed: 0,
             });
@@ -227,11 +228,6 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// the loader skipped with a warning are not part of the KB, so the answer holds for the
     /// loaded part.
     pub fn is_satisfiable(&mut self, c: TermId) -> Result<bool, Unsupported> {
-        // The top object property is reflexive and above every role, which asks for the
-        // all-values rule on every node (`applyAllValuesTop`); not ported.
-        if self.role_named(TOP_OBJECT_PROPERTY).is_some() {
-            return Err(Unsupported("the top object property".into()));
-        }
         self.ensure_prepared();
         let c = self.terms.nnf(c);
         let p = self.prepared.as_mut().expect("ensured");

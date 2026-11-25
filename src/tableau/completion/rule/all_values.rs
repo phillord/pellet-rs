@@ -17,7 +17,12 @@
 //! `all(rest, C)`, which loses `rest` (a chain inside a chain). Here the result is
 //! `all(b o rest, C)`.
 //!
-//! Not covered: the top object property (the loader's caller declines it).
+//! The top object property relates every node to every node, so `all(top, C)` puts `C` (and
+//! itself) on every individual (Pellet `applyAllValuesTop`): when it arrives ([`apply`]) and,
+//! unlike Pellet, which only reaches the nodes that exist at that time, on each node made
+//! afterwards ([`on_new_node`]). Pellet's top-role quirks in the EL classifier are not copied
+//! (TASK-113). Role axioms carry no dependency sets (Pellet `USE_TRACING`), so a clash does not
+//! depend on them.
 
 use std::borrow::Cow;
 
@@ -113,14 +118,20 @@ pub fn on_new_type(c: &mut Completion<'_>, node: NodeId, concept: TermId) {
 /// over the first role of each step.
 fn apply(c: &mut Completion<'_>, x: NodeId, chain: &[RoleExpr], filler: TermId, ds: &DepSet) {
     for (over, whole, concept) in consequences(c, chain, filler) {
-        let targets: Vec<_> = c
-            .graph()
-            .r_neighbor_edges(c.roles(), x, over)
-            .map(|e| {
-                let edge = c.graph().edge(e);
-                (edge.neighbor(x).expect("incident edge"), edge.ds.clone())
-            })
-            .collect();
+        let targets: Vec<_> = if c.roles().is_top(over) {
+            // Every individual is a top-neighbour; no edge is involved.
+            live_individuals(c)
+                .map(|y| (y, DepSet::independent()))
+                .collect()
+        } else {
+            c.graph()
+                .r_neighbor_edges(c.roles(), x, over)
+                .map(|e| {
+                    let edge = c.graph().edge(e);
+                    (edge.neighbor(x).expect("incident edge"), edge.ds.clone())
+                })
+                .collect()
+        };
         for (y, edge_ds) in targets {
             // What is left of a chain only goes on to individuals.
             if whole || c.graph().node(y).is_individual() {
@@ -154,11 +165,48 @@ fn along_edge(c: &mut Completion<'_>, subj: NodeId, pred: RoleExpr, obj: NodeId,
             .expect("the all bucket holds universal restrictions");
         let av_ds = c.graph().node(subj).dependency(av);
         for (over, whole, concept) in consequences(c, chain, filler) {
-            if c.roles().is_sub_role_of(pred, over)
+            // Over the top role every node was reached when the restriction arrived or the
+            // node was made.
+            if !c.roles().is_top(over)
+                && c.roles().is_sub_role_of(pred, over)
                 && (whole || c.graph().node(obj).is_individual())
             {
                 c.add_type(obj, concept, ds.union(&av_ds));
             }
         }
+    }
+}
+
+/// The individuals that are not merged away.
+fn live_individuals<'c>(c: &'c Completion<'_>) -> impl Iterator<Item = NodeId> + 'c {
+    c.graph().node_ids().filter(|&n| {
+        let node = c.graph().node(n);
+        node.is_individual() && !node.is_pruned() && !node.is_merged()
+    })
+}
+
+/// A new node `x`: give it what the universal restrictions over the top role elsewhere put on
+/// every individual. (Pellet does not; it only reaches the nodes that exist when the restriction
+/// arrives, or that an edge joins to the restriction's node.)
+pub fn on_new_node(c: &mut Completion<'_>, x: NodeId) {
+    if !c.roles().has_top() {
+        return;
+    }
+    let mut found: Vec<(TermId, DepSet)> = Vec::new();
+    for n in live_individuals(c).filter(|&n| n != x) {
+        for &av in c.graph().node(n).label().bucket(Bucket::All) {
+            let (chain, filler) = c
+                .terms()
+                .universal(av)
+                .expect("an all bucket holds universals");
+            for (over, _, concept) in consequences(c, chain, filler) {
+                if c.roles().is_top(over) {
+                    found.push((concept, c.graph().node(n).dependency(av)));
+                }
+            }
+        }
+    }
+    for (concept, ds) in found {
+        c.add_type(x, concept, ds);
     }
 }
