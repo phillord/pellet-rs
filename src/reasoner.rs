@@ -13,6 +13,7 @@ use horned_owl::ontology::set::SetOntology;
 use crate::api;
 use crate::kb::load::load;
 use crate::kb::KnowledgeBase;
+use crate::options::Interruption;
 use crate::tbox::Axiom;
 use crate::terms::TermId;
 
@@ -123,11 +124,32 @@ impl Classification {
 
 /// The reasoner cannot handle this ontology (for example an axiom outside its profile).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unsupported(pub String);
+pub struct Unsupported(pub String, pub Option<Interruption>);
+
+impl Unsupported {
+    pub fn new(message: impl Into<String>) -> Self {
+        Unsupported(message.into(), None)
+    }
+
+    /// Set if the run was stopped (by the timeout, the interrupt or the monitor) rather than
+    /// declined: the ontology may well be supported, given more time.
+    pub fn interruption(&self) -> Option<Interruption> {
+        self.1
+    }
+}
+
+impl From<Interruption> for Unsupported {
+    fn from(why: Interruption) -> Self {
+        Unsupported(format!("run {why}"), Some(why))
+    }
+}
 
 impl fmt::Display for Unsupported {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "unsupported: {}", self.0)
+        match self.1 {
+            Some(_) => f.write_str(&self.0),
+            None => write!(f, "unsupported: {}", self.0),
+        }
     }
 }
 
@@ -205,7 +227,7 @@ pub struct GoldStandardAdapter;
 fn tableau_kb(ontology: &Ontology) -> Result<KnowledgeBase<RcStr>, Unsupported> {
     let loaded = load(ontology);
     match loaded.warnings.first() {
-        Some(w) => Err(Unsupported(format!("{:?}: {}", w.kind, w.message))),
+        Some(w) => Err(Unsupported::new(format!("{:?}: {}", w.kind, w.message))),
         None => Ok(loaded.kb),
     }
 }

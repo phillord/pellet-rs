@@ -41,15 +41,16 @@ pub fn classify<A: ForIRI>(
     kb: &mut KnowledgeBase<A>,
 ) -> Result<Option<Taxonomy<TermId>>, Unsupported> {
     if kb.individual_count() > 0 {
-        return Err(Unsupported(
-            "classification with individuals needs realisation".into(),
+        return Err(Unsupported::new(
+            "classification with individuals needs realisation",
         ));
     }
     if !kb.is_consistent()? {
         return Ok(None);
     }
     let classes: Vec<_> = kb.classes().map(|(c, _)| c).collect();
-    let classes = classes.into_iter().map(|c| kb.terms.class(c)).collect();
+    let classes: Vec<_> = classes.into_iter().map(|c| kb.terms.class(c)).collect();
+    kb.control().classes_to_place(classes.len());
     let mut builder = Builder::new(kb, classes);
     builder.run()?;
     Ok(Some(builder.taxonomy))
@@ -105,6 +106,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
             if !self.taxonomy.contains(&c) {
                 self.classify(c)?;
             }
+            self.kb.control().class_placed();
         }
         Ok(())
     }
@@ -266,7 +268,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
                 true
             } else if let Some(old) = self.mark_of(n) {
                 if old != value {
-                    return Err(Unsupported(format!(
+                    return Err(Unsupported::new(format!(
                         "inconsistent classification result for {:?}: {old} and {value}",
                         self.taxonomy.node(n).name()
                     )));

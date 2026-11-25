@@ -30,7 +30,10 @@ fn main() {
             continue;
         }
         let mut kb = loaded.kb;
-        kb.caching = std::env::var_os("SAT_DUMP_NO_CACHE").is_none();
+        kb.set_options(pellet::Options {
+            caching: std::env::var_os("SAT_DUMP_NO_CACHE").is_none(),
+            ..Default::default()
+        });
         match kb.is_consistent() {
             Err(_) => println!("consistent\tunsupported"),
             Ok(false) => println!("consistent\tfalse"),

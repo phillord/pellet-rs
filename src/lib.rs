@@ -10,6 +10,7 @@ pub mod expressivity;
 pub mod fsm;
 pub mod imports;
 pub mod kb;
+pub mod options;
 pub mod properties;
 pub mod reasoner;
 pub mod syntax;
@@ -23,7 +24,8 @@ mod test_support;
 
 pub use api::{
     classify, classify_properties, classify_properties_with, classify_with, expressivity,
-    ClassHierarchy, Options, PelletReasoner,
+    ClassHierarchy, PelletReasoner,
 };
+pub use options::{Interrupt, Interruption, Options, Progress, ProgressMonitor};
 pub use properties::{PropertyHierarchy, PropertyTaxonomy};
 pub use reasoner::Unsupported;

@@ -234,7 +234,10 @@ fn a_cached_model_without_a_primitive_name_is_not_of_that_type() {
 fn answers(ofn: &str, caching: bool) -> (Vec<bool>, Vec<bool>) {
     let loaded = load(&crate::test_support::parse_ofn(ofn));
     let mut kb: KnowledgeBase<RcStr> = loaded.kb;
-    kb.caching = caching;
+    kb.set_options(crate::Options {
+        caching,
+        ..Default::default()
+    });
     let classes: Vec<TermId> = {
         let ids: Vec<_> = kb.classes().map(|(c, _)| c).collect();
         ids.into_iter().map(|c| kb.terms.class(c)).collect()

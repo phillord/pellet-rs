@@ -284,3 +284,25 @@ fn expressivity_prints_the_dl_name() {
     let o = run(&["expressivity"], &fixture("nonel.ofn", NON_EL));
     assert_eq!(stdout(&o), "Expressivity: ALC\n");
 }
+
+#[test]
+fn a_timeout_that_has_run_out_exits_4() {
+    let o = run(
+        &["classify", "--timeout", "0"],
+        &fixture("non_el.ofn", NON_EL),
+    );
+    assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+    assert!(stderr(&o).contains("timed out"), "{}", stderr(&o));
+    let o = run(
+        &["classify", "--timeout", "600"],
+        &fixture("non_el.ofn", NON_EL),
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+}
+
+#[test]
+fn progress_goes_to_stderr() {
+    let o = run(&["classify", "--progress"], &fixture("non_el.ofn", NON_EL));
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(stderr(&o).contains("classes"), "{}", stderr(&o));
+}

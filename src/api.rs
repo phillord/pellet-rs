@@ -21,6 +21,7 @@ use crate::expressivity::{self, Expressivity};
 use crate::kb::abox::Identities;
 use crate::kb::load::{load, LoadWarning, Loaded};
 use crate::kb::KnowledgeBase;
+use crate::options::Options;
 use crate::properties::PropertyHierarchy;
 use crate::reasoner::{Classification, Unsupported, OWL_NOTHING, OWL_THING};
 use crate::taxonomy::{cd, printer, Taxonomy};
@@ -31,20 +32,6 @@ use crate::terms::{IndividualId, TermId};
 pub fn expressivity<A: ForIRI, O: Ontology<A>>(ontology: &O) -> (Expressivity, Vec<LoadWarning>) {
     let Loaded { mut kb, warnings } = load(ontology);
     (expressivity::expressivity(&mut kb), warnings)
-}
-
-/// What the tableau may use (Pellet's `PelletOptions`, the ones ported so far).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Options {
-    /// Use the concept caches and pseudo-models (`USE_CACHING`, `USE_ADVANCED_CACHING`; see
-    /// [`crate::kb::KnowledgeBase::caching`]).
-    pub caching: bool,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Options { caching: true }
-    }
 }
 
 /// Classify `ontology`: the named classes arranged by entailed subsumption.
@@ -88,12 +75,15 @@ fn classify_kb<A: ForIRI, O: Ontology<A>>(
 ) -> Result<(KnowledgeBase<A>, ClassHierarchy<A>), Unsupported> {
     let loaded = load(ontology);
     if let Some(w) = loaded.warnings.first() {
-        return Err(Unsupported(format!("{:?}: {}", w.kind, w.message)));
+        return Err(Unsupported::new(format!("{:?}: {}", w.kind, w.message)));
     }
     let mut kb = loaded.kb;
-    kb.caching = options.caching;
+    kb.set_options(options);
+    kb.control().check()?;
     let classified = if classifier::is_el(&kb) {
-        classifier::classify(&mut kb).map_err(|e| Unsupported(e.0))?
+        let classified = classifier::classify(&mut kb).map_err(|e| Unsupported::new(e.0))?;
+        kb.control().check()?;
+        classified
     } else {
         match cd::classify(&mut kb)? {
             Some(taxonomy) => Classified::Taxonomy(taxonomy, Types::new()),
@@ -277,7 +267,7 @@ impl<A: ForIRI> ClassHierarchy<A> {
 
     /// The hierarchy as the gold-standard-shaped result the conformance runner compares.
     pub fn to_classification(&self) -> Result<Classification, Unsupported> {
-        Classification::from_tsv(&self.to_tsv()).map_err(Unsupported)
+        Classification::from_tsv(&self.to_tsv()).map_err(Unsupported::new)
     }
 
     /// The normalised gold standard TSV (`gold-standard/PelletTsv.java`), for diffing with

@@ -77,7 +77,7 @@ pub fn close_under_chains(
         }
         *closed = end;
         if terms.len() - start > CLOSURE_LIMIT {
-            return Err(Unsupported("role chains that are not regular".into()));
+            return Err(Unsupported::new("role chains that are not regular"));
         }
     }
     Ok(())

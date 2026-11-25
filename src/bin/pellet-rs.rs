@@ -6,16 +6,22 @@
 //! datatypes yet); what neither handles is declined, not answered.
 //!
 //! Exit codes: 0 success, 1 usage, file or parse error, 2 ontology neither classifier handles,
-//! 3 `classify` on an inconsistent ontology (as Pellet, which reports an error).
+//! 3 `classify` on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
+//! `--timeout`.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use pellet::imports::load_with_imports;
 use pellet::reasoner::Ontology;
 use pellet::syntax::{is_incomplete_parse, read_file, Syntax};
-use pellet::{classify_properties_with, classify_with, expressivity, ClassHierarchy, Options};
+use pellet::{
+    classify_properties_with, classify_with, expressivity, ClassHierarchy, Options, Progress,
+    ProgressMonitor, Unsupported,
+};
 
 #[derive(Parser)]
 #[command(
@@ -71,6 +77,24 @@ struct Input {
     /// only slower; a debugging switch)
     #[arg(long)]
     no_caches: bool,
+    /// Stop after this many seconds (exit code 4)
+    #[arg(long, value_name = "SECONDS")]
+    timeout: Option<f64>,
+    /// Print the progress of the tableau to standard error
+    #[arg(long)]
+    progress: bool,
+}
+
+/// Prints each report to standard error (`--progress`).
+struct PrintProgress;
+
+impl ProgressMonitor for PrintProgress {
+    fn progress(&self, p: &Progress) {
+        eprintln!(
+            "pellet-rs: {} of {} classes, {} tests, {} expansions, {} backtracks",
+            p.classes_done, p.classes_total, p.tests, p.expansions, p.backtracks
+        );
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -103,13 +127,23 @@ impl Input {
     fn options(&self) -> Options {
         Options {
             caching: !self.no_caches,
+            timeout: self.timeout.map(Duration::from_secs_f64),
+            monitor: self
+                .progress
+                .then(|| Arc::new(PrintProgress) as Arc<dyn ProgressMonitor>),
+            ..Default::default()
         }
+    }
+
+    /// The failure for a run that ended in `error`: a stop, or a decline.
+    fn failure(&self, error: Unsupported) -> Failure {
+        let code = if error.interruption().is_some() { 4 } else { 2 };
+        Failure(code, format!("{}: {error}", self.file.display()))
     }
 
     /// Load and classify, declining what neither classifier handles.
     fn classify(&self) -> Result<ClassHierarchy<horned_owl::model::RcStr>, Failure> {
-        classify_with(&self.load()?, self.options())
-            .map_err(|e| Failure(2, format!("{}: {e}", self.file.display())))
+        classify_with(&self.load()?, self.options()).map_err(|e| self.failure(e))
     }
 }
 
@@ -131,9 +165,8 @@ fn run(cli: Cli) -> Result<(), Failure> {
             }
         }
         Command::Properties { input } => {
-            let (classes, properties) =
-                classify_properties_with(&input.load()?, input.options())
-                    .map_err(|e| Failure(2, format!("{}: {e}", input.file.display())))?;
+            let (classes, properties) = classify_properties_with(&input.load()?, input.options())
+                .map_err(|e| input.failure(e))?;
             print!("{}", properties.to_tsv(classes.is_consistent()));
         }
         Command::Consistency { input } => {

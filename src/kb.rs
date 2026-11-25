@@ -11,6 +11,7 @@ use std::hash::Hash;
 use horned_owl::model::{ForIRI, Individual, IRI};
 
 use crate::expressivity::{self, Expressivity};
+use crate::options::{Control, Options};
 use crate::reasoner::Unsupported;
 use crate::tableau::cache::{self, ConceptCache, Safety};
 use crate::tableau::session::{self, Caches};
@@ -74,12 +75,13 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// leaves the expressivity unchanged (see `kb::load`); it only types the role for the
     /// property taxonomy.
     pub declared_data_roles: BTreeSet<RoleId>,
-    /// Whether satisfiability and subsumption tests use the concept caches and pseudo-models
-    /// (Pellet `USE_CACHING` and `USE_ADVANCED_CACHING`). They change no satisfiability answer,
-    /// only how fast it comes, and (as in Pellet) what [`Self::is_subclass_of`] says about a
+    /// The options of the run, with its clock and counters. [`Options::caching`] says whether
+    /// satisfiability and subsumption tests use the concept caches and pseudo-models (Pellet
+    /// `USE_CACHING` and `USE_ADVANCED_CACHING`). They change no satisfiability answer, only
+    /// how fast it comes, and (as in Pellet) what [`Self::is_subclass_of`] says about a
     /// subsumption when the cached models decide it. On by default; off when the ontology has
     /// nominals, which the caches do not cover yet.
-    pub caching: bool,
+    control: Control,
     classes: Interner<IRI<A>>,
     roles: Interner<IRI<A>>,
     individuals: Interner<Individual<A>>,
@@ -120,12 +122,22 @@ impl<A: ForIRI> KnowledgeBase<A> {
             has_nominal_expressions: false,
             data_roles: BTreeSet::new(),
             declared_data_roles: BTreeSet::new(),
-            caching: true,
+            control: Control::default(),
             classes: Interner::default(),
             roles: Interner::default(),
             individuals: Interner::default(),
             prepared: None,
         }
+    }
+
+    /// Use `options` from now on, and start the clock of [`Options::timeout`].
+    pub fn set_options(&mut self, options: Options) {
+        self.control = Control::new(options);
+    }
+
+    /// The options, clock and progress counters of the run.
+    pub fn control(&self) -> &Control {
+        &self.control
     }
 
     /// Id of the named class `iri`, registering it if new. `owl:Thing` and
@@ -255,7 +267,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
 
     /// Is the class expression `c` satisfiable with respect to the TBox and role box? The
     /// unfolding TBox and role box are built on the first call and kept, and with
-    /// [`Self::caching`] so is what the tests find out about concepts (Pellet
+    /// [`Options::caching`] so is what the tests find out about concepts (Pellet
     /// `KnowledgeBase.isSatisfiable`). `Err` for what the tableau has no rules for yet (see
     /// [`session::is_satisfiable`]). Axioms the loader skipped with a warning are not part of
     /// the KB, so the answer holds for the loaded part.
@@ -283,6 +295,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             c,
             &mut p.chains_closed,
             caches,
+            Some(&self.control),
         )
     }
 
@@ -291,7 +304,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// answer was not made for (Pellet's caches go wrong there, with `Caching inconsistent
     /// results` errors and timeouts on random ontologies with the top role).
     fn caches_usable(&self) -> bool {
-        self.caching
+        self.control.options().caching
             && !self.has_nominal_expressions
             && self.prepared.as_ref().is_some_and(|p| !p.roles.has_top())
     }
@@ -367,12 +380,12 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 }
                 Assertion::Different(_) => {}
                 Assertion::Role { .. } | Assertion::Same(..) => {
-                    return Err(Unsupported("consistency with individuals".into()))
+                    return Err(Unsupported::new("consistency with individuals"))
                 }
             }
         }
         if self.has_nominal_expressions {
-            return Err(Unsupported("consistency with individuals".into()));
+            return Err(Unsupported::new("consistency with individuals"));
         }
         if let Some((individual, class)) = extra {
             types.entry(individual).or_default().push(class);

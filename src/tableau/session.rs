@@ -2,6 +2,7 @@
 //! `KnowledgeBase.chooseStrategy` reduced to the only strategy so far).
 
 use crate::kb::rbox::RoleBox;
+use crate::options::Control;
 use crate::reasoner::Unsupported;
 use crate::tableau::cache::{key_of, CachedNode, ConceptCache, Safety};
 use crate::tableau::completion::caching::Caching;
@@ -29,7 +30,7 @@ pub fn is_satisfiable(
     ranges: &[Range],
     concept: TermId,
 ) -> Result<bool, Unsupported> {
-    is_satisfiable_closed(terms, unfolder, roles, ranges, concept, &mut 0, None)
+    is_satisfiable_closed(terms, unfolder, roles, ranges, concept, &mut 0, None, None)
 }
 
 /// What a test needs to use the concept cache.
@@ -45,7 +46,9 @@ pub struct Caches<'a> {
 /// [`is_satisfiable`] for a caller that tests many concepts against one role box: `closed`
 /// counts the terms already closed under transitivity (see
 /// [`all_values::close_under_chains`]) and must start at 0 for each role box. `caches` is the
-/// concept cache to use, if any (Pellet `ABox.isSatisfiable`).
+/// concept cache to use, if any (Pellet `ABox.isSatisfiable`), and `control` the run to stop
+/// when it says so.
+#[allow(clippy::too_many_arguments)]
 pub fn is_satisfiable_closed(
     terms: &mut Terms,
     unfolder: &Unfolder,
@@ -54,7 +57,11 @@ pub fn is_satisfiable_closed(
     concept: TermId,
     closed: &mut usize,
     mut caches: Option<Caches<'_>>,
+    control: Option<&Control>,
 ) -> Result<bool, Unsupported> {
+    if let Some(control) = control {
+        control.test_started()?;
+    }
     all_values::close_under_chains(terms, roles, closed)?;
     intern_complements(terms);
     let terms = &*terms;
@@ -68,12 +75,15 @@ pub fn is_satisfiable_closed(
     let root = graph.add_fresh_individual(terms, None, DepSet::independent());
     graph.set_concept_root(root, true);
     let mut completion = Completion::new(graph, terms, unfolder, roles, ranges);
+    if let Some(control) = control {
+        completion = completion.with_control(control);
+    }
     if let Some(c) = caches.as_mut() {
         completion = completion.with_caching(Caching::new(&mut *c.cache, c.safety.clone()));
     }
     completion.apply_universal_restrictions(root);
     completion.add_type(root, concept, DepSet::independent());
-    let satisfiable = completion.complete();
+    let satisfiable = completion.complete()?;
     let graph = completion.into_graph();
     if satisfiable {
         let unexpanded = graph.node_ids().any(|n| {
@@ -84,7 +94,7 @@ pub fn is_satisfiable_closed(
                 .any(|c| !is_expanded(terms, c))
         });
         if unexpanded {
-            return Err(Unsupported("satisfiability of nominals".into()));
+            return Err(Unsupported::new("satisfiability of nominals"));
         }
     }
     if let Some(c) = caches.filter(|c| c.cache_model) {

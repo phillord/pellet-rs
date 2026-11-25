@@ -10,6 +10,7 @@
 use std::collections::{HashSet, VecDeque};
 
 use crate::kb::rbox::RoleBox;
+use crate::options::{Control, Interruption};
 use crate::tableau::blocking::Blocking;
 use crate::tableau::branch::{Branch, DisjunctStats};
 use crate::tableau::completion::caching::Caching;
@@ -59,6 +60,8 @@ pub struct Completion<'a> {
     pub(super) merge_list: VecDeque<(NodeId, NodeId, DepSet)>,
     /// The concept cache, when it is on (Pellet `USE_ADVANCED_CACHING`).
     pub(super) caching: Option<Caching<'a>>,
+    /// The run to stop when it says so, and to count the work of.
+    control: Option<&'a Control>,
 }
 
 impl<'a> Completion<'a> {
@@ -83,7 +86,14 @@ impl<'a> Completion<'a> {
             merging: false,
             merge_list: VecDeque::new(),
             caching: None,
+            control: None,
         }
+    }
+
+    /// Stop when `control` says so (see [`Self::complete`]).
+    pub fn with_control(mut self, control: &'a Control) -> Self {
+        self.control = Some(control);
+        self
     }
 
     /// Use `caching` to stop expanding nodes whose concept has a cached answer, and to cache the
@@ -260,8 +270,9 @@ impl<'a> Completion<'a> {
     }
 
     /// Run the rules to completion. True if a clash-free graph was built, false if every
-    /// clash is unavoidable (Pellet `EmptySRIQStrategy.complete`).
-    pub fn complete(&mut self) -> bool {
+    /// clash is unavoidable (Pellet `EmptySRIQStrategy.complete`). `Err` if the control stopped
+    /// the run first.
+    pub fn complete(&mut self) -> Result<bool, Interruption> {
         self.queue = self
             .graph
             .node_ids()
@@ -271,10 +282,16 @@ impl<'a> Completion<'a> {
             .collect();
         loop {
             while let Some(&x) = self.queue.front() {
+                if let Some(control) = self.control {
+                    control.node_expanding()?;
+                }
                 self.expand(x);
                 if self.is_closed() {
+                    if let Some(control) = self.control {
+                        control.backtracked();
+                    }
                     if !self.backtrack() {
-                        return false;
+                        return Ok(false);
                     }
                     self.graph.clear_clash();
                 } else if self.blocking.is_dynamic() {
@@ -290,7 +307,7 @@ impl<'a> Completion<'a> {
             self.queue = self.nodes_with_work();
             if self.queue.is_empty() {
                 self.cache_satisfiable_concepts();
-                return true;
+                return Ok(true);
             }
         }
     }
