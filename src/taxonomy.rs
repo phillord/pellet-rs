@@ -17,6 +17,7 @@ pub mod cd;
 mod definition;
 mod merge;
 pub mod printer;
+pub mod realise;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::Hash;

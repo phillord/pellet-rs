@@ -9,6 +9,10 @@
 //! - `C SubClassOf D`: fresh `X`, `Y` with `X EquivalentTo C`, `Y EquivalentTo D`; is `X SubClassOf Y`?
 //! - `DisjointClasses(C D)`: fresh `X EquivalentTo (C and D)`; is `X` unsatisfiable?
 //! - `ClassAssertion(C a)` for a named individual `a`: fresh `X EquivalentTo C`; is `a : X`?
+//! - `SameIndividual`, `DifferentIndividuals` and `ObjectPropertyAssertion` between named
+//!   individuals are the reasoner's own queries (`is_same_individual`, `is_different_individual`,
+//!   `has_object_property_value`; an inverse property is turned round); a reasoner without them
+//!   leaves the case a counted skip.
 //! - `r1 o ... o rn SubPropertyOf s`: fresh `A0 .. An`, with `Ai-1 SubClassOf r_i some Ai` and
 //!   fresh `X EquivalentTo s some An`; is `A0 SubClassOf X`? A role chain is entailed exactly when
 //!   it holds along a path of fresh nodes, so this is sound and complete for EL role axioms.
@@ -55,6 +59,12 @@ pub enum Check {
     /// `individual : class`, for a named individual (an anonymous one in a conclusion is
     /// existential, which negation cannot decide).
     Type(String, Ce),
+    /// The two named individuals are the same.
+    Same(String, String),
+    /// The two named individuals are different.
+    Different(String, String),
+    /// `property(individual, value)`, the property not inverted.
+    PropertyValue(String, String, String),
 }
 
 fn thing() -> Ce {
@@ -170,6 +180,30 @@ pub fn checks(o: &Ontology) -> Result<Vec<Check>, String> {
                     return Err("conclusion asserts a class of an anonymous individual".into())
                 }
             },
+            Component::SameIndividual(s) => {
+                for (a, b) in named_pairs(&s.0)? {
+                    out.push(Check::Same(a, b));
+                }
+            }
+            Component::DifferentIndividuals(s) => {
+                for (a, b) in named_pairs(&s.0)? {
+                    out.push(Check::Different(a, b));
+                }
+            }
+            Component::ObjectPropertyAssertion(a) => {
+                let (Individual::Named(from), Individual::Named(to)) = (&a.from, &a.to) else {
+                    return Err(
+                        "conclusion has a property assertion on an anonymous individual".into(),
+                    );
+                };
+                let (from, to) = (from.0.to_string(), to.0.to_string());
+                out.push(match &a.ope {
+                    Ope::ObjectProperty(p) => Check::PropertyValue(p.0.to_string(), from, to),
+                    Ope::InverseObjectProperty(p) => {
+                        Check::PropertyValue(p.0.to_string(), to, from)
+                    }
+                });
+            }
             // Declarations carry no content, and annotations have no direct semantics.
             Component::AnnotationAssertion(_)
             | Component::SubAnnotationPropertyOf(_)
@@ -186,6 +220,25 @@ pub fn checks(o: &Ontology) -> Result<Vec<Check>, String> {
         }
     }
     Ok(out)
+}
+
+/// Each pair of the named individuals `inds` (an anonymous one is refused: it is existential in
+/// a conclusion, which these queries cannot decide).
+fn named_pairs(inds: &[Individual<RcStr>]) -> Result<Vec<(String, String)>, String> {
+    let names: Vec<String> = inds
+        .iter()
+        .map(|i| match i {
+            Individual::Named(n) => Ok(n.0.to_string()),
+            Individual::Anonymous(_) => {
+                Err("conclusion relates an anonymous individual".to_string())
+            }
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(names
+        .iter()
+        .enumerate()
+        .flat_map(|(i, a)| names[i + 1..].iter().map(move |b| (a.clone(), b.clone())))
+        .collect())
 }
 
 /// Every ordered pair of distinct positions.
@@ -208,6 +261,9 @@ impl Check {
             Check::Asymmetric(r) => format!("AsymmetricObjectProperty({r:?})"),
             Check::DisjointRoles(r, s) => format!("DisjointObjectProperties({r:?} {s:?})"),
             Check::Type(i, c) => format!("ClassAssertion({c:?} {i})"),
+            Check::Same(a, b) => format!("SameIndividual({a} {b})"),
+            Check::Different(a, b) => format!("DifferentIndividuals({a} {b})"),
+            Check::PropertyValue(p, a, b) => format!("ObjectPropertyAssertion({p} {a} {b})"),
         }
     }
 
@@ -232,6 +288,14 @@ impl Check {
             if let (Some(base), Some(c)) = (base, named(c)) {
                 return Ok(base.entails_type(i, c));
             }
+        }
+        match self {
+            Check::Same(a, b) => return reasoner.is_same_individual(premise, a, b),
+            Check::Different(a, b) => return reasoner.is_different_individual(premise, a, b),
+            Check::PropertyValue(p, a, b) => {
+                return reasoner.has_object_property_value(premise, a, p, b)
+            }
+            _ => {}
         }
         let mut ext = Extension::new(premise);
         let probe = match self {
@@ -258,6 +322,7 @@ impl Check {
                 ext.sub_role(&t, s);
                 Probe::Unsat(ext.define(&some(&t, &thing())))
             }
+            Check::Same(..) | Check::Different(..) | Check::PropertyValue(..) => unreachable!(),
             Check::RoleSub(chain, sup) => {
                 let nodes: Vec<Ce> = (0..=chain.len()).map(|_| ext.fresh()).collect();
                 for (i, r) in chain.iter().enumerate() {

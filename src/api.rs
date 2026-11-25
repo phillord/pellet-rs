@@ -12,7 +12,10 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use horned_owl::model::{AnnotatedComponent, Build, ForIRI, Individual, Kinded, IRI};
+use horned_owl::model::{
+    AnnotatedComponent, Build, ClassExpression, ForIRI, Individual, Kinded,
+    ObjectPropertyExpression, IRI,
+};
 use horned_owl::model::{MutableOntology, Ontology};
 use horned_owl::ontology::set::SetOntology;
 
@@ -20,13 +23,14 @@ use crate::el::classifier::{self, Classified, Types};
 use crate::explanation::{explain, explain_all, Entailment, Explanations, Justification};
 use crate::expressivity::{self, Expressivity};
 use crate::kb::abox::Identities;
-use crate::kb::load::{coverage, load, Coverage, LoadWarning, Loaded};
+use crate::kb::load::{class_term, coverage, load, Coverage, LoadWarning, Loaded};
 use crate::kb::KnowledgeBase;
 use crate::options::Options;
 use crate::properties::PropertyHierarchy;
 use crate::reasoner::{Classification, Unsupported, OWL_NOTHING, OWL_THING};
+use crate::taxonomy::realise::realise;
 use crate::taxonomy::{cd, printer, Taxonomy};
-use crate::terms::{IndividualId, TermId};
+use crate::terms::{IndividualId, RoleExpr, TermId};
 
 /// The expressivity of `ontology` (Pellet's `KnowledgeBase.getExpressivity`), and the axioms
 /// the loader left out, which the flags do not cover.
@@ -82,7 +86,10 @@ fn classify_kb<A: ForIRI, O: Ontology<A>>(
         classified
     } else {
         match cd::classify(&mut kb)? {
-            Some(taxonomy) => Classified::Taxonomy(taxonomy, Types::new()),
+            Some(taxonomy) => {
+                let types = realise(&mut kb, &taxonomy)?;
+                Classified::Taxonomy(taxonomy, types)
+            }
             None => Classified::Inconsistent,
         }
     };
@@ -245,7 +252,8 @@ impl<A: ForIRI> ClassHierarchy<A> {
     }
 
     /// The named individuals the ontology says are the same as `individual`,
-    /// not including it. `None` if `individual` is not in the ontology.
+    /// not including it. Only what is asserted: [`PelletReasoner::same_individuals`] also
+    /// finds what cardinalities and nominals force. `None` if `individual` is not in the ontology.
     pub fn same_individuals(&self, individual: &IRI<A>) -> Option<BTreeSet<IRI<A>>> {
         let id = *self.individuals.get(individual)?;
         Some(self.named(self.identities.same_as(id)))
@@ -258,12 +266,33 @@ impl<A: ForIRI> ClassHierarchy<A> {
         Some(self.named(self.identities.different_from(id)))
     }
 
+    /// The named individuals among `ids`.
     fn named(&self, ids: Vec<IndividualId>) -> BTreeSet<IRI<A>> {
         self.individuals
             .iter()
             .filter(|(_, id)| ids.contains(id))
             .map(|(iri, _)| iri.clone())
             .collect()
+    }
+
+    /// The named individuals that are instances of the named class `class`, or only those
+    /// with it among their direct types (Pellet `getInstances`). `None` if `class` is not in
+    /// the ontology. If the ontology is inconsistent every individual is an instance.
+    pub fn instances(&self, class: &IRI<A>, direct: bool) -> Option<BTreeSet<IRI<A>>> {
+        if *class == self.thing && !direct {
+            return Some(self.individuals.keys().cloned().collect());
+        }
+        self.terms.get(class)?;
+        if !self.is_consistent() {
+            return Some(self.individuals.keys().cloned().collect());
+        }
+        Some(
+            self.individuals
+                .keys()
+                .filter(|i| self.types(i, direct).is_some_and(|t| t.contains(class)))
+                .cloned()
+                .collect(),
+        )
     }
 
     /// The hierarchy as the gold-standard-shaped result the conformance runner compares.
@@ -334,6 +363,12 @@ impl<A: ForIRI> ClassHierarchy<A> {
     }
 }
 
+/// The knowledge base and classification of a [`PelletReasoner`], for the individual queries.
+struct Abox<'a, A: ForIRI> {
+    hierarchy: &'a ClassHierarchy<A>,
+    kb: &'a mut KnowledgeBase<A>,
+}
+
 /// How the last query got its classification (see [`PelletReasoner::last_refresh`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refresh {
@@ -362,6 +397,8 @@ pub struct PelletReasoner<A: ForIRI> {
     ontology: SetOntology<A>,
     /// The classification of the ontology as it was when `baseline` was empty.
     hierarchy: Option<ClassHierarchy<A>>,
+    /// The knowledge base `hierarchy` was made from, which the individual queries ask.
+    kb: Option<KnowledgeBase<A>>,
     /// Each component touched since then, with whether it was in the ontology at that time.
     baseline: HashMap<AnnotatedComponent<A>, bool>,
     options: Options,
@@ -386,6 +423,7 @@ impl<A: ForIRI> PelletReasoner<A> {
         Self {
             ontology,
             hierarchy: None,
+            kb: None,
             baseline: HashMap::new(),
             options,
             last_refresh: None,
@@ -398,6 +436,7 @@ impl<A: ForIRI> PelletReasoner<A> {
     pub fn set_options(&mut self, options: Options) {
         self.options = options;
         self.hierarchy = None;
+        self.kb = None;
     }
 
     /// The ontology as it stands, including changes not yet classified.
@@ -459,7 +498,8 @@ impl<A: ForIRI> PelletReasoner<A> {
                 .net_changes()
                 .all(|ax| matches!(coverage(ax.component.kind()), Coverage::Ignored(_)));
         if !inert {
-            self.hierarchy = Some(classify_with(&self.ontology, self.options.clone())?);
+            let (kb, hierarchy) = classify_kb(&self.ontology, self.options.clone())?;
+            (self.kb, self.hierarchy) = (Some(kb), Some(hierarchy));
         }
         self.baseline.clear();
         self.last_refresh = Some(if inert {
@@ -508,4 +548,220 @@ impl<A: ForIRI> PelletReasoner<A> {
     ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
         Ok(self.hierarchy()?.subsumers(class, direct))
     }
+
+    /// The classification and knowledge base, brought up to date, with the clock of
+    /// [`Options::timeout`] restarted for the query that follows.
+    fn abox(&mut self) -> Result<Abox<'_, A>, Unsupported> {
+        self.hierarchy()?;
+        let kb = self.kb.as_mut().expect("set with the hierarchy");
+        kb.set_options(self.options.clone());
+        Ok(Abox {
+            hierarchy: self.hierarchy.as_ref().expect("just made"),
+            kb,
+        })
+    }
+
+    /// The named classes `individual` is an instance of, or only the direct ones (see
+    /// [`ClassHierarchy::types`]). `None` if the ontology has no such individual.
+    pub fn types(
+        &mut self,
+        individual: &IRI<A>,
+        direct: bool,
+    ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
+        Ok(self.hierarchy()?.types(individual, direct))
+    }
+
+    /// The named individuals that are instances of `class` (Pellet `getInstances`), or only
+    /// the direct instances (those with `class` among their most specific types). Every
+    /// individual if the ontology is inconsistent. The direct instances of a class expression
+    /// that is not a named class are not supported.
+    pub fn instances(
+        &mut self,
+        class: &ClassExpression<A>,
+        direct: bool,
+    ) -> Result<BTreeSet<IRI<A>>, Unsupported> {
+        let Abox { hierarchy, kb } = self.abox()?;
+        if let ClassExpression::Class(c) = class {
+            if let Some(found) = hierarchy.instances(&c.0, direct) {
+                return Ok(found);
+            }
+        }
+        if direct {
+            return Err(Unsupported::new("direct instances of a class expression"));
+        }
+        let term = class_term(kb, class).map_err(Unsupported::new)?;
+        let found = kb.instances(term)?;
+        Ok(hierarchy.named(found))
+    }
+
+    /// Is `individual : class` entailed? `None` if the ontology has no such individual.
+    pub fn is_instance_of(
+        &mut self,
+        individual: &IRI<A>,
+        class: &ClassExpression<A>,
+    ) -> Result<Option<bool>, Unsupported> {
+        let Abox { hierarchy, kb } = self.abox()?;
+        let Some(&i) = hierarchy.individuals.get(individual) else {
+            return Ok(None);
+        };
+        let term = class_term(kb, class).map_err(Unsupported::new)?;
+        kb.is_instance_of(i, term).map(Some)
+    }
+
+    /// The named individuals entailed to be the same as `individual` (not including it), which
+    /// takes cardinalities and nominals into account, unlike
+    /// [`ClassHierarchy::same_individuals`]. `None` if the ontology has no such individual.
+    pub fn same_individuals(
+        &mut self,
+        individual: &IRI<A>,
+    ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
+        let Abox { hierarchy, kb } = self.abox()?;
+        let Some(&i) = hierarchy.individuals.get(individual) else {
+            return Ok(None);
+        };
+        Ok(Some(hierarchy.named(kb.same_individuals(i)?)))
+    }
+
+    /// The named individuals entailed to be different from `individual`.
+    pub fn different_individuals(
+        &mut self,
+        individual: &IRI<A>,
+    ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
+        let Abox { hierarchy, kb } = self.abox()?;
+        let Some(&i) = hierarchy.individuals.get(individual) else {
+            return Ok(None);
+        };
+        Ok(Some(hierarchy.named(kb.different_individuals(i)?)))
+    }
+
+    /// Are the named individuals entailed to be the same? `None` if either is not in the
+    /// ontology.
+    pub fn is_same_individual(
+        &mut self,
+        a: &IRI<A>,
+        b: &IRI<A>,
+    ) -> Result<Option<bool>, Unsupported> {
+        let Abox { hierarchy, kb } = self.abox()?;
+        let (Some(&a), Some(&b)) = (hierarchy.individuals.get(a), hierarchy.individuals.get(b))
+        else {
+            return Ok(None);
+        };
+        kb.is_same_individual(a, b).map(Some)
+    }
+
+    /// Are the named individuals entailed to be different? `None` if either is not in the
+    /// ontology.
+    pub fn is_different_individual(
+        &mut self,
+        a: &IRI<A>,
+        b: &IRI<A>,
+    ) -> Result<Option<bool>, Unsupported> {
+        let Abox { hierarchy, kb } = self.abox()?;
+        let (Some(&a), Some(&b)) = (hierarchy.individuals.get(a), hierarchy.individuals.get(b))
+        else {
+            return Ok(None);
+        };
+        kb.is_different_individual(a, b).map(Some)
+    }
+
+    /// The named individuals `v` with `property(individual, v)` entailed (Pellet
+    /// `getObjectPropertyValues`): sub-properties, inverses, chains and transitivity count.
+    /// `None` if the ontology has no such individual or object property. Data property values
+    /// wait for data assertions (TASK-70): the ontology is declined if it has any.
+    pub fn property_values(
+        &mut self,
+        individual: &IRI<A>,
+        property: &ObjectPropertyExpression<A>,
+    ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
+        let Abox { hierarchy, kb } = self.abox()?;
+        let (Some(&i), Some(role)) = (hierarchy.individuals.get(individual), role_of(kb, property))
+        else {
+            return Ok(None);
+        };
+        Ok(Some(hierarchy.named(kb.property_values(role, i)?)))
+    }
+
+    /// Is `property(individual, value)` entailed for named individuals? `None` if the ontology
+    /// has no such individuals or property.
+    pub fn has_property_value(
+        &mut self,
+        individual: &IRI<A>,
+        property: &ObjectPropertyExpression<A>,
+        value: &IRI<A>,
+    ) -> Result<Option<bool>, Unsupported> {
+        let Abox { hierarchy, kb } = self.abox()?;
+        let (Some(&i), Some(&v), Some(role)) = (
+            hierarchy.individuals.get(individual),
+            hierarchy.individuals.get(value),
+            role_of(kb, property),
+        ) else {
+            return Ok(None);
+        };
+        kb.has_property_value(role, i, v).map(Some)
+    }
+
+    /// What Pellet's individual queries answer, as the gold standard TSV of
+    /// `gold-standard/AboxTsv.java` (direct types, direct instances of each class, same and
+    /// different individuals, object property values; named individuals only), for diffing
+    /// with Pellet's. Just `consistent<TAB>false` if inconsistent. A tableau run for each pair of
+    /// individuals and property, so for small ontologies.
+    pub fn individuals_tsv(&mut self) -> Result<String, Unsupported> {
+        let Abox { hierarchy, kb } = self.abox()?;
+        if !hierarchy.is_consistent() {
+            return Ok("consistent\tfalse\n".into());
+        }
+        let ids: Vec<_> = hierarchy.individuals.iter().collect();
+        let roles: Vec<_> = kb
+            .roles()
+            .filter(|&(r, _)| !kb.is_data_role(r))
+            .map(|(r, iri)| (RoleExpr::Named(r), iri.clone()))
+            .collect();
+        let (mut dtype, mut dinst, mut same, mut diff, mut value) =
+            (vec![], vec![], vec![], vec![], vec![]);
+        for &(i, &id) in &ids {
+            for t in hierarchy.types(i, true).unwrap_or_default() {
+                dtype.push(format!("dtype\t{i}\t{t}"));
+            }
+            for &(j, &other) in &ids {
+                if id != other && kb.is_same_individual(id, other)? {
+                    same.push(format!("same\t{i}\t{j}"));
+                }
+                if kb.is_different_individual(id, other)? {
+                    diff.push(format!("diff\t{i}\t{j}"));
+                }
+                for (role, p) in &roles {
+                    if kb.has_property_value(*role, id, other)? {
+                        value.push(format!("value\t{i}\t{p}\t{j}"));
+                    }
+                }
+            }
+        }
+        for c in hierarchy.classes().filter(|&c| *c != hierarchy.nothing) {
+            for i in hierarchy.instances(c, true).unwrap_or_default() {
+                dinst.push(format!("dinst\t{c}\t{i}"));
+            }
+        }
+        let mut out = String::from("consistent\ttrue\n");
+        for mut lines in [dtype, dinst, same, diff, value] {
+            lines.sort();
+            for line in lines {
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// The role of `property`, if the ontology has that object property.
+fn role_of<A: ForIRI>(
+    kb: &KnowledgeBase<A>,
+    property: &ObjectPropertyExpression<A>,
+) -> Option<RoleExpr> {
+    let (iri, inverse) = match property {
+        ObjectPropertyExpression::ObjectProperty(p) => (&p.0, false),
+        ObjectPropertyExpression::InverseObjectProperty(p) => (&p.0, true),
+    };
+    let role = RoleExpr::Named(kb.role_named(iri.as_ref())?);
+    Some(if inverse { role.inverse() } else { role })
 }

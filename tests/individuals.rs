@@ -1,0 +1,231 @@
+//! Individual queries on `PelletReasoner`: types, instances, same and different individuals and
+//! object property values (TASK-72).
+
+use std::collections::BTreeSet;
+
+use horned_owl::io::{ofn, ParserConfiguration};
+use horned_owl::model::{Build, ClassExpression, ObjectPropertyExpression, RcStr, IRI};
+use pellet::reasoner::OWL_THING as THING;
+use pellet::{Options, PelletReasoner};
+
+/// Alice and Carol are the same, since `dan` has two parents and `hasParent` is functional.
+const FAMILY: &str = "\
+    SubObjectPropertyOf(:hasKid :hasChild) InverseObjectProperties(:hasChild :hasParent) \
+    FunctionalObjectProperty(:hasParent) \
+    EquivalentClasses(:Parent ObjectSomeValuesFrom(:hasChild :Person)) \
+    SubClassOf(:Person :Animal) ObjectPropertyDomain(:hasChild :Person) \
+    ClassAssertion(:Person :alice) ObjectPropertyAssertion(:hasKid :alice :bob) \
+    ObjectPropertyAssertion(:hasKid :carol :bob) ClassAssertion(:Person :dan) \
+    ObjectPropertyAssertion(:hasParent :dan :alice) ObjectPropertyAssertion(:hasParent :dan :carol) \
+    DifferentIndividuals(:alice :eve)";
+
+fn reasoner(body: &str) -> PelletReasoner<RcStr> {
+    let text =
+        format!("Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{body}\n)");
+    let (ontology, _) = ofn::reader::read(
+        &mut text.as_bytes(),
+        ParserConfiguration::new(Build::<RcStr>::new()),
+    )
+    .unwrap();
+    PelletReasoner::new(ontology)
+}
+
+fn iri(name: &str) -> IRI<RcStr> {
+    let full = match name.starts_with("http") {
+        true => name.to_string(),
+        false => format!("http://example.org/t#{name}"),
+    };
+    Build::<RcStr>::new().iri(full)
+}
+
+fn names(xs: &[&str]) -> BTreeSet<IRI<RcStr>> {
+    xs.iter().map(|n| iri(n)).collect()
+}
+
+fn class(name: &str) -> ClassExpression<RcStr> {
+    ClassExpression::Class(Build::<RcStr>::new().class(iri(name).to_string()))
+}
+
+fn property(name: &str) -> ObjectPropertyExpression<RcStr> {
+    ObjectPropertyExpression::ObjectProperty(
+        Build::<RcStr>::new().object_property(iri(name).to_string()),
+    )
+}
+
+#[test]
+fn types_and_instances() {
+    let mut r = reasoner(FAMILY);
+    assert_eq!(
+        r.types(&iri("alice"), false).unwrap(),
+        Some(names(&["Person", "Animal", "Parent", THING]))
+    );
+    // Parent is below Person is below Animal.
+    assert_eq!(
+        r.types(&iri("alice"), true).unwrap(),
+        Some(names(&["Parent"]))
+    );
+    assert_eq!(r.types(&iri("bob"), true).unwrap(), Some(names(&[THING])));
+    assert_eq!(r.types(&iri("nobody"), true).unwrap(), None);
+    // Carol is a Parent, and a Person because hasChild has the domain Person.
+    assert_eq!(
+        r.instances(&class("Parent"), false).unwrap(),
+        names(&["alice", "carol"])
+    );
+    assert_eq!(
+        r.instances(&class("Person"), false).unwrap(),
+        names(&["alice", "carol", "dan"])
+    );
+    // Direct: dan is only a Person; alice and carol are Parents.
+    assert_eq!(
+        r.instances(&class("Person"), true).unwrap(),
+        names(&["dan"])
+    );
+    assert_eq!(
+        r.instances(&class(THING), false).unwrap(),
+        names(&["alice", "bob", "carol", "dan", "eve"])
+    );
+}
+
+#[test]
+fn instances_of_a_class_expression() {
+    let mut r = reasoner(FAMILY);
+    let some = ClassExpression::ObjectSomeValuesFrom {
+        ope: property("hasParent"),
+        bce: Box::new(class("Person")),
+    };
+    // bob's parents are alice and carol, who are Persons.
+    assert_eq!(r.instances(&some, false).unwrap(), names(&["bob", "dan"]));
+    assert!(r.instances(&some, true).is_err());
+    assert_eq!(r.is_instance_of(&iri("bob"), &some).unwrap(), Some(true));
+    assert_eq!(r.is_instance_of(&iri("eve"), &some).unwrap(), Some(false));
+    assert_eq!(r.is_instance_of(&iri("nobody"), &some).unwrap(), None);
+}
+
+#[test]
+fn same_and_different_individuals_follow_from_functionality() {
+    let mut r = reasoner(FAMILY);
+    assert_eq!(
+        r.same_individuals(&iri("alice")).unwrap(),
+        Some(names(&["carol"]))
+    );
+    assert_eq!(
+        r.is_same_individual(&iri("carol"), &iri("alice")).unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        r.is_same_individual(&iri("bob"), &iri("alice")).unwrap(),
+        Some(false)
+    );
+    // Only asserted: the hierarchy has the told ones.
+    assert_eq!(
+        r.hierarchy().unwrap().same_individuals(&iri("alice")),
+        Some(BTreeSet::new())
+    );
+    // Eve differs from Alice, and so from Carol.
+    assert_eq!(
+        r.different_individuals(&iri("eve")).unwrap(),
+        Some(names(&["alice", "carol"]))
+    );
+    assert_eq!(
+        r.is_different_individual(&iri("alice"), &iri("alice"))
+            .unwrap(),
+        Some(false)
+    );
+    assert_eq!(
+        r.is_different_individual(&iri("nobody"), &iri("alice"))
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn object_property_values() {
+    let mut r = reasoner(FAMILY);
+    // Through the sub-property, the inverse and the identity of alice and carol.
+    assert_eq!(
+        r.property_values(&iri("alice"), &property("hasChild"))
+            .unwrap(),
+        Some(names(&["bob", "dan"]))
+    );
+    assert_eq!(
+        r.property_values(&iri("carol"), &property("hasKid"))
+            .unwrap(),
+        Some(names(&["bob"]))
+    );
+    assert_eq!(
+        r.property_values(&iri("bob"), &property("hasParent"))
+            .unwrap(),
+        Some(names(&["alice", "carol"]))
+    );
+    let inverse = ObjectPropertyExpression::InverseObjectProperty(
+        Build::<RcStr>::new().object_property(iri("hasChild").to_string()),
+    );
+    assert_eq!(
+        r.property_values(&iri("bob"), &inverse).unwrap(),
+        Some(names(&["alice", "carol"]))
+    );
+    assert_eq!(
+        r.has_property_value(&iri("alice"), &property("hasKid"), &iri("bob"))
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        r.has_property_value(&iri("alice"), &property("hasKid"), &iri("dan"))
+            .unwrap(),
+        Some(false)
+    );
+    assert_eq!(
+        r.property_values(&iri("alice"), &property("nope")).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn an_inconsistent_ontology_entails_everything() {
+    let mut r = reasoner("ClassAssertion(:A :i) ClassAssertion(:B :j) DisjointClasses(:A :A)");
+    assert_eq!(r.instances(&class("B"), true).unwrap(), names(&["i", "j"]));
+    assert_eq!(
+        r.is_same_individual(&iri("i"), &iri("j")).unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        r.is_different_individual(&iri("i"), &iri("j")).unwrap(),
+        Some(true)
+    );
+}
+
+#[test]
+fn nominals_make_individuals_the_same() {
+    let mut r = reasoner(
+        "SubClassOf(:A ObjectOneOf(:a)) ClassAssertion(:A :b) ClassAssertion(:B :a) \
+         DisjointClasses(:B :C) ClassAssertion(:C :c)",
+    );
+    assert_eq!(r.same_individuals(&iri("b")).unwrap(), Some(names(&["a"])));
+    assert_eq!(
+        r.types(&iri("b"), false).unwrap(),
+        Some(names(&["A", "B", THING]))
+    );
+    assert_eq!(
+        r.is_different_individual(&iri("a"), &iri("c")).unwrap(),
+        Some(true)
+    );
+}
+
+#[test]
+fn queries_respect_the_timeout() {
+    let options = Options {
+        timeout: Some(std::time::Duration::ZERO),
+        ..Options::default()
+    };
+    let mut r = reasoner(FAMILY);
+    r.set_options(options);
+    let err = r
+        .is_same_individual(&iri("alice"), &iri("carol"))
+        .unwrap_err();
+    assert!(err.interruption().is_some());
+    r.set_options(Options::default());
+    assert_eq!(
+        r.is_same_individual(&iri("alice"), &iri("carol")).unwrap(),
+        Some(true)
+    );
+}

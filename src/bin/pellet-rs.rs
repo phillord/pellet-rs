@@ -1,15 +1,16 @@
 //! Command line front end, after Pellet's `pellet` script (`cli/`).
 //!
 //! `pellet-rs classify FILE` prints the class hierarchy, `pellet-rs properties FILE` the property hierarchies, `pellet-rs consistency FILE`
-//! says whether the ontology has a model, `pellet-rs expressivity FILE` prints its DL name,
+//! says whether the ontology has a model, `pellet-rs individuals FILE --instances CLASS` (or `--types`, `--values`, `--same-as`, ...)
+//! asks about individuals, `pellet-rs expressivity FILE` prints its DL name,
 //! `pellet-rs explain FILE --subclass A B` prints a minimal set of axioms that entail it. EL ontologies
-//! are classified with the EL classifier, the rest with the tableau (no individuals, nominals or
-//! datatypes yet); what neither handles is declined, not answered.
+//! are classified with the EL classifier, the rest with the tableau (no datatypes yet); what neither handles is declined, not answered.
 //!
 //! Exit codes: 0 success, 1 usage, file or parse error, 2 ontology neither classifier handles,
 //! 3 `classify` on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
 //! `--timeout`, 5 `explain` of something the ontology does not entail.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -18,14 +19,16 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use horned_owl::io::ofn;
-use horned_owl::model::{AnnotatedComponent, Build, ClassExpression, Individual, RcStr};
+use horned_owl::model::{
+    AnnotatedComponent, Build, ClassExpression, Individual, ObjectPropertyExpression, RcStr, IRI,
+};
 use horned_owl::ontology::component_mapped::ComponentMappedOntology;
 use pellet::imports::load_with_imports;
 use pellet::reasoner::Ontology;
 use pellet::syntax::{is_incomplete_parse, read_file, Syntax};
 use pellet::{
     classify_properties_with, classify_with, explain, explain_all, expressivity, ClassHierarchy,
-    Entailment, Justification, Options, Progress, ProgressMonitor, Unsupported,
+    Entailment, Justification, Options, PelletReasoner, Progress, ProgressMonitor, Unsupported,
 };
 
 #[derive(Parser)]
@@ -73,11 +76,57 @@ enum Command {
         #[arg(long, value_name = "N", requires = "all")]
         max: Option<usize>,
     },
+    /// Ask about individuals: instances of a class, types, property values, same and different
+    /// individuals (a list of IRIs, or `true` or `false`; exit code 1 if the ontology has no
+    /// such individual or property)
+    Individuals {
+        #[command(flatten)]
+        input: Input,
+        #[command(flatten)]
+        query: Query,
+        /// For `--instances` and `--types`: only the direct ones (most specific)
+        #[arg(long)]
+        direct: bool,
+    },
     /// Print the DL expressivity of the ontology, as Pellet's `Expressivity: ...` line
     Expressivity {
         #[command(flatten)]
         input: Input,
     },
+}
+
+/// What to ask about the individuals: exactly one of these.
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+struct Query {
+    /// The individuals that are instances of this class (an IRI)
+    #[arg(long, value_name = "CLASS")]
+    instances: Option<String>,
+    /// The classes this individual (an IRI) is an instance of
+    #[arg(long, value_name = "INDIVIDUAL")]
+    types: Option<String>,
+    /// The individuals related to the first (an IRI) by the object property (an IRI)
+    #[arg(long, num_args = 2, value_names = ["INDIVIDUAL", "PROPERTY"])]
+    values: Option<Vec<String>>,
+    /// Is `PROPERTY(INDIVIDUAL, VALUE)` entailed?
+    #[arg(long, num_args = 3, value_names = ["INDIVIDUAL", "PROPERTY", "VALUE"])]
+    has_value: Option<Vec<String>>,
+    /// The individuals entailed to be the same as this one (an IRI)
+    #[arg(long, value_name = "INDIVIDUAL")]
+    same_as: Option<String>,
+    /// The individuals entailed to be different from this one (an IRI)
+    #[arg(long, value_name = "INDIVIDUAL")]
+    different_from: Option<String>,
+    /// Are the two individuals entailed to be the same?
+    #[arg(long, num_args = 2, value_names = ["A", "B"])]
+    is_same: Option<Vec<String>>,
+    /// Are the two individuals entailed to be different?
+    #[arg(long, num_args = 2, value_names = ["A", "B"])]
+    is_different: Option<Vec<String>>,
+    /// Everything, as the gold standard TSV (`gold-standard/AboxTsv.java`) for diffing with
+    /// Pellet's: direct types, direct instances, same, different and property values
+    #[arg(long)]
+    tsv: bool,
 }
 
 /// What to explain: exactly one of these.
@@ -127,6 +176,52 @@ fn render(justification: &Justification<RcStr>) -> Result<String, Failure> {
     let bytes = ofn::writer::write(Vec::new(), &ontology, None)
         .map_err(|e| Failure(1, format!("cannot write the justification: {e}")))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The answer to a [`Query`].
+enum Answer {
+    Flag(bool),
+    Names(BTreeSet<IRI<RcStr>>),
+    Text(String),
+}
+
+impl Query {
+    /// Run the query; `None` if it names an individual or property the ontology lacks.
+    fn run(
+        &self,
+        r: &mut PelletReasoner<RcStr>,
+        direct: bool,
+    ) -> Result<Option<Answer>, Unsupported> {
+        let build = Build::<RcStr>::new();
+        let iri = |s: &String| build.iri(s.as_str());
+        let property = |s: &String| {
+            ObjectPropertyExpression::ObjectProperty(build.object_property(s.as_str()))
+        };
+        let flag = |b: Option<bool>| b.map(Answer::Flag);
+        let names = |n: Option<BTreeSet<IRI<RcStr>>>| n.map(Answer::Names);
+        Ok(if self.tsv {
+            return r.individuals_tsv().map(|t| Some(Answer::Text(t)));
+        } else if let Some(c) = &self.instances {
+            let class = ClassExpression::Class(build.class(c.as_str()));
+            Some(Answer::Names(r.instances(&class, direct)?))
+        } else if let Some(i) = &self.types {
+            names(r.types(&iri(i), direct)?)
+        } else if let Some([i, p]) = self.values.as_deref() {
+            names(r.property_values(&iri(i), &property(p))?)
+        } else if let Some([i, p, v]) = self.has_value.as_deref() {
+            flag(r.has_property_value(&iri(i), &property(p), &iri(v))?)
+        } else if let Some(i) = &self.same_as {
+            names(r.same_individuals(&iri(i))?)
+        } else if let Some(i) = &self.different_from {
+            names(r.different_individuals(&iri(i))?)
+        } else if let Some([a, b]) = self.is_same.as_deref() {
+            flag(r.is_same_individual(&iri(a), &iri(b))?)
+        } else if let Some([a, b]) = self.is_different.as_deref() {
+            flag(r.is_different_individual(&iri(a), &iri(b))?)
+        } else {
+            unreachable!("clap requires one query")
+        })
+    }
 }
 
 #[derive(clap::Args)]
@@ -285,6 +380,27 @@ fn run(cli: Cli) -> Result<(), Failure> {
             }
             for (n, j) in found.iter().enumerate() {
                 println!("Justification {}:\n{}", n + 1, render(j)?);
+            }
+        }
+        Command::Individuals {
+            input,
+            query,
+            direct,
+        } => {
+            let mut reasoner = PelletReasoner::with_options(input.load()?, input.options());
+            let answer = query
+                .run(&mut reasoner, direct)
+                .map_err(|e| input.failure(e))?;
+            match answer {
+                Some(Answer::Flag(b)) => println!("{b}"),
+                Some(Answer::Text(text)) => print!("{text}"),
+                Some(Answer::Names(names)) => names.iter().for_each(|n| println!("{n}")),
+                None => {
+                    return Err(Failure(
+                        1,
+                        format!("{}: no such individual or property", input.file.display()),
+                    ))
+                }
             }
         }
         Command::Expressivity { input } => {

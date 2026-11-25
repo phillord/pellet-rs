@@ -567,6 +567,21 @@ impl Terms {
         self.summary.nominal
     }
 
+    /// Does `t` name an individual anywhere in it?
+    pub fn mentions_nominal(&self, t: TermId) -> bool {
+        match self.get(t) {
+            Term::Nominal(_) => true,
+            Term::Not(c)
+            | Term::Some(_, c)
+            | Term::All(_, c)
+            | Term::AllChain(_, c)
+            | Term::Min(_, _, c)
+            | Term::Max(_, _, c) => self.mentions_nominal(*c),
+            Term::And(cs) | Term::Or(cs) => cs.iter().any(|&c| self.mentions_nominal(c)),
+            _ => false,
+        }
+    }
+
     /// Whether some number restriction is in the arena, and whether one has a filler other than
     /// `Top` (Pellet's `hasCardinality` and `hasCardinalityQ`).
     pub fn number_restrictions(&self) -> (bool, bool) {

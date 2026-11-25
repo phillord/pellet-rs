@@ -15,7 +15,7 @@ use crate::kb::load::load;
 use crate::kb::KnowledgeBase;
 use crate::options::{Interruption, Options};
 use crate::tbox::Axiom;
-use crate::terms::TermId;
+use crate::terms::{IndividualId, RoleExpr, TermId};
 
 pub const OWL_THING: &str = "http://www.w3.org/2002/07/owl#Thing";
 pub const OWL_NOTHING: &str = "http://www.w3.org/2002/07/owl#Nothing";
@@ -194,6 +194,64 @@ pub trait Reasoner {
         self.classify(ontology)
             .map(|c| !c.consistent || c.unsat.contains(class))
     }
+
+    /// The named individuals that are instances of the class IRI (Pellet `getInstances`).
+    /// Defaults to reading the classification; an inconsistent ontology has no answer there.
+    fn instances(
+        &mut self,
+        ontology: &Ontology,
+        class: &str,
+    ) -> Result<BTreeSet<String>, Unsupported> {
+        let c = self.classify(ontology)?;
+        if !c.consistent {
+            return Err(Unsupported::new(
+                "an inconsistent ontology: every individual",
+            ));
+        }
+        let mut found: BTreeSet<String> = c
+            .types
+            .iter()
+            .filter(|(_, t)| t == class)
+            .map(|(i, _)| i.clone())
+            .collect();
+        if class == OWL_THING {
+            found.extend(c.types.iter().map(|(i, _)| i.clone()));
+        }
+        Ok(found)
+    }
+
+    /// Does the ontology entail that the named individuals `a` and `b` are the same? A reasoner
+    /// that only classifies cannot say.
+    fn is_same_individual(
+        &mut self,
+        _ontology: &Ontology,
+        _a: &str,
+        _b: &str,
+    ) -> Result<bool, Unsupported> {
+        Err(Unsupported::new("same-individual queries"))
+    }
+
+    /// Does the ontology entail that the named individuals `a` and `b` are different?
+    fn is_different_individual(
+        &mut self,
+        _ontology: &Ontology,
+        _a: &str,
+        _b: &str,
+    ) -> Result<bool, Unsupported> {
+        Err(Unsupported::new("different-individual queries"))
+    }
+
+    /// Does the ontology entail the object property assertion `property(individual, value)`,
+    /// for named individuals and an object property IRI?
+    fn has_object_property_value(
+        &mut self,
+        _ontology: &Ontology,
+        _individual: &str,
+        _property: &str,
+        _value: &str,
+    ) -> Result<bool, Unsupported> {
+        Err(Unsupported::new("object property value queries"))
+    }
 }
 
 /// The empty reasoner: reports every ontology consistent with no inferences.
@@ -241,6 +299,11 @@ fn class_term(kb: &mut KnowledgeBase<RcStr>, iri: &str) -> TermId {
             kb.terms.class(c)
         }
     }
+}
+
+/// The id of the named individual `iri`; one the ontology does not mention is a fresh individual.
+fn individual_id(kb: &mut KnowledgeBase<RcStr>, iri: &str) -> IndividualId {
+    kb.individual(&Individual::Named(Build::new_rc().named_individual(iri)))
 }
 
 impl GoldStandardAdapter {
@@ -306,6 +369,44 @@ impl Reasoner for GoldStandardAdapter {
                 kb.is_instance_of(individual, class)
             },
         )
+    }
+
+    fn is_same_individual(
+        &mut self,
+        ontology: &Ontology,
+        a: &str,
+        b: &str,
+    ) -> Result<bool, Unsupported> {
+        let mut kb = tableau_kb(ontology, &self.options)?;
+        let (a, b) = (individual_id(&mut kb, a), individual_id(&mut kb, b));
+        kb.is_same_individual(a, b)
+    }
+
+    fn is_different_individual(
+        &mut self,
+        ontology: &Ontology,
+        a: &str,
+        b: &str,
+    ) -> Result<bool, Unsupported> {
+        let mut kb = tableau_kb(ontology, &self.options)?;
+        let (a, b) = (individual_id(&mut kb, a), individual_id(&mut kb, b));
+        kb.is_different_individual(a, b)
+    }
+
+    fn has_object_property_value(
+        &mut self,
+        ontology: &Ontology,
+        individual: &str,
+        property: &str,
+        value: &str,
+    ) -> Result<bool, Unsupported> {
+        let mut kb = tableau_kb(ontology, &self.options)?;
+        let role = RoleExpr::Named(kb.role(&Build::new_rc().iri(property)));
+        let (a, b) = (
+            individual_id(&mut kb, individual),
+            individual_id(&mut kb, value),
+        );
+        kb.has_property_value(role, a, b)
     }
 
     fn is_unsatisfiable(&mut self, ontology: &Ontology, class: &str) -> Result<bool, Unsupported> {
@@ -500,15 +601,45 @@ mod tests {
 
     #[test]
     fn pellet_declines_what_neither_classifier_handles() {
-        for body in [
-            // individuals need realisation; nominals and data ranges the tableau has no rules for
-            "ClassAssertion(ObjectOneOf(:j) :i)",
-            "SubClassOf(:A ObjectSomeValuesFrom(:r ObjectOneOf(:i)))",
-            "SubClassOf(:A ObjectUnionOf(:B :C)) ClassAssertion(:A :i)",
-            "SubClassOf(:A DataSomeValuesFrom(:d DataOneOf(\"x\")))",
-        ] {
-            assert!(pellet(body).is_err(), "{body}");
-        }
+        // data ranges the tableau has no rules for
+        let body = "SubClassOf(:A DataSomeValuesFrom(:d DataOneOf(\"x\")))";
+        assert!(pellet(body).is_err(), "{body}");
+    }
+
+    #[test]
+    fn individual_queries_go_to_the_tableau() {
+        let mut r = GoldStandardAdapter::default();
+        let iri = |x: &str| format!("http://example.org/t#{x}");
+        let o = parse_ofn(
+            "FunctionalObjectProperty(:p) ObjectPropertyAssertion(:p :a :b) \
+             ObjectPropertyAssertion(:p :a :c) SubObjectPropertyOf(:p :q) ClassAssertion(:A :a) \
+             DifferentIndividuals(:a :d)",
+        );
+        // `p` is functional, so `b` and `c` are the same, and `a q c` follows.
+        assert_eq!(r.is_same_individual(&o, &iri("b"), &iri("c")), Ok(true));
+        assert_eq!(r.is_same_individual(&o, &iri("a"), &iri("b")), Ok(false));
+        assert_eq!(
+            r.is_different_individual(&o, &iri("a"), &iri("d")),
+            Ok(true)
+        );
+        assert_eq!(
+            r.is_different_individual(&o, &iri("b"), &iri("c")),
+            Ok(false)
+        );
+        assert_eq!(
+            r.has_object_property_value(&o, &iri("a"), &iri("q"), &iri("c")),
+            Ok(true)
+        );
+        assert_eq!(
+            r.has_object_property_value(&o, &iri("b"), &iri("q"), &iri("c")),
+            Ok(false)
+        );
+        // The default reads the classification.
+        assert_eq!(r.instances(&o, &iri("A")), Ok(BTreeSet::from([iri("a")])));
+        // A classifier without the queries declines them.
+        assert!(NullReasoner
+            .is_same_individual(&o, &iri("b"), &iri("c"))
+            .is_err());
     }
 
     #[test]

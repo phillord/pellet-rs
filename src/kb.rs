@@ -443,11 +443,18 @@ impl<A: ForIRI> KnowledgeBase<A> {
         extra: Option<(IndividualId, TermId)>,
     ) -> Result<bool, Unsupported> {
         self.check_rules_supported()?;
+        let extra = extra.map(|(i, c)| (i, self.terms.nnf(c)));
         let linked = self
             .abox
             .iter()
             .any(|a| matches!(a, Assertion::Role { .. } | Assertion::Same(..)));
-        if linked || self.has_nominal_expressions || !self.rules.usable().is_empty() {
+        // A nominal in the assertion ties its individual to the one it names.
+        let nominal_extra = extra.is_some_and(|(_, c)| self.terms.mentions_nominal(c));
+        if linked
+            || self.has_nominal_expressions
+            || nominal_extra
+            || !self.rules.usable().is_empty()
+        {
             return self.is_consistent_tableau(extra);
         }
         let mut types: HashMap<IndividualId, Vec<TermId>> = HashMap::new();
@@ -481,7 +488,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         extra: Option<(IndividualId, TermId)>,
     ) -> Result<bool, Unsupported> {
         self.ensure_prepared();
-        let ex = self.expressivity_for(None);
+        let ex = self.expressivity_for(extra.map(|(_, c)| c));
         let p = self.prepared.as_mut().expect("ensured");
         let individuals = Individuals {
             count: self.individuals.keys.len(),
@@ -544,6 +551,96 @@ impl<A: ForIRI> KnowledgeBase<A> {
         let not_class = self.terms.not(class);
         self.is_consistent_with(Some((individual, not_class)))
             .map(|consistent| !consistent)
+    }
+
+    /// Does the ontology entail `a SameIndividual b`? That is `a : {b}`, so it holds when `b` is
+    /// forced by cardinalities or nominals, not only when asserted. Everything is entailed by an
+    /// inconsistent ontology.
+    pub fn is_same_individual(
+        &mut self,
+        a: IndividualId,
+        b: IndividualId,
+    ) -> Result<bool, Unsupported> {
+        let nominal = self.terms.nominal(b);
+        self.is_instance_of(a, nominal)
+    }
+
+    /// Does the ontology entail `DifferentIndividuals(a b)`, that is `a : not {b}`?
+    pub fn is_different_individual(
+        &mut self,
+        a: IndividualId,
+        b: IndividualId,
+    ) -> Result<bool, Unsupported> {
+        let nominal = self.terms.nominal(b);
+        let not_b = self.terms.not(nominal);
+        self.is_instance_of(a, not_b)
+    }
+
+    /// Does the ontology entail the object property assertion `role(from, to)`? That is
+    /// `from : some(role, {to})`, so sub-properties, inverses, chains, transitivity and
+    /// functionality all count.
+    pub fn has_property_value(
+        &mut self,
+        role: RoleExpr,
+        from: IndividualId,
+        to: IndividualId,
+    ) -> Result<bool, Unsupported> {
+        let nominal = self.terms.nominal(to);
+        let some = self.terms.some(role, nominal);
+        self.is_instance_of(from, some)
+    }
+
+    /// The individuals among `candidates` for which `test` holds, stopping early when the run
+    /// is stopped. Each test is a tableau run over the whole ABox.
+    fn filter_individuals(
+        &mut self,
+        candidates: impl IntoIterator<Item = IndividualId>,
+        mut test: impl FnMut(&mut Self, IndividualId) -> Result<bool, Unsupported>,
+    ) -> Result<Vec<IndividualId>, Unsupported> {
+        let mut found = Vec::new();
+        for i in candidates {
+            self.control.check()?;
+            if test(self, i)? {
+                found.push(i);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The individuals (named and anonymous) that are instances of `class` (Pellet
+    /// `KnowledgeBase.getInstances(c, false)`): every individual `i` with `i : class` entailed.
+    pub fn instances(&mut self, class: TermId) -> Result<Vec<IndividualId>, Unsupported> {
+        let all = (0..self.individual_count() as u32).map(IndividualId);
+        self.filter_individuals(all, |kb, i| kb.is_instance_of(i, class))
+    }
+
+    /// The individuals `to` with `role(from, to)` entailed (Pellet `getPropertyValues`).
+    pub fn property_values(
+        &mut self,
+        role: RoleExpr,
+        from: IndividualId,
+    ) -> Result<Vec<IndividualId>, Unsupported> {
+        let all = (0..self.individual_count() as u32).map(IndividualId);
+        self.filter_individuals(all, |kb, to| kb.has_property_value(role, from, to))
+    }
+
+    /// The individuals other than `a` entailed to be the same as it (Pellet `getSames`).
+    pub fn same_individuals(&mut self, a: IndividualId) -> Result<Vec<IndividualId>, Unsupported> {
+        let others = (0..self.individual_count() as u32)
+            .map(IndividualId)
+            .filter(|&b| b != a);
+        self.filter_individuals(others, |kb, b| kb.is_same_individual(a, b))
+    }
+
+    /// The individuals entailed to be different from `a`.
+    pub fn different_individuals(
+        &mut self,
+        a: IndividualId,
+    ) -> Result<Vec<IndividualId>, Unsupported> {
+        let others = (0..self.individual_count() as u32)
+            .map(IndividualId)
+            .filter(|&b| b != a);
+        self.filter_individuals(others, |kb, b| kb.is_different_individual(a, b))
     }
 
     /// Individuals in registration order, named and anonymous.

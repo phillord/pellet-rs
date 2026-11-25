@@ -5,3 +5,4 @@ corpus/EPIP # as corpus/EPIE (TASK-86)
 corpus/NPDX # as corpus/EPIE; also gives a double slash in term IRIs (TASK-86)
 corpus/D3O # as corpus/EPIE: the owx reader joins `xml:base` and a relative IRI without the `/` (`schemaMolecularWeight`); classified since TASK-27 loads data property hierarchies (TASK-86)
 whelk/go-extract # not EL, so now classified by the tableau (TASK-24): still over 120 s with the concept caches (TASK-25): the tableau tests take under a millisecond, the time goes in each class's bottom search of the taxonomy (seconds per class), which the CD flags of TASK-71 avoid
+corpus/UO # Pellet's gold standard lacks the one type (UO_0000026, UO_0000026): the class is equivalent to its own nominal {UO_0000026}, so the individual is an instance, as for the other 275 UO individuals, which are all typed by their own class. Ours is the correct entailment; why Pellet drops this one is not known (TASK-72)

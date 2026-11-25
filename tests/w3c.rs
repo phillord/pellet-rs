@@ -23,7 +23,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::runner::{known_failures, regressions, report, run_all, Case, Status};
+use common::runner::{
+    known_failures, regressions, report, run_all_limited, Case, CaseLimits, Status,
+};
 use common::{corpus_dir, env_u64};
 use pellet::reasoner::GoldStandardAdapter;
 use serde_json::{json, Value};
@@ -97,6 +99,13 @@ fn read_entries(tsv: &Path) -> (Arc<Value>, Vec<Value>) {
     (Arc::new(manifest), entries)
 }
 
+/// W3C cases that need longer than the default limit (release build): `(id, seconds, reason)`.
+const SLOW_CASES: &[(&str, u64, &str)] = &[(
+    "WebOnt-description-logic-661",
+    120,
+    "one individual with 23 large class assertions, 110 classes: realising it is 110 tableau runs of about 0.2 s (Pellet takes 2 minutes on it)",
+)];
+
 fn time_limit() -> Duration {
     Duration::from_secs(env_u64("W3C_TIMEOUT_SECS", 10))
 }
@@ -147,12 +156,16 @@ fn w3c_gate_el_then_dl() {
     };
 
     let blessing = std::env::var("W3C_BLESS").is_ok();
-    let el_cases = run_all(&manifest, &el, &known, &make, limit);
+    let limits = CaseLimits {
+        default: limit,
+        overrides: SLOW_CASES,
+    };
+    let el_cases = run_all_limited(&manifest, &el, &known, &make, &limits);
     report("w3c EL (pellet-rs)", &el_cases);
     if !blessing {
         assert_no_regressions("EL profile", &el_cases);
     }
-    let dl_cases = run_all(&manifest, &dl, &known, &make, limit);
+    let dl_cases = run_all_limited(&manifest, &dl, &known, &make, &limits);
     report("w3c other DL (pellet-rs)", &dl_cases);
     if blessing {
         bless(&known_path(), &known, &[&el_cases, &dl_cases]);

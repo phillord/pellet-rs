@@ -144,12 +144,16 @@ fn changes_without_logical_content_reuse_the_classification() {
 fn many_changes_are_classified_once_and_a_failure_keeps_them_pending() {
     let mut r = PelletReasoner::new(parse("SubClassOf(:A :B)"));
     r.flush().unwrap();
-    r.insert(axiom("ClassAssertion(ObjectOneOf(:k) :M)"));
+    r.insert(axiom(
+        "SubClassOf(:M DataSomeValuesFrom(:d DataOneOf(\"x\")))",
+    ));
     r.insert(axiom("SubClassOf(:B :C)"));
     assert_eq!(r.pending_changes(), 2);
     assert!(r.flush().is_err());
     assert_eq!(r.pending_changes(), 2);
-    r.remove(&axiom("ClassAssertion(ObjectOneOf(:k) :M)"));
+    r.remove(&axiom(
+        "SubClassOf(:M DataSomeValuesFrom(:d DataOneOf(\"x\")))",
+    ));
     assert!(r.is_subclass_of(&iri("A"), &iri("C")).unwrap());
     assert_eq!(r.pending_changes(), 0);
 }

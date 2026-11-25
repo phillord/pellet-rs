@@ -22,7 +22,7 @@
 //! (their position is that of their told subsumers) and the primitive ones with no bottom
 //! search; then the rest with both. The order is the one the unfolded definitions give
 //! (`definition::DefinitionOrder`). With `useCD` off every class is placed in that order with
-//! both searches. Not ported: the told-subsumer explanations (tracing) and realisation.
+//! both searches. Not ported: the told-subsumer explanations (tracing).
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::collections::{BTreeSet, VecDeque};
@@ -38,15 +38,10 @@ use crate::terms::{Term, TermId};
 
 /// Classify the named classes of `kb`: `None` if the ontology has no model, else the taxonomy
 /// with `Top` and `Bottom` as its own top and bottom. `Err` for what the tableau has no rules
-/// for, and for individuals (realisation is not ported).
+/// for. The individuals' types are found separately, by [`super::realise`].
 pub fn classify<A: ForIRI>(
     kb: &mut KnowledgeBase<A>,
 ) -> Result<Option<Taxonomy<TermId>>, Unsupported> {
-    if kb.individual_count() > 0 {
-        return Err(Unsupported::new(
-            "classification with individuals needs realisation",
-        ));
-    }
     if !kb.is_consistent()? {
         return Ok(None);
     }

@@ -79,7 +79,8 @@ fn inconsistent_and_individuals() {
     );
     assert!(classify(&mut inconsistent).unwrap().is_none());
     let mut with_individual = kb("ClassAssertion(:A :i) SubClassOf(:A :B)");
-    assert!(classify(&mut with_individual).is_err());
+    let t = classify(&mut with_individual).unwrap().unwrap();
+    assert!(t.contains(&with_individual.terms.top()));
     let mut empty = kb("");
     let t = classify(&mut empty).unwrap().unwrap();
     assert_eq!(t.node(t.top()).subs().len(), 1);

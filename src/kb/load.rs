@@ -138,6 +138,21 @@ impl<A: ForIRI> Loaded<A> {
     }
 }
 
+/// The term of `class` in `kb`, registering any names it uses; `Err` names what is not
+/// supported (data ranges, for now). For queries on a loaded knowledge base.
+pub fn class_term<A: ForIRI>(
+    kb: &mut KnowledgeBase<A>,
+    class: &ClassExpression<A>,
+) -> Result<TermId, String> {
+    let mut loader = Loader {
+        kb: std::mem::take(kb),
+        warnings: Vec::new(),
+    };
+    let term = loader.class_expression(class);
+    *kb = loader.kb;
+    term
+}
+
 /// Load `ontology` into a fresh knowledge base.
 pub fn load<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Loaded<A> {
     let mut loader = Loader {

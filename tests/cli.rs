@@ -11,8 +11,8 @@ const EL: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.or
                   SubClassOf(:U :A) SubClassOf(:U :Z) DisjointClasses(:A :Z))\n";
 const NON_EL: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
                       SubClassOf(:A ObjectUnionOf(:B :C)))\n";
-const NOMINAL: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
-                       SubClassOf(:A ObjectOneOf(:i)))\n";
+const DATA_RANGE: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
+                          SubClassOf(:A DataSomeValuesFrom(:d DataOneOf(\"x\"))))\n";
 const INCONSISTENT: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
                             SubClassOf(<http://www.w3.org/2002/07/owl#Thing> <http://www.w3.org/2002/07/owl#Nothing>))\n";
 
@@ -118,9 +118,67 @@ fn non_el_input_is_classified_by_the_tableau() {
     assert!(stdout(&o).starts_with("consistent\ttrue\n"));
 }
 
+const FAMILY: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
+                      SubObjectPropertyOf(:hasKid :hasChild) FunctionalObjectProperty(:hasParent) \
+                      InverseObjectProperties(:hasChild :hasParent) \
+                      EquivalentClasses(:Parent ObjectSomeValuesFrom(:hasChild :Person)) \
+                      ClassAssertion(:Person :alice) ClassAssertion(:Person :bob) ObjectPropertyAssertion(:hasKid :alice :bob) \
+                      ObjectPropertyAssertion(:hasKid :carol :bob) \
+                      ObjectPropertyAssertion(:hasParent :dan :alice) \
+                      ObjectPropertyAssertion(:hasParent :dan :carol))\n";
+
+#[test]
+fn individuals_answers_queries_about_individuals() {
+    let file = fixture("family.ofn", FAMILY);
+    let t = "http://example.org/t#";
+    let ask = |args: &[&str]| {
+        let mut all = vec!["individuals"];
+        all.extend_from_slice(args);
+        let o = run(&all, &file);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", stderr(&o));
+        stdout(&o)
+    };
+    let lines = |names: &[&str]| {
+        names
+            .iter()
+            .map(|n| format!("{t}{n}\n"))
+            .collect::<String>()
+    };
+    assert_eq!(
+        ask(&["--instances", &format!("{t}Parent")]),
+        lines(&["alice", "carol"])
+    );
+    assert_eq!(
+        ask(&["--types", &format!("{t}alice"), "--direct"]),
+        lines(&["Parent", "Person"])
+    );
+    assert_eq!(ask(&["--same-as", &format!("{t}alice")]), lines(&["carol"]));
+    assert_eq!(
+        ask(&["--values", &format!("{t}alice"), &format!("{t}hasChild")]),
+        lines(&["bob", "dan"])
+    );
+    assert_eq!(
+        ask(&["--is-same", &format!("{t}alice"), &format!("{t}carol")]),
+        "true\n"
+    );
+    assert_eq!(
+        ask(&[
+            "--has-value",
+            &format!("{t}alice"),
+            &format!("{t}hasKid"),
+            &format!("{t}dan")
+        ]),
+        "false\n"
+    );
+    assert!(ask(&["--tsv"]).starts_with("consistent\ttrue\ndtype\t"));
+    // An individual the ontology lacks is an error, not an empty answer.
+    let o = run(&["individuals", "--types", &format!("{t}nobody")], &file);
+    assert_eq!(o.status.code(), Some(1));
+}
+
 #[test]
 fn input_neither_classifier_handles_is_declined() {
-    let o = run(&["classify"], &fixture("nominal.ofn", NOMINAL));
+    let o = run(&["classify"], &fixture("datarange.ofn", DATA_RANGE));
     assert_eq!(o.status.code(), Some(2));
     assert!(stderr(&o).contains("unsupported"), "{}", stderr(&o));
     assert!(stdout(&o).is_empty());
