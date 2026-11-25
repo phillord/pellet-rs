@@ -6,6 +6,7 @@
 pub mod api;
 pub mod datatypes;
 pub mod el;
+pub mod explanation;
 pub mod expressivity;
 pub mod fsm;
 pub mod imports;
@@ -26,6 +27,7 @@ pub use api::{
     classify, classify_properties, classify_properties_with, classify_with, expressivity,
     ClassHierarchy, PelletReasoner,
 };
+pub use explanation::{explain, explain_all, Entailment, Explanations, Justification};
 pub use options::{Interrupt, Interruption, Options, Progress, ProgressMonitor};
 pub use properties::{PropertyHierarchy, PropertyTaxonomy};
 pub use reasoner::Unsupported;

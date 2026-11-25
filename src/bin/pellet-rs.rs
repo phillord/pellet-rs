@@ -1,26 +1,31 @@
 //! Command line front end, after Pellet's `pellet` script (`cli/`).
 //!
 //! `pellet-rs classify FILE` prints the class hierarchy, `pellet-rs properties FILE` the property hierarchies, `pellet-rs consistency FILE`
-//! says whether the ontology has a model, `pellet-rs expressivity FILE` prints its DL name. EL ontologies
+//! says whether the ontology has a model, `pellet-rs expressivity FILE` prints its DL name,
+//! `pellet-rs explain FILE --subclass A B` prints a minimal set of axioms that entail it. EL ontologies
 //! are classified with the EL classifier, the rest with the tableau (no individuals, nominals or
 //! datatypes yet); what neither handles is declined, not answered.
 //!
 //! Exit codes: 0 success, 1 usage, file or parse error, 2 ontology neither classifier handles,
 //! 3 `classify` on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
-//! `--timeout`.
+//! `--timeout`, 5 `explain` of something the ontology does not entail.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use horned_owl::io::ofn;
+use horned_owl::model::{AnnotatedComponent, Build, ClassExpression, Individual, RcStr};
+use horned_owl::ontology::component_mapped::ComponentMappedOntology;
 use pellet::imports::load_with_imports;
 use pellet::reasoner::Ontology;
 use pellet::syntax::{is_incomplete_parse, read_file, Syntax};
 use pellet::{
-    classify_properties_with, classify_with, expressivity, ClassHierarchy, Options, Progress,
-    ProgressMonitor, Unsupported,
+    classify_properties_with, classify_with, explain, explain_all, expressivity, ClassHierarchy,
+    Entailment, Justification, Options, Progress, ProgressMonitor, Unsupported,
 };
 
 #[derive(Parser)]
@@ -54,11 +59,74 @@ enum Command {
         #[command(flatten)]
         input: Input,
     },
+    /// Print a minimal set of axioms (a justification) for an entailment, in functional syntax
+    /// (exit code 5 if the ontology does not entail it)
+    Explain {
+        #[command(flatten)]
+        input: Input,
+        #[command(flatten)]
+        target: Target,
+        /// Print every justification, not one
+        #[arg(long)]
+        all: bool,
+        /// With `--all`, stop after this many justifications
+        #[arg(long, value_name = "N", requires = "all")]
+        max: Option<usize>,
+    },
     /// Print the DL expressivity of the ontology, as Pellet's `Expressivity: ...` line
     Expressivity {
         #[command(flatten)]
         input: Input,
     },
+}
+
+/// What to explain: exactly one of these.
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+struct Target {
+    /// Why the ontology is inconsistent
+    #[arg(long)]
+    inconsistent: bool,
+    /// Why this class (an IRI) is unsatisfiable
+    #[arg(long, value_name = "CLASS")]
+    unsatisfiable: Option<String>,
+    /// Why the first class (an IRI) is a subclass of the second
+    #[arg(long, num_args = 2, value_names = ["SUB", "SUP"])]
+    subclass: Option<Vec<String>>,
+    /// Why the individual (an IRI) is an instance of the class (an IRI)
+    #[arg(long, num_args = 2, value_names = ["INDIVIDUAL", "CLASS"])]
+    instance: Option<Vec<String>>,
+}
+
+impl Target {
+    fn entailment(&self) -> Entailment<RcStr> {
+        let build = Build::<RcStr>::new();
+        let class = |iri: &String| ClassExpression::Class(build.class(iri.as_str()));
+        if let Some(c) = &self.unsatisfiable {
+            Entailment::Unsatisfiable(class(c))
+        } else if let Some([sub, sup]) = self.subclass.as_deref() {
+            Entailment::SubClassOf {
+                sub: class(sub),
+                sup: class(sup),
+            }
+        } else if let Some([individual, c]) = self.instance.as_deref() {
+            Entailment::ClassAssertion {
+                individual: Individual::Named(build.named_individual(individual.as_str())),
+                class: class(c),
+            }
+        } else {
+            Entailment::Inconsistent
+        }
+    }
+}
+
+/// `justification` in functional syntax.
+fn render(justification: &Justification<RcStr>) -> Result<String, Failure> {
+    let ontology: ComponentMappedOntology<RcStr, Rc<AnnotatedComponent<RcStr>>> =
+        justification.iter().cloned().collect();
+    let bytes = ofn::writer::write(Vec::new(), &ontology, None)
+        .map_err(|e| Failure(1, format!("cannot write the justification: {e}")))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 #[derive(clap::Args)]
@@ -172,6 +240,36 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::Consistency { input } => {
             let consistent = input.classify()?.is_consistent();
             println!("Consistent: {}", if consistent { "Yes" } else { "No" });
+        }
+        Command::Explain {
+            input,
+            target,
+            all,
+            max,
+        } => {
+            let (ontology, entailment) = (input.load()?, target.entailment());
+            let found = if all {
+                let e = explain_all(&ontology, &entailment, max, input.options())
+                    .map_err(|e| input.failure(e))?;
+                if let Some(why) = e.stopped {
+                    eprintln!("pellet-rs: search {why}; there may be more justifications");
+                }
+                e.justifications
+            } else {
+                explain(&ontology, &entailment, input.options())
+                    .map_err(|e| input.failure(e))?
+                    .into_iter()
+                    .collect()
+            };
+            if found.is_empty() {
+                return Err(Failure(
+                    5,
+                    format!("{}: not entailed", input.file.display()),
+                ));
+            }
+            for (n, j) in found.iter().enumerate() {
+                println!("Justification {}:\n{}", n + 1, render(j)?);
+            }
         }
         Command::Expressivity { input } => {
             let (ex, warnings) = expressivity(&input.load()?);

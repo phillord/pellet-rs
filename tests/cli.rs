@@ -306,3 +306,28 @@ fn progress_goes_to_stderr() {
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert!(stderr(&o).contains("classes"), "{}", stderr(&o));
 }
+
+#[test]
+fn explain_prints_a_justification() {
+    let t = "http://example.org/t#";
+    let (a, d) = (format!("{t}A"), format!("{t}D"));
+    let o = run(&["explain", "--subclass", &a, &d], &fixture("el.ofn", EL));
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let out = stdout(&o);
+    assert!(out.starts_with("Justification 1:"), "{out}");
+    for axiom in [
+        "SubClassOf(<{t}A> <{t}B>)",
+        "SubClassOf(<{t}B> <{t}C>)",
+        "EquivalentClasses(<{t}C> <{t}D>)",
+    ] {
+        let axiom = axiom.replace("{t}", t);
+        assert!(out.contains(&axiom), "{axiom} not in {out}");
+    }
+    assert!(!out.contains("DisjointClasses"), "{out}");
+    // not entailed: exit 5
+    let o = run(&["explain", "--subclass", &d, &a], &fixture("el.ofn", EL));
+    assert_eq!(o.status.code(), Some(5), "{}", stderr(&o));
+    // a target is required
+    let o = run(&["explain"], &fixture("el.ofn", EL));
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+}

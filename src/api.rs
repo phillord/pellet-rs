@@ -17,6 +17,7 @@ use horned_owl::model::{MutableOntology, Ontology};
 use horned_owl::ontology::set::SetOntology;
 
 use crate::el::classifier::{self, Classified, Types};
+use crate::explanation::{explain, explain_all, Entailment, Explanations, Justification};
 use crate::expressivity::{self, Expressivity};
 use crate::kb::abox::Identities;
 use crate::kb::load::{load, LoadWarning, Loaded};
@@ -393,6 +394,26 @@ impl<A: ForIRI> PelletReasoner<A> {
     /// Is `sub SubClassOf sup` entailed, for named classes?
     pub fn is_subclass_of(&mut self, sub: &IRI<A>, sup: &IRI<A>) -> Result<bool, Unsupported> {
         Ok(self.hierarchy()?.is_subclass_of(sub, sup))
+    }
+
+    /// One justification of `entailment` (see [`crate::explanation`]), or `None` if the
+    /// ontology does not entail it.
+    pub fn explain(
+        &self,
+        entailment: &Entailment<A>,
+        options: Options,
+    ) -> Result<Option<Justification<A>>, Unsupported> {
+        explain(&self.ontology, entailment, options)
+    }
+
+    /// Every justification of `entailment`, or the first `max` found.
+    pub fn explain_all(
+        &self,
+        entailment: &Entailment<A>,
+        max: Option<usize>,
+        options: Options,
+    ) -> Result<Explanations<A>, Unsupported> {
+        explain_all(&self.ontology, entailment, max, options)
     }
 
     /// The strict superclasses of `class` (see [`ClassHierarchy::subsumers`]).
