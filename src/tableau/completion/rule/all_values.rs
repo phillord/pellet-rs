@@ -21,8 +21,9 @@
 //! itself) on every individual (Pellet `applyAllValuesTop`): when it arrives ([`apply`]) and,
 //! unlike Pellet, which only reaches the nodes that exist at that time, on each node made
 //! afterwards ([`on_new_node`]). Pellet's top-role quirks in the EL classifier are not copied
-//! (TASK-113). Role axioms carry no dependency sets (Pellet `USE_TRACING`), so a clash does not
-//! depend on them.
+//! (TASK-113). The role axioms behind a step (a sub-role, a sub-role chain) join the dependency set
+//! of what it adds when the role box is tracing ([`RoleBox::with_tracing`]); over the top role
+//! there is none, the built-in axioms being no part of the ontology.
 
 use std::borrow::Cow;
 
@@ -39,13 +40,15 @@ const CLOSURE_LIMIT: usize = 200_000;
 
 /// What `all(chain, C)` does at a node: to each neighbour over a role at or below the first of
 /// the pair, add `all(rest, C)` (just `C` when `rest` is empty). The pairs are the chain itself
-/// and, for each sub-role chain `a o tail <= first`, `a` with `tail o rest`.
+/// and, for each sub-role chain `a o tail <= first`, `a` with `tail o rest`. The third part is
+/// that sub-role chain (none for the chain itself), which a tracing box explains with
+/// [`RoleBox::why_chain`].
 pub fn steps<'a>(
     roles: &'a RoleBox,
     chain: &'a [RoleExpr],
-) -> impl Iterator<Item = (RoleExpr, Cow<'a, [RoleExpr]>)> {
+) -> impl Iterator<Item = (RoleExpr, Cow<'a, [RoleExpr]>, Option<&'a [RoleExpr]>)> {
     let (&first, rest) = chain.split_first().expect("a chain has a role");
-    let own = std::iter::once((first, Cow::Borrowed(rest)));
+    let own = std::iter::once((first, Cow::Borrowed(rest), None));
     let below = roles.sub_role_chains(first).iter().map(move |sub| {
         let (&a, tail) = sub.split_first().expect("a sub-role chain has roles");
         let after = if rest.is_empty() {
@@ -53,7 +56,7 @@ pub fn steps<'a>(
         } else {
             Cow::Owned([tail, rest].concat())
         };
-        (a, after)
+        (a, after, Some(&sub[..]))
     });
     own.chain(below)
 }
@@ -71,7 +74,7 @@ pub fn close_under_chains(
     while *closed < terms.len() {
         let end = terms.len();
         for (chain, filler) in terms.universals_from(*closed) {
-            for (_, rest) in steps(roles, &chain) {
+            for (_, rest, _) in steps(roles, &chain) {
                 terms.all_chain(&rest, filler);
             }
         }
@@ -83,20 +86,34 @@ pub fn close_under_chains(
     Ok(())
 }
 
+/// What a universal restriction puts on the neighbours over `over`: `concept`, if `whole` the
+/// filler itself, and the role axioms that make `over` the role to look at.
+struct Consequence {
+    over: RoleExpr,
+    whole: bool,
+    concept: TermId,
+    why: DepSet,
+}
+
 /// What a universal restriction over `chain` puts on a neighbour over each role: the pairs of
 /// [`steps`] with the restriction looked up.
-fn consequences(
-    c: &Completion<'_>,
-    chain: &[RoleExpr],
-    filler: TermId,
-) -> Vec<(RoleExpr, bool, TermId)> {
+fn consequences(c: &Completion<'_>, chain: &[RoleExpr], filler: TermId) -> Vec<Consequence> {
     steps(c.roles(), chain)
-        .map(|(first, rest)| {
+        .map(|(over, rest, sub_chain)| {
             let concept = c
                 .terms()
                 .find_universal(&rest, filler)
                 .expect("close_under_chains interned it");
-            (first, rest.is_empty(), concept)
+            // The step through a sub-role chain holds by that chain's axiom, and by the
+            // sub-roles that lead up from it to the role of the restriction.
+            let why =
+                sub_chain.map_or_else(DepSet::empty, |sub| c.roles().why_chain(chain[0], sub));
+            Consequence {
+                over,
+                whole: rest.is_empty(),
+                concept,
+                why,
+            }
         })
         .collect()
 }
@@ -117,7 +134,13 @@ pub fn on_new_type(c: &mut Completion<'_>, node: NodeId, concept: TermId) {
 /// `applyAllValues(x, av, ds)`: put what `all(chain, filler)` leaves on every neighbour of `x`
 /// over the first role of each step.
 fn apply(c: &mut Completion<'_>, x: NodeId, chain: &[RoleExpr], filler: TermId, ds: &DepSet) {
-    for (over, whole, concept) in consequences(c, chain, filler) {
+    for Consequence {
+        over,
+        whole,
+        concept,
+        why,
+    } in consequences(c, chain, filler)
+    {
         let targets: Vec<_> = if c.roles().is_top(over) {
             // Every individual is a top-neighbour; no edge is involved.
             live_individuals(c)
@@ -128,14 +151,17 @@ fn apply(c: &mut Completion<'_>, x: NodeId, chain: &[RoleExpr], filler: TermId, 
                 .r_neighbor_edges(c.roles(), x, over)
                 .map(|e| {
                     let edge = c.graph().edge(e);
-                    (edge.neighbor(x).expect("incident edge"), edge.ds.clone())
+                    let ds = edge
+                        .ds
+                        .union(&c.graph().neighbor_edge_why(c.roles(), x, e, over));
+                    (edge.neighbor(x).expect("incident edge"), ds)
                 })
                 .collect()
         };
         for (y, edge_ds) in targets {
             // What is left of a chain only goes on to individuals.
             if whole || c.graph().node(y).is_individual() {
-                c.add_type(y, concept, ds.union(&edge_ds));
+                c.add_type(y, concept, ds.union(&edge_ds).union(&why));
             }
             if c.graph().node(x).is_merged() {
                 return;
@@ -164,14 +190,21 @@ fn along_edge(c: &mut Completion<'_>, subj: NodeId, pred: RoleExpr, obj: NodeId,
             .universal(av)
             .expect("the all bucket holds universal restrictions");
         let av_ds = c.graph().node(subj).dependency(av);
-        for (over, whole, concept) in consequences(c, chain, filler) {
+        for Consequence {
+            over,
+            whole,
+            concept,
+            why,
+        } in consequences(c, chain, filler)
+        {
             // Over the top role every node was reached when the restriction arrived or the
             // node was made.
             if !c.roles().is_top(over)
                 && c.roles().is_sub_role_of(pred, over)
                 && (whole || c.graph().node(obj).is_individual())
             {
-                c.add_type(obj, concept, ds.union(&av_ds));
+                let ds = ds.union(&av_ds).union(&why);
+                c.add_type(obj, concept, ds.union(&c.roles().why_sub(pred, over)));
             }
         }
     }
@@ -199,7 +232,7 @@ pub fn on_new_node(c: &mut Completion<'_>, x: NodeId) {
                 .terms()
                 .universal(av)
                 .expect("an all bucket holds universals");
-            for (over, _, concept) in consequences(c, chain, filler) {
+            for Consequence { over, concept, .. } in consequences(c, chain, filler) {
                 if c.roles().is_top(over) {
                     found.push((concept, c.graph().node(n).dependency(av)));
                 }

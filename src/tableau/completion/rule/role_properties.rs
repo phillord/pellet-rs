@@ -40,8 +40,13 @@ fn clash_with_self_edge(c: &mut Completion<'_>, node: NodeId, role: RoleExpr, ds
     let graph = c.graph();
     let clash = graph.edges_to(node, node).find_map(|e| {
         let edge = graph.edge(e);
-        let hits = |r: RoleExpr| c.roles().is_sub_role_of(r, role);
-        (hits(edge.role) || hits(edge.role.inverse())).then(|| ds.union(&edge.ds))
+        // A self edge is its own inverse, so it counts from either end.
+        let roles = c.roles();
+        let why = [edge.role, edge.role.inverse()]
+            .into_iter()
+            .find(|&r| roles.is_sub_role_of(r, role))
+            .map(|r| roles.why_sub(r, role))?;
+        Some(ds.union(&edge.ds).union(&why))
     });
     if let Some(ds) = clash {
         c.graph_mut().set_clash(Clash::unexplained(node, ds));
@@ -51,7 +56,9 @@ fn clash_with_self_edge(c: &mut Completion<'_>, node: NodeId, role: RoleExpr, ds
 /// A new node: the self edge of every reflexive role (Pellet `applyUniversalRestrictions`).
 pub fn apply_universal_restrictions(c: &mut Completion<'_>, node: NodeId) {
     for role in c.roles().reflexive_roles() {
-        c.add_edge(node, RoleExpr::Named(role), node, DepSet::independent());
+        let role = RoleExpr::Named(role);
+        let ds = DepSet::independent().union(&c.roles().why_reflexive(role));
+        c.add_edge(node, role, node, ds);
         if c.graph().node(node).is_merged() || c.is_closed() {
             return;
         }
@@ -84,7 +91,11 @@ fn check_reflexivity_symmetry(
             .r_successor_edges(roles, obj, pred)
             .find(|&e| graph.edge(e).to == subj);
         if let Some(e) = back {
-            let ds = ds.union(&graph.edge(e).ds);
+            // The role is asymmetric, and the edge back is below it.
+            let ds = ds
+                .union(&graph.edge(e).ds)
+                .union(&roles.why_asymmetric(pred))
+                .union(&roles.why_sub(graph.edge(e).role, pred));
             c.graph_mut().set_clash(Clash::unexplained(subj, ds));
             return;
         }
@@ -93,8 +104,8 @@ fn check_reflexivity_symmetry(
         return;
     }
     if roles.is_irreflexive(pred) {
-        c.graph_mut()
-            .set_clash(Clash::unexplained(subj, ds.clone()));
+        let ds = ds.union(&roles.why_irreflexive(pred));
+        c.graph_mut().set_clash(Clash::unexplained(subj, ds));
         return;
     }
     // The edge is a self edge over every super-role: `not(self(s))` for one of them clashes.
@@ -105,7 +116,7 @@ fn check_reflexivity_symmetry(
             .and_then(|own| terms.find_not(own))
             .and_then(|not_self| c.graph().node(subj).depends(not_self));
         if let Some(not_self_ds) = hit {
-            let ds = ds.union(not_self_ds);
+            let ds = ds.union(not_self_ds).union(&roles.why_sub(pred, s));
             c.graph_mut().set_clash(Clash::unexplained(subj, ds));
             return;
         }
@@ -133,7 +144,9 @@ pub fn apply_disjointness(
     if let Some(e) = other {
         let edge = graph.edge(e);
         let kind = ClashKind::DisjointProps(pred.role(), edge.role.role());
-        let ds = ds.union(&edge.ds);
+        let ds = ds
+            .union(&edge.ds)
+            .union(&roles.why_disjoint(pred, edge.role));
         c.graph_mut().set_clash(Clash::new(subj, kind, ds));
     }
 }

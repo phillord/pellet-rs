@@ -103,9 +103,23 @@ pub fn run(
     terms: &mut Terms,
     test: Test<'_>,
     closed: &mut usize,
-    mut caches: Option<Caches<'_>>,
+    caches: Option<Caches<'_>>,
     control: Option<&Control>,
 ) -> Result<bool, Unsupported> {
+    run_with_clash(terms, test, closed, caches, control).map(|(satisfiable, _)| satisfiable)
+}
+
+/// [`run`], and for an unsatisfiable test the dependency set of the clash that ended it, with
+/// no branch left: with a tracing role box ([`RoleBox::with_tracing`]) it names the role axioms
+/// the contradiction used. Not yet a justification: see `docs/architecture.md`, section 18. A test
+/// answered from the cache has no clash.
+pub(crate) fn run_with_clash(
+    terms: &mut Terms,
+    test: Test<'_>,
+    closed: &mut usize,
+    mut caches: Option<Caches<'_>>,
+    control: Option<&Control>,
+) -> Result<(bool, Option<DepSet>), Unsupported> {
     if let Some(control) = control {
         control.test_started()?;
     }
@@ -131,7 +145,7 @@ pub fn run(
     let key = test.concept.map(|c| key_of(terms, c));
     if let (Some(c), Some(key)) = (caches.as_mut().filter(|c| c.cache_model), key.as_ref()) {
         if let Some(known) = c.cache.get(key).filter(|k| k.is_complete()) {
-            return Ok(!known.is_bottom());
+            return Ok((!known.is_bottom(), None));
         }
     }
     // A consistency check with no individuals tests `Top` at a node of its own (Pellet's
@@ -172,6 +186,10 @@ pub fn run(
     }
     let satisfiable = completion.complete()?;
     let graph = completion.into_graph();
+    let clash = graph
+        .clash()
+        .filter(|_| !satisfiable)
+        .map(|clash| clash.ds.clone());
     if let (Some(c), Some(key), Some(root)) = (caches.filter(|c| c.cache_model), key, root) {
         if satisfiable {
             c.cache
@@ -180,7 +198,7 @@ pub fn run(
             c.cache.put_sat(terms, &key, false);
         }
     }
-    Ok(satisfiable)
+    Ok((satisfiable, clash))
 }
 
 /// Intern the complement of every filler of an existential or number restriction: the choose
@@ -286,6 +304,9 @@ fn load_individuals(
         c.add_type(n, class, independent());
     }
 }
+
+#[cfg(test)]
+mod trace_tests;
 
 #[cfg(test)]
 mod tests {

@@ -341,19 +341,32 @@ impl<'a> Completion<'a> {
     /// Domains go on the subject and ranges on the object, from the role box and from the TBox
     /// ranges, which cover an edge whose role is below theirs, seen from either end.
     fn apply_domain_range(&mut self, from: NodeId, role: RoleExpr, to: NodeId, ds: &DepSet) {
-        let mut types: Vec<(NodeId, TermId)> = Vec::new();
-        types.extend(self.roles.domains(role).iter().map(|&d| (from, d)));
-        types.extend(self.roles.ranges(role).iter().map(|&r| (to, r)));
+        // The role axioms behind a domain or range (a range is the domain of the inverse). The
+        // TBox's own ranges carry no ids yet, so a tracing box marks what they add as untraced.
+        let roles = self.roles;
+        let why = |r: RoleExpr, class: TermId| ds.union(&roles.why_domain(r, class));
+        let mut types: Vec<(NodeId, TermId, DepSet)> = Vec::new();
+        types.extend(roles.domains(role).iter().map(|&d| (from, d, why(role, d))));
+        types.extend(
+            roles
+                .ranges(role)
+                .iter()
+                .map(|&r| (to, r, why(role.inverse(), r))),
+        );
+        let untraced = |ds: &DepSet| match roles.is_tracing() {
+            true => ds.union(&DepSet::axiom(DepSet::UNTRACED)),
+            false => ds.clone(),
+        };
         for &(range_role, class) in self.ranges {
-            if self.roles.is_sub_role_of(role, range_role) {
-                types.push((to, class));
+            if roles.is_sub_role_of(role, range_role) {
+                types.push((to, class, untraced(ds)));
             }
-            if self.roles.is_sub_role_of(role.inverse(), range_role) {
-                types.push((from, class));
+            if roles.is_sub_role_of(role.inverse(), range_role) {
+                types.push((from, class, untraced(ds)));
             }
         }
-        for (node, class) in types {
-            self.add_type(node, class, ds.clone());
+        for (node, class, ds) in types {
+            self.add_type(node, class, ds);
         }
     }
 

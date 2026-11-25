@@ -4,8 +4,12 @@
 //! (transitive, reflexive) are axioms rather than flags on a role object, so
 //! the loader stays a plain translation.
 
+use crate::tableau::depset::DepSet;
 use crate::tableau::graph::RoleHierarchy;
 use crate::terms::{RoleExpr, RoleId, TermId};
+
+mod trace;
+use trace::Trace;
 
 /// One asserted role axiom.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,8 +90,8 @@ impl RoleAxioms {
 /// `isFunctional`, `isInverseFunctional` and the maximal functional super-roles).
 ///
 /// Irreflexive and asymmetric roles pass down to sub-roles, disjointness to the sub-roles of both
-/// sides (TASK-20). Not covered: simplicity checks, role automata (`fsm`) and dependency
-/// tracking. As in Pellet, reflexivity is not propagated to super-roles.
+/// sides (TASK-20). Not covered: simplicity checks, role automata (`fsm`). Dependency
+/// tracking is opt-in ([`RoleBox::with_tracing`], the `why_*` queries). As in Pellet, reflexivity is not propagated to super-roles.
 #[derive(Clone, Debug, Default)]
 pub struct RoleBox {
     subs: Vec<Vec<RoleExpr>>,
@@ -109,6 +113,9 @@ pub struct RoleBox {
     top: Option<RoleId>,
     /// Which named roles are data properties, whose neighbours are literals.
     data: Vec<bool>,
+    /// Why the closure says what it does, for [`RoleBox::why_sub`] and the other `why_*`
+    /// queries; present only after [`RoleBox::with_tracing`].
+    trace: Option<Box<Trace>>,
 }
 
 /// Dense index of a role expression: `2 * id` for named, `2 * id + 1` inverse.
@@ -303,6 +310,7 @@ impl RoleBox {
             domains,
             top: None,
             data: Vec::new(),
+            trace: None,
         }
     }
 
@@ -523,6 +531,14 @@ impl RoleHierarchy for RoleBox {
 
     fn is_functional(&self, role: RoleExpr) -> bool {
         RoleBox::is_functional(self, role)
+    }
+
+    fn why_sub(&self, sub: RoleExpr, sup: RoleExpr) -> DepSet {
+        RoleBox::why_sub(self, sub, sup)
+    }
+
+    fn why_functional(&self, role: RoleExpr) -> DepSet {
+        RoleBox::why_functional(self, role)
     }
 }
 
@@ -746,5 +762,128 @@ mod tests {
         // Not inherited upwards.
         assert!(b.domains(n(2)).is_empty());
         assert_eq!(b.domains(n(1)), [c0]);
+    }
+
+    /// A small deterministic generator, so the random tests need no dependency.
+    struct Lcg(u64);
+    impl Lcg {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 33) % n
+        }
+        fn role(&mut self, count: u64) -> RoleExpr {
+            let r = n(self.below(count) as u32);
+            if self.below(3) == 0 {
+                r.inverse()
+            } else {
+                r
+            }
+        }
+    }
+
+    /// Every fact the closure derives has a `why_*` set from which the closure derives it again.
+    #[test]
+    fn the_axioms_named_for_a_derived_fact_derive_it_alone() {
+        let (count, classes) = (4u64, [class(0), class(1)]);
+        let mut rng = Lcg(7);
+        let mut checked = 0;
+        for _ in 0..300 {
+            let mut axs = Vec::new();
+            for _ in 0..rng.below(9) {
+                let (r, s) = (rng.role(count), rng.role(count));
+                axs.push(match rng.below(10) {
+                    0 | 1 => sub(r, s),
+                    2 => RoleAxiom::EquivalentRoles(r, s),
+                    3 => RoleAxiom::SubRoleChain {
+                        chain: vec![r, s],
+                        sup: rng.role(count),
+                    },
+                    4 => RoleAxiom::Transitive(r),
+                    5 => RoleAxiom::Irreflexive(r),
+                    6 => RoleAxiom::Asymmetric(r),
+                    7 => RoleAxiom::Disjoint(r, s),
+                    8 => RoleAxiom::Functional(r),
+                    _ => RoleAxiom::Domain {
+                        role: r,
+                        class: classes[rng.below(2) as usize],
+                    },
+                });
+            }
+            let mut all = RoleAxioms::default();
+            axs.iter().cloned().for_each(|a| all.add(a));
+            let full =
+                RoleBox::prepare(&all, count as usize).with_tracing(&all, axs.len(), axs.len());
+            // The box of just the named axioms (of this role box's own, so not renumbered).
+            let alone = |why: DepSet| {
+                let mut some = RoleAxioms::default();
+                why.axioms().for_each(|i| some.add(axs[i as usize].clone()));
+                RoleBox::prepare(&some, count as usize)
+            };
+            let roles: Vec<RoleExpr> = (0..count as u32).flat_map(|i| [n(i), inv(i)]).collect();
+            for &r in &roles {
+                if full.is_functional(r) {
+                    assert!(
+                        alone(full.why_functional(r)).is_functional(r),
+                        "{axs:?} {r:?}"
+                    );
+                    checked += 1;
+                }
+                if full.is_irreflexive(r) {
+                    assert!(
+                        alone(full.why_irreflexive(r)).is_irreflexive(r),
+                        "{axs:?} {r:?}"
+                    );
+                    checked += 1;
+                }
+                if full.is_asymmetric(r) {
+                    assert!(
+                        alone(full.why_asymmetric(r)).is_asymmetric(r),
+                        "{axs:?} {r:?}"
+                    );
+                    checked += 1;
+                }
+                for &c in full.domains(r) {
+                    assert!(
+                        alone(full.why_domain(r, c)).domains(r).contains(&c),
+                        "{axs:?} {r:?}"
+                    );
+                    checked += 1;
+                }
+                for &s in &roles {
+                    if full.is_sub_role_of(r, s) {
+                        assert!(
+                            alone(full.why_sub(r, s)).is_sub_role_of(r, s),
+                            "{axs:?} {r:?} {s:?}"
+                        );
+                        checked += 1;
+                    }
+                    if full.disjoint_roles(r).contains(&s) {
+                        let b = alone(full.why_disjoint(r, s));
+                        assert!(b.disjoint_roles(r).contains(&s), "{axs:?} {r:?} {s:?}");
+                        checked += 1;
+                    }
+                }
+                for chain in full.sub_role_chains(r) {
+                    let b = alone(full.why_chain(r, chain));
+                    assert!(
+                        b.sub_role_chains(r).contains(chain),
+                        "{axs:?} {r:?} {chain:?}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 2000, "{checked} facts checked");
+    }
+
+    #[test]
+    fn a_box_that_is_not_tracing_explains_nothing() {
+        let b = prepare(2, vec![sub(n(0), n(1))]);
+        assert!(!b.is_tracing());
+        assert!(b.is_sub_role_of(n(0), n(1)));
+        assert_eq!(b.why_sub(n(0), n(1)), DepSet::empty());
     }
 }

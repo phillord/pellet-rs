@@ -10,13 +10,24 @@
 //! "independent", and [`DepSet::max`] returns 0 for both. A clash whose `max` is 0 cannot be
 //! escaped by backtracking.
 //!
-//! Pellet also stamps each set with the branch counter at the time the fact was added and
-//! explains facts with axioms. Neither is kept: the undo trail replaces the stamp (see
-//! `docs/architecture.md`, section 12) and explanations belong to a later phase.
+//! A set may also carry axiom ids, which is Pellet's explanation set (`USE_TRACING`): the axioms
+//! the fact depends on. They are stored in the same sorted slice as the branch numbers, with the
+//! top bit set (see [`DepSet::axiom`]), so a set with none costs what it always did and every
+//! branch query ([`DepSet::max`], [`DepSet::as_slice`], [`DepSet::len`]) ignores them. Backtracking
+//! never removes an axiom ([`DepSet::without`] takes a branch number). Which axioms an id
+//! names is for whoever makes them: today only the role axioms of
+//! [`crate::kb::rbox::RoleBox::with_tracing`], so a set's axioms are not yet a complete
+//! justification (see `docs/architecture.md`, section 18).
+//!
+//! Pellet also stamps each set with the branch counter at the time the fact was added. That is
+//! not kept: the undo trail replaces the stamp (see `docs/architecture.md`, section 12).
 
 use std::sync::Arc;
 
-/// An immutable set of branch numbers, stored as a sorted slice.
+/// Marks an axiom id in the slice; branch numbers stay below it.
+const AXIOM: u32 = 1 << 31;
+
+/// An immutable set of branch numbers and axiom ids, stored as a sorted slice.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DepSet(Option<Arc<[u32]>>);
 
@@ -36,9 +47,45 @@ impl DepSet {
         DepSet(Some(Arc::from([branch])))
     }
 
+    /// The set of one axiom: the id `id` of a role axiom (at most [`DepSet::UNTRACED`]).
+    pub fn axiom(id: u32) -> Self {
+        debug_assert!(id <= Self::UNTRACED, "axiom id out of range");
+        Self::singleton(AXIOM | id)
+    }
+
+    /// The id for a derivation that depends on an axiom the tracing does not name (one the
+    /// tableau absorbed from the TBox): the set is not a complete justification.
+    pub const UNTRACED: u32 = AXIOM - 1;
+
+    fn all(&self) -> &[u32] {
+        self.0.as_deref().unwrap_or(&[])
+    }
+
+    /// Where the axiom ids start in [`DepSet::all`].
+    fn axioms_start(&self) -> usize {
+        let all = self.all();
+        if all.last().is_none_or(|&last| last & AXIOM == 0) {
+            all.len()
+        } else {
+            all.partition_point(|&x| x & AXIOM == 0)
+        }
+    }
+
     /// The branch numbers in increasing order.
     pub fn as_slice(&self) -> &[u32] {
-        self.0.as_deref().unwrap_or(&[])
+        &self.all()[..self.axioms_start()]
+    }
+
+    /// The axiom ids in increasing order.
+    pub fn axioms(&self) -> impl Iterator<Item = u32> + '_ {
+        self.all()[self.axioms_start()..]
+            .iter()
+            .map(|&x| x & !AXIOM)
+    }
+
+    /// Whether the set names an axiom.
+    pub fn has_axioms(&self) -> bool {
+        self.axioms_start() < self.all().len()
     }
 
     /// Number of branch numbers.
@@ -80,7 +127,7 @@ impl DepSet {
         if self.is_empty() {
             return other.clone();
         }
-        let (a, b) = (self.as_slice(), other.as_slice());
+        let (a, b) = (self.all(), other.all());
         let mut out = Vec::with_capacity(a.len() + b.len());
         let (mut i, mut j) = (0, 0);
         while i < a.len() && j < b.len() {
@@ -122,7 +169,7 @@ impl DepSet {
             return self.clone();
         }
         let rest: Vec<u32> = self
-            .as_slice()
+            .all()
             .iter()
             .copied()
             .filter(|&b| b != branch)
@@ -195,6 +242,34 @@ mod tests {
         assert_eq!(b.max(), 5);
         assert!(ds(&[4]).without(4).is_empty());
         assert_eq!(a.without(9), a);
+    }
+
+    #[test]
+    fn axioms_ride_along_and_do_not_count_as_branches() {
+        let traced = ds(&[2, 5])
+            .union(&DepSet::axiom(7))
+            .union(&DepSet::axiom(3));
+        assert_eq!(traced.as_slice(), &[2, 5]);
+        assert_eq!(traced.axioms().collect::<Vec<_>>(), [3, 7]);
+        assert_eq!(traced.max(), 5);
+        assert_eq!(traced.len(), 2);
+        assert!(traced.has_axioms() && !ds(&[2]).has_axioms());
+        // Only axioms: independent of every branch, but not the empty set.
+        let only = DepSet::axiom(4);
+        assert!(only.is_independent() && !only.is_empty());
+        assert_eq!(only.max(), 0);
+        assert_eq!(only.as_slice(), &[] as &[u32]);
+        // Backtracking drops a branch and keeps the axioms.
+        let back = traced.without(5);
+        assert_eq!(back.max(), 2);
+        assert_eq!(back.axioms().collect::<Vec<_>>(), [3, 7]);
+        assert_eq!(traced.union(&ds(&[9])).max(), 9);
+        assert_eq!(traced.with(8).as_slice(), &[2, 5, 8]);
+        assert_eq!(traced.union(&traced), traced);
+        assert_eq!(
+            DepSet::axiom(DepSet::UNTRACED).axioms().collect::<Vec<_>>(),
+            [DepSet::UNTRACED]
+        );
     }
 
     #[test]

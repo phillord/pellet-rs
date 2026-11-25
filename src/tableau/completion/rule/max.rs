@@ -70,7 +70,10 @@ fn merge_excess(
             let edge = c.graph().edge(e);
             let neighbor = edge.neighbor(x).expect("incident edge");
             if let Some(type_ds) = c.graph().node(neighbor).depends(filler) {
-                clash_ds = clash_ds.union(&edge.ds).union(type_ds);
+                clash_ds = clash_ds
+                    .union(&edge.ds)
+                    .union(type_ds)
+                    .union(&c.graph().neighbor_edge_why(c.roles(), x, e, role));
             }
         }
         let clash = Clash::new(x, ClashKind::MaxCard { role, n: 0 }, clash_ds);
@@ -147,6 +150,10 @@ pub fn apply_functional(
         supers => supers.to_vec(),
     };
     for r in supers {
+        // The neighbours over `r` are those over its sub-roles, and `r` is functional.
+        ds = ds
+            .union(&c.roles().why_sub(role, r))
+            .union(&c.roles().why_functional(r));
         merge_neighbors(c, x, r, filler, &mut ds);
         if c.is_closed() {
             return;
@@ -178,13 +185,13 @@ fn merge_neighbors(
         return;
     };
     let rest: Vec<_> = candidates.collect();
-    *ds = ds.union(&edge_and_filler_ds(c, first_edge, head, filler));
+    *ds = ds.union(&edge_and_filler_ds(c, x, role, first_edge, head, filler));
     for (e, next) in rest {
         // Both may have been merged away since the candidates were found.
         if c.graph().node(next).is_pruned() || c.graph().is_same(head, next) {
             continue;
         }
-        *ds = ds.union(&edge_and_filler_ds(c, e, next, filler));
+        *ds = ds.union(&edge_and_filler_ds(c, x, role, e, next, filler));
         if let Some(difference) = c.graph().difference_dependency(next, head) {
             *ds = ds
                 .union(&difference)
@@ -238,6 +245,19 @@ fn filler_ds(c: &Completion<'_>, node: NodeId, filler: TermId) -> DepSet {
         .unwrap_or_default()
 }
 
-fn edge_and_filler_ds(c: &Completion<'_>, e: EdgeId, node: NodeId, filler: TermId) -> DepSet {
-    c.graph().edge(e).ds.union(&filler_ds(c, node, filler))
+/// What the `role`-neighbour `node` of `x` over edge `e` depends on: the edge, the role axioms
+/// that put the edge under `role`, and the filler.
+fn edge_and_filler_ds(
+    c: &Completion<'_>,
+    x: NodeId,
+    role: RoleExpr,
+    e: EdgeId,
+    node: NodeId,
+    filler: TermId,
+) -> DepSet {
+    c.graph()
+        .edge(e)
+        .ds
+        .union(&c.graph().neighbor_edge_why(c.roles(), x, e, role))
+        .union(&filler_ds(c, node, filler))
 }

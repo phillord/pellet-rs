@@ -250,7 +250,7 @@ fn block2(
             let (chain, c) = terms
                 .universal(av)
                 .expect("the all bucket holds universal restrictions");
-            all_values::steps(roles, chain).all(|(first, rest)| {
+            all_values::steps(roles, chain).all(|(first, rest, _)| {
                 !blocked.incoming.contains(&first.inverse())
                     || terms
                         .find_universal(&rest, c)

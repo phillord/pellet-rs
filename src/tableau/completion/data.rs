@@ -156,6 +156,7 @@ fn satisfiability(c: &mut Completion<'_>, x: NodeId) {
         pending.push(e.to);
         for f in &data_edges {
             if c.roles().disjoint_roles(e.role).contains(&f.role) {
+                ds = ds.union(&c.roles().why_disjoint(e.role, f.role));
                 ne.entry(e.to).or_default().insert(f.to);
             }
         }

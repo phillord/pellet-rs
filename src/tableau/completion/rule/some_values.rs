@@ -64,7 +64,11 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
         // At most one neighbour: whatever there is must be the one.
         if let Some(e) = c.graph().r_neighbor_edges(c.roles(), x, role).last() {
             let edge = c.graph().edge(e);
-            let (y, ds) = (edge.neighbor(x).expect("incident edge"), ds.union(&edge.ds));
+            let why = c.graph().neighbor_edge_why(c.roles(), x, e, role);
+            let (y, ds) = (
+                edge.neighbor(x).expect("incident edge"),
+                ds.union(&edge.ds).union(&why),
+            );
             c.add_type(y, filler, ds);
             return;
         }
@@ -102,7 +106,13 @@ fn reuse_over_functional_supers(
             continue;
         };
         let edge = c.graph().edge(e);
-        let (other, edge_ds) = (edge.neighbor(x).expect("incident edge"), edge.ds.clone());
+        // The neighbour over `f` is the one, since `role` is below `f` and `f` is functional.
+        let edge_ds = edge
+            .ds
+            .union(&c.graph().neighbor_edge_why(c.roles(), x, e, f))
+            .union(&c.roles().why_sub(role, f))
+            .union(&c.roles().why_functional(f));
+        let other = edge.neighbor(x).expect("incident edge");
         match &first {
             None => first = Some((other, edge_ds)),
             Some((y, first_ds)) => {

@@ -59,6 +59,15 @@ pub trait RoleHierarchy {
     fn is_sub_role_of(&self, sub: RoleExpr, sup: RoleExpr) -> bool;
     /// Whether the role has at most one successor.
     fn is_functional(&self, role: RoleExpr) -> bool;
+    /// The role axioms behind `is_sub_role_of(sub, sup)`, when the hierarchy traces them (see
+    /// [`crate::kb::rbox::RoleBox::with_tracing`]); the empty set otherwise.
+    fn why_sub(&self, _sub: RoleExpr, _sup: RoleExpr) -> DepSet {
+        DepSet::empty()
+    }
+    /// The role axioms behind `is_functional(role)`, as [`RoleHierarchy::why_sub`].
+    fn why_functional(&self, _role: RoleExpr) -> DepSet {
+        DepSet::empty()
+    }
 }
 
 /// A hierarchy with no sub-roles: a role is only a sub-role of itself.
@@ -347,10 +356,15 @@ impl Node {
         terms: &Terms,
         roles: &impl RoleHierarchy,
         r: RoleExpr,
-    ) -> Option<&DepSet> {
+    ) -> Option<DepSet> {
         self.label.bucket(Bucket::Max).iter().find_map(|&t| {
-            matches!(*terms.get(t), Term::Max(1, s, Terms::TOP) if roles.is_sub_role_of(r, s))
-                .then(|| self.depends(t).expect("in the label"))
+            let Term::Max(1, s, Terms::TOP) = *terms.get(t) else {
+                return None;
+            };
+            roles.is_sub_role_of(r, s).then(|| {
+                let ds = self.depends(t).expect("in the label");
+                ds.union(&roles.why_sub(r, s))
+            })
         })
     }
 
@@ -364,9 +378,9 @@ impl Node {
         r: RoleExpr,
     ) -> Option<DepSet> {
         if roles.is_functional(r) {
-            Some(DepSet::independent())
+            Some(DepSet::independent().union(&roles.why_functional(r)))
         } else {
-            self.has_max1(terms, roles, r).cloned()
+            self.has_max1(terms, roles, r)
         }
     }
 
@@ -382,21 +396,31 @@ impl Node {
         ds: &DepSet,
     ) -> Option<DepSet> {
         // Two different neighbours over a functional role (Pellet `checkMinClash`).
-        if matches!(*terms.get(c), Term::Min(n, r, _) if n > 1 && roles.is_functional(r)) {
-            return Some(ds.clone());
+        if let Term::Min(n, r, _) = *terms.get(c) {
+            if n > 1 && roles.is_functional(r) {
+                return Some(ds.union(&roles.why_functional(r)));
+            }
         }
         let other = match terms.get(c) {
             Term::Min(..) => Bucket::Max,
             Term::Max(..) => Bucket::Min,
             _ => return None,
         };
-        let found = *self.label.bucket(other).iter().find(|&&t| {
+        let (found, why) = self.label.bucket(other).iter().find_map(|&t| {
             let (min, max) = if other == Bucket::Max { (c, t) } else { (t, c) };
-            matches!((terms.get(min), terms.get(max)),
+            match (terms.get(min), terms.get(max)) {
                 (&Term::Min(n, min_r, q), &Term::Max(m, max_r, mq))
-                    if m < n && mq == q && roles.is_sub_role_of(min_r, max_r))
+                    if m < n && mq == q && roles.is_sub_role_of(min_r, max_r) =>
+                {
+                    Some((t, roles.why_sub(min_r, max_r)))
+                }
+                _ => None,
+            }
         })?;
-        Some(ds.union(self.depends(found).expect("in the label")))
+        Some(
+            ds.union(self.depends(found).expect("in the label"))
+                .union(&why),
+        )
     }
 }
 
@@ -959,6 +983,23 @@ impl Graph {
             .chain(self.r_predecessor_edges(roles, n, role.inverse()))
     }
 
+    /// The role axioms that make edge `e` one of the [`Graph::r_neighbor_edges`] of `n` for
+    /// `role`: its role is below `role` (seen from `n`) or below the inverse of `role`.
+    pub fn neighbor_edge_why(
+        &self,
+        roles: &impl RoleHierarchy,
+        n: NodeId,
+        e: EdgeId,
+        role: RoleExpr,
+    ) -> DepSet {
+        let edge = self.edge(e);
+        if edge.from == n && roles.is_sub_role_of(edge.role, role) {
+            roles.why_sub(edge.role, role)
+        } else {
+            roles.why_sub(edge.role, role.inverse())
+        }
+    }
+
     /// The nodes at the far end of [`Graph::r_neighbor_edges`], without duplicates.
     pub fn r_neighbors(
         &self,
@@ -1098,7 +1139,9 @@ impl Graph {
         }
         let mut ds = DepSet::empty();
         for &e in &edges {
-            ds = ds.union(&self.edge(e).ds);
+            ds = ds
+                .union(&self.edge(e).ds)
+                .union(&self.neighbor_edge_why(roles, n, e, role));
             let y = self.edge(e).neighbor(n).expect("incident edge");
             if let Some(d) = self.node(y).depends(c) {
                 ds = ds.union(d);
@@ -1626,8 +1669,8 @@ mod tests {
         g.add_type(&f.terms, &SubS, x, max1_a, DepSet::independent());
         assert_eq!(g.node(x).has_max1(&f.terms, &SubS, S), None);
         g.add_type(&f.terms, &SubS, x, max1_top, ds(&[4]));
-        assert_eq!(g.node(x).has_max1(&f.terms, &SubS, S), Some(&ds(&[4])));
-        assert_eq!(g.node(x).has_max1(&f.terms, &SubS, R), Some(&ds(&[4])));
+        assert_eq!(g.node(x).has_max1(&f.terms, &SubS, S), Some(ds(&[4])));
+        assert_eq!(g.node(x).has_max1(&f.terms, &SubS, R), Some(ds(&[4])));
         assert_eq!(g.node(x).has_max1(&f.terms, &SubS, R.inverse()), None);
     }
 

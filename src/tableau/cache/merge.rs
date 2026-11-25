@@ -70,7 +70,7 @@ impl Model {
 /// The roles a chain below `role` can start with: `role` itself and the first role of each of
 /// its sub-role chains (the initial transitions of Pellet's `Role.getFSM`).
 pub fn first_roles(roles: &RoleBox, role: RoleExpr) -> Vec<RoleExpr> {
-    steps(roles, &[role]).map(|(first, _)| first).collect()
+    steps(roles, &[role]).map(|(first, _, _)| first).collect()
 }
 
 /// Whether `node` has a neighbour that a universal restriction over `role` reaches.
