@@ -21,7 +21,7 @@ use crate::terms::{RoleExpr, RoleId, Term, TermId, Terms};
 pub enum Safety {
     /// No inverse roles and no nominals.
     Always,
-    /// Nominals (never used: the caches are off then, TASK-19).
+    /// Nominals (never used: the caches are off then).
     Never,
     /// Inverse roles, no nominals: check each use.
     Dynamic(Dynamic),

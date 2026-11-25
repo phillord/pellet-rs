@@ -53,7 +53,8 @@ failed exports, and entailments whose conclusion is not named-class subsumptions
 thing the `Reasoner` interface can answer today). Where the EL classifier declines an ontology, the adapter answers consistency and class
 subsumption/unsatisfiability checks with the DL tableau (TASK-131; SHIQ with functional roles).
 With only class assertions (no role assertions, `SameIndividual` or nominals) the individuals are
-unrelated and consistency is the TBox plus one satisfiability check per individual; data properties
+unrelated and consistency is the TBox plus one satisfiability check per individual; with role assertions, `SameIndividual` or
+nominals (TASK-19) the tableau starts from all the individuals (nominal and guess rules, `docs/architecture.md` section 21); data properties
 whose only range is `rdfs:Literal` (unqualified data cardinalities, `FunctionalDataProperty`) are
 roles over free literal nodes (TASK-132; 28 to 113 pass in the other-DL group, no failures).
 Conclusions that are class assertions on a named individual are decided too (TASK-130: the premise plus the negated
@@ -63,8 +64,8 @@ ontology and add no checks; a conclusion with no logical axioms is entailed (and
 object property domain and range conclusions are subsumptions, and role axiom conclusions on non-EL premises go to the tableau
 by the fresh-node reduction. TASK-134: so are reflexive, irreflexive, functional, inverse-functional, symmetric, asymmetric,
 inverse and disjoint-property conclusions (no W3C case in scope has one; whelk's `go-extract` does). EL group 47, other-DL group 122 pass.
-It still declines nominals, role assertions, datatype ranges, `Self`, and any axiom the loader skipped,
-and conclusions made of individual or data assertions (TASK-26, TASK-22).
+It still declines datatype ranges, negative property assertions, `HasKey`, and any axiom the loader skipped,
+and conclusions made of `SameIndividual`, `DifferentIndividuals`, property or data assertions (TASK-132, TASK-22).
 Each case has `W3C_TIMEOUT_SECS` (default 10)
 on its own thread; a case that overruns is a failure and its thread is left running.
 Regressions fail the test: a failure not in `pellet_rs_known_failures.txt`, or a listed case

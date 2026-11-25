@@ -388,11 +388,18 @@ impl<'a> Completion<'a> {
         buckets.iter().any(|&b| self.graph.node(x).can_apply(b))
     }
 
-    /// Apply the rules in turn to `x`; false if one ended in a clash.
+    /// Apply the rules in turn to `x`, the head of the queue; false if one ended in a clash, or
+    /// merged `x` into another node (the nominal rule, a functional role), when `x` is dropped
+    /// from the queue: the rules that follow are not for a pruned node.
     fn apply_rules(&mut self, rules: &[Rule], x: NodeId) -> bool {
         for rule in rules {
             rule(self, x);
             if self.is_closed() {
+                return false;
+            }
+            let node = self.graph.node(x);
+            if node.is_pruned() || node.is_merged() {
+                self.queue.pop_front();
                 return false;
             }
         }
@@ -413,11 +420,6 @@ impl<'a> Completion<'a> {
                 return;
             }
             if !self.apply_rules(&[nominal::apply, guess::apply], x) {
-                return;
-            }
-            // The nominal rule merges the node into the one of its individual.
-            if self.is_dead_or_blocked(x) {
-                self.queue.pop_front();
                 return;
             }
             if !self.apply_rules(&[unfolding::apply, disjunction::apply], x) {

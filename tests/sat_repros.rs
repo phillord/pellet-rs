@@ -30,6 +30,24 @@ fn consistent(file: &str) -> bool {
     kb.is_consistent().unwrap()
 }
 
+/// Found by `random_alc.py ... shoiq` (TASK-19): an ontology with no individual and a TBox with no model
+/// (`Top subClassOf C2 or C4`, both unsatisfiable because `C0` needs three different `r1`-neighbours
+/// out of the two nominals `{i1, i2}`). The consistency check must test `Top` at a node of its own;
+/// with no node at all it called the ontology consistent. Pellet and hermit-rs: inconsistent.
+#[test]
+fn a_tbox_with_no_model_is_inconsistent_with_no_individuals() {
+    assert!(!consistent("nominal-empty-consistency.ofn"));
+}
+
+/// Found by `random_alc.py ... shoiq` (TASK-19): the individual `i0` is only named inside a class
+/// expression, but is an element every axiom holds for. `r0` is a symmetric functional role, so
+/// `i0` needs an `r0`-successor that is not `i0` whose only `r0`-successor is `i0`; that one then
+/// has none to satisfy `not all(r0, {i0})`. Pellet and hermit-rs: inconsistent.
+#[test]
+fn an_individual_named_only_in_a_class_expression_is_an_element() {
+    assert!(!consistent("nominal-only-in-a-class-expression.ofn"));
+}
+
 /// Pellet answers at once (about 40 clashes), because it tries the disjuncts in the order of
 /// their ATerm hash codes and absorbs the domain axioms; with the disjuncts in the order of
 /// their ids the tableau backtracked for minutes (TASK-127).

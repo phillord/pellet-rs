@@ -2,8 +2,6 @@
 //! with the strategy choice of `KnowledgeBase.chooseStrategy` reduced to the only strategy so
 //! far).
 
-use rustc_hash::FxHashSet as HashSet;
-
 use crate::kb::abox::{Assertion, Assertions};
 use crate::kb::rbox::RoleBox;
 use crate::options::Control;
@@ -56,11 +54,21 @@ pub struct Caches<'a> {
 /// The asserted individuals a test starts from (the ABox of the knowledge base): each is a
 /// node, with the classes and roles asserted of it, the same and different ones.
 pub struct Individuals<'a> {
+    /// How many individuals the knowledge base has: each is a node, since an individual named
+    /// only in a class expression still is an element every axiom holds for.
+    pub count: usize,
     pub assertions: &'a Assertions,
     /// Classes the TBox absorbed onto individuals (`{a} subClassOf C`).
     pub absorbed: &'a [(IndividualId, TermId)],
     /// One more class assertion, for an instance check.
     pub extra: Option<(IndividualId, TermId)>,
+}
+
+impl Individuals<'_> {
+    /// Whether there is nothing to make a node of.
+    fn is_empty(&self) -> bool {
+        self.count == 0 && self.extra.is_none()
+    }
 }
 
 /// The pieces of a test, which the knowledge base prepares once and a test only reads.
@@ -98,8 +106,15 @@ pub fn run(
             return Ok(!known.is_bottom());
         }
     }
+    // A consistency check with no individuals tests `Top` at a node of its own (Pellet's
+    // `emptyConsistencyCheck`), so that a TBox with no model is found.
+    let concept = test.concept.or_else(|| {
+        test.individuals
+            .is_none_or(|i| i.is_empty())
+            .then_some(Terms::TOP)
+    });
     let mut graph = Graph::new();
-    let root = test.concept.map(|_| {
+    let root = concept.map(|_| {
         let root = graph.add_fresh_individual(terms, None, DepSet::independent());
         graph.set_concept_root(root, true);
         root
@@ -111,7 +126,7 @@ pub fn run(
     if let Some(c) = caches.as_mut() {
         completion = completion.with_caching(Caching::new(&mut *c.cache, c.safety.clone()));
     }
-    if let (Some(root), Some(concept)) = (root, test.concept) {
+    if let (Some(root), Some(concept)) = (root, concept) {
         completion.apply_universal_restrictions(root);
         completion.add_type(root, concept, DepSet::independent());
     }
@@ -174,21 +189,8 @@ fn prepare_individuals(
     if let Some((individual, class)) = individuals.extra {
         classes.push((individual, terms.nnf(class)));
     }
-    let mut named: HashSet<IndividualId> = HashSet::default();
-    named.extend(individuals.extra.map(|(i, _)| i));
-    named.extend(individuals.absorbed.iter().map(|&(i, _)| i));
-    for a in individuals.assertions.iter() {
-        match a {
-            Assertion::Class { individual, .. } => named.insert(*individual),
-            Assertion::Role { from, to, .. } => named.insert(*from) | named.insert(*to),
-            Assertion::Same(a, b) => named.insert(*a) | named.insert(*b),
-            Assertion::Different(members) => {
-                members.iter().fold(false, |any, m| named.insert(*m) | any)
-            }
-        };
-    }
-    for &i in &named {
-        terms.nominal(i);
+    for i in 0..individuals.count {
+        terms.nominal(IndividualId(i as u32));
     }
     classes
 }
@@ -210,24 +212,13 @@ fn load_individuals(
         c.graph().same(n)
     };
     let independent = DepSet::independent;
+    for i in 0..individuals.count {
+        node(c, IndividualId(i as u32));
+    }
     for a in individuals.assertions.iter() {
-        match a {
-            Assertion::Same(x, y) => {
-                let (x, y) = (node(c, *x), node(c, *y));
-                c.merge_to(x, y, independent());
-            }
-            Assertion::Class { individual, .. } => {
-                node(c, *individual);
-            }
-            Assertion::Role { from, to, .. } => {
-                node(c, *from);
-                node(c, *to);
-            }
-            Assertion::Different(members) => {
-                for m in members {
-                    node(c, *m);
-                }
-            }
+        if let Assertion::Same(x, y) = a {
+            let (x, y) = (node(c, *x), node(c, *y));
+            c.merge_to(x, y, independent());
         }
     }
     for a in individuals.assertions.iter() {
@@ -995,6 +986,7 @@ mod tests {
             abox.add(a.clone());
         }
         let individuals = Individuals {
+            count: 2,
             assertions: &abox,
             absorbed: &absorbed.individuals,
             extra: None,

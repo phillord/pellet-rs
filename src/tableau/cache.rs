@@ -17,8 +17,7 @@
 //!   here evicts the oldest tenth when full instead of one entry at a time.
 //! - Nominals: nothing about named individuals (`checkNominalEdges` over root nominals,
 //!   independence of a node merged into a nominal, disjoint-property neighbours, `different`
-//!   individuals) is ported, so the caches are not used when the ontology has a nominal
-//!   (TASK-19). Pellet's `CacheSafetyAlwaysSafe` and `Never` are `Safety::Always` and `Never`.
+//!   individuals) is ported, so the caches are not used when the ontology has a nominal. Pellet's `CacheSafetyAlwaysSafe` and `Never` are `Safety::Always` and `Never`.
 
 use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;

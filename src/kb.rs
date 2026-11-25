@@ -80,7 +80,7 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// `USE_CACHING` and `USE_ADVANCED_CACHING`). They change no satisfiability answer, only
     /// how fast it comes, and (as in Pellet) what [`Self::is_subclass_of`] says about a
     /// subsumption when the cached models decide it. On by default; off when the ontology has
-    /// nominals, which the caches do not cover yet.
+    /// nominals, which the caches do not cover.
     control: Control,
     classes: Interner<IRI<A>>,
     roles: Interner<IRI<A>>,
@@ -298,6 +298,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         });
         // A nominal is an individual of the ABox, so a test that may meet one starts from it.
         let individuals = self.has_nominal_expressions.then_some(Individuals {
+            count: self.individuals.keys.len(),
             assertions: &self.abox,
             absorbed: &p.absorbed,
             extra: None,
@@ -318,8 +319,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
         )
     }
 
-    /// Whether the caches may be used, once the KB is prepared. Not with nominals (not ported,
-    /// TASK-19), and not with `owl:topObjectProperty`: `all(top, C)` reaches nodes a cached
+    /// Whether the caches may be used, once the KB is prepared. Not with nominals (the models
+    /// ignore them; Pellet's `checkNominalEdges` is not ported), and not with `owl:topObjectProperty`: `all(top, C)` reaches nodes a cached
     /// answer was not made for (Pellet's caches go wrong there, with `Caching inconsistent
     /// results` errors and timeouts on random ontologies with the top role).
     fn caches_usable(&self) -> bool {
@@ -432,6 +433,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         self.ensure_prepared();
         let p = self.prepared.as_mut().expect("ensured");
         let individuals = Individuals {
+            count: self.individuals.keys.len(),
             assertions: &self.abox,
             absorbed: &p.absorbed,
             extra,

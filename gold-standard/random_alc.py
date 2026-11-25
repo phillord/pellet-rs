@@ -3,7 +3,7 @@
 
 usage: random_alc.py OUTDIR [COUNT] [SEED] [MAX_AXIOMS] [MODE]
 MAX_AXIOMS (default 7) raises the axiom count, which makes unsatisfiable classes more common.
-MODE is `alc` (default), `shi`, `card`, `shiq`, `func`, `shiqf`, `sroiq` or `top`. With `top` (TASK-135)
+MODE is `alc` (default), `shi`, `card`, `shiq`, `func`, `shiqf`, `sroiq`, `top` or `shoiq`. With `top` (TASK-135)
 the `shi` mode also uses owl:topObjectProperty as a role in restrictions, domains, ranges and
 SubObjectPropertyOf (it is not simple, so never in a number restriction); files top-NNN.
 The other modes:  With `shi` (TASK-18) the roles
@@ -21,6 +21,10 @@ use all three, inverted or not; ObjectHasSelf, ReflexiveObjectProperty, Irreflex
 AsymmetricObjectProperty, SymmetricObjectProperty, DisjointObjectProperties (r0, r1 only, which
 must be simple), sub-roles r0, r1 below r2 and chains of two or three roles into r2 (regular: r2
 only at either end) are added; no number restrictions; files sroiq-NNN.
+With `shoiq` (TASK-19) `shiqf` also gets nominals and individuals i0..i2: ObjectOneOf and
+ObjectHasValue in class expressions, and ClassAssertion, ObjectPropertyAssertion, SameIndividual and
+DifferentIndividuals axioms; files shoiq-NNN. The cross-check then compares consistency and the
+unsatisfiable classes of the whole ontology, ABox included.
 Writes OUTDIR/MODE-NNN.ofn: TBox and role axioms only (SubClassOf, EquivalentClasses,
 DisjointClasses, SubObjectPropertyOf, ObjectPropertyDomain, ObjectPropertyRange) over classes
 C0..C4 and roles r0, r1, with class expressions as the mode allows, cyclic definitions included.
@@ -35,11 +39,12 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top"), mode
-shi = mode in ("shi", "shiq", "shiqf", "top")
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq"), mode
+nom = mode == "shoiq"
+shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq")
 top = mode == "top"
-card = mode in ("card", "shiq", "func", "shiqf")
-func = mode in ("func", "shiqf")
+card = mode in ("card", "shiq", "func", "shiqf", "shoiq")
+func = mode in ("func", "shiqf", "shoiq")
 sroiq = mode == "sroiq"
 nroles = 3 if sroiq else 2
 os.makedirs(out, exist_ok=True)
@@ -113,8 +118,18 @@ def number(depth):
     return "Object%sCardinality(%d %s%s)" % (kind, rng.randrange(4), role(True), filler)
 
 
+def individual():
+    return ":i%d" % rng.randrange(3)
+
+
 def cls(depth):
-    k = rng.randrange((13 if card else 11 if sroiq else 10) if depth else 3)
+    k = rng.randrange((16 if nom else 13 if card else 11 if sroiq else 10) if depth else 3)
+    if nom and k >= 13:
+        if k == 13:
+            return "ObjectOneOf(%s)" % individual()
+        if k == 14:
+            return "ObjectOneOf(%s %s)" % tuple(rng.sample([":i0", ":i1", ":i2"], 2))
+        return "ObjectHasValue(%s %s)" % (simple() if rng.randrange(2) else role(), individual())
     if sroiq and k == 10:
         return "ObjectHasSelf(%s)" % simple()
     if k >= 10:
@@ -163,7 +178,22 @@ for n in range(count):
         else:
             kind = rng.choice(["Domain", "Range"])
             axioms.append("ObjectProperty%s(%s %s)" % (kind, role(), cls(1)))
+    if nom:
+        for _ in range(rng.randrange(0, 5)):
+            k = rng.randrange(7)
+            if k < 3:
+                axioms.append("ClassAssertion(%s %s)" % (cls(1), individual()))
+            elif k < 5:
+                axioms.append("ObjectPropertyAssertion(:r%d %s %s)" % (rng.randrange(2), individual(), individual()))
+            elif k == 5:
+                a, b = rng.sample([":i0", ":i1", ":i2"], 2)
+                axioms.append("SameIndividual(%s %s)" % (a, b))
+            else:
+                a, b = rng.sample([":i0", ":i1", ":i2"], 2)
+                axioms.append("DifferentIndividuals(%s %s)" % (a, b))
     decls = ["Declaration(Class(:C%d))" % i for i in range(5)]
+    if nom:
+        decls += ["Declaration(NamedIndividual(:i%d))" % i for i in range(3)]
     decls += ["Declaration(ObjectProperty(:r%d))" % i for i in range(nroles)]
     with open(os.path.join(out, "%s-%03d.ofn" % (mode, n)), "w") as f:
         f.write("Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t%d>\n" % n)

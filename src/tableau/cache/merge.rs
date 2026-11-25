@@ -7,7 +7,7 @@
 //! that a clash may appear once the models are expanded (an edge meets a universal restriction,
 //! two maximum restrictions share neighbours, ...) and only a tableau can tell.
 //!
-//! Not ported (nominals, TASK-19): the clash tests between named individuals (`different`,
+//! Not ported (nominals, the caches are off with them): the clash tests between named individuals (`different`,
 //! irreflexive edges, functional neighbours that are different, disjoint properties through a
 //! shared named neighbour). A concept model has no named neighbours, and `checkBinaryClash`
 //! (unfoldings with a condition other than `Top`) and `checkSelfClash` (Pellet compares the

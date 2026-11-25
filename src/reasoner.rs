@@ -219,7 +219,7 @@ impl Reasoner for NullReasoner {
 /// is exactly what `gold-standard/PelletTsv.java` would print. Classification is EL only. The
 /// consistency and subsumption queries use the EL classifier where it accepts the ontology and
 /// otherwise the DL tableau ([`KnowledgeBase`]), which is [`Unsupported`] for what it has no
-/// rules for (nominals, individuals, datatypes, `Self`, ...) or for any axiom the loader skipped.
+/// rules for (datatype ranges, ...) or for any axiom the loader skipped.
 #[derive(Debug, Default)]
 pub struct GoldStandardAdapter;
 
