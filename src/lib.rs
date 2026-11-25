@@ -25,7 +25,7 @@ mod test_support;
 
 pub use api::{
     classify, classify_properties, classify_properties_with, classify_with, expressivity,
-    ClassHierarchy, PelletReasoner,
+    ClassHierarchy, PelletReasoner, Refresh,
 };
 pub use explanation::{explain, explain_all, Entailment, Explanations, Justification};
 pub use options::{Interrupt, Interruption, Options, Progress, ProgressMonitor};

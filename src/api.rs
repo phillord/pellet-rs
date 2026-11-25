@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use horned_owl::model::{AnnotatedComponent, Build, ForIRI, Individual, IRI};
+use horned_owl::model::{AnnotatedComponent, Build, ForIRI, Individual, Kinded, IRI};
 use horned_owl::model::{MutableOntology, Ontology};
 use horned_owl::ontology::set::SetOntology;
 
@@ -20,7 +20,7 @@ use crate::el::classifier::{self, Classified, Types};
 use crate::explanation::{explain, explain_all, Entailment, Explanations, Justification};
 use crate::expressivity::{self, Expressivity};
 use crate::kb::abox::Identities;
-use crate::kb::load::{load, LoadWarning, Loaded};
+use crate::kb::load::{coverage, load, Coverage, LoadWarning, Loaded};
 use crate::kb::KnowledgeBase;
 use crate::options::Options;
 use crate::properties::PropertyHierarchy;
@@ -334,15 +334,38 @@ impl<A: ForIRI> ClassHierarchy<A> {
     }
 }
 
-/// A stateful EL reasoner over an ontology it owns.
+/// How the last query got its classification (see [`PelletReasoner::last_refresh`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refresh {
+    /// The ontology was classified from scratch.
+    Reclassified,
+    /// The changes since the last classification have no logical content (annotations,
+    /// metadata, a declared datatype, or a change undone), so the earlier result was kept.
+    Reused,
+}
+
+/// A stateful reasoner over an ontology it owns, with a buffering add/remove API.
 ///
-/// Axioms can be inserted and removed; the next query classifies the
-/// changed ontology afresh (there is no incremental reasoning yet) and
-/// keeps the result until the next change.
+/// [`insert`](Self::insert) and [`remove`](Self::remove) only edit the ontology and note what
+/// changed (Pellet's `OWLReasoner` buffered mode: `BUFFERING` plus `flush`); the next query, or
+/// [`flush`](Self::flush), brings the classification up to date, once for any number of
+/// changes. What is reused is deliberately modest: see `docs/architecture.md` section 19.
+/// A change set whose net effect is only components the loader ignores
+/// ([`crate::kb::load::coverage`]) keeps the earlier classification; anything else is
+/// classified again from scratch, so the result is always what [`classify`] gives for the
+/// current ontology.
+///
+/// A query that fails ([`Unsupported`], including a timeout from [`Options`]) changes nothing:
+/// the changes stay pending and the next query tries again.
 #[derive(Debug)]
 pub struct PelletReasoner<A: ForIRI> {
     ontology: SetOntology<A>,
+    /// The classification of the ontology as it was when `baseline` was empty.
     hierarchy: Option<ClassHierarchy<A>>,
+    /// Each component touched since then, with whether it was in the ontology at that time.
+    baseline: HashMap<AnnotatedComponent<A>, bool>,
+    options: Options,
+    last_refresh: Option<Refresh>,
 }
 
 impl<A: ForIRI> Default for PelletReasoner<A> {
@@ -354,36 +377,94 @@ impl<A: ForIRI> Default for PelletReasoner<A> {
 impl<A: ForIRI> PelletReasoner<A> {
     /// A reasoner over `ontology`; nothing is classified until asked.
     pub fn new(ontology: SetOntology<A>) -> Self {
+        Self::with_options(ontology, Options::default())
+    }
+
+    /// A reasoner whose classifications use `options` (caching, timeout, interrupt, monitor;
+    /// the timeout covers each classification separately).
+    pub fn with_options(ontology: SetOntology<A>, options: Options) -> Self {
         Self {
             ontology,
             hierarchy: None,
+            baseline: HashMap::new(),
+            options,
+            last_refresh: None,
         }
     }
 
-    /// The ontology as it stands.
+    /// Replace the options used by later classifications.
+    pub fn set_options(&mut self, options: Options) {
+        self.options = options;
+    }
+
+    /// The ontology as it stands, including changes not yet classified.
     pub fn ontology(&self) -> &SetOntology<A> {
         &self.ontology
     }
 
     /// Add an axiom; returns whether it was new.
     pub fn insert(&mut self, axiom: impl Into<AnnotatedComponent<A>>) -> bool {
-        self.hierarchy = None;
+        let axiom = axiom.into();
+        self.baseline
+            .entry(axiom.clone())
+            .or_insert_with(|| self.ontology.i().contains(&axiom));
         self.ontology.insert(axiom)
     }
 
     /// Remove an axiom; returns whether it was present.
     pub fn remove(&mut self, axiom: &AnnotatedComponent<A>) -> bool {
-        self.hierarchy = None;
+        self.baseline
+            .entry(axiom.clone())
+            .or_insert_with(|| self.ontology.i().contains(axiom));
         self.ontology.remove(axiom)
     }
 
+    /// The components that differ from the last classification: added or removed, not counting
+    /// those added and removed again.
+    fn net_changes(&self) -> impl Iterator<Item = &AnnotatedComponent<A>> {
+        self.baseline
+            .iter()
+            .filter(|(ax, &was)| self.ontology.i().contains(ax) != was)
+            .map(|(ax, _)| ax)
+    }
+
+    /// How many components have been added or removed since the last classification.
+    pub fn pending_changes(&self) -> usize {
+        self.net_changes().count()
+    }
+
+    /// Is the classification out of date?
+    pub fn is_dirty(&self) -> bool {
+        self.hierarchy.is_none() || self.pending_changes() > 0
+    }
+
+    /// How the latest successful query got its classification, `None` before the first.
+    pub fn last_refresh(&self) -> Option<Refresh> {
+        self.last_refresh
+    }
+
+    /// Bring the classification up to date with every change so far.
+    pub fn flush(&mut self) -> Result<(), Unsupported> {
+        self.hierarchy().map(|_| ())
+    }
+
     /// The classification of the current ontology, computed if out of date.
-    /// A failure to classify (non-EL input) is not cached.
+    /// A failure to classify (non-EL input, a timeout) is not cached.
     pub fn hierarchy(&mut self) -> Result<&ClassHierarchy<A>, Unsupported> {
-        if self.hierarchy.is_none() {
-            self.hierarchy = Some(classify(&self.ontology)?);
+        let inert = self.hierarchy.is_some()
+            && self
+                .net_changes()
+                .all(|ax| matches!(coverage(ax.component.kind()), Coverage::Ignored(_)));
+        if !inert {
+            self.hierarchy = Some(classify_with(&self.ontology, self.options.clone())?);
         }
-        Ok(self.hierarchy.as_ref().expect("set just above"))
+        self.baseline.clear();
+        self.last_refresh = Some(if inert {
+            Refresh::Reused
+        } else {
+            Refresh::Reclassified
+        });
+        Ok(self.hierarchy.as_ref().expect("set just above or kept"))
     }
 
     /// Does the ontology have a model?
