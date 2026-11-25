@@ -17,6 +17,10 @@ fn consistent_within(file: &'static str, limit: std::time::Duration) -> Option<b
 }
 
 fn consistent(file: &str) -> bool {
+    load_kb(file).is_consistent().unwrap()
+}
+
+fn load_kb(file: &str) -> pellet::kb::KnowledgeBase<RcStr> {
     let path = format!(
         "{}/gold-standard/sat-repros/{file}",
         env!("CARGO_MANIFEST_DIR")
@@ -26,8 +30,44 @@ fn consistent(file: &str) -> bool {
     let (ontology, _): (Ontology, _) = ofn::reader::read(&mut text.as_bytes(), cfg).unwrap();
     let loaded = load(&ontology);
     assert!(loaded.warnings.is_empty());
-    let mut kb = loaded.kb;
-    kb.is_consistent().unwrap()
+    loaded.kb
+}
+
+/// The names (after `#`) of the unsatisfiable classes of `file`, sorted.
+fn unsat_classes(file: &str) -> Vec<String> {
+    let mut kb = load_kb(file);
+    let classes: Vec<_> = kb
+        .classes()
+        .map(|(id, iri)| (id, iri.to_string()))
+        .collect();
+    let mut out: Vec<String> = classes
+        .into_iter()
+        .filter(|(id, _)| {
+            let term = kb.terms.class(*id);
+            !kb.is_satisfiable(term).unwrap()
+        })
+        .map(|(_, iri)| iri.rsplit('#').next().unwrap().to_string())
+        .collect();
+    out.sort();
+    out
+}
+
+/// TASK-150. A `DisjointClasses` whose operands are one class expression once written (or
+/// normalised) the same way says the class is disjoint with itself. The answers are Pellet's
+/// (`gold-standard/sat_crosscheck.sh`); operands that repeat as a set (`A B A`) are one operand,
+/// and `DisjointUnion` with a repeated operand makes nothing unsatisfiable.
+#[test]
+fn disjoint_classes_with_equal_operands() {
+    assert_eq!(unsat_classes("disjoint-equal-named-operands.ofn"), ["A"]);
+    assert_eq!(unsat_classes("disjoint-equal-or-operands.ofn"), ["A", "C"]);
+    assert!(unsat_classes("disjoint-three-operands-two-equal.ofn").is_empty());
+    assert!(unsat_classes("disjoint-union-equal-operands.ofn").is_empty());
+    assert_eq!(
+        unsat_classes("equivalent-disjoint-equal-complex.ofn"),
+        ["D"]
+    );
+    // `A` and `not(not(A))` are two operands that are one term: still disjoint.
+    assert_eq!(unsat_classes("disjoint-equal-after-normalising.ofn"), ["A"]);
 }
 
 /// Found by `random_alc.py ... shoiq` (TASK-19): an ontology with no individual and a TBox with no model

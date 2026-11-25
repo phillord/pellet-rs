@@ -411,11 +411,11 @@ impl Terms {
     }
 
     /// Sort `terms` as `PelletVisitor` sorts the operands of an equivalence or disjointness axiom
-    /// (`ATermUtils.toSet`): by the hash code of the term, duplicates dropped. For a compound
-    /// term the code is that of its normal form, which is not the raw one the visitor sorts by.
-    pub fn sort_as_pellet(&self, terms: &mut Vec<TermId>) {
+    /// (`ATermUtils.toSet`): by the hash code of the term. Equal terms stay (and are adjacent): the
+    /// caller decides what a repeated operand means. For a compound term the code is that of its
+    /// normal form, which is not the raw one the visitor sorts by.
+    pub fn sort_as_pellet(&self, terms: &mut [TermId]) {
         terms.sort_by_key(|t| (self.keys[t.0 as usize].term, *t));
-        terms.dedup();
     }
 
     /// The hash code Pellet gives the normalised term (the order of `Comparators.termComparator`).

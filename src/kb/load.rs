@@ -17,6 +17,8 @@ use horned_owl::model::{
     SubObjectPropertyExpression, IRI,
 };
 
+use std::collections::HashSet;
+
 use super::abox::Assertion;
 use super::rbox::RoleAxiom;
 use super::KnowledgeBase;
@@ -221,13 +223,19 @@ impl<A: ForIRI> Loader<A> {
                 if let Some(mut ts) = self.terms(kind, &ces.0) {
                     // `PelletVisitor`: the operands sorted by hash code, the first against each other.
                     self.kb.terms.sort_as_pellet(&mut ts);
+                    ts.dedup();
                     for &other in ts.iter().skip(1) {
                         self.kb.tbox.add(Axiom::EquivalentClasses(ts[0], other));
                     }
                 }
             }
             Component::DisjointClasses(ces) => {
-                if let Some(ts) = self.terms(kind, &ces.0) {
+                if let Some(mut ts) = self.disjoint_operands(kind, &ces.0) {
+                    // A single distinct operand is disjoint with itself, so unsatisfiable (as in
+                    // Pellet): the axiom is then a pair of that operand with itself.
+                    if ts.len() == 1 && ces.0.len() > 1 {
+                        ts.push(ts[0]);
+                    }
                     self.add_disjoint(ts);
                 }
             }
@@ -238,7 +246,8 @@ impl<A: ForIRI> Loader<A> {
                     let c = ts.pop().expect("the named class was appended");
                     let union = self.kb.terms.or(ts.iter().copied());
                     self.kb.tbox.add(Axiom::EquivalentClasses(c, union));
-                    self.add_disjoint(ts);
+                    let distinct = self.distinct_operands(&ax.1, &ts);
+                    self.add_disjoint(distinct);
                 }
             }
             Component::SubObjectPropertyOf(ax) => {
@@ -440,6 +449,42 @@ impl<A: ForIRI> Loader<A> {
                 return Err(format!("built-in atom {pred:?} is not supported"))
             }
         })
+    }
+
+    /// The terms of `ces` that differ as OWL class expressions (Pellet sees the operands of a
+    /// disjointness axiom as a set of them), each once. Two operands that normalise to the same
+    /// term, such as `A` and `not(not(A))`, stay two: they are disjoint, so unsatisfiable. `ts`
+    /// are the terms of `ces`, in order.
+    fn distinct_operands(&self, ces: &[ClassExpression<A>], ts: &[TermId]) -> Vec<TermId> {
+        // `or(A C)` and `or(C A)` are one OWL class expression, but not equal as written: compare
+        // unions and intersections by their term.
+        #[derive(PartialEq, Eq, Hash)]
+        enum Key<'c, A: ForIRI> {
+            Term(TermId),
+            Written(&'c ClassExpression<A>),
+        }
+        let mut seen = HashSet::new();
+        ces.iter()
+            .zip(ts)
+            .filter(|(ce, &t)| {
+                seen.insert(match ce {
+                    ClassExpression::ObjectUnionOf(_)
+                    | ClassExpression::ObjectIntersectionOf(_) => Key::Term(t),
+                    _ => Key::Written(*ce),
+                })
+            })
+            .map(|(_, &t)| t)
+            .collect()
+    }
+
+    /// [`Self::terms`] of the operands of a disjointness axiom, [`Self::distinct_operands`] only.
+    fn disjoint_operands(
+        &mut self,
+        kind: ComponentKind,
+        ces: &[ClassExpression<A>],
+    ) -> Option<Vec<TermId>> {
+        let ts = self.terms(kind, ces)?;
+        Some(self.distinct_operands(ces, &ts))
     }
 
     fn add_disjoint(&mut self, mut ts: Vec<TermId>) {
