@@ -99,7 +99,7 @@ fn child(id: &str) {
     };
     say("LOAD_SECS", &format!("{:.3}", t.elapsed().as_secs_f64()));
     let t = Instant::now();
-    let got = match GoldStandardAdapter.classify(&ont) {
+    let got = match GoldStandardAdapter::default().classify(&ont) {
         Ok(c) => c,
         Err(u) => {
             say(

@@ -96,7 +96,7 @@ fn pellet_rs_over_the_el_corpus() {
         &Arc::new(manifest),
         &entries,
         &known,
-        &|| Box::new(GoldStandardAdapter),
+        &|| Box::new(GoldStandardAdapter::default()),
         &case_limits(),
     );
     cases.extend(skipped);

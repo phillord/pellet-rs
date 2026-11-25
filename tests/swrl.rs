@@ -45,7 +45,7 @@ fn rule_ontologies_give_the_expected_consistency() {
     for path in files {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         let ontology = parse(&std::fs::read_to_string(&path).unwrap());
-        let result = GoldStandardAdapter.is_consistent(&ontology);
+        let result = GoldStandardAdapter::default().is_consistent(&ontology);
         match name.rsplit('-').next().unwrap() {
             "consistent" => assert_eq!(result, Ok(true), "{name}"),
             "inconsistent" => assert_eq!(result, Ok(false), "{name}"),
@@ -65,7 +65,7 @@ const BASE: &str = "ClassAssertion(:A :a) ClassAssertion(:A :b) \
 fn rules_derive_instances() {
     let o = parse_body(BASE);
     let ns = "http://example.org/swrl#";
-    let mut r = GoldStandardAdapter;
+    let mut r = GoldStandardAdapter::default();
     for (i, c, expected) in [("a", "B", true), ("b", "B", true), ("a", "C", false)] {
         let (i, c) = (format!("{ns}{i}"), format!("{ns}{c}"));
         assert_eq!(r.is_instance_of(&o, &i, &c), Ok(expected), "{i} {c}");
@@ -94,7 +94,7 @@ fn rules_do_not_affect_a_class_without_nominals() {
     );
     let ns = "http://example.org/swrl#";
     assert_eq!(
-        GoldStandardAdapter.is_unsatisfiable(&o, &format!("{ns}A")),
+        GoldStandardAdapter::default().is_unsatisfiable(&o, &format!("{ns}A")),
         Ok(false)
     );
 }
@@ -123,9 +123,9 @@ fn rules_apply_to_concepts_when_the_ontology_has_nominals() {
          DLSafeRule(Body(ClassAtom(:C Variable(:x))) Head())",
     );
     let ns = "http://example.org/swrl#";
-    assert_eq!(GoldStandardAdapter.is_consistent(&o), Ok(true));
+    assert_eq!(GoldStandardAdapter::default().is_consistent(&o), Ok(true));
     assert_eq!(
-        GoldStandardAdapter.is_unsatisfiable(&o, &format!("{ns}C")),
+        GoldStandardAdapter::default().is_unsatisfiable(&o, &format!("{ns}C")),
         Ok(true)
     );
 }

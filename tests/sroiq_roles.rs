@@ -20,7 +20,7 @@ fn parse(body: &str) -> Ontology {
 }
 
 fn unsat(body: &str, class: &str) -> bool {
-    GoldStandardAdapter
+    GoldStandardAdapter::default()
         .is_unsatisfiable(&parse(body), &format!("{NS}{class}"))
         .unwrap()
 }
@@ -77,9 +77,9 @@ fn role_chains_carry_universal_restrictions_along_a_path() {
 fn entails(premise: &str, conclusion: &str) -> bool {
     let (premise, conclusion) = (parse(premise), parse(conclusion));
     let checks = common::conclusion::checks(&conclusion).unwrap();
-    let base = GoldStandardAdapter.classify(&premise).ok();
+    let base = GoldStandardAdapter::default().classify(&premise).ok();
     checks.iter().all(|c| {
-        c.entailed(&mut GoldStandardAdapter, &premise, base.as_ref())
+        c.entailed(&mut GoldStandardAdapter::default(), &premise, base.as_ref())
             .unwrap()
     })
 }

@@ -150,11 +150,17 @@ struct Input {
     #[arg(long)]
     no_cd: bool,
     /// Stop after this many seconds (exit code 4)
-    #[arg(long, value_name = "SECONDS")]
-    timeout: Option<f64>,
+    #[arg(long, value_name = "SECONDS", value_parser = parse_timeout)]
+    timeout: Option<Duration>,
     /// Print the progress of the tableau to standard error
     #[arg(long)]
     progress: bool,
+}
+
+/// A `--timeout` value: a finite, non-negative number of seconds that fits a `Duration`.
+fn parse_timeout(text: &str) -> Result<Duration, String> {
+    let seconds: f64 = text.parse().map_err(|e| format!("not a number: {e}"))?;
+    Duration::try_from_secs_f64(seconds).map_err(|e| e.to_string())
 }
 
 /// Prints each report to standard error (`--progress`).
@@ -200,7 +206,7 @@ impl Input {
         Options {
             caching: !self.no_caches,
             cd_classification: !self.no_cd,
-            timeout: self.timeout.map(Duration::from_secs_f64),
+            timeout: self.timeout,
             monitor: self
                 .progress
                 .then(|| Arc::new(PrintProgress) as Arc<dyn ProgressMonitor>),

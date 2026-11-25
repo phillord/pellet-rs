@@ -153,7 +153,7 @@ fn the_top_role_is_above_the_other_roles() {
 /// Whether `class` is unsatisfiable in `body`, by the tableau (the top role is not EL).
 fn tableau_unsatisfiable(body: &str, class: &str) -> bool {
     let ont = parse::<RcStr>(body);
-    GoldStandardAdapter
+    GoldStandardAdapter::default()
         .is_unsatisfiable(&ont, &format!("http://example.org/t#{class}"))
         .unwrap()
 }

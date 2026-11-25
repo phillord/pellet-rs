@@ -301,6 +301,19 @@ fn a_timeout_that_has_run_out_exits_4() {
 }
 
 #[test]
+fn a_bad_timeout_is_a_usage_error_not_a_panic() {
+    for bad in ["-1", "NaN", "inf", "1e30", "soon"] {
+        let o = run(
+            &["classify", &format!("--timeout={bad}")],
+            &fixture("non_el.ofn", NON_EL),
+        );
+        assert_eq!(o.status.code(), Some(2), "{bad}: {}", stderr(&o));
+        assert!(stderr(&o).contains("--timeout"), "{bad}: {}", stderr(&o));
+        assert!(!stderr(&o).contains("panicked"), "{bad}: {}", stderr(&o));
+    }
+}
+
+#[test]
 fn progress_goes_to_stderr() {
     let o = run(&["classify", "--progress"], &fixture("non_el.ofn", NON_EL));
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));

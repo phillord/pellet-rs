@@ -13,7 +13,7 @@ use horned_owl::ontology::set::SetOntology;
 use crate::api;
 use crate::kb::load::load;
 use crate::kb::KnowledgeBase;
-use crate::options::Interruption;
+use crate::options::{Interruption, Options};
 use crate::tbox::Axiom;
 use crate::terms::TermId;
 
@@ -221,14 +221,21 @@ impl Reasoner for NullReasoner {
 /// otherwise the DL tableau ([`KnowledgeBase`]), which is [`Unsupported`] for what it has no
 /// rules for (datatype ranges, ...) or for any axiom the loader skipped.
 #[derive(Debug, Default)]
-pub struct GoldStandardAdapter;
+pub struct GoldStandardAdapter {
+    /// Used for the classification and for the tableau fallback.
+    pub options: Options,
+}
 
 /// Load `ontology` for the tableau, refusing it if the loader left anything out.
-fn tableau_kb(ontology: &Ontology) -> Result<KnowledgeBase<RcStr>, Unsupported> {
+fn tableau_kb(ontology: &Ontology, options: &Options) -> Result<KnowledgeBase<RcStr>, Unsupported> {
     let loaded = load(ontology);
     match loaded.warnings.first() {
         Some(w) => Err(Unsupported::new(format!("{:?}: {}", w.kind, w.message))),
-        None => Ok(loaded.kb),
+        None => {
+            let mut kb = loaded.kb;
+            kb.set_options(options.clone());
+            Ok(kb)
+        }
     }
 }
 
@@ -246,7 +253,8 @@ fn class_term(kb: &mut KnowledgeBase<RcStr>, iri: &str) -> TermId {
 
 impl GoldStandardAdapter {
     /// The EL answer if the EL classifier accepts the ontology, else the tableau's. If both
-    /// decline the error is the tableau's.
+    /// decline the error is the tableau's. A run that was stopped (timeout, interrupt) is not
+    /// a decline: its error is returned, not retried.
     fn answer<T>(
         &mut self,
         ontology: &Ontology,
@@ -255,7 +263,8 @@ impl GoldStandardAdapter {
     ) -> Result<T, Unsupported> {
         match self.classify(ontology) {
             Ok(c) => Ok(el(&c)),
-            Err(_) => tableau(&mut tableau_kb(ontology)?),
+            Err(e) if e.interruption().is_some() => Err(e),
+            Err(_) => tableau(&mut tableau_kb(ontology, &self.options)?),
         }
     }
 }
@@ -266,7 +275,7 @@ impl Reasoner for GoldStandardAdapter {
     }
 
     fn classify(&mut self, ontology: &Ontology) -> Result<Classification, Unsupported> {
-        api::classify(ontology)?.to_classification()
+        api::classify_with(ontology, self.options.clone())?.to_classification()
     }
 
     fn is_consistent(&mut self, ontology: &Ontology) -> Result<bool, Unsupported> {
@@ -358,7 +367,7 @@ mod tests {
     }
 
     fn pellet(body: &str) -> Result<Classification, Unsupported> {
-        GoldStandardAdapter.classify(&parse_ofn(body))
+        GoldStandardAdapter::default().classify(&parse_ofn(body))
     }
 
     fn sub(c: &Classification, a: &str, b: &str) -> bool {
@@ -404,7 +413,7 @@ mod tests {
              SubClassOf(:E ObjectIntersectionOf(:B :C)) DisjointClasses(:B :C)",
         );
         let iri = |x: &str| format!("http://example.org/t#{x}");
-        let mut r = GoldStandardAdapter;
+        let mut r = GoldStandardAdapter::default();
         let c = r.classify(&o).unwrap();
         assert!(c.entails_subclass(&iri("A"), &iri("D")));
         assert!(!c.entails_subclass(&iri("D"), &iri("A")));
@@ -429,8 +438,23 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_run_is_not_retried_by_the_tableau() {
+        let o = parse_ofn("SubClassOf(:A ObjectUnionOf(:B :C))");
+        let mut r = GoldStandardAdapter {
+            options: Options {
+                timeout: Some(std::time::Duration::ZERO),
+                ..Options::default()
+            },
+        };
+        let err = r.is_consistent(&o).unwrap_err();
+        assert_eq!(err.interruption(), Some(Interruption::TimedOut));
+        let err = r.is_subclass_of(&o, "http://example.org/t#A", "http://example.org/t#B");
+        assert!(err.unwrap_err().interruption().is_some());
+    }
+
+    #[test]
     fn unrelated_individuals_and_unqualified_data_cardinalities_go_to_the_tableau() {
-        let mut r = GoldStandardAdapter;
+        let mut r = GoldStandardAdapter::default();
         // Class assertions only: each individual is checked on its own.
         let ok = parse_ofn("ClassAssertion(ObjectUnionOf(:A :B) :i) DisjointClasses(:A :B)");
         assert_eq!(r.is_consistent(&ok), Ok(true));
@@ -449,7 +473,7 @@ mod tests {
 
     #[test]
     fn instance_queries_go_to_the_tableau_and_everything_follows_from_inconsistency() {
-        let mut r = GoldStandardAdapter;
+        let mut r = GoldStandardAdapter::default();
         let iri = |x: &str| format!("http://example.org/t#{x}");
         let o = parse_ofn(
             "SubClassOf(:A ObjectUnionOf(:B :C)) SubClassOf(:B :D) SubClassOf(:C :D) \

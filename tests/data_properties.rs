@@ -21,7 +21,7 @@ fn parse(body: &str) -> Ontology {
 }
 
 fn unsat(body: &str, class: &str) -> bool {
-    GoldStandardAdapter
+    GoldStandardAdapter::default()
         .is_unsatisfiable(&parse(body), &format!("{NS}{class}"))
         .unwrap()
 }
