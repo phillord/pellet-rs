@@ -165,3 +165,15 @@ fn a_timeout_in_the_options_stops_the_classification() {
     r.set_options(Options::default());
     r.flush().unwrap();
 }
+
+#[test]
+fn new_options_apply_to_the_next_query_not_the_cached_classification() {
+    let mut r = PelletReasoner::new(parse("SubClassOf(:A :B)"));
+    r.flush().unwrap();
+    r.set_options(Options {
+        timeout: Some(Duration::ZERO),
+        ..Options::default()
+    });
+    assert!(r.is_dirty());
+    assert!(r.flush().is_err());
+}

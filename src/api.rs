@@ -171,7 +171,12 @@ impl<A: ForIRI> ClassHierarchy<A> {
                 .unwrap_or(false)
     }
 
-    /// The unsatisfiable classes, not counting `owl:Nothing`. Every class if inconsistent.
+    /// The unsatisfiable classes, not counting `owl:Nothing`. If the ontology is inconsistent,
+    /// every other class, `owl:Thing` included (agreeing with [`is_unsatisfiable`]). Pellet
+    /// itself has no answer there: its `getUnsatisfiableClasses` throws
+    /// `InconsistentOntologyException`, and the gold standard TSV prints only the consistent line.
+    ///
+    /// [`is_unsatisfiable`]: ClassHierarchy::is_unsatisfiable
     pub fn unsatisfiable(&self) -> BTreeSet<IRI<A>> {
         match &self.taxonomy {
             None => self.others(Some(&self.nothing)),
@@ -392,9 +397,12 @@ impl<A: ForIRI> PelletReasoner<A> {
         }
     }
 
-    /// Replace the options used by later classifications.
+    /// Replace the options used by later classifications. The current classification was made
+    /// with the old ones (a timeout, `cd_classification`, ...), so it is dropped and the next
+    /// query classifies again.
     pub fn set_options(&mut self, options: Options) {
         self.options = options;
+        self.hierarchy = None;
     }
 
     /// The ontology as it stands, including changes not yet classified.

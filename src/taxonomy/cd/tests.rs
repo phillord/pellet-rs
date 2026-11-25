@@ -197,3 +197,67 @@ fn absorbed_axioms_are_told_subsumers() {
         }
     }
 }
+
+/// Two told subsumers that the tableau finds equivalent are one node: it is a super of the
+/// completely defined class once, not twice.
+#[test]
+fn cd_supers_lists_a_node_once() {
+    // D2 < D1 only through the union, so the told taxonomy has D1 < D2 alone; C is told below both.
+    let mut kb = kb(
+        "SubClassOf(:D1 :D2) SubClassOf(:D2 ObjectUnionOf(:D1 :D3)) SubClassOf(:D3 :D1) \
+                     SubClassOf(:C :D1) SubClassOf(:C :D2)",
+    );
+    let classes: Vec<_> = kb.classes().map(|(c, _)| c).collect();
+    let classes: Vec<_> = classes.into_iter().map(|c| kb.terms.class(c)).collect();
+    kb.ensure_prepared();
+    let c = *classes
+        .iter()
+        .find(|&&t| matches!(kb.terms.get(t), Term::Class(id) if kb.class_iri(*id).to_string().ends_with("#C")))
+        .unwrap();
+    let mut builder = Builder::new(&mut kb, classes, true);
+    builder.run().unwrap();
+    builder.clear_marks();
+    let supers = builder.cd_supers(c).unwrap();
+    let distinct: BTreeSet<_> = supers.iter().collect();
+    assert_eq!(supers.len(), distinct.len(), "{supers:?}");
+}
+
+/// Completely defined classes skip the one-super equivalence check (as in Pellet's
+/// `getCDSupers`); the classification must still be that of the plain two-search placement,
+/// told cycles and absorbed definitions included.
+#[test]
+fn cd_classification_agrees_with_the_plain_one() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let fixed = [
+        "SubClassOf(:A :B) SubClassOf(:B :C) SubClassOf(:C :A) SubClassOf(:D :A)",
+        "DisjointClasses(ObjectComplementOf(:A) ObjectUnionOf(:B :C)) SubClassOf(:D ObjectUnionOf(:B :E))",
+        "EquivalentClasses(:A :B) SubClassOf(:C :A) SubClassOf(:C :B) SubClassOf(:A :A)",
+    ];
+    let mut bodies: Vec<String> = fixed.iter().map(|s| s.to_string()).collect();
+    for _ in 0..150 {
+        let axioms: Vec<String> = (0..rng.below(8) + 3).map(|_| rng.axiom()).collect();
+        bodies.push(axioms.join(" ") + " Declaration(Class(:C0)) Declaration(Class(:C1)) Declaration(Class(:C2)) Declaration(Class(:C3)) Declaration(Class(:C4))");
+    }
+    for body in bodies {
+        let mut kb = kb(&body);
+        let Some(cd) = classify(&mut kb).unwrap() else {
+            continue;
+        };
+        kb.set_options(crate::Options {
+            cd_classification: false,
+            ..Default::default()
+        });
+        let plain = classify(&mut kb).unwrap().unwrap();
+        let ids: Vec<_> = kb.classes().map(|(c, _)| c).collect();
+        let classes: Vec<_> = ids.iter().map(|&c| kb.terms.class(c)).collect();
+        for a in &classes {
+            for b in &classes {
+                assert_eq!(
+                    cd.is_sub_node_of(a, b),
+                    plain.is_sub_node_of(a, b),
+                    "{body}\n{a:?} < {b:?}"
+                );
+            }
+        }
+    }
+}

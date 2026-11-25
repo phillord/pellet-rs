@@ -104,7 +104,8 @@ fn the_monitor_hears_of_each_test_and_each_class() {
     assert!(!reports.is_empty());
     assert!(reports.windows(2).all(|w| w[0].tests < w[1].tests));
     // the first test (consistency) comes before the classes are counted
-    assert_eq!(reports.last().unwrap().classes_total, 5);
+    // five named classes, and top and bottom are placed too
+    assert_eq!(reports.last().unwrap().classes_total, 7);
 }
 
 #[test]

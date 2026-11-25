@@ -78,7 +78,7 @@ fn main() {
                     v(Profile::RL),
                 );
                 // The gate is whatever makes GoldStandardAdapter decline: load warnings or the classifier.
-                let (gate, why) = match GoldStandardAdapter.classify(&o) {
+                let (gate, why) = match GoldStandardAdapter::default().classify(&o) {
                     Ok(_) => (1, String::new()),
                     Err(u) => (0, u.0),
                 };

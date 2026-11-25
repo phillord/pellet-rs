@@ -265,6 +265,11 @@ fn run(cli: Cli) -> Result<(), Failure> {
                 if let Some(why) = e.stopped {
                     eprintln!("pellet-rs: search {why}; there may be more justifications");
                 }
+                if e.incomplete {
+                    eprintln!(
+                        "pellet-rs: axioms not loaded yet were left out; there may be more justifications"
+                    );
+                }
                 e.justifications
             } else {
                 explain(&ontology, &entailment, input.options())

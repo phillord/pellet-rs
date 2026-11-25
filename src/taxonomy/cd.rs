@@ -52,7 +52,6 @@ pub fn classify<A: ForIRI>(
     }
     let classes: Vec<_> = kb.classes().map(|(c, _)| c).collect();
     let classes: Vec<_> = classes.into_iter().map(|c| kb.terms.class(c)).collect();
-    kb.control().classes_to_place(classes.len());
     kb.ensure_prepared();
     let has_inverses = kb.expressivity_for(None).inverse;
     // Pellet `reset`: CD classification needs no general axioms left and no nominals.
@@ -118,6 +117,8 @@ impl<'a, A: ForIRI> Builder<'a, A> {
     fn run(&mut self) -> Result<(), Unsupported> {
         self.compute_told_information();
         let order = DefinitionOrder::new(self.kb, &self.classes, self.has_inverses);
+        // The order has top and bottom too, and each is counted as placed.
+        self.kb.control().classes_to_place(order.order.len());
         let (phase_one, phase_two): (Vec<TermId>, Vec<TermId>) = if self.use_cd {
             self.flags = concept_flags(self.kb, &order, &self.told);
             order
@@ -551,7 +552,12 @@ impl<'a, A: ForIRI> Builder<'a, A> {
                     self.mark(ancestor, true, Propagate::Up)?;
                 }
             }
-            supers.extend(placed.into_iter().filter(|&n| self.mark_of(n).is_none()));
+            for n in placed {
+                // Told subsumers the tableau found equivalent share a node: list it once.
+                if self.mark_of(n).is_none() && !supers.contains(&n) {
+                    supers.push(n);
+                }
+            }
         }
         if supers.is_empty() {
             supers.push(self.taxonomy.top());

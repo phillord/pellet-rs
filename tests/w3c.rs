@@ -142,7 +142,9 @@ fn w3c_gate_el_then_dl() {
     let limit = time_limit();
     let (el, dl): (Vec<Value>, Vec<Value>) =
         entries.into_iter().partition(|e| has_profile(e, "EL"));
-    let make = || -> Box<dyn pellet::reasoner::Reasoner + Send> { Box::new(GoldStandardAdapter::default()) };
+    let make = || -> Box<dyn pellet::reasoner::Reasoner + Send> {
+        Box::new(GoldStandardAdapter::default())
+    };
 
     let blessing = std::env::var("W3C_BLESS").is_ok();
     let el_cases = run_all(&manifest, &el, &known, &make, limit);
