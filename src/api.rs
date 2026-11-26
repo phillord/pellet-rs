@@ -10,7 +10,7 @@
 //! datatypes, individuals outside EL, ...) is declined with [`Unsupported`], never answered
 //! wrongly. Everything is generic over horned-owl's [`ForIRI`].
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use horned_owl::model::{
     AnnotatedComponent, Build, ClassExpression, ForIRI, Individual, Kinded,
@@ -29,7 +29,7 @@ use crate::options::Options;
 use crate::properties::PropertyHierarchy;
 use crate::reasoner::{Classification, Unsupported, OWL_NOTHING, OWL_THING};
 use crate::taxonomy::realise::realise;
-use crate::taxonomy::{cd, printer, Taxonomy};
+use crate::taxonomy::{cd, printer, NodeId, Taxonomy};
 use crate::terms::{IndividualId, RoleExpr, TermId};
 
 /// The expressivity of `ontology` (Pellet's `KnowledgeBase.getExpressivity`), and the axioms
@@ -293,6 +293,69 @@ impl<A: ForIRI> ClassHierarchy<A> {
                 .cloned()
                 .collect(),
         )
+    }
+
+    /// The direct instances of the class expression `term` (not a named class): Pellet puts it
+    /// in the taxonomy first. If a named class is equivalent to it these are that class's direct
+    /// instances; otherwise they are the instances that are not instances of a named class
+    /// the expression subsumes.
+    fn direct_instances_of_expression(
+        &self,
+        kb: &mut KnowledgeBase<A>,
+        term: TermId,
+    ) -> Result<BTreeSet<IRI<A>>, Unsupported> {
+        let Some(taxonomy) = &self.taxonomy else {
+            return Ok(self.individuals.keys().cloned().collect());
+        };
+        let term = kb.terms.nnf(term);
+        // The named classes `term` subsumes: a set closed downwards, found top down.
+        let mut below: HashSet<NodeId> = HashSet::new();
+        let mut seen: HashSet<NodeId> = HashSet::new();
+        let mut frontier = vec![taxonomy.top()];
+        while let Some(n) = frontier.pop() {
+            if n == taxonomy.bottom() || !seen.insert(n) || below.contains(&n) {
+                continue;
+            }
+            kb.control().check()?;
+            if kb.is_subclass_of(*taxonomy.node(n).name(), term)? {
+                let mut stack = vec![n];
+                while let Some(d) = stack.pop() {
+                    if below.insert(d) {
+                        stack.extend(taxonomy.node(d).subs().iter().copied());
+                    }
+                }
+            } else {
+                frontier.extend(taxonomy.node(n).subs().iter().copied());
+            }
+        }
+        below.remove(&taxonomy.bottom());
+        // A maximal member that also subsumes `term` is equivalent to it.
+        for &n in &below {
+            let node = taxonomy.node(n);
+            if node.supers().iter().any(|s| below.contains(s)) {
+                continue;
+            }
+            kb.control().check()?;
+            if kb.is_subclass_of(term, *node.name())? {
+                let name = &self.names[node.name()];
+                return Ok(self.instances(name, true).unwrap_or_default());
+            }
+        }
+        let below_terms: BTreeSet<TermId> = below
+            .iter()
+            .flat_map(|&n| taxonomy.node(n).equivalents().iter().copied())
+            .collect();
+        let all = kb.instances(term)?;
+        Ok(self
+            .named(all)
+            .into_iter()
+            .filter(|i| {
+                let id = &self.individuals[i];
+                self.types
+                    .get(id)
+                    .is_none_or(|t| t.is_disjoint(&below_terms))
+            })
+            .collect())
     }
 
     /// The hierarchy as the gold-standard-shaped result the conformance runner compares.
@@ -574,7 +637,8 @@ impl<A: ForIRI> PelletReasoner<A> {
     /// The named individuals that are instances of `class` (Pellet `getInstances`), or only
     /// the direct instances (those with `class` among their most specific types). Every
     /// individual if the ontology is inconsistent. The direct instances of a class expression
-    /// that is not a named class are not supported.
+    /// are those that are not instances of a named class it subsumes, or of the named class
+    /// it is equivalent to when there is one (Pellet classifies the expression first).
     pub fn instances(
         &mut self,
         class: &ClassExpression<A>,
@@ -586,10 +650,10 @@ impl<A: ForIRI> PelletReasoner<A> {
                 return Ok(found);
             }
         }
-        if direct {
-            return Err(Unsupported::new("direct instances of a class expression"));
-        }
         let term = class_term(kb, class).map_err(Unsupported::new)?;
+        if direct {
+            return hierarchy.direct_instances_of_expression(kb, term);
+        }
         let found = kb.instances(term)?;
         Ok(hierarchy.named(found))
     }

@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::hash::Hash;
+use std::sync::Arc;
 
 use horned_owl::model::{ForIRI, Individual, IRI};
 
@@ -16,6 +17,7 @@ use crate::options::{Control, Options};
 use crate::reasoner::Unsupported;
 use crate::rules::Rules;
 use crate::tableau::cache::{self, ConceptCache, Safety};
+use crate::tableau::graph::Graph;
 use crate::tableau::session::{self, Caches, Individuals, Test};
 use crate::taxonomy::Bool;
 use crate::tbox::tu::Range;
@@ -27,6 +29,7 @@ use rbox::{RoleAxiom, RoleAxioms, RoleBox};
 
 pub mod abox;
 pub mod load;
+mod model;
 pub mod rbox;
 
 pub const TOP_OBJECT_PROPERTY: &str = "http://www.w3.org/2002/07/owl#topObjectProperty";
@@ -126,6 +129,8 @@ pub(crate) struct Prepared {
     cache: ConceptCache,
     /// Expressivity of the KB, computed when a test first needs it.
     expressivity: Option<Expressivity>,
+    /// A model of the ABox, once asked for (see [`model::AboxModel`]).
+    abox_model: Option<(usize, Option<Arc<model::AboxModel>>)>,
 }
 
 impl<A: ForIRI> Default for KnowledgeBase<A> {
@@ -379,6 +384,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 chains_closed: 0,
                 cache: ConceptCache::default(),
                 expressivity: None,
+                abox_model: None,
             });
         }
     }
@@ -590,6 +596,14 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         extra: Option<(IndividualId, TermId)>,
     ) -> Result<bool, Unsupported> {
+        self.abox_tableau(extra).map(|(consistent, _)| consistent)
+    }
+
+    /// [`Self::is_consistent_tableau`], and the completed graph.
+    fn abox_tableau(
+        &mut self,
+        extra: Option<(IndividualId, TermId)>,
+    ) -> Result<(bool, Option<Graph>), Unsupported> {
         self.ensure_prepared();
         let ex = self.expressivity_for(extra.map(|(_, c)| c));
         let p = self.prepared.as_mut().expect("ensured");
@@ -609,7 +623,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             concept: None,
             individuals: Some(&individuals),
         };
-        session::run(
+        session::run_graph(
             &mut self.terms,
             test,
             &mut p.chains_closed,
@@ -652,6 +666,9 @@ impl<A: ForIRI> KnowledgeBase<A> {
         individual: IndividualId,
         class: TermId,
     ) -> Result<bool, Unsupported> {
+        if let Some(known) = self.known_instance_of(individual, class)? {
+            return Ok(known);
+        }
         let not_class = self.terms.not(class);
         self.is_consistent_with(Some((individual, not_class)))
             .map(|consistent| !consistent)

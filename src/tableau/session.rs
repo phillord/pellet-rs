@@ -117,9 +117,25 @@ pub(crate) fn run_with_clash(
     terms: &mut Terms,
     test: Test<'_>,
     closed: &mut usize,
-    mut caches: Option<Caches<'_>>,
+    caches: Option<Caches<'_>>,
     control: Option<&Control>,
 ) -> Result<(bool, Option<DepSet>), Unsupported> {
+    let (satisfiable, graph) = run_graph(terms, test, closed, caches, control)?;
+    let clash = graph
+        .and_then(|g| g.clash().map(|c| c.ds.clone()))
+        .filter(|_| !satisfiable);
+    Ok((satisfiable, clash))
+}
+
+/// [`run`], and the completed graph (none for a test answered from the cache): the clashing
+/// graph of an unsatisfiable test, otherwise a model.
+pub(crate) fn run_graph(
+    terms: &mut Terms,
+    test: Test<'_>,
+    closed: &mut usize,
+    mut caches: Option<Caches<'_>>,
+    control: Option<&Control>,
+) -> Result<(bool, Option<Graph>), Unsupported> {
     if let Some(control) = control {
         control.test_started()?;
     }
@@ -186,10 +202,6 @@ pub(crate) fn run_with_clash(
     }
     let satisfiable = completion.complete()?;
     let graph = completion.into_graph();
-    let clash = graph
-        .clash()
-        .filter(|_| !satisfiable)
-        .map(|clash| clash.ds.clone());
     if let (Some(c), Some(key), Some(root)) = (caches.filter(|c| c.cache_model), key, root) {
         if satisfiable {
             c.cache
@@ -198,7 +210,7 @@ pub(crate) fn run_with_clash(
             c.cache.put_sat(terms, &key, false);
         }
     }
-    Ok((satisfiable, clash))
+    Ok((satisfiable, Some(graph)))
 }
 
 /// Intern the complement of every filler of an existential or number restriction: the choose

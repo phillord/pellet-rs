@@ -103,7 +103,7 @@ fn read_entries(tsv: &Path) -> (Arc<Value>, Vec<Value>) {
 const SLOW_CASES: &[(&str, u64, &str)] = &[(
     "WebOnt-description-logic-661",
     120,
-    "one individual with 23 large class assertions, 110 classes: realising it is 110 tableau runs of about 0.2 s (Pellet takes 2 minutes on it)",
+    "one individual with 23 large class assertions, 110 classes: about 10 s to classify, more on a loaded machine (Pellet takes 2 minutes on it)",
 )];
 
 fn time_limit() -> Duration {

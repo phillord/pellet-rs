@@ -1,0 +1,5 @@
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t1>
+Declaration(Class(:C2)) Declaration(Class(:C3))
+DisjointClasses(:C2 ObjectComplementOf(:C3))
+)

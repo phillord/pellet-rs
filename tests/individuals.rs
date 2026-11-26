@@ -95,10 +95,44 @@ fn instances_of_a_class_expression() {
     };
     // bob's parents are alice and carol, who are Persons.
     assert_eq!(r.instances(&some, false).unwrap(), names(&["bob", "dan"]));
-    assert!(r.instances(&some, true).is_err());
+    assert_eq!(r.instances(&some, true).unwrap(), names(&["bob", "dan"]));
     assert_eq!(r.is_instance_of(&iri("bob"), &some).unwrap(), Some(true));
     assert_eq!(r.is_instance_of(&iri("eve"), &some).unwrap(), Some(false));
     assert_eq!(r.is_instance_of(&iri("nobody"), &some).unwrap(), None);
+}
+
+#[test]
+fn direct_instances_of_a_class_expression() {
+    let mut r = reasoner(FAMILY);
+    // Equivalent to the named class Parent: its direct instances.
+    let parent = ClassExpression::ObjectSomeValuesFrom {
+        ope: property("hasChild"),
+        bce: Box::new(class("Person")),
+    };
+    assert_eq!(
+        r.instances(&parent, true).unwrap(),
+        names(&["alice", "carol"])
+    );
+    // Parent is below Person, so this is equivalent to Person: only dan is directly a Person.
+    let person = ClassExpression::ObjectUnionOf(vec![class("Parent"), class("Person")]);
+    assert_eq!(r.instances(&person, true).unwrap(), names(&["dan"]));
+    // Subsumes Person (and so Parent) without being equivalent to anything: every instance is
+    // an instance of a named class below it, so none is a direct instance.
+    let wider = ClassExpression::ObjectUnionOf(vec![class("Person"), class("Other")]);
+    assert_eq!(
+        r.instances(&wider, false).unwrap(),
+        names(&["alice", "carol", "dan"])
+    );
+    assert_eq!(r.instances(&wider, true).unwrap(), names(&[]));
+    // Not above any class: all its instances are direct.
+    let hasparent = ClassExpression::ObjectSomeValuesFrom {
+        ope: property("hasParent"),
+        bce: Box::new(class("Person")),
+    };
+    assert_eq!(
+        r.instances(&hasparent, true).unwrap(),
+        names(&["bob", "dan"])
+    );
 }
 
 #[test]
