@@ -82,6 +82,21 @@ impl Number {
         -((-&self.num).div_floor(&self.den))
     }
 
+    pub fn add(&self, other: &Number) -> Number {
+        Number::new(
+            &self.num * &other.den + &other.num * &self.den,
+            &self.den * &other.den,
+        )
+        .expect("a product of positive denominators is not zero")
+    }
+
+    pub fn neg(&self) -> Number {
+        Number {
+            num: -&self.num,
+            den: self.den.clone(),
+        }
+    }
+
     /// The integer value, if it is one.
     pub fn to_integer(&self) -> Option<&BigInt> {
         self.is_integer().then_some(&self.num)

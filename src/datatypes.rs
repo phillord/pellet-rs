@@ -14,10 +14,11 @@
 //! - [`DatatypeReasoner`] is the datatype map (IRI to [`DatatypeId`], core and user
 //!   defined datatypes) and the satisfiability algorithm ([`reasoner`]).
 //!
-//! Core datatypes in this module: `rdfs:Literal`, `rdf:PlainLiteral`, `xsd:string`,
-//! `xsd:boolean` and the numbers (`owl:real`, `owl:rational`, `xsd:decimal`, `xsd:integer` and
-//! its derived types). `xsd:float` and `xsd:double`, date and time, durations, `xsd:anyURI` and the
-//! string subtypes with patterns are added by later datatype tasks: a new
+//! Core datatypes in this module: `rdfs:Literal`, `rdf:PlainLiteral`, `xsd:string` and the
+//! string types derived from it, `xsd:boolean`, the numbers (`owl:real`, `owl:rational`,
+//! `xsd:decimal`, `xsd:integer` and its derived types), the date and time types, `xsd:duration`,
+//! `xsd:anyURI` and the binary types. `xsd:float` and `xsd:double`, and facets on strings, are
+//! added by later datatype tasks: a new
 //! datatype is a [`Datatype`] and a [`Restricted`] implementation plus a [`Value`]
 //! variant, and registers in [`DatatypeReasoner::new`]. Datatypes the reasoner does not know
 //! are, as in Pellet (`UndefinedDatatypeHandling`), by default infinite sets of values
@@ -25,12 +26,15 @@
 
 mod boolean;
 mod expr;
+mod infinite;
 mod intervals;
+mod lexical;
 mod number;
 mod range;
 mod real;
 mod reasoner;
 mod text;
+mod time;
 
 pub use expr::DataExpr;
 pub use number::Number;
@@ -59,6 +63,13 @@ pub enum Value {
     },
     /// The value of a literal of a datatype the reasoner does not know: the literal itself.
     Opaque(Literal),
+    /// A value of `xsd:anyURI`, `xsd:duration` or a binary datatype, in a canonical form.
+    Canonical {
+        datatype: DatatypeId,
+        form: Box<str>,
+    },
+    /// A date or time.
+    Time(time::Moment),
 }
 
 impl Value {

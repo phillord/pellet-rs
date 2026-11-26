@@ -10,7 +10,7 @@ const NS: &str = "http://example.org/t#";
 fn parse(body: &str) -> Ontology {
     let text = format!(
         "Prefix(:=<{NS}>)\nPrefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)\n\
-         Prefix(owl:=<http://www.w3.org/2002/07/owl#>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nOntology(<http://example.org/t>\n{body}\n)"
+         Prefix(owl:=<http://www.w3.org/2002/07/owl#>)\nPrefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nOntology(<http://example.org/t>\n{body}\n)"
     );
     ofn::reader::read(
         &mut text.as_bytes(),
@@ -247,8 +247,9 @@ fn data_assertions_are_values_of_the_individual() {
 #[test]
 fn unsupported_datatypes_and_invalid_literals_are_declined() {
     assert!(declined("SubClassOf(:A DataSomeValuesFrom(:p xsd:float))"));
+    assert!(declined("SubClassOf(:A DataSomeValuesFrom(:p xsd:double))"));
     assert!(declined(
-        "SubClassOf(:A DataSomeValuesFrom(:p xsd:dateTime))"
+        "SubClassOf(:A DataSomeValuesFrom(:p DatatypeRestriction(xsd:token xsd:length \"3\"^^xsd:integer)))"
     ));
     assert!(declined(
         "SubClassOf(:A DataHasValue(:p \"abc\"^^xsd:integer))"
@@ -260,6 +261,216 @@ fn unsupported_datatypes_and_invalid_literals_are_declined() {
         "SubClassOf(:A DataSomeValuesFrom(:p <http://example.org/t#mine>))"
     ));
     assert!(declined("DatatypeDefinition(:mine xsd:integer)"));
+}
+
+fn some(range: &str) -> String {
+    format!("SubClassOf(:A DataSomeValuesFrom(:p {range}))")
+}
+
+#[test]
+fn the_string_types_nest() {
+    // Each type is a subtype of the one before it, and each has strings that are not in the next.
+    let chain = [
+        "xsd:string",
+        "xsd:normalizedString",
+        "xsd:token",
+        "xsd:NMTOKEN",
+        "xsd:Name",
+        "xsd:NCName",
+        "xsd:language",
+    ];
+    for pair in chain.windows(2) {
+        let (wide, narrow) = (pair[0], pair[1]);
+        let body = format!(
+            "SubClassOf(:A DataSomeValuesFrom(:p {narrow})) DataPropertyRange(:p DataComplementOf({wide}))"
+        );
+        assert!(unsat(&body, "A"), "{narrow} in {wide}");
+        let body = some(&format!(
+            "DataIntersectionOf({wide} DataComplementOf({narrow}))"
+        ));
+        assert!(!unsat(&body, "A"), "{wide} not in {narrow}");
+        let body = some(&format!(
+            "DataIntersectionOf({narrow} DataComplementOf({wide}))"
+        ));
+        assert!(unsat(&body, "A"), "{narrow} less {wide}");
+    }
+    // A plain literal with a language tag is no string of any of them.
+    assert!(unsat(
+        &some("DataIntersectionOf(rdf:PlainLiteral DataComplementOf(xsd:string) xsd:token)"),
+        "A"
+    ));
+    assert!(!unsat(
+        &some("DataIntersectionOf(rdf:PlainLiteral DataComplementOf(xsd:string))"),
+        "A"
+    ));
+}
+
+#[test]
+fn string_values_are_in_their_types() {
+    let has = |lit: &str, ty: &str| {
+        format!(
+            "SubClassOf(:A DataHasValue(:p \"{lit}\"^^{ty})) SubClassOf(:A DataAllValuesFrom(:p {ty}))"
+        )
+    };
+    // A literal that is not in the lexical space of its datatype is declined.
+    for (lit, ty, ok) in [
+        ("abc", "xsd:NCName", true),
+        ("a:b", "xsd:NCName", false),
+        ("a:b", "xsd:Name", true),
+        ("1a", "xsd:Name", false),
+        ("1a", "xsd:NMTOKEN", true),
+        ("a b", "xsd:NMTOKEN", false),
+        ("en-GB", "xsd:language", true),
+        ("toolongtag", "xsd:language", false),
+        ("", "xsd:token", true),
+    ] {
+        assert_eq!(!declined(&has(lit, ty)), ok, "{lit} {ty}");
+    }
+    // White space is replaced or collapsed before the value is taken.
+    assert!(!unsat(
+        "SubClassOf(:A DataHasValue(:p \"a  b \"^^xsd:token)) DataPropertyRange(:p DataOneOf(\"a b\"^^xsd:string))",
+        "A"
+    ));
+    assert!(unsat(
+        "SubClassOf(:A DataHasValue(:p \"a\tb\"^^xsd:string)) DataPropertyRange(:p DataOneOf(\"a b\"^^xsd:string))",
+        "A"
+    ));
+}
+
+#[test]
+fn dates_and_times() {
+    let dt = |s: &str| format!("\"{s}\"^^xsd:dateTime");
+    let after = |s: &str| {
+        format!(
+            "DatatypeRestriction(xsd:dateTime xsd:minExclusive {})",
+            dt(s)
+        )
+    };
+    let before = |s: &str| {
+        format!(
+            "DatatypeRestriction(xsd:dateTime xsd:maxExclusive {})",
+            dt(s)
+        )
+    };
+    // Between two moments, or none.
+    let both =
+        |lo: &str, hi: &str| some(&format!("DataIntersectionOf({} {})", after(lo), before(hi)));
+    assert!(!unsat(
+        &both("2000-01-01T00:00:00Z", "2000-01-01T00:00:01Z"),
+        "A"
+    ));
+    assert!(unsat(
+        &both("2000-01-01T00:00:00Z", "2000-01-01T00:00:00Z"),
+        "A"
+    ));
+    assert!(unsat(
+        &both("2000-01-02T00:00:00Z", "2000-01-01T00:00:00Z"),
+        "A"
+    ));
+    // The same moment in two zones is one value.
+    assert!(unsat(
+        &format!(
+            "SubClassOf(:A DataHasValue(:p {})) DataPropertyRange(:p DataComplementOf(DataOneOf({})))",
+            dt("2000-01-01T12:00:00Z"),
+            dt("2000-01-01T14:00:00+02:00")
+        ),
+        "A"
+    ));
+    // Without a zone it is another value.
+    assert!(!unsat(
+        &format!(
+            "SubClassOf(:A DataHasValue(:p {})) DataPropertyRange(:p DataComplementOf(DataOneOf({})))",
+            dt("2000-01-01T12:00:00Z"),
+            dt("2000-01-01T12:00:00")
+        ),
+        "A"
+    ));
+    // A zoned and an unzoned time are compared only when fourteen hours apart.
+    assert!(unsat(
+        &format!(
+            "SubClassOf(:A DataHasValue(:p {})) DataPropertyRange(:p {})",
+            dt("2000-01-01T10:00:00"),
+            after("2000-01-01T00:00:00Z")
+        ),
+        "A"
+    ));
+    assert!(!unsat(
+        &format!(
+            "SubClassOf(:A DataHasValue(:p {})) DataPropertyRange(:p {})",
+            dt("2000-01-01T14:00:01"),
+            after("2000-01-01T00:00:00Z")
+        ),
+        "A"
+    ));
+    // dateTimeStamp has a zone, a dateTime need not, and they are different from date.
+    assert!(unsat(
+        "SubClassOf(:A DataSomeValuesFrom(:p DataIntersectionOf(xsd:dateTimeStamp DataComplementOf(xsd:dateTime))))",
+        "A"
+    ));
+    assert!(!unsat(
+        "SubClassOf(:A DataSomeValuesFrom(:p DataIntersectionOf(xsd:dateTime DataComplementOf(xsd:dateTimeStamp))))",
+        "A"
+    ));
+    assert!(unsat(
+        "SubClassOf(:A DataSomeValuesFrom(:p DataIntersectionOf(xsd:dateTime xsd:date)))",
+        "A"
+    ));
+    assert!(declined(
+        "SubClassOf(:A DataHasValue(:p \"2000-02-30\"^^xsd:date))"
+    ));
+    assert!(!unsat(
+        "SubClassOf(:A DataHasValue(:p \"2000-02-29\"^^xsd:date)) DataPropertyRange(:p xsd:date)",
+        "A"
+    ));
+    // A facet needs a value of the datatype.
+    assert!(declined(&some(
+        "DatatypeRestriction(xsd:dateTime xsd:minInclusive \"2000-01-01\"^^xsd:date)"
+    )));
+}
+
+#[test]
+fn durations_uris_and_binary() {
+    let one_value = |a: &str, b: &str, ty: &str| {
+        unsat(
+            &format!(
+                "SubClassOf(:A DataHasValue(:p \"{a}\"^^{ty})) DataPropertyRange(:p DataComplementOf(DataOneOf(\"{b}\"^^{ty})))"
+            ),
+            "A",
+        )
+    };
+    assert!(one_value("P1Y", "P12M", "xsd:duration"));
+    assert!(!one_value("P1M", "P30D", "xsd:duration"));
+    assert!(one_value("0aFF", "0AFf", "xsd:hexBinary"));
+    assert!(one_value("SGVsbG8=", "SGVs bG8=", "xsd:base64Binary"));
+    assert!(!one_value("a", "b", "xsd:anyURI"));
+    // Different datatypes, different primitive ones.
+    assert!(unsat(
+        &some("DataIntersectionOf(xsd:hexBinary xsd:base64Binary)"),
+        "A"
+    ));
+    assert!(unsat(
+        &some("DataIntersectionOf(xsd:anyURI xsd:string)"),
+        "A"
+    ));
+    // Infinitely many values, so a cardinality over them is met.
+    assert!(!unsat(
+        "SubClassOf(:A DataMinCardinality(100 :p xsd:duration))",
+        "A"
+    ));
+    // Ill-typed literals.
+    assert!(unsat(
+        "SubClassOf(:A DataSomeValuesFrom(:p xsd:hexBinary)) DataPropertyRange(:p DataComplementOf(xsd:hexBinary))",
+        "A"
+    ));
+    assert!(consistent(
+        "DataPropertyAssertion(:p :i \"P1Y\"^^xsd:duration)"
+    ));
+    assert!(declined(
+        "DataPropertyAssertion(:p :i \"1Y\"^^xsd:duration)"
+    ));
+    assert!(declined(
+        "DataPropertyAssertion(:p :i \"abc\"^^xsd:hexBinary)"
+    ));
 }
 
 #[test]
@@ -323,6 +534,18 @@ fn where_pellet_is_wrong() {
         "rational-and-integer-have-different-primitives",
         "C2"
     ));
+    // Every intersection with xsd:NMTOKEN is empty in Pellet, though "a" is a NMTOKEN and a token.
+    assert!(!repro_unsat("nmtoken-intersections-are-empty", "A"));
+    // Two unzoned bounds less than 28 hours apart: Pellet throws a NullPointerException.
+    assert!(!repro_unsat("unzoned-datetime-range-throws", "A"));
+    // Pellet cannot exclude a value with a time zone ("not supported", logged) and finds A
+    // satisfiable; 12:00Z is 14:00+02:00.
+    assert!(repro_unsat("zoned-datetime-complement-ignored", "A"));
+    // Pellet's complement of a duration removes nothing, and A is satisfiable there.
+    assert!(repro_unsat("duration-complement-ignored", "A"));
+    // A deviation, not a defect: xsd:token collapses white space, so "a  b" is "a b" and not the
+    // string "a  b". Pellet takes the lexical form as it is and finds A satisfiable.
+    assert!(repro_unsat("token-value-keeps-its-white-space", "A"));
     // Every individual has the value -2 of d1, so a negative assertion of it is inconsistent;
     // Pellet says consistent.
     assert!(!GoldStandardAdapter::default()

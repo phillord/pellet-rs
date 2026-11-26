@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+Declaration(Class(:A))
+SubClassOf(:A DataHasValue(:p "2000-01-01T12:00:00Z"^^xsd:dateTime)) DataPropertyRange(:p DataComplementOf(DataOneOf("2000-01-01T14:00:00+02:00"^^xsd:dateTime)))
+)

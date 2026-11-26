@@ -15,13 +15,17 @@ use std::sync::Arc;
 use num_bigint::BigInt;
 
 use super::boolean::XsdBoolean;
+use super::infinite::Undefined;
+use super::lexical::{Lexical, LexicalType};
 use super::real::{self, NumericType, Shape};
-use super::text::{PlainText, Undefined};
+use super::text::PlainText;
+use super::time::{Kind, TimeType};
 use super::{DataExpr, DatatypeError, Range, Restricted, UndefinedDatatypeHandling, Value};
 use crate::terms::{DatatypeId, Literal};
 
 pub const RDFS_LITERAL: &str = "http://www.w3.org/2000/01/rdf-schema#Literal";
 pub const RDF_PLAIN_LITERAL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral";
+const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 pub const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
 pub const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
 
@@ -86,13 +90,57 @@ impl DatatypeReasoner {
         };
         r.add(RDFS_LITERAL, Entry::Top);
         let plain = DatatypeId(r.entries.len() as u32);
-        let boolean = DatatypeId(plain.0 + 2);
-        let text = |tagged| PlainText { plain, tagged };
-        r.add(RDF_PLAIN_LITERAL, Entry::Core(Arc::new(text(true))));
-        r.add(XSD_STRING, Entry::Core(Arc::new(text(false))));
+        r.add(
+            RDF_PLAIN_LITERAL,
+            Entry::Core(Arc::new(PlainText::plain_literal(plain))),
+        );
+        r.add_strings(plain);
+        let boolean = DatatypeId(r.entries.len() as u32);
         r.add(XSD_BOOLEAN, Entry::Core(Arc::new(XsdBoolean(boolean))));
         r.add_numbers();
+        r.add_times();
+        for (local, kind) in Lexical::ALL {
+            let id = DatatypeId(r.entries.len() as u32);
+            r.add(
+                &format!("{XSD}{local}"),
+                Entry::Core(Arc::new(LexicalType { kind, id })),
+            );
+        }
         r
+    }
+
+    /// `xsd:string` and the string types derived from it, which share the primitive datatype
+    /// `rdf:PlainLiteral`.
+    fn add_strings(&mut self, plain: DatatypeId) {
+        for (local, from) in PlainText::DERIVED {
+            let name = DatatypeId(self.entries.len() as u32);
+            let ty = PlainText::derived(plain, name, from);
+            self.add(&format!("{XSD}{local}"), Entry::Core(Arc::new(ty)));
+        }
+    }
+
+    /// The date and time datatypes, each a primitive datatype but for `xsd:dateTimeStamp`, a
+    /// subtype of `xsd:dateTime`.
+    fn add_times(&mut self) {
+        for (local, kind) in Kind::ALL {
+            let id = DatatypeId(self.entries.len() as u32);
+            let ty = TimeType {
+                kind,
+                primitive: id,
+                name: id,
+                zoned_only: false,
+            };
+            self.add(&format!("{XSD}{local}"), Entry::Core(Arc::new(ty)));
+            if kind == Kind::DateTime {
+                let stamp = TimeType {
+                    kind,
+                    primitive: id,
+                    name: DatatypeId(id.0 + 1),
+                    zoned_only: true,
+                };
+                self.add(&format!("{XSD}dateTimeStamp"), Entry::Core(Arc::new(stamp)));
+            }
+        }
     }
 
     /// The numeric datatypes, which share the primitive datatype `owl:real`.

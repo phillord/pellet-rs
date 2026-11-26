@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+Declaration(Class(:A))
+SubClassOf(:A DataHasValue(:p "a  b"^^xsd:token)) DataPropertyRange(:p DataOneOf("a  b"^^xsd:string))
+)
