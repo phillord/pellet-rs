@@ -93,7 +93,7 @@ fn an_inconsistent_ontology_entails_everything() {
 #[test]
 fn classify_declines_what_neither_classifier_handles() {
     for body in [
-        "SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#float>))",
+        "SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#QName>))",
         "SubClassOf(:A ObjectSomeValuesFrom(<http://www.w3.org/2002/07/owl#topObjectProperty> :B))",
         "ObjectPropertyDomain(<http://www.w3.org/2002/07/owl#topObjectProperty> :A)",
     ] {
@@ -223,7 +223,7 @@ fn classify_uses_the_tableau_outside_el() {
 #[test]
 fn the_reasoner_declines_and_recovers() {
     let mut r = PelletReasoner::new(parse::<RcStr>(
-        "SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#float>))",
+        "SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#QName>))",
     ));
     assert!(r.is_consistent().is_err());
     assert!(r.hierarchy().is_err());

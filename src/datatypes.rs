@@ -17,8 +17,8 @@
 //! Core datatypes in this module: `rdfs:Literal`, `rdf:PlainLiteral`, `xsd:string` and the
 //! string types derived from it, `xsd:boolean`, the numbers (`owl:real`, `owl:rational`,
 //! `xsd:decimal`, `xsd:integer` and its derived types), the date and time types, `xsd:duration`,
-//! `xsd:anyURI` and the binary types. `xsd:float` and `xsd:double`, and facets on strings, are
-//! added by later datatype tasks: a new
+//! `xsd:anyURI`, the binary types, `xsd:float` and `xsd:double`. Facets on strings are
+//! added by a later datatype task: a new
 //! datatype is a [`Datatype`] and a [`Restricted`] implementation plus a [`Value`]
 //! variant, and registers in [`DatatypeReasoner::new`]. Datatypes the reasoner does not know
 //! are, as in Pellet (`UndefinedDatatypeHandling`), by default infinite sets of values
@@ -26,6 +26,7 @@
 
 mod boolean;
 mod expr;
+mod float;
 mod infinite;
 mod intervals;
 mod lexical;
@@ -70,6 +71,12 @@ pub enum Value {
     },
     /// A date or time.
     Time(time::Moment),
+    /// An `xsd:float` or `xsd:double` as its IEEE bits, one canonical `NaN`. `-0` and `+0` are
+    /// different values, as in Pellet.
+    Float {
+        double: bool,
+        bits: u64,
+    },
 }
 
 impl Value {

@@ -1,0 +1,8 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:C0))
+Declaration(DataProperty(:d0))
+FunctionalDataProperty(:d0)
+SubClassOf(:C0 ObjectIntersectionOf(DataHasValue(:d0 "0.0"^^xsd:double) DataHasValue(:d0 "-0.0"^^xsd:double)))
+)

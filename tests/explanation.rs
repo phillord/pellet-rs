@@ -213,22 +213,10 @@ fn component_kinds_are_not_lost() {
     ));
 }
 
+// No component kind is deferred any more (`Coverage::Deferred`, which made a result incomplete,
+// is unused), so every explanation is complete.
 #[test]
-fn an_axiom_not_loaded_yet_does_not_spoil_other_explanations() {
-    // A datatype definition is not loaded (Coverage::Deferred): the justification of A < B is found anyway.
-    let o =
-        parse("SubClassOf(:A :B) DatatypeDefinition(:D <http://www.w3.org/2001/XMLSchema#string>)");
-    let j = explain(&o, &sub("A", "B"), Options::default())
-        .unwrap()
-        .unwrap();
-    same(&j, "SubClassOf(:A :B)");
-    let all = explain_all(&o, &sub("A", "B"), None, Options::default()).unwrap();
-    assert_eq!(all.justifications.len(), 1);
-    assert!(all.incomplete);
-    // Nothing found: the definition might be needed, so the answer is not "not entailed".
-    assert!(explain(&o, &sub("A", "Z"), Options::default()).is_err());
-    assert!(explain_all(&o, &sub("A", "Z"), None, Options::default()).is_err());
-    // Without such an axiom the same question has the answer None, and the result is complete.
+fn nothing_is_left_out_of_an_explanation() {
     let o = parse("SubClassOf(:A :B)");
     assert_eq!(explain(&o, &sub("A", "Z"), Options::default()), Ok(None));
     assert!(

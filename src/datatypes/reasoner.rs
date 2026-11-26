@@ -15,6 +15,7 @@ use std::sync::Arc;
 use num_bigint::BigInt;
 
 use super::boolean::XsdBoolean;
+use super::float::{FloatType, Width};
 use super::infinite::Undefined;
 use super::lexical::{Lexical, LexicalType};
 use super::real::{self, NumericType, Shape};
@@ -99,6 +100,13 @@ impl DatatypeReasoner {
         r.add(XSD_BOOLEAN, Entry::Core(Arc::new(XsdBoolean(boolean))));
         r.add_numbers();
         r.add_times();
+        for (local, width) in [("float", Width::Float), ("double", Width::Double)] {
+            let id = DatatypeId(r.entries.len() as u32);
+            r.add(
+                &format!("{XSD}{local}"),
+                Entry::Core(Arc::new(FloatType { id, width })),
+            );
+        }
         for (local, kind) in Lexical::ALL {
             let id = DatatypeId(r.entries.len() as u32);
             r.add(

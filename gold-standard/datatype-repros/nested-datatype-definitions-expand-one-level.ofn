@@ -1,0 +1,10 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:C0))
+Declaration(DataProperty(:d0))
+DatatypeDefinition(:u DataOneOf("a" "b"))
+DatatypeDefinition(:v DataComplementOf(:u))
+SubClassOf(:C0 DataAllValuesFrom(:d0 :v))
+SubClassOf(:C0 DataHasValue(:d0 "a"))
+)

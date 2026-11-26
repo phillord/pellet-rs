@@ -126,7 +126,7 @@ impl Datatype for NumericType {
 }
 
 /// The facets that bound a numeric range, and the interval each one cuts.
-fn facet_interval(facet: &str, n: &Number) -> Option<Interval> {
+pub(super) fn facet_interval(facet: &str, n: &Number) -> Option<Interval> {
     let bound = |closed| Bound {
         value: n.clone(),
         closed,

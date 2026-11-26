@@ -87,7 +87,7 @@ fn a_triggered_interrupt_stops_the_run_and_can_be_reset() {
 #[test]
 fn a_decline_is_not_an_interruption() {
     let nominal = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
-                   SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#float>)))\n";
+                   SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#QName>)))\n";
     let err = classify_with(&parse(nominal), Options::default()).unwrap_err();
     assert_eq!(err.interruption(), None);
 }

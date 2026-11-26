@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:C0))
+Declaration(Class(:C1))
+Declaration(DataProperty(:d0))
+SubClassOf(:C0 DataSomeValuesFrom(:d0 DatatypeRestriction(xsd:double xsd:minExclusive "1.7976931348623157E308"^^xsd:double xsd:maxExclusive "INF"^^xsd:double)))
+SubClassOf(:C1 DataSomeValuesFrom(:d0 DatatypeRestriction(xsd:double xsd:minExclusive "-INF"^^xsd:double xsd:maxInclusive "-INF"^^xsd:double)))
+)

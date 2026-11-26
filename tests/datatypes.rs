@@ -246,8 +246,10 @@ fn data_assertions_are_values_of_the_individual() {
 
 #[test]
 fn unsupported_datatypes_and_invalid_literals_are_declined() {
-    assert!(declined("SubClassOf(:A DataSomeValuesFrom(:p xsd:float))"));
-    assert!(declined("SubClassOf(:A DataSomeValuesFrom(:p xsd:double))"));
+    assert!(declined("SubClassOf(:A DataSomeValuesFrom(:p xsd:QName))"));
+    assert!(declined(
+        "SubClassOf(:A DataHasValue(:p \"1.5f\"^^xsd:double))"
+    ));
     assert!(declined(
         "SubClassOf(:A DataSomeValuesFrom(:p DatatypeRestriction(xsd:token xsd:length \"3\"^^xsd:integer)))"
     ));
@@ -260,7 +262,8 @@ fn unsupported_datatypes_and_invalid_literals_are_declined() {
     assert!(declined(
         "SubClassOf(:A DataSomeValuesFrom(:p <http://example.org/t#mine>))"
     ));
-    assert!(declined("DatatypeDefinition(:mine xsd:integer)"));
+    // A definition of a datatype the reasoner cannot evaluate is declined with it.
+    assert!(declined("DatatypeDefinition(:mine xsd:QName)"));
 }
 
 fn some(range: &str) -> String {
@@ -546,9 +549,184 @@ fn where_pellet_is_wrong() {
     // A deviation, not a defect: xsd:token collapses white space, so "a  b" is "a b" and not the
     // string "a  b". Pellet takes the lexical form as it is and finds A satisfiable.
     assert!(repro_unsat("token-value-keeps-its-white-space", "A"));
+    // Signed zeros (deviation, see architecture.md 15.4): `0.0` and `-0.0` are two values here,
+    // ordered `-0.0 < 0.0`. Pellet finds C0 satisfiable for a functional property with both
+    // (it merges them), and finds the double C0 unsatisfiable but the float C1 satisfiable
+    // for two values out of `{0.0, -0.0}`.
+    assert!(repro_unsat("signed-zeros-merge-on-functional", "C0"));
+    assert!(!repro_unsat("double-one-of-zeros-count-as-one", "C0"));
+    assert!(!repro_unsat("double-one-of-zeros-count-as-one", "C1"));
+    // `:v` is defined as the complement of `:u`, a defined datatype too. Pellet expands one level
+    // (`TODO: Handle nesting and cycles`), so "a" is in `:v` there and C0 is satisfiable.
+    assert!(repro_unsat(
+        "nested-datatype-definitions-expand-one-level",
+        "C0"
+    ));
+    // The top data property relates every individual to every literal: not every literal is an
+    // integer, a finite range has only its values, and an infinite one more than one. Pellet
+    // takes it as a plain data property above the others and finds all three satisfiable.
+    assert!(repro_unsat("top-data-property-is-a-plain-role", "C0"));
+    assert!(repro_unsat("top-data-property-is-a-plain-role", "C1"));
+    assert!(repro_unsat("top-data-property-is-a-plain-role", "C2"));
+    // Pellet's `decrement` and `increment` leave an infinity alone, so `maxExclusive INF` includes
+    // INF and `minExclusive -INF` includes -INF; it finds both classes satisfiable.
+    assert!(repro_unsat("floating-exclusive-bound-at-infinity", "C0"));
+    assert!(repro_unsat("floating-exclusive-bound-at-infinity", "C1"));
     // Every individual has the value -2 of d1, so a negative assertion of it is inconsistent;
     // Pellet says consistent.
     assert!(!GoldStandardAdapter::default()
         .is_consistent(&repro("negative-assertion-after-one-of"))
         .unwrap());
+}
+
+#[test]
+fn floats_and_doubles_are_ordered_finite_sets_with_nan() {
+    let range = |ty: &str, facets: &str| {
+        format!("SubClassOf(:A DataSomeValuesFrom(:p DatatypeRestriction({ty} {facets})))")
+    };
+    let sat = |ty: &str, facets: &str| !unsat(&range(ty, facets), "A");
+    // The floats are finite: the next one above 1 is 1.0000001, and nothing is between.
+    let one = "\"1.0\"^^xsd:float";
+    let next = "\"1.0000001\"^^xsd:float";
+    assert!(sat("xsd:float", &format!("xsd:minExclusive {one}")));
+    assert!(unsat(
+        &format!(
+            "SubClassOf(:A DataMinCardinality(3 :p DatatypeRestriction(xsd:float xsd:minInclusive {one} xsd:maxInclusive {next})))"
+        ),
+        "A"
+    ));
+    assert!(!unsat(
+        &format!(
+            "SubClassOf(:A DataMinCardinality(2 :p DatatypeRestriction(xsd:float xsd:minInclusive {one} xsd:maxInclusive {next})))"
+        ),
+        "A"
+    ));
+    // Float and double are different primitives, and different from the numbers.
+    assert!(unsat(
+        "SubClassOf(:A DataSomeValuesFrom(:p DataIntersectionOf(xsd:float xsd:double)))",
+        "A"
+    ));
+    assert!(unsat(
+        "SubClassOf(:A DataSomeValuesFrom(:p DataIntersectionOf(xsd:double xsd:decimal)))",
+        "A"
+    ));
+    // INF is the top, NaN is no number: a facet leaves it out, and nothing is above INF.
+    assert!(!sat("xsd:double", "xsd:minExclusive \"INF\"^^xsd:double"));
+    assert!(!sat("xsd:double", "xsd:minInclusive \"NaN\"^^xsd:double"));
+    assert!(sat("xsd:double", "xsd:minInclusive \"INF\"^^xsd:double"));
+    assert!(unsat(
+        "SubClassOf(:A DataAllValuesFrom(:p DatatypeRestriction(xsd:double xsd:minInclusive \"0\"^^xsd:double))) \
+         SubClassOf(:A DataHasValue(:p \"NaN\"^^xsd:double))",
+        "A"
+    ));
+    // The complement of the numbers is NaN alone, and a literal of that value is one value.
+    assert!(!unsat(
+        "SubClassOf(:A ObjectIntersectionOf(DataSomeValuesFrom(:p DataComplementOf(DatatypeRestriction(xsd:double xsd:minInclusive \"-INF\"^^xsd:double))) DataMaxCardinality(1 :p)))",
+        "A"
+    ));
+    assert!(unsat(
+        "SubClassOf(:A DataMinCardinality(2 :p DataIntersectionOf(xsd:double DataComplementOf(DatatypeRestriction(xsd:double xsd:minInclusive \"-INF\"^^xsd:double)))))",
+        "A"
+    ));
+    assert!(unsat(
+        "SubClassOf(:A DataMinCardinality(2 :p DataOneOf(\"NaN\"^^xsd:double \"NaN\"^^xsd:double)))",
+        "A"
+    ));
+    // Spellings of one value.
+    assert!(unsat(
+        "SubClassOf(:A DataMinCardinality(2 :p DataOneOf(\"1\"^^xsd:double \"1.0E0\"^^xsd:double)))",
+        "A"
+    ));
+    // An invalid literal is declined, as for the other datatypes.
+    assert!(declined(
+        "SubClassOf(:A DataHasValue(:p \"inf\"^^xsd:double))"
+    ));
+}
+
+#[test]
+fn defined_datatypes_are_the_ranges_they_name() {
+    let small = "DatatypeDefinition(:small DatatypeRestriction(xsd:integer \
+                 xsd:minInclusive \"1\"^^xsd:integer xsd:maxInclusive \"5\"^^xsd:integer))";
+    // In any order, and used as a range, a restriction filler and a cardinality filler.
+    assert!(unsat(
+        &format!("{small} DataPropertyRange(:p :small) SubClassOf(:A DataHasValue(:p \"7\"^^xsd:integer))"),
+        "A"
+    ));
+    assert!(!unsat(
+        &format!("{small} DataPropertyRange(:p :small) SubClassOf(:A DataHasValue(:p \"3\"^^xsd:integer))"),
+        "A"
+    ));
+    assert!(!unsat(
+        &format!("{small} SubClassOf(:A DataMinCardinality(5 :p :small))"),
+        "A"
+    ));
+    assert!(unsat(
+        &format!("{small} SubClassOf(:A DataMinCardinality(6 :p :small))"),
+        "A"
+    ));
+    assert!(unsat(
+        "DatatypeDefinition(:a :b) DatatypeDefinition(:b DataIntersectionOf(xsd:integer xsd:string)) \
+         SubClassOf(:A DataSomeValuesFrom(:p :a))",
+        "A"
+    ));
+    // A cycle, or a redefinition of a built-in datatype, is declined.
+    assert!(declined(
+        "DatatypeDefinition(:a :b) DatatypeDefinition(:b :a) SubClassOf(:A DataSomeValuesFrom(:p :a))"
+    ));
+    assert!(declined(
+        "DatatypeDefinition(xsd:integer xsd:string) SubClassOf(:A DataSomeValuesFrom(:p xsd:integer))"
+    ));
+}
+
+#[test]
+fn the_top_data_property_relates_everything_to_every_literal() {
+    let top = "<http://www.w3.org/2002/07/owl#topDataProperty>";
+    let a = |ce: &str| unsat(&format!("SubClassOf(:A {ce})"), "A");
+    // Some value of any non-empty range exists; none of an empty one.
+    assert!(!a(&format!("DataSomeValuesFrom({top} xsd:integer)")));
+    assert!(a(&format!(
+        "DataSomeValuesFrom({top} DataIntersectionOf(xsd:integer xsd:string))"
+    )));
+    // Every literal is in the range of `all` only if the range is every literal.
+    assert!(a(&format!("DataAllValuesFrom({top} xsd:integer)")));
+    assert!(!a(&format!("DataAllValuesFrom({top} rdfs:Literal)")));
+    assert!(!a(&format!(
+        "DataAllValuesFrom({top} DataUnionOf(xsd:integer DataComplementOf(xsd:integer)))"
+    )));
+    // Counting: a finite range has that many values, any other infinitely many.
+    let two = "DataOneOf(\"a\" \"b\")";
+    assert!(!a(&format!("DataMinCardinality(2 {top} {two})")));
+    assert!(a(&format!("DataMinCardinality(3 {top} {two})")));
+    assert!(!a(&format!("DataMaxCardinality(2 {top} {two})")));
+    assert!(a(&format!("DataMaxCardinality(1 {top} {two})")));
+    assert!(a(&format!("DataMaxCardinality(5 {top} xsd:integer)")));
+    assert!(!a(&format!("DataExactCardinality(2 {top} {two})")));
+    assert!(a(&format!("DataExactCardinality(1 {top} {two})")));
+    assert!(!a(&format!("DataHasValue({top} \"a\")")));
+    // Axioms: the domain holds of everything; a range short of a literal, a functional top and
+    // a negative assertion make the ontology inconsistent; assertions add nothing.
+    assert!(unsat(
+        &format!("DataPropertyDomain({top} :B) SubClassOf(:A ObjectComplementOf(:B))"),
+        "A"
+    ));
+    assert!(consistent(&format!(
+        "DataPropertyRange({top} rdfs:Literal)"
+    )));
+    assert!(!consistent(&format!(
+        "DataPropertyRange({top} xsd:integer)"
+    )));
+    assert!(!consistent(&format!("FunctionalDataProperty({top})")));
+    assert!(consistent(&format!(
+        "DataPropertyAssertion({top} :i \"a\")"
+    )));
+    assert!(!consistent(&format!(
+        "NegativeDataPropertyAssertion({top} :i \"a\")"
+    )));
+    // Below another property it would make that one the top property too: declined.
+    assert!(declined(&format!("SubDataPropertyOf({top} :p)")));
+    // Below the top property is always so.
+    assert!(!unsat(
+        &format!("SubDataPropertyOf(:p {top}) SubClassOf(:A DataSomeValuesFrom(:p xsd:integer))"),
+        "A"
+    ));
 }

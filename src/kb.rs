@@ -95,9 +95,11 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// the EL classifier can ignore them (Pellet sends any data property to the tableau, which
     /// gives the same answers more slowly).
     pub has_data_restrictions: bool,
-    /// Whether some term is a data range beyond `rdfs:Literal`, or a data assertion is made.
-    /// The concept caches ignore datatypes, so they are off then.
-    pub has_data_ranges: bool,
+    /// Whether `owl:topObjectProperty` is used other than as a super-property: in a class
+    /// expression, a domain, a range, a characteristic or as a sub-property. Its edges are
+    /// implicit (every node is a top-neighbour of every other), which the concept caches do not
+    /// cover, so they are off then. Only as a super-property it never matters.
+    pub top_in_use: bool,
     /// The options of the run, with its clock and counters. [`Options::caching`] says whether
     /// satisfiability and subsumption tests use the concept caches and pseudo-models (Pellet
     /// `USE_CACHING` and `USE_ADVANCED_CACHING`). They change no satisfiability answer, only
@@ -153,7 +155,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             declared_data_roles: BTreeSet::new(),
             datatypes: DatatypeReasoner::new(),
             has_data_restrictions: false,
-            has_data_ranges: false,
+            top_in_use: false,
             control: Control::default(),
             classes: Interner::default(),
             roles: Interner::default(),
@@ -448,15 +450,13 @@ impl<A: ForIRI> KnowledgeBase<A> {
         }
     }
 
-    /// Whether the caches may be used, once the KB is prepared. Not with nominals (the models
-    /// ignore them; Pellet's `checkNominalEdges` is not ported), and not with `owl:topObjectProperty`: `all(top, C)` reaches nodes a cached
-    /// answer was not made for (Pellet's caches go wrong there, with `Caching inconsistent
-    /// results` errors and timeouts on random ontologies with the top role).
+    /// Whether the caches may be used. Not with nominals (the models ignore them; Pellet's
+    /// `checkNominalEdges` is not ported), and not when `owl:topObjectProperty` is used in an
+    /// axiom beyond being a super-property: `all(top, C)` reaches nodes a cached answer was not
+    /// made for (Pellet's caches go wrong there, with `Caching inconsistent results` errors and
+    /// timeouts on random ontologies with the top role).
     fn caches_usable(&self) -> bool {
-        self.control.options().caching
-            && !self.has_nominal_expressions
-            && !self.has_data_ranges
-            && self.prepared.as_ref().is_some_and(|p| !p.roles.has_top())
+        self.control.options().caching && !self.has_nominal_expressions && !self.top_in_use
     }
 
     /// Does `Top` unfold to anything (general axioms left after absorption)? The KB must be

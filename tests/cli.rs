@@ -12,7 +12,7 @@ const EL: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.or
 const NON_EL: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
                       SubClassOf(:A ObjectUnionOf(:B :C)))\n";
 const DATA_RANGE: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
-                          SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#float>)))\n";
+                          SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#QName>)))\n";
 const INCONSISTENT: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
                             SubClassOf(<http://www.w3.org/2002/07/owl#Thing> <http://www.w3.org/2002/07/owl#Nothing>))\n";
 

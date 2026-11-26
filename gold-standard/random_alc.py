@@ -25,6 +25,8 @@ With `shoiq` (TASK-19) `shiqf` also gets nominals and individuals i0..i2: Object
 ObjectHasValue in class expressions, and ClassAssertion, ObjectPropertyAssertion, SameIndividual and
 DifferentIndividuals axioms; files shoiq-NNN. The cross-check then compares consistency and the
 unsatisfiable classes of the whole ontology, ABox included.
+With `dataf` (TASK-158) the `data` mode uses xsd:float and xsd:double ranges and literals instead of the
+numbers (NaN, INF, signed zeros, small values and facets over them); files dataf-NNN.
 With `data` (TASK-70) the `func` mode also has the data properties d0 and d1 and individuals i0..i2:
 DataSomeValuesFrom, DataAllValuesFrom, DataHasValue and data cardinalities over data ranges (integers,
 decimals, bytes, facet restrictions, DataOneOf and the Boolean
@@ -48,13 +50,14 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf"), mode
 nom = mode == "shoiq"
 shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq")
 top = mode == "top"
-data = mode == "data"
-card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data")
-func = mode in ("func", "shiqf", "shoiq", "data")
+data = mode in ("data", "dataf")
+floats = mode == "dataf"
+card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf")
+func = mode in ("func", "shiqf", "shoiq", "data", "dataf")
 sroiq = mode == "sroiq"
 nroles = 3 if sroiq else 2
 os.makedirs(out, exist_ok=True)
@@ -136,6 +139,14 @@ XSD = "http://www.w3.org/2001/XMLSchema#"
 NAMED_RANGES = ["xsd:integer", "xsd:integer", "xsd:decimal", "xsd:byte", "xsd:nonNegativeInteger"]
 
 
+FLOAT_TYPES = ["xsd:float", "xsd:double"]
+FLOAT_VALUES = ["0.0", "-0.0", "1.0", "-1.5", "2.5", "NaN", "INF", "-INF", "1e-45", "3.4e38"]
+
+
+def float_literal(ty=None):
+    return '"%s"^^%s' % (rng.choice(FLOAT_VALUES), ty or rng.choice(FLOAT_TYPES))
+
+
 def dprop():
     return ":d%d" % rng.randrange(2)
 
@@ -147,6 +158,8 @@ def number_literal(decimal=False):
 
 
 def dliteral():
+    if floats:
+        return float_literal() if rng.randrange(6) else '"a"'
     k = rng.randrange(8)
     if k < 6:
         return number_literal(True)
@@ -157,6 +170,17 @@ def dliteral():
 
 def drange(depth):
     k = rng.randrange(9 if depth else 5)
+    if floats and k in (0, 1, 2, 8):
+        return rng.choice(FLOAT_TYPES)
+    if floats and k == 3:
+        base = rng.choice(FLOAT_TYPES)
+        facets = rng.sample(["xsd:minInclusive", "xsd:minExclusive", "xsd:maxInclusive", "xsd:maxExclusive"],
+                            rng.randrange(1, 3))
+        return "DatatypeRestriction(%s %s)" % (base, " ".join(
+            "%s %s" % (f, float_literal(base)) for f in facets))
+    if floats and k == 4:
+        n = rng.randrange(1, 4)
+        return "DataOneOf(%s)" % " ".join(sorted(set(float_literal() for _ in range(n))))
     if k < 3:
         return rng.choice(NAMED_RANGES)
     if k == 3:

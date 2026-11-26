@@ -533,7 +533,7 @@ mod tests {
         );
         assert_eq!(r.is_consistent(&clash), Ok(false));
         let d = parse_ofn(
-            "SubClassOf(:A DataSomeValuesFrom(:p <http://www.w3.org/2001/XMLSchema#float>))",
+            "SubClassOf(:A DataSomeValuesFrom(:p <http://www.w3.org/2001/XMLSchema#QName>))",
         );
         assert!(r.is_consistent(&d).is_err());
     }
@@ -609,8 +609,8 @@ mod tests {
 
     #[test]
     fn pellet_declines_what_neither_classifier_handles() {
-        // a datatype the datatype reasoner does not have
-        let body = "SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#float>))";
+        // a datatype the datatype reasoner does not have (QName)
+        let body = "SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#QName>))";
         assert!(pellet(body).is_err(), "{body}");
     }
 

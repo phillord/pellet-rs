@@ -1,0 +1,12 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:C0))
+Declaration(Class(:C1))
+Declaration(Class(:C2))
+Declaration(DataProperty(:d0))
+SubClassOf(:C0 DataAllValuesFrom(owl:topDataProperty xsd:integer))
+SubClassOf(:C1 DataMaxCardinality(1 owl:topDataProperty xsd:integer))
+SubClassOf(:C2 DataMinCardinality(3 owl:topDataProperty DataOneOf("a" "b")))
+)
