@@ -208,6 +208,7 @@ fn has_inverse(axiom: &RoleAxiom) -> bool {
         | RoleAxiom::Asymmetric(r)
         | RoleAxiom::Functional(r) => r.is_inverse(),
         RoleAxiom::Domain { role, .. } | RoleAxiom::Range { role, .. } => role.is_inverse(),
+        RoleAxiom::Ignored => false,
     }
 }
 
@@ -250,30 +251,6 @@ fn user_roles<A: ForIRI>(kb: &KnowledgeBase<A>) -> Vec<RoleId> {
         .map(|(id, _)| id)
         .filter(|id| !built_in.contains(&Some(*id)))
         .collect()
-}
-
-/// The roles Pellet forces to be simple: those of number restrictions, `ObjectHasSelf` and
-/// functional, inverse-functional, irreflexive, asymmetric and disjoint role axioms, and
-/// their sub-roles. Pellet's loader drops the transitivity and chain axioms of such a role
-/// (`PelletVisitor.verify`, `RBox.ignoreTransitivity`), so they set no flags.
-fn force_simple<A: ForIRI>(kb: &KnowledgeBase<A>, roles: &RoleBox) -> BTreeSet<RoleId> {
-    let mut forced: BTreeSet<RoleId> = kb.terms.restricted_roles().collect();
-    for axiom in kb.rbox.iter() {
-        match axiom {
-            RoleAxiom::Functional(r) | RoleAxiom::Irreflexive(r) | RoleAxiom::Asymmetric(r) => {
-                forced.insert(r.role());
-            }
-            RoleAxiom::Disjoint(r, s) => forced.extend([r.role(), s.role()]),
-            _ => {}
-        }
-    }
-    forced.retain(|r| !kb.data_roles.contains(r));
-    let subs: Vec<RoleId> = forced
-        .iter()
-        .flat_map(|&r| roles.sub_roles(RoleExpr::Named(r)).iter().map(|s| s.role()))
-        .collect();
-    forced.extend(subs);
-    forced
 }
 
 /// Check the role axioms and collect the role flags. `roles` is the prepared
@@ -596,7 +573,6 @@ pub fn dl_expressivity<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Expressivity {
         .chain([kb.terms.top()])
         .collect();
     let user_roles = user_roles(kb);
-    let forced_simple = force_simple(kb, &kb.prepared.as_ref().expect("prepared").roles);
     let bottom = kb.role_named(BOTTOM_OBJECT_PROPERTY);
     let prepared = kb.prepared.as_ref().expect("prepared");
     let roles = &prepared.roles;
@@ -646,10 +622,9 @@ pub fn dl_expressivity<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Expressivity {
                     ex.functionality = true;
                 }
             }
-            if !forced_simple.contains(&id) {
-                ex.transitivity |= roles.is_transitive(r);
-                ex.complex_sub_roles |= roles.has_complex_sub_role(r);
-            }
+            // The prepared roles have lost the transitivity and chains of a forced-simple role.
+            ex.transitivity |= roles.is_transitive(r);
+            ex.complex_sub_roles |= roles.has_complex_sub_role(r);
             ex.reflexivity |= roles.is_reflexive(r);
             ex.irreflexivity |= roles.is_irreflexive(r);
             ex.asymmetry |= roles.is_asymmetric(r);

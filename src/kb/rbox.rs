@@ -49,6 +49,9 @@ pub enum RoleAxiom {
         role: RoleExpr,
         class: TermId,
     },
+    /// An axiom Pellet ignores (a transitivity or chain axiom of a role forced simple), kept in
+    /// place so the ids of the other axioms, which are positions, do not change.
+    Ignored,
 }
 
 /// The asserted role axioms, in load order.
@@ -210,6 +213,7 @@ impl RoleBox {
                 RoleAxiom::Range { role, class } => {
                     asserted_domains[index(role.inverse())].push(*class)
                 }
+                RoleAxiom::Ignored => {}
             }
         }
 

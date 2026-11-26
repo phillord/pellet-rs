@@ -285,7 +285,59 @@ impl<A: ForIRI> KnowledgeBase<A> {
             let class = self.terms.bottom();
             axioms.add(RoleAxiom::Range { role, class });
         }
-        axioms
+        self.without_forced_simple_chains(axioms)
+    }
+
+    /// `axioms` with the transitivity and chain axioms of a role Pellet forces to be simple
+    /// replaced by [`RoleAxiom::Ignored`], so the ids of the others hold
+    /// (`PelletVisitor.verify`, `RBox.ignoreTransitivity`, which warns "Ignoring transitivity
+    /// and/or complex subproperty axioms"): see [`Self::forced_simple_roles`].
+    fn without_forced_simple_chains(&self, axioms: RoleAxioms) -> RoleAxioms {
+        let is_chain =
+            |a: &RoleAxiom| matches!(a, RoleAxiom::Transitive(_) | RoleAxiom::SubRoleChain { .. });
+        if !axioms.iter().any(is_chain) {
+            return axioms;
+        }
+        let forced = self.forced_simple_roles(&axioms);
+        let mut kept = RoleAxioms::default();
+        for a in axioms.iter() {
+            let dropped = match a {
+                RoleAxiom::Transitive(r) => forced.contains(&r.role()),
+                RoleAxiom::SubRoleChain { sup, .. } => forced.contains(&sup.role()),
+                _ => false,
+            };
+            kept.add(if dropped {
+                RoleAxiom::Ignored
+            } else {
+                a.clone()
+            });
+        }
+        kept
+    }
+
+    /// The object roles Pellet forces to be simple: those of number restrictions and
+    /// `ObjectHasSelf` and of functional, inverse-functional, irreflexive, asymmetric and disjoint
+    /// axioms (`PelletVisitor.addSimpleProperty`), and every sub-role of one
+    /// (`RBox.prepare`, second pass). `axioms` gives the sub-role hierarchy.
+    pub fn forced_simple_roles(&self, axioms: &RoleAxioms) -> BTreeSet<RoleId> {
+        let mut forced: BTreeSet<RoleId> = self.terms.restricted_roles().collect();
+        for axiom in axioms.iter() {
+            match axiom {
+                RoleAxiom::Functional(r) | RoleAxiom::Irreflexive(r) | RoleAxiom::Asymmetric(r) => {
+                    forced.insert(r.role());
+                }
+                RoleAxiom::Disjoint(r, s) => forced.extend([r.role(), s.role()]),
+                _ => {}
+            }
+        }
+        forced.retain(|r| !self.data_roles.contains(r));
+        let roles = RoleBox::prepare(axioms, self.role_count());
+        let subs: Vec<RoleId> = forced
+            .iter()
+            .flat_map(|&r| roles.sub_roles(RoleExpr::Named(r)).iter().map(|s| s.role()))
+            .collect();
+        forced.extend(subs);
+        forced
     }
 
     /// The unfolding TBox and role box for the axioms as they stand, built once and reused until

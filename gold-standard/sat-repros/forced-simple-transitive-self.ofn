@@ -1,0 +1,13 @@
+Prefix(:=<http://example.org/t141#>)
+Ontology(<http://example.org/t141>
+Declaration(Class(:A))
+Declaration(Class(:B))
+Declaration(Class(:D))
+Declaration(ObjectProperty(:r))
+Declaration(ObjectProperty(:s))
+Declaration(ObjectProperty(:t))
+TransitiveObjectProperty(:r)
+SubClassOf(:D ObjectHasSelf(:r))
+SubClassOf(:A ObjectSomeValuesFrom(:r ObjectSomeValuesFrom(:r :B)))
+SubClassOf(:A ObjectAllValuesFrom(:r ObjectComplementOf(:B)))
+)

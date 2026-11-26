@@ -1,0 +1,13 @@
+Prefix(:=<http://example.org/t141#>)
+Ontology(<http://example.org/t141>
+Declaration(Class(:A))
+Declaration(Class(:B))
+Declaration(Class(:D))
+Declaration(ObjectProperty(:r))
+Declaration(ObjectProperty(:s))
+Declaration(ObjectProperty(:t))
+SubObjectPropertyOf(ObjectPropertyChain(:s :t) :r)
+IrreflexiveObjectProperty(:r)
+SubClassOf(:A ObjectSomeValuesFrom(:s ObjectSomeValuesFrom(:t :B)))
+SubClassOf(:A ObjectAllValuesFrom(:r ObjectComplementOf(:B)))
+)

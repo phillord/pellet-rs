@@ -141,3 +141,51 @@ fn el_existential_over_a_filler_rewritten_by_a_range() {
     assert!(hierarchy.is_subclass_of(&class("A"), &class("D")));
     assert!(!hierarchy.is_subclass_of(&class("D"), &class("A")));
 }
+
+/// TASK-141. Pellet forces a role to be simple when it is in a number restriction or `Self`, or
+/// functional, inverse-functional, irreflexive, asymmetric or disjoint, and so is each of its
+/// sub-roles; it then ignores the transitivity and chains of that role (the warning "Ignoring
+/// transitivity and/or complex subproperty axioms"). In each file `A` is unsatisfiable only if
+/// `r` is transitive (or `s o t` is a sub-role chain of `r`). The answers are Pellet's
+/// (`gold-standard/sat_crosscheck.sh`).
+#[test]
+fn a_forced_simple_role_loses_its_transitivity_and_chains() {
+    for what in [
+        "transitive-card",
+        "transitive-card-q",
+        "transitive-self",
+        "transitive-functional",
+        "transitive-invfunctional",
+        "transitive-irreflexive",
+        "transitive-asymmetric",
+        "transitive-disjoint",
+        // `r` is below a functional role, so forced simple
+        "transitive-superrole-forced",
+        "transitive-forced-subrole-of-plain",
+        "chain-card",
+        "chain-self",
+        "chain-functional",
+        "chain-irreflexive",
+        "chain-asymmetric",
+        "chain-disjoint",
+        "chain-subrole-forced",
+    ] {
+        let file = format!("forced-simple-{what}.ofn");
+        assert!(unsat_classes(&file).is_empty(), "{file}");
+    }
+}
+
+/// TASK-141. The same roles when only a sub-role (not `r` itself) is forced simple, and with no
+/// forcing at all: `r` keeps its transitivity or chain, so `A` is unsatisfiable (as in Pellet).
+#[test]
+fn a_role_keeps_its_transitivity_unless_it_is_forced_simple() {
+    for what in [
+        "transitive",
+        "transitive-subrole-forced",
+        "chain-plain",
+        "chain-over-forced-sub",
+    ] {
+        let file = format!("forced-simple-{what}.ofn");
+        assert_eq!(unsat_classes(&file), ["A"], "{file}");
+    }
+}
