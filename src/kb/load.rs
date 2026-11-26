@@ -14,7 +14,7 @@ use horned_owl::model::{
     AnnotatedComponent, Atom as SwrlAtom, ClassExpression, Component, ComponentKind, DataProperty,
     DataRange, DeclareClass, DeclareDataProperty, DeclareNamedIndividual, DeclareObjectProperty,
     ForIRI, IArgument, Individual, Kinded, Literal as OwlLiteral, ObjectPropertyExpression,
-    Ontology, SubObjectPropertyExpression, IRI,
+    Ontology, PropertyExpression, SubObjectPropertyExpression, IRI,
 };
 
 use std::collections::HashSet;
@@ -48,7 +48,6 @@ pub enum Coverage {
 pub fn coverage(kind: ComponentKind) -> Coverage {
     use ComponentKind::*;
     use Coverage::*;
-    const ABOX: &str = "individual axioms beyond EL wait for the DL phase";
     const DATA: &str = "defined datatypes are not loaded yet";
     match kind {
         DeclareClass
@@ -106,7 +105,7 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         | DataPropertyAssertion
         | NegativeDataPropertyAssertion => Loaded,
 
-        NegativeObjectPropertyAssertion | HasKey => Deferred(ABOX),
+        NegativeObjectPropertyAssertion | HasKey => Loaded,
 
         DatatypeDefinition => Deferred(DATA),
     }
@@ -269,6 +268,7 @@ impl<A: ForIRI> Loader<A> {
                     Err(why) => self.warn(kind, format!("axiom skipped: {why}")),
                 }
             }
+            Component::SubAnnotationPropertyOf(_) => self.kb.has_annotation_hierarchy = true,
             Component::DeclareNamedIndividual(DeclareNamedIndividual(i)) => {
                 self.kb.individual(&Individual::Named(i.clone()));
             }
@@ -396,13 +396,29 @@ impl<A: ForIRI> Loader<A> {
             Component::ObjectPropertyDomain(ax) => {
                 let role = self.role_expr(&ax.ope);
                 if let Some(ts) = self.terms(kind, [&ax.ce]) {
-                    self.kb.rbox.add(RoleAxiom::Domain { role, class: ts[0] });
+                    // The domain of `r-` is the range of `r` (as in Pellet's `RBox`), so no
+                    // inverse role carries a domain or range and the EL gate accepts it.
+                    self.kb.rbox.add(if role.is_inverse() {
+                        RoleAxiom::Range {
+                            role: role.inverse(),
+                            class: ts[0],
+                        }
+                    } else {
+                        RoleAxiom::Domain { role, class: ts[0] }
+                    });
                 }
             }
             Component::ObjectPropertyRange(ax) => {
                 let role = self.role_expr(&ax.ope);
                 if let Some(ts) = self.terms(kind, [&ax.ce]) {
-                    self.kb.rbox.add(RoleAxiom::Range { role, class: ts[0] });
+                    self.kb.rbox.add(if role.is_inverse() {
+                        RoleAxiom::Domain {
+                            role: role.inverse(),
+                            class: ts[0],
+                        }
+                    } else {
+                        RoleAxiom::Range { role, class: ts[0] }
+                    });
                 }
             }
             Component::ClassAssertion(ax) => {
@@ -432,6 +448,16 @@ impl<A: ForIRI> Loader<A> {
                 }
             }
             Component::Rule(rule) => self.rule(&rule.head, &rule.body),
+            // `s : not(some(r, {o}))`, as Pellet's `addNegatedPropertyValue` adds it.
+            Component::NegativeObjectPropertyAssertion(ax) => {
+                let role = self.role_expr(&ax.ope);
+                let individual = self.kb.individual(&ax.from);
+                let value = self.nominal(&ax.to);
+                let has = self.kb.terms.some(role, value);
+                let class = self.kb.terms.not(has);
+                self.kb.abox.add(Assertion::Class { individual, class });
+            }
+            Component::HasKey(ax) => self.has_key(&ax.ce, &ax.vpe),
             _ => match coverage(kind) {
                 Coverage::Deferred(why) => self.warn(kind, format!("not loaded: {why}")),
                 Coverage::Ignored(_) => {}
@@ -456,6 +482,50 @@ impl<A: ForIRI> Loader<A> {
             head,
             vars: vars.len(),
         });
+        self.add_rule(rule);
+    }
+
+    /// `HasKey(C p1 .. pn)` as Pellet's `KnowledgeBase.addKey` makes it: the DL-safe rule
+    /// `C(x), C(y), p1(x, z1), p1(y, z1), .. -> sameAs(x, y)`, so keys apply to named
+    /// individuals only. A data property in the key needs data atoms, so the rule is declined.
+    fn has_key(&mut self, ce: &ClassExpression<A>, properties: &[PropertyExpression<A>]) {
+        let rule = self.class_expression(ce).and_then(|class| {
+            let (x, y) = (Arg::Var(0), Arg::Var(1));
+            let mut body = Vec::new();
+            for (i, property) in properties.iter().enumerate() {
+                let z = Arg::Var(2 + i);
+                match property {
+                    PropertyExpression::ObjectPropertyExpression(ope) => {
+                        let role = self.role_expr(ope);
+                        body.push(Atom::Role {
+                            role,
+                            from: x,
+                            to: z,
+                        });
+                        body.push(Atom::Role {
+                            role,
+                            from: y,
+                            to: z,
+                        });
+                    }
+                    PropertyExpression::DataProperty(_) => {
+                        return Err("a data property in a key needs data atoms in rules".into())
+                    }
+                    PropertyExpression::AnnotationProperty(_) => {}
+                }
+            }
+            body.push(Atom::Class { class, arg: x });
+            body.push(Atom::Class { class, arg: y });
+            Ok(Rule {
+                body,
+                head: vec![Atom::Same(x, y)],
+                vars: 2 + properties.len(),
+            })
+        });
+        self.add_rule(rule);
+    }
+
+    fn add_rule(&mut self, rule: Result<Rule, String>) {
         match rule {
             Ok(rule) => match explain_not_usable(&rule) {
                 None => self.kb.rules.add(rule),
@@ -837,13 +907,13 @@ mod tests {
     use crate::kb::rbox::RoleAxiom;
     use crate::terms::Term;
     use horned_owl::model::{
-        ArcStr, AsymmetricObjectProperty, Build, ClassAssertion, DataProperty,
+        ArcStr, AsymmetricObjectProperty, Build, ClassAssertion, DataProperty, DatatypeDefinition,
         DeclareAnnotationProperty, DifferentIndividuals, DisjointClasses, DisjointObjectProperties,
         DisjointUnion, EquivalentClasses, EquivalentObjectProperties, FunctionalObjectProperty,
         InverseFunctionalObjectProperty, InverseObjectProperties, IrreflexiveObjectProperty,
-        Literal, MutableOntology, NegativeObjectPropertyAssertion, ObjectPropertyAssertion,
-        ObjectPropertyDomain, ObjectPropertyRange, ReflexiveObjectProperty, SameIndividual,
-        SubClassOf, SubObjectPropertyOf, SymmetricObjectProperty, TransitiveObjectProperty,
+        Literal, MutableOntology, ObjectPropertyAssertion, ObjectPropertyDomain,
+        ObjectPropertyRange, ReflexiveObjectProperty, SameIndividual, SubClassOf,
+        SubObjectPropertyOf, SymmetricObjectProperty, TransitiveObjectProperty,
     };
     use horned_owl::ontology::set::SetOntology;
 
@@ -1115,11 +1185,9 @@ mod tests {
     fn deferred_components_warn_and_annotations_do_not() {
         let b = b();
         let mut o = Onto::default();
-        let r = ObjectPropertyExpression::ObjectProperty(b.object_property("http://e.org/r"));
-        o.insert(NegativeObjectPropertyAssertion {
-            ope: r.clone(),
-            from: Individual::Named(b.named_individual("http://e.org/a")),
-            to: Individual::Named(b.named_individual("http://e.org/b")),
+        o.insert(DatatypeDefinition {
+            kind: b.datatype("http://e.org/d"),
+            range: DataRange::Datatype(b.datatype("http://www.w3.org/2001/XMLSchema#string")),
         });
         o.insert(InverseObjectProperties(
             b.object_property("http://e.org/r"),
@@ -1131,7 +1199,7 @@ mod tests {
         let l = load(&o);
         let mut kinds: Vec<_> = l.warnings.iter().map(|w| w.kind).collect();
         kinds.sort();
-        assert_eq!(kinds, vec![ComponentKind::NegativeObjectPropertyAssertion]);
+        assert_eq!(kinds, vec![ComponentKind::DatatypeDefinition]);
         assert!(l
             .warnings
             .iter()
@@ -1406,21 +1474,12 @@ mod tests {
             .iter()
             .filter(|&&k| coverage(k) == Coverage::Loaded)
             .collect();
-        assert_eq!(loaded.len(), 34);
+        assert_eq!(loaded.len(), 36);
         let ignored = kinds
             .iter()
             .filter(|&&k| matches!(coverage(k), Coverage::Ignored(_)))
             .count();
         assert_eq!(ignored, 10);
-        // Non-EL role and ABox axioms are deferred, never loaded or ignored.
-        assert!(matches!(
-            coverage(ComponentKind::NegativeObjectPropertyAssertion),
-            Coverage::Deferred(_)
-        ));
-        assert!(matches!(
-            coverage(ComponentKind::HasKey),
-            Coverage::Deferred(_)
-        ));
         // Datatype definitions are not loaded yet.
         assert!(matches!(
             coverage(ComponentKind::DatatypeDefinition),

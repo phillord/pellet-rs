@@ -215,8 +215,9 @@ fn component_kinds_are_not_lost() {
 
 #[test]
 fn an_axiom_not_loaded_yet_does_not_spoil_other_explanations() {
-    // HasKey is not loaded (Coverage::Deferred): the justification of A < B is found anyway.
-    let o = parse("SubClassOf(:A :B) HasKey(:K (:p) ())");
+    // A datatype definition is not loaded (Coverage::Deferred): the justification of A < B is found anyway.
+    let o =
+        parse("SubClassOf(:A :B) DatatypeDefinition(:D <http://www.w3.org/2001/XMLSchema#string>)");
     let j = explain(&o, &sub("A", "B"), Options::default())
         .unwrap()
         .unwrap();
@@ -224,7 +225,7 @@ fn an_axiom_not_loaded_yet_does_not_spoil_other_explanations() {
     let all = explain_all(&o, &sub("A", "B"), None, Options::default()).unwrap();
     assert_eq!(all.justifications.len(), 1);
     assert!(all.incomplete);
-    // Nothing found: the key might be needed, so the answer is not "not entailed".
+    // Nothing found: the definition might be needed, so the answer is not "not entailed".
     assert!(explain(&o, &sub("A", "Z"), Options::default()).is_err());
     assert!(explain_all(&o, &sub("A", "Z"), None, Options::default()).is_err());
     // Without such an axiom the same question has the answer None, and the result is complete.

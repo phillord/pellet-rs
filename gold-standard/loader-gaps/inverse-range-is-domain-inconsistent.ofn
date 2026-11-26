@@ -1,0 +1,6 @@
+Prefix(:=<http://example.org/swrl#>)
+Ontology(<http://example.org/swrl>
+ObjectPropertyRange(ObjectInverseOf(:r) :A)
+ObjectPropertyAssertion(:r :a :b)
+ClassAssertion(ObjectComplementOf(:A) :a)
+)

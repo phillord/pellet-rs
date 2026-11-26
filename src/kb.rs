@@ -73,6 +73,9 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// Whether a class expression (not an assertion) mentions an individual,
     /// as `ObjectOneOf` or `ObjectHasValue` do. Neither is EL.
     pub has_nominal_expressions: bool,
+    /// The ontology has a `SubAnnotationPropertyOf`. Pellet adds it to the role hierarchy, which
+    /// shows only in the expressivity (`H`); the reasoning ignores it.
+    pub has_annotation_hierarchy: bool,
     /// The roles that stand for data properties (loaded as roles over unconstrained literals).
     /// Only the expressivity checker tells them from object roles.
     pub data_roles: BTreeSet<RoleId>,
@@ -140,6 +143,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             abox: Assertions::default(),
             rules: Rules::default(),
             has_nominal_expressions: false,
+            has_annotation_hierarchy: false,
             data_roles: BTreeSet::new(),
             declared_data_roles: BTreeSet::new(),
             datatypes: DatatypeReasoner::new(),
@@ -218,6 +222,14 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// Is `r` a data property: declared as one, or used as one by an axiom?
     pub fn is_data_role(&self, r: RoleId) -> bool {
         self.data_roles.contains(&r) || self.declared_data_roles.contains(&r)
+    }
+
+    /// The data properties: those an axiom uses as one and those only declared.
+    pub fn all_data_roles(&self) -> BTreeSet<RoleId> {
+        self.data_roles
+            .union(&self.declared_data_roles)
+            .copied()
+            .collect()
     }
 
     /// The named role with this IRI, if the ontology mentions it.

@@ -1,5 +1,6 @@
 //! DL-safe SWRL rules (TASK-33): the ontologies in `gold-standard/swrl/` and
-//! `gold-standard/swrl-repros/` are named `<case>-consistent|inconsistent|declined.ofn` after
+//! `gold-standard/swrl-repros/` (and `gold-standard/loader-gaps/`: HasKey, negative property
+//! assertions, inverse domains and ranges, TASK-142) are named `<case>-consistent|inconsistent|declined.ofn` after
 //! what they must give. The first directory agrees with Pellet except for the declined ones
 //! (skipped by `examples/sat_dump.rs`, and Pellet ignores their rules): compare with
 //! `gold-standard/sat_crosscheck.sh gold-standard/swrl`. In the second Pellet answers differently
@@ -34,7 +35,7 @@ fn parse_body(body: &str) -> Ontology {
 
 #[test]
 fn rule_ontologies_give_the_expected_consistency() {
-    let mut files: Vec<_> = ["swrl", "swrl-repros"]
+    let mut files: Vec<_> = ["swrl", "swrl-repros", "loader-gaps"]
         .into_iter()
         .flat_map(|d| std::fs::read_dir(dir(d)).unwrap())
         .map(|e| e.unwrap().path())

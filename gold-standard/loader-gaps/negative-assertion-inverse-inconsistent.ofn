@@ -1,0 +1,5 @@
+Prefix(:=<http://example.org/swrl#>)
+Ontology(<http://example.org/swrl>
+NegativeObjectPropertyAssertion(ObjectInverseOf(:r) :a :b)
+ObjectPropertyAssertion(:r :b :a)
+)

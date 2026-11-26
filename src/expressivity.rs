@@ -20,13 +20,14 @@
 //!   `functionality`);
 //! - `ObjectHasSelf` sets `reflexivity` and `irreflexivity`.
 //!
-//! What the loader does not carry yet (individual data properties apart from `rdfs:Literal`
-//! ranges, datatypes, `HasKey`, data ranges) cannot set `datatype`, `user_defined_datatype`,
-//! `keys`; those flags exist and the visitor handles the terms that would set them, but they
-//! stay false until TASK-70 loads data ranges. Data properties that are loaded (functional,
-//! cardinalities over `rdfs:Literal`) are told from object roles by [`KnowledgeBase::data_roles`],
-//! so they set the `_d` flags. A declared data property nothing else mentions is not loaded,
-//! so it does not set `datatype` as it does in Pellet.
+//! More Pellet quirks that show in the name:
+//! - a data property, even one only declared, sets `datatype` (told from object roles by
+//!   [`KnowledgeBase::all_data_roles`]); [`expressivity`] then calls the ontology non-EL, while the
+//!   EL gate ([`el_expressivity`]) still accepts it, see there;
+//! - a `SubAnnotationPropertyOf` is a role hierarchy (`H`);
+//! - `owl:bottomDataProperty` is no role;
+//! - `keys` is set only by an inverse-functional data role, which OWL 2 has no axiom for, so
+//!   never here: `HasKey` is a rule, which the checker does not see.
 
 use std::collections::BTreeSet;
 use std::collections::HashSet;
@@ -34,7 +35,7 @@ use std::fmt;
 
 use crate::kb::abox::Assertion;
 use crate::kb::rbox::{RoleAxiom, RoleBox};
-use crate::kb::{KnowledgeBase, BOTTOM_OBJECT_PROPERTY, TOP_OBJECT_PROPERTY};
+use crate::kb::{KnowledgeBase, BOTTOM_DATA_PROPERTY, BOTTOM_OBJECT_PROPERTY, TOP_OBJECT_PROPERTY};
 use crate::tbox::Axiom;
 use crate::terms::{IndividualId, RoleExpr, RoleId, Term, TermId, Terms};
 use horned_owl::model::ForIRI;
@@ -75,7 +76,7 @@ pub struct Expressivity {
     pub complex_sub_roles: bool,
     pub datatype: bool,
     pub user_defined_datatype: bool,
-    /// `HasKey`, or an inverse-functional data role.
+    /// An inverse-functional data role (not `HasKey`, which Pellet turns into a rule).
     pub keys: bool,
     /// A role domain or range.
     pub domain: bool,
@@ -115,7 +116,7 @@ impl Expressivity {
     /// The flags with `c` taken into account (Pellet `getExpressivityWith`).
     pub fn with_term<A: ForIRI>(&self, kb: &KnowledgeBase<A>, c: TermId) -> Expressivity {
         let mut ex = self.clone();
-        Visitor::new(&kb.terms, &kb.data_roles, &mut ex).visit(c);
+        Visitor::new(&kb.terms, &kb.all_data_roles(), &mut ex).visit(c);
         ex
     }
 }
@@ -244,9 +245,15 @@ fn check_tbox<A: ForIRI>(kb: &KnowledgeBase<A>, ex: &mut Expressivity) -> Result
     Ok(())
 }
 
-/// The user roles: every named role but the built-in top and bottom.
+/// The user roles: every named role but the built-in top and bottom (Pellet gives the bottom
+/// data property no role either: `DataSomeValuesFrom(owl:bottomDataProperty ..)` is `ALC`).
 fn user_roles<A: ForIRI>(kb: &KnowledgeBase<A>) -> Vec<RoleId> {
-    let built_in = [TOP_OBJECT_PROPERTY, BOTTOM_OBJECT_PROPERTY].map(|iri| kb.role_named(iri));
+    let built_in = [
+        TOP_OBJECT_PROPERTY,
+        BOTTOM_OBJECT_PROPERTY,
+        BOTTOM_DATA_PROPERTY,
+    ]
+    .map(|iri| kb.role_named(iri));
     kb.roles()
         .map(|(id, _)| id)
         .filter(|id| !built_in.contains(&Some(*id)))
@@ -327,6 +334,7 @@ pub fn el_expressivity<A: ForIRI>(
     }
     check_tbox(kb, &mut ex)?;
     check_rbox(kb, roles, &mut ex)?;
+    ex.role_hierarchy |= kb.has_annotation_hierarchy;
     Ok(ex)
 }
 
@@ -336,12 +344,15 @@ pub fn el_expressivity<A: ForIRI>(
 /// One more rule than [`el_expressivity`], which gates the EL classifier and so keeps the
 /// ontologies it can handle: Pellet's EL checker looks at the individuals' types after
 /// normalisation, where an existential restriction is a negation, so an individual with such
-/// a type makes the ontology non-EL here (`ALC...`, not `EL...`).
+/// a type makes the ontology non-EL here (`ALC...`, not `EL...`). So does a declared data
+/// property, which sets `datatype` in Pellet (`EL` becomes `AL..(D)`), while the gate accepts
+/// it: no data axiom uses the property, so saturation gives the tableau's answers, and
+/// declining would send such ontologies (many BioPortal ones) to the much slower tableau.
 pub fn expressivity<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Expressivity {
     let roles = kb.prepare_roles();
     el_expressivity(kb, &roles)
         .ok()
-        .filter(|_| individual_types_are_el(kb))
+        .filter(|_| individual_types_are_el(kb) && kb.declared_data_roles.is_empty())
         .unwrap_or_else(|| dl_expressivity(kb))
 }
 
@@ -576,7 +587,8 @@ pub fn dl_expressivity<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Expressivity {
     let bottom = kb.role_named(BOTTOM_OBJECT_PROPERTY);
     let prepared = kb.prepared.as_ref().expect("prepared");
     let roles = &prepared.roles;
-    let mut visitor = Visitor::new(&kb.terms, &kb.data_roles, &mut ex);
+    let data_roles = kb.all_data_roles();
+    let mut visitor = Visitor::new(&kb.terms, &data_roles, &mut ex);
 
     for assertion in kb.abox.iter() {
         if let Assertion::Class { class, .. } = assertion {
@@ -594,7 +606,7 @@ pub fn dl_expressivity<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Expressivity {
         }
     }
     for id in user_roles {
-        let data = kb.data_roles.contains(&id);
+        let data = data_roles.contains(&id);
         // A data role has no inverse.
         let forms: &[RoleExpr] = if data {
             &[RoleExpr::Named(id)]
@@ -653,6 +665,7 @@ pub fn dl_expressivity<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Expressivity {
         }
         visitor.visit(c);
     }
+    ex.role_hierarchy |= kb.has_annotation_hierarchy;
     ex
 }
 
@@ -678,6 +691,45 @@ mod tests {
         assert_eq!(name(body), "ELH");
         assert_eq!(name("SubClassOf(:A :B)"), "EL");
         assert!(check(body).unwrap().is_el());
+    }
+
+    /// The printed name, as `expressivity` gives it.
+    fn printed(body: &str) -> String {
+        let mut kb = load(&parse_ofn(body)).kb;
+        expressivity(&mut kb).to_string()
+    }
+
+    #[test]
+    fn declared_data_property_is_datatype_in_the_name_only() {
+        // Pellet's EL checker refuses any data property; ours gates the classifier on use.
+        let body = "Declaration(DataProperty(:d)) SubClassOf(:A :B)";
+        assert_eq!(printed(body), "ALH(D)");
+        let kb = load(&parse_ofn(body)).kb;
+        assert!(el_expressivity(&kb, &kb.prepare_roles()).is_ok());
+    }
+
+    #[test]
+    fn annotation_sub_property_is_a_role_hierarchy() {
+        let body = "SubAnnotationPropertyOf(:p :q) SubClassOf(:A :B)";
+        assert_eq!(printed(body), "ELH");
+        assert_eq!(printed("SubClassOf(:A :B)"), "EL");
+        let with_not = "SubAnnotationPropertyOf(:p :q) SubClassOf(:A ObjectComplementOf(:B))";
+        assert_eq!(printed(with_not), "ALCH");
+    }
+
+    #[test]
+    fn bottom_data_property_is_no_role() {
+        let body = "ClassAssertion(DataSomeValuesFrom(\
+            <http://www.w3.org/2002/07/owl#bottomDataProperty> <http://www.w3.org/2000/01/rdf-schema#Literal>) :i)";
+        assert_eq!(printed(body), "ALC");
+    }
+
+    #[test]
+    fn inverse_domain_and_range_keep_the_gate_open() {
+        let body = "ObjectPropertyDomain(ObjectInverseOf(:r) :A) \
+            ObjectPropertyRange(ObjectInverseOf(:r) :B)";
+        let e = check(body).unwrap();
+        assert!(e.is_el() && e.domain && e.range);
     }
 
     #[test]
