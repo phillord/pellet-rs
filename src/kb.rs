@@ -733,6 +733,33 @@ mod tests {
         (kb, [a, bb, c])
     }
 
+    /// Role absorption (TASK-116, done with TASK-127): `some(r, B) subClassOf C` becomes a
+    /// domain of `r` in the role box, unless `r` has a complex sub-role (Pellet `absorbRole`).
+    #[test]
+    fn role_domains_are_absorbed_unless_the_role_has_a_complex_sub_role() {
+        let (mut kb, [_, b, c]) = abc();
+        let r = RoleExpr::Named(kb.role(&Build::<ArcStr>::new().iri("http://e.org/r")));
+        let s = RoleExpr::Named(kb.role(&Build::<ArcStr>::new().iri("http://e.org/s")));
+        let some_b = kb.terms.some(r, b);
+        kb.tbox.add(Axiom::SubClassOf {
+            sub: some_b,
+            sup: c,
+        });
+        kb.ensure_prepared();
+        let prepared = kb.prepared.as_ref().expect("prepared");
+        assert_eq!(prepared.roles.domains(r).len(), 1);
+        assert_eq!(prepared.unfolder.general_len(), 0);
+
+        kb.rbox.add(RoleAxiom::SubRoleChain {
+            chain: vec![s, s, s],
+            sup: r,
+        });
+        kb.ensure_prepared();
+        let prepared = kb.prepared.as_ref().expect("prepared");
+        assert!(prepared.roles.domains(r).is_empty());
+        assert_eq!(prepared.unfolder.general_len(), 1);
+    }
+
     #[test]
     fn subclass_follows_the_axioms() {
         let (mut kb, [a, b, c]) = abc();
