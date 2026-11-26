@@ -684,6 +684,19 @@ mod tests {
             f.sat_with(&axioms([symmetric, Asymmetric(R)]), some_r),
             Ok(false)
         );
+        // An edge over a sub-role of both an asymmetric role and its inverse (TASK-139), and
+        // back edges over two different sub-roles of an asymmetric role.
+        let both = [
+            Asymmetric(R),
+            SubRole { sub: S, sup: R },
+            SubRole {
+                sub: S,
+                sup: R.inverse(),
+            },
+        ];
+        let some_s = f.t.some(S, top);
+        assert_eq!(f.sat_with(&axioms(both[1..].to_vec()), some_s), Ok(true));
+        assert_eq!(f.sat_with(&axioms(both), some_s), Ok(false));
         // r and s disjoint, both below t, t at most one: the r and s neighbours are one node.
         let sub_t = [SubRole { sub: R, sup: T }, SubRole { sub: S, sup: T }];
         let (some_r_a, some_s_not_a) = (f.t.some(R, a), f.t.some(S, not_a));

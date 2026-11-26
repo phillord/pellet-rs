@@ -196,8 +196,7 @@ fn chains_name_the_chain_axiom_and_the_sub_roles_under_it() {
 fn asymmetric_irreflexive_and_reflexive_roles() {
     let mut f = Fx::new();
     let top = f.t.top();
-    // An edge over a role that is its own inverse and asymmetric. (Over a sub-role of it the
-    // clash is missed: TASK-139.)
+    // An edge over a role that is its own inverse and asymmetric.
     let c = f.path(&[R], top);
     let list = [
         SubRole { sub: U, sup: P },
@@ -205,6 +204,18 @@ fn asymmetric_irreflexive_and_reflexive_roles() {
         Asymmetric(R),
     ];
     assert_eq!(justification(&mut f.t, &list, c), [1, 2]);
+    // An edge over a sub-role of both an asymmetric role and its inverse (TASK-139).
+    let c = f.path(&[S], top);
+    let list = [
+        Reflexive(P),
+        SubRole { sub: S, sup: R },
+        SubRole {
+            sub: S,
+            sup: R.inverse(),
+        },
+        Asymmetric(R),
+    ];
+    assert_eq!(justification(&mut f.t, &list, c), [1, 2, 3]);
     // A reflexive role under an irreflexive one.
     let list = [
         Reflexive(P),

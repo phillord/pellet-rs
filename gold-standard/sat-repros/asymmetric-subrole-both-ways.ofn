@@ -1,0 +1,10 @@
+Prefix(:=<http://example.org/t139#>)
+Ontology(<http://example.org/t139>
+Declaration(Class(:A))
+Declaration(ObjectProperty(:a))
+Declaration(ObjectProperty(:t))
+AsymmetricObjectProperty(:a)
+SubObjectPropertyOf(:t :a)
+SubObjectPropertyOf(:t ObjectInverseOf(:a))
+SubClassOf(:A ObjectSomeValuesFrom(:t <http://www.w3.org/2002/07/owl#Thing>))
+)

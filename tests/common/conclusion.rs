@@ -25,9 +25,8 @@
 //!   `InverseObjectProperties(r s)` is `r SubPropertyOf inverse s` and the converse. `r` and `s` are
 //!   disjoint exactly when a fresh role `t` with `t SubPropertyOf r` and `t SubPropertyOf s` makes
 //!   `t some Thing` unsatisfiable (a counter-model's common edges can be named `t`). `Asymmetric(r)`
-//!   is the same with a fresh symmetric `t SubPropertyOf r` (the tableau, like Pellet's
-//!   `checkReflexivitySymmetry`, finds an asymmetric clash only on one role's edge both ways, not on
-//!   `t SubPropertyOf r` with `t SubPropertyOf inverse r`).
+//!   is the same with a fresh symmetric `t SubPropertyOf r` (TASK-139: the tableau finds the clash on a
+//!   sub-role of both `r` and `inverse r`, which Pellet's `checkReflexivitySymmetry` misses).
 //!
 //! Annotation axioms (annotation assertions, annotation property axioms) have no semantics under
 //! the OWL 2 Direct Semantics, so they constrain no model and are entailed by every ontology:

@@ -87,17 +87,36 @@ fn check_reflexivity_symmetry(
 ) {
     let (roles, graph) = (c.roles(), c.graph());
     if roles.is_asymmetric(pred) {
-        let back = graph
-            .r_successor_edges(roles, obj, pred)
-            .find(|&e| graph.edge(e).to == subj);
-        if let Some(e) = back {
-            // The role is asymmetric, and the edge back is below it.
-            let ds = ds
-                .union(&graph.edge(e).ds)
-                .union(&roles.why_asymmetric(pred))
-                .union(&roles.why_sub(graph.edge(e).role, pred));
-            c.graph_mut().set_clash(Clash::unexplained(subj, ds));
-            return;
+        // Beyond Pellet, which only looks for a back edge below `pred` itself: the edge and its
+        // back edge may be below different asymmetric super-roles, and the one edge may be below
+        // both `s` and `inverse(s)` (TASK-139).
+        for &s in roles.super_roles(pred) {
+            if !roles.is_asymmetric(s) {
+                continue;
+            }
+            let both_ways = roles.is_sub_role_of(pred, s.inverse());
+            let back = if both_ways {
+                None
+            } else {
+                graph
+                    .r_successor_edges(roles, obj, s)
+                    .find(|&e| graph.edge(e).to == subj)
+            };
+            if both_ways || back.is_some() {
+                let mut ds = ds
+                    .union(&roles.why_asymmetric(s))
+                    .union(&roles.why_sub(pred, s));
+                match back {
+                    Some(e) => {
+                        ds = ds
+                            .union(&graph.edge(e).ds)
+                            .union(&roles.why_sub(graph.edge(e).role, s));
+                    }
+                    None => ds = ds.union(&roles.why_sub(pred, s.inverse())),
+                }
+                c.graph_mut().set_clash(Clash::unexplained(subj, ds));
+                return;
+            }
         }
     }
     if subj != obj {
