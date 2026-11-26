@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:D))
+Declaration(ObjectProperty(:r))
+Declaration(ObjectProperty(:s))
+ReflexiveObjectProperty(:r)
+SubObjectPropertyOf(ObjectPropertyChain(:r :r) :s)
+ObjectPropertyDomain(:s :D)
+)

@@ -526,6 +526,47 @@ impl RoleBox {
             .filter(|(_, &b)| b)
             .map(|(i, _)| RoleId((i / 2) as u32))
     }
+
+    /// Named roles that every element has to itself: the asserted reflexive roles, their
+    /// super-roles, and roles that a chain of such roles entails. (`is_reflexive` and
+    /// [`Self::reflexive_roles`] are the asserted ones, as in Pellet.)
+    pub fn entailed_reflexive_roles(&self) -> Vec<RoleId> {
+        let n = self.role_count();
+        let mut reflexive: Vec<bool> = (0..n)
+            .map(|i| self.is_reflexive(RoleExpr::Named(RoleId(i as u32))))
+            .collect();
+        let is = |reflexive: &[bool], r: RoleExpr| {
+            !r.is_inverse() && reflexive.get(r.role().0 as usize).copied().unwrap_or(false)
+        };
+        loop {
+            let mut changed = false;
+            for i in 0..n {
+                let r = RoleExpr::Named(RoleId(i as u32));
+                if reflexive[i] {
+                    continue;
+                }
+                let below = self
+                    .sub_roles(r)
+                    .iter()
+                    .any(|&s| is(&reflexive, s) && s != r)
+                    || self
+                        .sub_role_chains(r)
+                        .iter()
+                        .any(|chain| chain.iter().all(|&s| is(&reflexive, s)));
+                if below {
+                    reflexive[i] = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        (0..n)
+            .filter(|&i| reflexive[i])
+            .map(|i| RoleId(i as u32))
+            .collect()
+    }
 }
 
 impl RoleHierarchy for RoleBox {

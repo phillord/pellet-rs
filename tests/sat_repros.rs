@@ -4,7 +4,7 @@
 use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::RcStr;
 use pellet::kb::load::load;
-use pellet::reasoner::Ontology;
+use pellet::reasoner::{GoldStandardAdapter, Ontology, Reasoner};
 
 /// Answer of `consistent`, or None if it takes longer than `limit` (a search that does not end
 /// must not hang the test run; the worker thread is left behind).
@@ -188,4 +188,120 @@ fn a_role_keeps_its_transitivity_unless_it_is_forced_simple() {
         let file = format!("forced-simple-{what}.ofn");
         assert_eq!(unsat_classes(&file), ["A"], "{file}");
     }
+}
+
+/// What the EL classifier says about `file` (an EL ontology): its unsatisfiable classes and the
+/// entailed `(sub, super)` pairs, each class given by the name after `#`.
+fn el_classification(file: &str) -> (Vec<String>, Vec<(String, String)>) {
+    let path = format!(
+        "{}/gold-standard/sat-repros/{file}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let cfg = ParserConfiguration::<RcStr>::default();
+    let (ontology, _): (Ontology, _) = ofn::reader::read(&mut text.as_bytes(), cfg).unwrap();
+    let c = GoldStandardAdapter::default().classify(&ontology).unwrap();
+    let short = |s: &String| s.rsplit(['#']).next().unwrap().to_string();
+    (
+        c.unsat.iter().map(short).collect(),
+        c.subs.iter().map(|(a, b)| (short(a), short(b))).collect(),
+    )
+}
+
+fn el_subsumes(file: &str, sub: &str, sup: &str) -> bool {
+    el_classification(file)
+        .1
+        .contains(&(sub.to_string(), sup.to_string()))
+}
+
+/// TASK-156 (from el-pellet-differs-087 and -329). A reflexive role `r` gives every element an
+/// `r`-edge to itself, so each concept `C` has `C subClassOf some(r, C)`, and the domain of `r`
+/// and the existentials over `C` apply. Pellet's EL classifier only puts the range of `r` on
+/// Top and misses all of this (the tableau, HermiT and a hand proof agree with us; Pellet's
+/// tableau finds the unsatisfiable classes, so its `unsat` lines are right and its taxonomy,
+/// which comes from the EL classifier, is not: it lists C3 below the unsatisfiable C0 without
+/// making it unsatisfiable, and `isSatisfiable` after classifying answers from that taxonomy).
+/// Deviation from Pellet's classification, on purpose.
+#[test]
+fn el_a_reflexive_role_gives_every_concept_a_self_edge() {
+    // The domain of a reflexive role holds of everything.
+    assert!(el_subsumes("el-reflexive-domain.ofn", "Thing", "D"));
+    // 087: r1 is reflexive with domain `some(r1, C4)`, so every C0 has an r1-successor in C4 and,
+    // r1 being below r0, an r0-successor in C4; it is also its own r1-successor in C0. Those are
+    // the premises of the big axiom, so C0 is a C1 and a C3.
+    let (unsat, _) = el_classification("el-reflexive-self-edge-087.ofn");
+    assert!(unsat.is_empty());
+    assert!(el_subsumes("el-reflexive-self-edge-087.ofn", "C0", "C1"));
+    assert!(el_subsumes("el-reflexive-self-edge-087.ofn", "C0", "C3"));
+    // 329: a C1 is a C3, so has an r1-successor in C3, which is its own r0-successor in C3 (r0 is
+    // reflexive); so it has an r1-successor with an r0-successor in C3, which C2 excludes.
+    assert_eq!(
+        el_classification("el-reflexive-self-edge-329.ofn").0,
+        ["C1"]
+    );
+    // The original reproducers: Pellet's tableau (and ours) give these unsatisfiable classes.
+    assert_eq!(
+        el_classification("el-pellet-differs-087.ofn").0,
+        ["C0", "C3"]
+    );
+    assert_eq!(
+        el_classification("el-pellet-differs-329.ofn").0,
+        ["C0", "C1", "C3"]
+    );
+}
+
+/// TASK-156. A chain of reflexive roles is reflexive, and so is a super-role of one: the range
+/// and domain of the chain's super-role hold of everything. HermiT agrees with the EL
+/// classifier. Pellet misses both in its EL classifier and in its tableau (and so does ours,
+/// which follows Pellet here: follow-up), so Pellet is wrong and this is a deviation.
+#[test]
+fn el_a_chain_of_reflexive_roles_is_reflexive() {
+    assert!(el_subsumes(
+        "pellet-reflexive-chain-range.ofn",
+        "Thing",
+        "D"
+    ));
+    assert!(el_subsumes(
+        "pellet-reflexive-chain-domain.ofn",
+        "Thing",
+        "D"
+    ));
+}
+
+/// TASK-156 (el-pellet-differs-051; role chains are not needed to reproduce it). Pellet's EL
+/// classifier uses the domains and ranges a role is asserted, not those of its super-roles
+/// (`RoleRestrictionCache`), so it does not find that `A` is an `E` (`r` below `s`, `s` with
+/// range `D`: the filler `B` of `A`'s `r`-successor is a `D`) or that `A` is a `D` for the
+/// domain of `s`. Pellet's tableau, HermiT and a hand proof agree with us; Pellet is wrong and
+/// the answer we give is a deviation. (The 051 reproducer also has an irregular role hierarchy,
+/// which HermiT refuses; with it pellet-rs and Pellet's tableau find `C0` is a `C3` as well.)
+#[test]
+fn el_domain_and_range_of_a_super_role_apply() {
+    assert!(el_subsumes("pellet-el-super-role-range.ofn", "A", "E"));
+    assert!(el_subsumes("pellet-el-super-role-domain.ofn", "A", "D"));
+    assert!(el_subsumes("el-pellet-differs-051.ofn", "C0", "C3"));
+}
+
+/// TASK-156. Pellet's EL classifier overflows its stack (error with no message) on a range that
+/// has an existential over its own role: it rewrites `some(r, C)` to `some(r, range and C)`
+/// again and again. Ours terminates. Pellet defect; 25 of 300 random EL ontologies showed it.
+#[test]
+fn el_a_range_over_its_own_role_terminates() {
+    let (unsat, subs) = el_classification("pellet-el-range-stack-overflow.ofn");
+    assert!(unsat.is_empty());
+    assert!(subs.contains(&("C".to_string(), "Thing".to_string())));
+}
+
+/// TASK-156 (random EL ontology el-111). `DisjointClasses(C0, and(C0, C0))` makes C0 unsatisfiable:
+/// the operands are equal as sets of instances. HermiT says unsatisfiable; Pellet misses it
+/// in the tableau and in the EL classifier (it treats the operands as a single class and
+/// drops the axiom; for plain `DisjointClasses(C0, C0)` it does not, see TASK-150). The tableau
+/// and EL classifier here say unsatisfiable. Pellet defect.
+#[test]
+fn a_class_is_disjoint_with_the_intersection_of_itself() {
+    assert_eq!(unsat_classes("pellet-disjoint-and-of-self.ofn"), ["C0"]);
+    assert_eq!(
+        el_classification("pellet-disjoint-and-of-self.ofn").0,
+        ["C0"]
+    );
 }

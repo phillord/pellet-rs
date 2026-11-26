@@ -1,0 +1,5 @@
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:C0))
+DisjointClasses(:C0 ObjectIntersectionOf(:C0 :C0))
+)

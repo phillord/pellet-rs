@@ -5,7 +5,9 @@
 //! dropped, `Bottom` absorbing), so the classifier can treat a domain as one
 //! super class of the edge source. Pellet reads the asserted domains of the
 //! role itself; [`RoleBox::domains`] already includes those of its
-//! super-roles, which is entailed and so only makes the result more direct.
+//! super-roles. That is entailed, but Pellet's classifier misses it, so pellet-rs finds
+//! subsumptions Pellet's EL classifier does not (TASK-156; Pellet's tableau and HermiT agree
+//! with us).
 
 use rustc_hash::FxHashMap as HashMap;
 

@@ -15,6 +15,12 @@
 //!   `succ`, gives `pred` the existentials over `succ` of the super-roles
 //!   of `p`, and gives `pred` the domain of `p`.
 //!
+//! A reflexive role (asserted, a super-role of one, or entailed by a chain of them) gives every
+//! concept the edge `c -r-> c` and puts its range on Top. Pellet's classifier only does the
+//! range, and uses the domains and ranges asserted for the role itself, not for its super-roles;
+//! pellet-rs deviates from it there, as the tableau, HermiT and Pellet's own tableau agree
+//! (TASK-156).
+//!
 //! Anything that becomes a subclass of `Bottom` is unsatisfiable, and so is
 //! every predecessor of it.
 //!
@@ -138,8 +144,7 @@ impl Classifier<'_> {
             self.process_axiom(axiom)?;
         }
         // Everything reflexive roles say about their range holds of Top.
-        let reflexive: Vec<_> = self.roles.reflexive_roles().collect();
-        for r in reflexive {
+        for r in self.roles.entailed_reflexive_roles() {
             if let Some(range) = self.restrictions.range(RoleExpr::Named(r)) {
                 self.axiom(self.terms.top(), range)?;
             }
@@ -154,7 +159,22 @@ impl Classifier<'_> {
         for t in restricted {
             self.create_concept(t)?;
         }
+        self.add_reflexive_edges();
         Ok(())
+    }
+
+    /// A reflexive role `r` relates every instance of a concept to itself, so each concept has
+    /// the edge `c -r-> c`: the existentials over `c`, the domain of `r` and the role chains
+    /// through `r` then apply as to any edge. Pellet's Java classifier only puts the range on
+    /// Top (see above) and so misses these (TASK-156; the tableau and HermiT find them).
+    fn add_reflexive_edges(&mut self) {
+        let reflexive = self.roles.entailed_reflexive_roles();
+        let concepts: Vec<_> = self.concepts.ids().filter(|&c| c != self.bottom).collect();
+        for r in reflexive {
+            for &c in &concepts {
+                self.add_successor(c, RoleExpr::Named(r), c);
+            }
+        }
     }
 
     fn process_axiom(&mut self, axiom: &Axiom) -> Result<(), NotEl> {
@@ -608,6 +628,42 @@ mod tests {
     fn reflexive_role_puts_its_range_on_top() {
         let body = "ReflexiveObjectProperty(:r) ObjectPropertyRange(:r :R) SubClassOf(:A :B)";
         assert_eq!(supers(body, "A"), names(&["B", "R"]));
+    }
+
+    #[test]
+    fn reflexive_role_gives_every_concept_a_self_edge() {
+        // Every A relates to itself by r, so is in the domain, and has an r-successor in A.
+        let body = "ReflexiveObjectProperty(:r) ObjectPropertyDomain(:r :D) \
+                    EquivalentClasses(:X ObjectSomeValuesFrom(:r :A)) SubClassOf(:A :B)";
+        assert_eq!(supers(body, "A"), names(&["B", "D", "X"]));
+        // The other classes have it too, but over themselves.
+        assert_eq!(supers(body, "B"), names(&["D"]));
+    }
+
+    #[test]
+    fn super_roles_and_chains_of_reflexive_roles_are_reflexive() {
+        // s is above the reflexive r, and t above r o r: both have the range R and, over
+        // themselves, the existentials.
+        let body = "ReflexiveObjectProperty(:r) SubObjectPropertyOf(:r :s) \
+                    SubObjectPropertyOf(ObjectPropertyChain(:r :r) :t) \
+                    ObjectPropertyRange(:s :R) ObjectPropertyDomain(:t :D) \
+                    EquivalentClasses(:X ObjectSomeValuesFrom(:t :A)) SubClassOf(:A :B)";
+        assert_eq!(supers(body, "A"), names(&["B", "D", "R", "X"]));
+        // But a chain with an ordinary role is not reflexive.
+        let body =
+            "ReflexiveObjectProperty(:r) SubObjectPropertyOf(ObjectPropertyChain(:r :q) :t) \
+                    ObjectPropertyDomain(:t :D) SubClassOf(:A :B)";
+        assert_eq!(supers(body, "A"), names(&["B"]));
+    }
+
+    #[test]
+    fn domain_and_range_of_a_super_role_apply() {
+        // Pellet's EL classifier only looks at the domain and range of the role itself.
+        let body =
+            "SubObjectPropertyOf(:r :s) ObjectPropertyDomain(:s :D) ObjectPropertyRange(:s :R) \
+                    SubClassOf(:A ObjectSomeValuesFrom(:r :B)) \
+                    SubClassOf(ObjectSomeValuesFrom(:r ObjectIntersectionOf(:B :R)) :E)";
+        assert_eq!(supers(body, "A"), names(&["D", "E"]));
     }
 
     #[test]
