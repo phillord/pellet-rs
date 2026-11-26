@@ -26,6 +26,7 @@
 use rustc_hash::FxHashSet as HashSet;
 
 use crate::kb::rbox::RoleBox;
+use crate::kb::Origins;
 use crate::rules::{Arg, Atom, Rule};
 use crate::tableau::branch::Branch;
 use crate::tableau::clash::Clash;
@@ -87,6 +88,8 @@ pub struct CompiledRule {
     body: Vec<CompiledAtom>,
     head: Option<CompiledAtom>,
     vars: usize,
+    /// The ontology axiom of the rule when tracing, else empty.
+    why: DepSet,
 }
 
 /// Which atom of a rule instance an alternative of a [`Branch::rule`] asserts.
@@ -106,6 +109,7 @@ pub fn compile(
     roles: &RoleBox,
     rules: &[Rule],
     individuals: usize,
+    origins: Option<&Origins>,
 ) -> Vec<CompiledRule> {
     let atom = |terms: &mut Terms, a: &Atom| match *a {
         Atom::Class { class, arg } => {
@@ -143,7 +147,8 @@ pub fn compile(
         Atom::Different(a, b) => CompiledAtom::Different(a, b),
     };
     let mut out = Vec::new();
-    for rule in rules {
+    for (n, rule) in rules.iter().enumerate() {
+        let why = origins.map_or_else(DepSet::empty, |o| Origins::why(&o.rules, n));
         let body: Vec<_> = rule.body.iter().map(|a| atom(terms, a)).collect();
         let heads: Vec<Option<CompiledAtom>> = if rule.head.is_empty() {
             vec![None]
@@ -155,6 +160,7 @@ pub fn compile(
                 body: body.clone(),
                 head,
                 vars: rule.vars,
+                why: why.clone(),
             });
         }
     }
@@ -506,7 +512,7 @@ impl Completion<'_> {
         if rule.body.iter().any(|a| self.atom_false(a, binding)) {
             return;
         }
-        let mut ds = DepSet::independent();
+        let mut ds = DepSet::independent().union(&rule.why);
         let mut open = Vec::new();
         for (i, atom) in rule.body.iter().enumerate() {
             match self.atom_true(atom, binding) {

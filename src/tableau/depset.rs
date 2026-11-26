@@ -14,10 +14,9 @@
 //! the fact depends on. They are stored in the same sorted slice as the branch numbers, with the
 //! top bit set (see [`DepSet::axiom`]), so a set with none costs what it always did and every
 //! branch query ([`DepSet::max`], [`DepSet::as_slice`], [`DepSet::len`]) ignores them. Backtracking
-//! never removes an axiom ([`DepSet::without`] takes a branch number). Which axioms an id
-//! names is for whoever makes them: today only the role axioms of
-//! [`crate::kb::rbox::RoleBox::with_tracing`], so a set's axioms are not yet a complete
-//! justification (see `docs/architecture.md`, section 18).
+//! never removes an axiom ([`DepSet::without`] takes a branch number). An id is the position of an
+//! ontology component in [`crate::kb::load::source_order`] (see `Options::tracing` and
+//! `docs/architecture.md`, section 18); [`DepSet::UNTRACED`] stands for an axiom with no origin.
 //!
 //! Pellet also stamps each set with the branch counter at the time the fact was added. That is
 //! not kept: the undo trail replaces the stamp (see `docs/architecture.md`, section 12).
@@ -47,7 +46,7 @@ impl DepSet {
         DepSet(Some(Arc::from([branch])))
     }
 
-    /// The set of one axiom: the id `id` of a role axiom (at most [`DepSet::UNTRACED`]).
+    /// The set of one axiom: the id `id` of an ontology axiom (at most [`DepSet::UNTRACED`]).
     pub fn axiom(id: u32) -> Self {
         debug_assert!(id <= Self::UNTRACED, "axiom id out of range");
         Self::singleton(AXIOM | id)

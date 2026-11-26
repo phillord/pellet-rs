@@ -12,6 +12,7 @@
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
+use crate::tableau::depset::DepSet;
 use crate::terms::{RoleExpr, Term, TermId, Terms};
 
 /// Which kind of definition an axiom is.
@@ -21,11 +22,19 @@ pub enum DefKind {
     Equivalent,
 }
 
+/// One definition: the body, and the ontology axioms it comes from (empty unless tracing, see
+/// [`Options::tracing`](crate::Options::tracing)).
+#[derive(Clone, Debug)]
+struct Def {
+    body: TermId,
+    why: DepSet,
+}
+
 /// All the definitions of one name (Pellet `TermDefinition`).
 #[derive(Debug, Default)]
 struct TermDefinition {
-    sub: Vec<TermId>,
-    eq: Vec<TermId>,
+    sub: Vec<Def>,
+    eq: Vec<Def>,
     /// Every name mentioned in any body, under restrictions too.
     dependencies: HashSet<TermId>,
 }
@@ -38,15 +47,15 @@ impl TermDefinition {
         self.eq.is_empty() && (self.sub.is_empty() || kind == DefKind::SubClassOf)
     }
 
-    fn add(&mut self, kind: DefKind, body: TermId) -> bool {
+    fn add(&mut self, kind: DefKind, body: TermId, why: DepSet) -> bool {
         let list = match kind {
             DefKind::SubClassOf => &mut self.sub,
             DefKind::Equivalent => &mut self.eq,
         };
-        if list.contains(&body) {
+        if list.iter().any(|d| d.body == body) {
             return false;
         }
-        list.push(body);
+        list.push(Def { body, why });
         true
     }
 }
@@ -61,6 +70,10 @@ pub struct TuBox {
     /// Names whose definitions changed since the last [`TuBox::normalize`].
     dirty: HashSet<TermId>,
     unfolding: HashMap<TermId, Vec<TermId>>,
+    /// Whether to keep the axioms behind each unfolded term, in `unfolding_why`.
+    pub(super) traced: bool,
+    /// For a tracing box, the axioms behind each term of `unfolding`, in the same order.
+    unfolding_why: HashMap<TermId, Vec<DepSet>>,
 }
 
 impl TuBox {
@@ -82,16 +95,24 @@ impl TuBox {
         self.defs.get(&name).is_none_or(|d| d.eq.is_empty())
     }
 
-    /// The first equivalence definition of `name`, if it has one.
-    pub fn equivalent_body(&self, name: TermId) -> Option<TermId> {
-        self.defs.get(&name)?.eq.first().copied()
+    /// The first equivalence definition of `name`, if it has one, and the axioms it comes from.
+    pub fn equivalent_body(&self, name: TermId) -> Option<(TermId, &DepSet)> {
+        let d = self.defs.get(&name)?.eq.first()?;
+        Some((d.body, &d.why))
     }
 
     /// Add the definition without any check (Pellet `addDef`; the absorption steps use this
     /// for definitions they know are safe). False if it was already present.
-    pub fn add_def(&mut self, terms: &Terms, kind: DefKind, name: TermId, body: TermId) -> bool {
+    pub fn add_def(
+        &mut self,
+        terms: &Terms,
+        kind: DefKind,
+        name: TermId,
+        body: TermId,
+        why: DepSet,
+    ) -> bool {
         let td = self.defs.entry(name).or_default();
-        let added = td.add(kind, body);
+        let added = td.add(kind, body, why);
         if added {
             collect_names(terms, body, &mut td.dependencies);
             self.dirty.insert(name);
@@ -108,6 +129,7 @@ impl TuBox {
         kind: DefKind,
         name: TermId,
         body: TermId,
+        why: DepSet,
     ) -> bool {
         if !is_name(terms, name) {
             return false;
@@ -130,7 +152,7 @@ impl TuBox {
                 return false;
             }
         }
-        self.add_def(terms, kind, name, body)
+        self.add_def(terms, kind, name, body, why)
     }
 
     /// True if `target` is reachable from `start` through definition dependencies
@@ -159,6 +181,15 @@ impl TuBox {
         self.unfolding.get(&c).map_or(&[], Vec::as_slice)
     }
 
+    /// [`TuBox::unfold`] with the axioms behind each term; empty sets unless tracing.
+    pub fn unfold_why(&self, c: TermId) -> impl Iterator<Item = (TermId, DepSet)> + '_ {
+        let why = self.unfolding_why.get(&c).map_or(&[][..], Vec::as_slice);
+        self.unfold(c)
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| (t, why.get(i).cloned().unwrap_or_default()))
+    }
+
     /// Rebuild the unfolding map for the names changed since the last call (Pellet
     /// `normalize`). For `C equivalentTo D`, `C` unfolds to `D` and `not C` to `not D`; for
     /// `C subClassOf D`, `C` unfolds to `D`. Then `Top subClassOf all(r, C)` is absorbed into
@@ -167,64 +198,102 @@ impl TuBox {
     ///
     /// Pellet (`absorbRanges`) leaves the absorbed `all` in the unfolding of `Top` unless
     /// nothing else is there; that is redundant, so it is dropped here.
-    pub fn normalize(&mut self, terms: &mut Terms) -> Vec<Range> {
+    pub fn normalize(&mut self, terms: &mut Terms) -> Ranges {
         let dirty: Vec<TermId> = self.dirty.drain().collect();
         for name in dirty {
             let td = &self.defs[&name];
             let not_name = terms.not(name);
             let (sub, eq) = (td.sub.clone(), td.eq.clone());
             let mut unfold = Vec::new();
+            let mut why = Vec::new();
             if eq.is_empty() {
                 self.unfolding.remove(&not_name);
+                self.unfolding_why.remove(&not_name);
             } else {
-                let mut unfold_not = Vec::new();
-                for body in eq {
+                let (mut unfold_not, mut why_not) = (Vec::new(), Vec::new());
+                for Def { body, why: w } in eq {
                     let positive = terms.nnf(body);
                     unfold.push(positive);
                     let negated = terms.not(positive);
                     unfold_not.push(terms.nnf(negated));
+                    why.push(w.clone());
+                    why_not.push(w);
                 }
                 self.unfolding.insert(not_name, unfold_not);
+                self.set_why(not_name, why_not);
             }
-            unfold.extend(sub.into_iter().map(|b| terms.nnf(b)));
+            for Def { body, why: w } in sub {
+                unfold.push(terms.nnf(body));
+                why.push(w);
+            }
             if unfold.is_empty() {
                 self.unfolding.remove(&name);
+                self.unfolding_why.remove(&name);
             } else {
                 self.unfolding.insert(name, unfold);
+                self.set_why(name, why);
             }
         }
         self.absorb_ranges(terms)
     }
 
-    fn absorb_ranges(&mut self, terms: &mut Terms) -> Vec<Range> {
+    fn set_why(&mut self, name: TermId, why: Vec<DepSet>) {
+        if self.traced {
+            self.unfolding_why.insert(name, why);
+        }
+    }
+
+    fn absorb_ranges(&mut self, terms: &mut Terms) -> Ranges {
         let top = terms.top();
+        let mut absorbed = Ranges::default();
         let Some(unfold_top) = self.unfolding.remove(&top) else {
-            return Vec::new();
+            return absorbed;
         };
-        let mut ranges = Vec::new();
-        let mut kept = Vec::new();
-        for term in unfold_top {
+        let why_top = self.unfolding_why.remove(&top).unwrap_or_default();
+        let (mut kept, mut kept_why) = (Vec::new(), Vec::new());
+        for (i, term) in unfold_top.into_iter().enumerate() {
+            let why = why_top.get(i).cloned().unwrap_or_default();
             match terms.get(term).clone() {
-                Term::All(r, c) => ranges.push((r, c)),
+                Term::All(r, c) => absorbed.push((r, c), why),
                 Term::And(operands) => {
                     let mut rest = Vec::new();
                     for &op in operands.iter() {
                         match *terms.get(op) {
-                            Term::All(r, c) => ranges.push((r, c)),
+                            Term::All(r, c) => absorbed.push((r, c), why.clone()),
                             _ => rest.push(op),
                         }
                     }
                     if !rest.is_empty() {
                         kept.push(terms.and(rest));
+                        kept_why.push(why);
                     }
                 }
-                _ => kept.push(term),
+                _ => {
+                    kept.push(term);
+                    kept_why.push(why);
+                }
             }
         }
         if !kept.is_empty() {
             self.unfolding.insert(top, kept);
+            self.set_why(top, kept_why);
         }
-        ranges
+        absorbed
+    }
+}
+
+/// The ranges [`TuBox::normalize`] took out of the unfolding of `Top`, and the axioms each comes
+/// from (empty unless tracing).
+#[derive(Debug, Default)]
+pub struct Ranges {
+    pub ranges: Vec<Range>,
+    pub why: Vec<DepSet>,
+}
+
+impl Ranges {
+    fn push(&mut self, range: Range, why: DepSet) {
+        self.ranges.push(range);
+        self.why.push(why);
     }
 }
 

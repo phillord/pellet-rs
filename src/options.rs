@@ -33,6 +33,14 @@ pub struct Options {
     /// primitive classes without the searches their told subsumers make unnecessary. It is
     /// ignored (off) for a KB with general axioms left after absorption or with nominals.
     pub cd_classification: bool,
+    /// Name the ontology axioms behind each conclusion (Pellet's `USE_TRACING`, the glass box of
+    /// its explanations; off by default). A tracing run keeps, with every fact the tableau
+    /// derives, the set of axioms it came from, so that the clash that closes an unsatisfiable
+    /// test names a justification ([`crate::kb::KnowledgeBase::trace_unsatisfiable`]). It never
+    /// changes an answer. It turns the concept caches off, since a cached answer has no axioms
+    /// behind it, and keeps the tableau (not the EL classifier) for every question; some paths
+    /// stay untraced, see `docs/architecture.md`, section 18.
+    pub tracing: bool,
     /// Give up after this long. The clock starts when a call such as [`crate::classify_with`]
     /// starts, and covers the whole call.
     pub timeout: Option<Duration>,
@@ -48,6 +56,7 @@ impl Default for Options {
             caching: true,
             full_datatype_reasoning: true,
             cd_classification: true,
+            tracing: false,
             timeout: None,
             interrupt: Interrupt::default(),
             monitor: None,
@@ -61,6 +70,7 @@ impl fmt::Debug for Options {
             .field("caching", &self.caching)
             .field("full_datatype_reasoning", &self.full_datatype_reasoning)
             .field("cd_classification", &self.cd_classification)
+            .field("tracing", &self.tracing)
             .field("timeout", &self.timeout)
             .field("interrupt", &self.interrupt)
             .field("monitor", &self.monitor.as_ref().map(|_| "..."))

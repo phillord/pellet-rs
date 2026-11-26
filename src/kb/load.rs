@@ -163,16 +163,23 @@ pub fn load<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Loaded<A> {
     // An ontology is a set, so its iteration order is hash order and differs from run to run.
     // Term ids are handed out in order of first appearance and some results (role chain prefix
     // reuse) depend on them, so load in a fixed order.
-    let mut components: Vec<_> = ontology.iter().collect();
-    components.sort();
+    let components = source_order(ontology);
     loader.define_datatypes(&components);
-    for ac in components {
-        loader.component(ac);
+    for (source, ac) in components.into_iter().enumerate() {
+        loader.component(source as u32, ac);
     }
     Loaded {
         kb: loader.kb,
         warnings: loader.warnings,
     }
+}
+
+/// The components of `ontology` in the order [`load`] reads them. A tracing run names the
+/// axioms behind a conclusion by their position in this list.
+pub fn source_order<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Vec<&AnnotatedComponent<A>> {
+    let mut components: Vec<_> = ontology.iter().collect();
+    components.sort();
+    components
 }
 
 /// A data restriction over `owl:topDataProperty`.
@@ -264,8 +271,10 @@ impl<A: ForIRI> Loader<A> {
         }
     }
 
-    fn component(&mut self, ac: &AnnotatedComponent<A>) {
+    fn component(&mut self, source: u32, ac: &AnnotatedComponent<A>) {
+        let before = self.kb.axiom_counts();
         self.load_component(ac);
+        self.kb.record_origins(before, source);
         // It relates every individual to every literal, which no finite set of edges does.
         if std::mem::take(&mut self.top_data_property) {
             self.warn(ac.component.kind(), "owl:topDataProperty is not supported");

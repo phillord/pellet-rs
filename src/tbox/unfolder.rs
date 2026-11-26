@@ -17,19 +17,24 @@ use std::collections::HashSet;
 use super::tg::{Domain, DomainRoles, TgBox, Typing};
 use super::tu::{DefKind, Range, TuBox};
 use super::{Axiom, Axioms};
+use crate::tableau::depset::DepSet;
 use crate::terms::{TermId, Terms};
 
 /// What preparing the TBox moved into the role box and the ABox.
 #[derive(Debug, Default)]
 pub struct Absorbed {
-    /// Ranges from `Top subClassOf all(r, C)`.
+    /// Ranges from `Top subClassOf all(r, C)`; [`Unfolder::range_why`] says which axioms.
     pub ranges: Vec<Range>,
     /// Domains from general axioms with a `some` or `min 1` on the left; only when the
     /// caller allowed domain absorption.
     pub domains: Vec<Domain>,
+    /// The axioms behind each domain, empty sets unless tracing.
+    pub domain_why: Vec<DepSet>,
     /// Classes for individuals, from general axioms with a nominal or `some(r, {a})` on the
     /// left; the caller adds them to the ABox.
     pub individuals: Vec<Typing>,
+    /// The axioms behind each of `individuals`.
+    pub individual_why: Vec<DepSet>,
 }
 
 #[derive(Debug, Default)]
@@ -40,6 +45,10 @@ pub struct Unfolder {
     seen: HashSet<Axiom>,
     /// The subclass axioms absorption derived (see [`Absorption::derived`]).
     derived: Vec<Axiom>,
+    /// The axioms behind each range [`Unfolder::prepare`] absorbed.
+    range_why: Vec<DepSet>,
+    /// Whether the unfolder keeps the ontology axioms behind what it unfolds.
+    traced: bool,
 }
 
 impl Unfolder {
@@ -50,9 +59,36 @@ impl Unfolder {
         axioms: &Axioms,
         domain_roles: DomainRoles,
     ) -> (Self, Absorbed) {
-        let mut unfolder = Unfolder::default();
-        for axiom in axioms.iter() {
-            unfolder.add_axiom(terms, axiom);
+        Self::build(terms, axioms, None, domain_roles)
+    }
+
+    /// [`Unfolder::from_axioms`] for a tracing run: `why[i]` is the set naming the ontology
+    /// axioms axiom `i` comes from. Everything the unfolder derives keeps the sets of the axioms
+    /// it came from ([`Unfolder::unfold_why`], [`Unfolder::range_why`], the [`Absorbed`] sets).
+    pub fn from_traced_axioms(
+        terms: &mut Terms,
+        axioms: &Axioms,
+        why: &[DepSet],
+        domain_roles: DomainRoles,
+    ) -> (Self, Absorbed) {
+        Self::build(terms, axioms, Some(why), domain_roles)
+    }
+
+    fn build(
+        terms: &mut Terms,
+        axioms: &Axioms,
+        why: Option<&[DepSet]>,
+        domain_roles: DomainRoles,
+    ) -> (Self, Absorbed) {
+        let traced = why.is_some();
+        let mut unfolder = Unfolder {
+            traced,
+            ..Default::default()
+        };
+        unfolder.tu.traced = traced;
+        for (i, axiom) in axioms.iter().enumerate() {
+            let why = why.map(|w| w[i].clone()).unwrap_or_default();
+            unfolder.add_axiom(terms, axiom, why);
         }
         let absorbed = unfolder.prepare(terms, domain_roles);
         (unfolder, absorbed)
@@ -79,17 +115,18 @@ impl Unfolder {
         self.tg.uc().len()
     }
 
-    /// Add a class axiom; false if it (or all its expansions) was already present.
-    pub fn add_axiom(&mut self, terms: &mut Terms, axiom: &Axiom) -> bool {
+    /// Add a class axiom, which comes from the ontology axioms `why` (the empty set unless
+    /// tracing); false if it (or all its expansions) was already present.
+    pub fn add_axiom(&mut self, terms: &mut Terms, axiom: &Axiom, why: DepSet) -> bool {
         let mut added = false;
         match axiom {
             Axiom::SubClassOf { .. } | Axiom::EquivalentClasses(..) => {
-                added = self.add_one(terms, axiom.clone());
+                added = self.add_one(terms, axiom.clone(), why);
             }
             Axiom::DisjointClasses(classes) => {
                 for (i, &c1) in classes.iter().enumerate() {
                     for &c2 in &classes[i + 1..] {
-                        added |= self.add_disjoint(terms, c1, c2);
+                        added |= self.add_disjoint(terms, c1, c2, &why);
                     }
                 }
             }
@@ -99,7 +136,7 @@ impl Unfolder {
 
     /// `c1 subClassOf not(c2)`, and the converse when `c2` is a named class (Pellet
     /// `addDisjointAxiom`): the converse of a complex `c2` is not a definition anyway.
-    fn add_disjoint(&mut self, terms: &mut Terms, c1: TermId, c2: TermId) -> bool {
+    fn add_disjoint(&mut self, terms: &mut Terms, c1: TermId, c2: TermId, why: &DepSet) -> bool {
         let not_c2 = terms.not(c2);
         let mut added = self.add_one(
             terms,
@@ -107,6 +144,7 @@ impl Unfolder {
                 sub: c1,
                 sup: not_c2,
             },
+            why.clone(),
         );
         if terms.is_class(c2) {
             let not_c1 = terms.not(c1);
@@ -116,12 +154,13 @@ impl Unfolder {
                     sub: c2,
                     sup: not_c1,
                 },
+                why.clone(),
             );
         }
         added
     }
 
-    fn add_one(&mut self, terms: &mut Terms, axiom: Axiom) -> bool {
+    fn add_one(&mut self, terms: &mut Terms, axiom: Axiom, why: DepSet) -> bool {
         if !self.seen.insert(axiom.clone()) {
             return false;
         }
@@ -129,24 +168,24 @@ impl Unfolder {
             Axiom::SubClassOf { sub, sup } => {
                 if !self
                     .tu
-                    .add_if_unfoldable(terms, DefKind::SubClassOf, sub, sup)
+                    .add_if_unfoldable(terms, DefKind::SubClassOf, sub, sup, why.clone())
                 {
-                    self.tg.add_sub(sub, sup);
+                    self.tg.add_sub(sub, sup, why);
                 }
             }
             Axiom::EquivalentClasses(c1, c2) => {
                 // Pellet tries the name on the left, then on the right.
                 if !self
                     .tu
-                    .add_if_unfoldable(terms, DefKind::Equivalent, c1, c2)
+                    .add_if_unfoldable(terms, DefKind::Equivalent, c1, c2, why.clone())
                 {
                     if self
                         .tu
-                        .add_if_unfoldable(terms, DefKind::Equivalent, c2, c1)
+                        .add_if_unfoldable(terms, DefKind::Equivalent, c2, c1, why.clone())
                     {
                         self.seen.insert(Axiom::EquivalentClasses(c2, c1));
                     } else {
-                        self.tg.add_equivalent(c1, c2);
+                        self.tg.add_equivalent(c1, c2, why);
                     }
                 }
             }
@@ -166,10 +205,13 @@ impl Unfolder {
             .collect();
         self.tg.internalize(terms);
         let ranges = self.tu.normalize(terms);
+        self.range_why = ranges.why;
         Absorbed {
-            ranges,
+            ranges: ranges.ranges,
             domains: absorbed.domains,
+            domain_why: absorbed.domain_why,
             individuals: absorbed.individuals,
+            individual_why: absorbed.individual_why,
         }
     }
 
@@ -177,6 +219,34 @@ impl Unfolder {
     pub fn unfold(&self, terms: &Terms, c: TermId) -> impl Iterator<Item = TermId> + '_ {
         let general: &[TermId] = if c == terms.top() { self.tg.uc() } else { &[] };
         self.tu.unfold(c).iter().chain(general).copied()
+    }
+
+    /// Whether this unfolder keeps the ontology axioms behind what it unfolds (it was made by
+    /// [`Unfolder::from_traced_axioms`]).
+    pub fn is_traced(&self) -> bool {
+        self.traced
+    }
+
+    /// [`Unfolder::unfold`] with the ontology axioms behind each term (empty sets unless
+    /// [`Unfolder::is_traced`]): the axiom that gave the definition or general axiom, and the
+    /// ones its absorption used.
+    pub fn unfold_why(&self, terms: &Terms, c: TermId) -> Vec<(TermId, DepSet)> {
+        let mut out: Vec<_> = self.tu.unfold_why(c).collect();
+        if c == terms.top() {
+            out.extend(
+                self.tg
+                    .uc()
+                    .iter()
+                    .copied()
+                    .zip(self.tg.uc_why().iter().cloned()),
+            );
+        }
+        out
+    }
+
+    /// The ontology axioms behind the range `ranges[i]` this unfolder absorbed.
+    pub fn range_why(&self, i: usize) -> DepSet {
+        self.range_why.get(i).cloned().unwrap_or_default()
     }
 
     /// A class with no equivalence definition (Pellet `isPrimitive`).
@@ -210,12 +280,18 @@ mod tests {
             self.t.class(ClassId(n))
         }
         fn sub(&mut self, a: TermId, b: TermId) -> bool {
-            self.u
-                .add_axiom(&mut self.t, &Axiom::SubClassOf { sub: a, sup: b })
+            self.u.add_axiom(
+                &mut self.t,
+                &Axiom::SubClassOf { sub: a, sup: b },
+                DepSet::empty(),
+            )
         }
         fn eq(&mut self, a: TermId, b: TermId) -> bool {
-            self.u
-                .add_axiom(&mut self.t, &Axiom::EquivalentClasses(a, b))
+            self.u.add_axiom(
+                &mut self.t,
+                &Axiom::EquivalentClasses(a, b),
+                DepSet::empty(),
+            )
         }
         fn prepare(&mut self) {
             let absorbed = self.u.prepare(&mut self.t, None);
@@ -284,6 +360,7 @@ mod tests {
                 sub: some_a,
                 sup: some_b,
             },
+            DepSet::empty(),
         );
         let complex = |_: RoleExpr| false;
         let absorbed = u.prepare(&mut t, Some(&complex));
@@ -299,6 +376,7 @@ mod tests {
                 sub: some_a,
                 sup: some_b,
             },
+            DepSet::empty(),
         );
         let simple = |_: RoleExpr| true;
         let absorbed = u.prepare(&mut t, Some(&simple));
@@ -473,9 +551,11 @@ mod tests {
     fn disjointness_becomes_subclass_of_negation() {
         let mut f = Fx::new();
         let (a, b, c) = (f.c(0), f.c(1), f.c(2));
-        assert!(f
-            .u
-            .add_axiom(&mut f.t, &Axiom::DisjointClasses(vec![a, b, c])));
+        assert!(f.u.add_axiom(
+            &mut f.t,
+            &Axiom::DisjointClasses(vec![a, b, c]),
+            DepSet::empty()
+        ));
         f.prepare();
         let (nb, nc) = (f.t.not(b), f.t.not(c));
         // A depends on B and C, so B subClassOf not(A) would close a cycle; so would the
@@ -731,7 +811,7 @@ mod tests {
                 });
             }
             for a in &axioms {
-                f.u.add_axiom(&mut f.t, a);
+                f.u.add_axiom(&mut f.t, a, DepSet::empty());
             }
             f.prepare();
             general_seen += f.u.general_len();

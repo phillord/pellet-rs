@@ -17,6 +17,7 @@ use crate::options::{Control, Options};
 use crate::reasoner::Unsupported;
 use crate::rules::Rules;
 use crate::tableau::cache::{self, ConceptCache, Safety};
+use crate::tableau::depset::DepSet;
 use crate::tableau::graph::Graph;
 use crate::tableau::session::{self, Caches, Individuals, Test};
 use crate::taxonomy::Bool;
@@ -31,6 +32,33 @@ pub mod abox;
 pub mod load;
 mod model;
 pub mod rbox;
+pub mod trace;
+
+/// Which component of the loaded ontology each axiom of the knowledge base came from (the
+/// source of the ids a tracing run names, see [`Options::tracing`]). The component is its
+/// position in [`load::source_order`]; an entry per axiom of the lists of the same name, so
+/// one component that loads as several axioms (`EquivalentObjectProperties`, a chain, a
+/// disjoint list) appears several times. An axiom added by hand has no entry and is
+/// untraced.
+#[derive(Clone, Debug, Default)]
+pub struct Origins {
+    pub tbox: Vec<u32>,
+    pub rbox: Vec<u32>,
+    pub abox: Vec<u32>,
+    pub rules: Vec<u32>,
+}
+
+impl Origins {
+    /// The set naming the component axiom `index` of `list` came from, or the untraced marker.
+    pub(crate) fn why(list: &[u32], index: usize) -> DepSet {
+        DepSet::axiom(list.get(index).copied().unwrap_or(DepSet::UNTRACED))
+    }
+
+    /// `list`'s sets, one per axiom of the first `count`.
+    pub(crate) fn whys(list: &[u32], count: usize) -> Vec<DepSet> {
+        (0..count).map(|i| Self::why(list, i)).collect()
+    }
+}
 
 pub const TOP_OBJECT_PROPERTY: &str = "http://www.w3.org/2002/07/owl#topObjectProperty";
 pub const BOTTOM_OBJECT_PROPERTY: &str = "http://www.w3.org/2002/07/owl#bottomObjectProperty";
@@ -100,6 +128,8 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// implicit (every node is a top-neighbour of every other), which the concept caches do not
     /// cover, so they are off then. Only as a super-property it never matters.
     pub top_in_use: bool,
+    /// Where each axiom came from, for a tracing run.
+    pub origins: Origins,
     /// The options of the run, with its clock and counters. [`Options::caching`] says whether
     /// satisfiability and subsumption tests use the concept caches and pseudo-models (Pellet
     /// `USE_CACHING` and `USE_ADVANCED_CACHING`). They change no satisfiability answer, only
@@ -123,6 +153,8 @@ pub(crate) struct Prepared {
     pub(crate) ranges: Vec<Range>,
     /// Classes of individuals absorbed from general axioms with a nominal on the left.
     absorbed: Vec<(IndividualId, TermId)>,
+    /// The axioms behind each of `absorbed` (empty sets unless tracing).
+    absorbed_why: Vec<DepSet>,
     /// What each test hands on to the next: how many terms are closed under transitivity for
     /// `roles`, and the failure counts of the disjunctions.
     carried: session::Carried,
@@ -156,6 +188,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             datatypes: DatatypeReasoner::new(),
             has_data_restrictions: false,
             top_in_use: false,
+            origins: Origins::default(),
             control: Control::default(),
             classes: Interner::default(),
             roles: Interner::default(),
@@ -166,7 +199,39 @@ impl<A: ForIRI> KnowledgeBase<A> {
 
     /// Use `options` from now on, and start the clock of [`Options::timeout`].
     pub fn set_options(&mut self, options: Options) {
+        // What was prepared (and the concepts cached) may not suit the new options.
+        self.prepared = None;
         self.control = Control::new(options);
+    }
+
+    /// How many axioms of each list there are: tbox, rbox, abox, usable rules.
+    pub(crate) fn axiom_counts(&self) -> [usize; 4] {
+        [
+            self.tbox.len(),
+            self.rbox.len(),
+            self.abox.len(),
+            self.rules.usable().len(),
+        ]
+    }
+
+    /// Note that the axioms added since `before` came from the ontology component `source`.
+    pub(crate) fn record_origins(&mut self, before: [usize; 4], source: u32) {
+        let now = self.axiom_counts();
+        let lists = [
+            &mut self.origins.tbox,
+            &mut self.origins.rbox,
+            &mut self.origins.abox,
+            &mut self.origins.rules,
+        ];
+        for ((list, was), now) in lists.into_iter().zip(before).zip(now) {
+            list.resize(was, DepSet::UNTRACED);
+            list.resize(now, source);
+        }
+    }
+
+    /// Whether this run names the axioms behind what it concludes ([`Options::tracing`]).
+    pub fn tracing(&self) -> bool {
+        self.control.options().tracing
     }
 
     /// The options, clock and progress counters of the run.
@@ -369,20 +434,35 @@ impl<A: ForIRI> KnowledgeBase<A> {
             // unless `r` has a complex sub-role.
             let simple = self.prepare_roles();
             let simple_role = |r| !simple.has_complex_sub_role(r);
-            let (unfolder, absorbed) =
-                Unfolder::from_axioms(&mut self.terms, &self.tbox, Some(&simple_role));
+            let tracing = self.tracing();
+            let (unfolder, absorbed) = if tracing {
+                let why = Origins::whys(&self.origins.tbox, self.tbox.len());
+                Unfolder::from_traced_axioms(&mut self.terms, &self.tbox, &why, Some(&simple_role))
+            } else {
+                Unfolder::from_axioms(&mut self.terms, &self.tbox, Some(&simple_role))
+            };
             let mut role_axioms = self.built_in_role_axioms();
-            for &(role, class) in &absorbed.domains {
+            // What names each role axiom: its ontology axiom, nothing for a built-in one, the
+            // TBox axioms of an absorbed domain.
+            let mut why = Origins::whys(&self.origins.rbox, self.rbox.len());
+            why.resize(role_axioms.len(), DepSet::empty());
+            for (&(role, class), domain_why) in absorbed.domains.iter().zip(&absorbed.domain_why) {
                 role_axioms.add(RoleAxiom::Domain { role, class });
+                why.push(domain_why.clone());
+            }
+            let mut roles = RoleBox::prepare(&role_axioms, self.role_count())
+                .with_top(self.role_named(TOP_OBJECT_PROPERTY))
+                .with_data_roles(self.data_roles.union(&self.declared_data_roles));
+            if tracing {
+                roles = roles.with_tracing(&role_axioms, why);
             }
             self.prepared = Some(Prepared {
                 stamp,
                 unfolder,
-                roles: RoleBox::prepare(&role_axioms, self.role_count())
-                    .with_top(self.role_named(TOP_OBJECT_PROPERTY))
-                    .with_data_roles(self.data_roles.union(&self.declared_data_roles)),
+                roles,
                 ranges: absorbed.ranges,
                 absorbed: absorbed.individuals,
+                absorbed_why: absorbed.individual_why,
                 carried: Default::default(),
                 cache: ConceptCache::default(),
                 expressivity: None,
@@ -404,6 +484,17 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// [`Self::is_satisfiable`]; `cache_model` is whether to look the concept up in the cache
     /// and cache its pseudo-model (Pellet `ABox.isSatisfiable(c, cacheModel)`).
     fn satisfiable(&mut self, c: TermId, cache_model: bool) -> Result<bool, Unsupported> {
+        self.satisfiable_with_clash(c, cache_model)
+            .map(|(satisfiable, _)| satisfiable)
+    }
+
+    /// [`Self::satisfiable`], and for an unsatisfiable `c` the dependency set of the clash that
+    /// ended the test (see [`session::run_with_clash`]).
+    fn satisfiable_with_clash(
+        &mut self,
+        c: TermId,
+        cache_model: bool,
+    ) -> Result<(bool, Option<DepSet>), Unsupported> {
         self.check_rules_supported()?;
         self.ensure_prepared();
         let c = self.terms.nnf(c);
@@ -420,8 +511,10 @@ impl<A: ForIRI> KnowledgeBase<A> {
             count: self.individuals.keys.len(),
             assertions: &self.abox,
             absorbed: &p.absorbed,
+            absorbed_why: &p.absorbed_why,
             extra: None,
             rules: self.rules.usable(),
+            origins: self.control.options().tracing.then_some(&self.origins),
         });
         let test = Test {
             expressivity: &ex,
@@ -432,7 +525,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             concept: Some(c),
             individuals: individuals.as_ref(),
         };
-        session::run(
+        session::run_with_clash(
             &mut self.terms,
             test,
             &mut p.carried,
@@ -450,13 +543,15 @@ impl<A: ForIRI> KnowledgeBase<A> {
         }
     }
 
-    /// Whether the caches may be used. Not with nominals (the models ignore them; Pellet's
+    /// Whether the caches may be used. Not when tracing (a cached answer has no axioms behind
+    /// it). Not with nominals (the models ignore them; Pellet's
     /// `checkNominalEdges` is not ported), and not when `owl:topObjectProperty` is used in an
     /// axiom beyond being a super-property: `all(top, C)` reaches nodes a cached answer was not
     /// made for (Pellet's caches go wrong there, with `Caching inconsistent results` errors and
     /// timeouts on random ontologies with the top role).
     fn caches_usable(&self) -> bool {
-        self.control.options().caching && !self.has_nominal_expressions && !self.top_in_use
+        let options = self.control.options();
+        options.caching && !options.tracing && !self.has_nominal_expressions && !self.top_in_use
     }
 
     /// Does `Top` unfold to anything (general axioms left after absorption)? The KB must be
@@ -560,6 +655,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         // A nominal in the assertion ties its individual to the one it names.
         let nominal_extra = extra.is_some_and(|(_, c)| self.terms.mentions_nominal(c));
         if linked
+            || self.tracing()
             || self.has_nominal_expressions
             || nominal_extra
             || !self.rules.usable().is_empty()
@@ -611,8 +707,10 @@ impl<A: ForIRI> KnowledgeBase<A> {
             count: self.individuals.keys.len(),
             assertions: &self.abox,
             absorbed: &p.absorbed,
+            absorbed_why: &p.absorbed_why,
             extra,
             rules: self.rules.usable(),
+            origins: self.control.options().tracing.then_some(&self.origins),
         };
         let test = Test {
             expressivity: &ex,

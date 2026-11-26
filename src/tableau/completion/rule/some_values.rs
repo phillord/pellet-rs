@@ -116,10 +116,15 @@ fn reuse_over_functional_supers(
         match &first {
             None => first = Some((other, edge_ds)),
             Some((y, first_ds)) => {
+                // The first may have been merged away by an earlier merge.
+                let merged = c.graph().merge_dependency(*y, true);
                 let y = c.graph().same(*y);
-                c.merge_to(y, other, ds.union(first_ds).union(&edge_ds));
+                c.merge_to(y, other, ds.union(first_ds).union(&edge_ds).union(&merged));
             }
         }
     }
-    first.map(|(y, edge_ds)| (c.graph().same(y), edge_ds))
+    first.map(|(y, edge_ds)| {
+        let merged = c.graph().merge_dependency(y, true);
+        (c.graph().same(y), edge_ds.union(&merged))
+    })
 }

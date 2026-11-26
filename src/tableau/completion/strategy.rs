@@ -352,8 +352,8 @@ impl<'a> Completion<'a> {
     /// Domains go on the subject and ranges on the object, from the role box and from the TBox
     /// ranges, which cover an edge whose role is below theirs, seen from either end.
     fn apply_domain_range(&mut self, from: NodeId, role: RoleExpr, to: NodeId, ds: &DepSet) {
-        // The role axioms behind a domain or range (a range is the domain of the inverse). The
-        // TBox's own ranges carry no ids yet, so a tracing box marks what they add as untraced.
+        // The role axioms behind a domain or range (a range is the domain of the inverse), and
+        // the TBox axioms behind a range the unfolder absorbed.
         let roles = self.roles;
         let why = |r: RoleExpr, class: TermId| ds.union(&roles.why_domain(r, class));
         let mut types: Vec<(NodeId, TermId, DepSet)> = Vec::new();
@@ -364,16 +364,23 @@ impl<'a> Completion<'a> {
                 .iter()
                 .map(|&r| (to, r, why(role.inverse(), r))),
         );
-        let untraced = |ds: &DepSet| match roles.is_tracing() {
-            true => ds.union(&DepSet::axiom(DepSet::UNTRACED)),
-            false => ds.clone(),
-        };
-        for &(range_role, class) in self.ranges {
-            if roles.is_sub_role_of(role, range_role) {
-                types.push((to, class, untraced(ds)));
-            }
-            if roles.is_sub_role_of(role.inverse(), range_role) {
-                types.push((from, class, untraced(ds)));
+        for (i, &(range_role, class)) in self.ranges.iter().enumerate() {
+            let (below, below_inverse) = (
+                roles.is_sub_role_of(role, range_role),
+                roles.is_sub_role_of(role.inverse(), range_role),
+            );
+            if below || below_inverse {
+                let own = ds.union(&self.unfolder.range_why(i));
+                if below {
+                    types.push((to, class, own.union(&roles.why_sub(role, range_role))));
+                }
+                if below_inverse {
+                    types.push((
+                        from,
+                        class,
+                        own.union(&roles.why_sub(role.inverse(), range_role)),
+                    ));
+                }
             }
         }
         for (node, class, ds) in types {

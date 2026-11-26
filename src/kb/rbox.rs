@@ -868,8 +868,8 @@ mod tests {
             }
             let mut all = RoleAxioms::default();
             axs.iter().cloned().for_each(|a| all.add(a));
-            let full =
-                RoleBox::prepare(&all, count as usize).with_tracing(&all, axs.len(), axs.len());
+            let full = RoleBox::prepare(&all, count as usize)
+                .with_tracing(&all, (0..axs.len() as u32).map(DepSet::axiom).collect());
             // The box of just the named axioms (of this role box's own, so not renumbered).
             let alone = |why: DepSet| {
                 let mut some = RoleAxioms::default();

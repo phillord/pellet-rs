@@ -88,7 +88,9 @@ fn plan(c: &Completion<'_>, x: NodeId, mc: TermId) -> Option<Guess> {
     // Not clear which dependencies are the right ones; like Pellet take everything.
     let ds = graph
         .r_neighbor_edges(c.roles(), x, role)
-        .fold(node.dependency(mc), |ds, e| ds.union(&graph.edge(e).ds));
+        .fold(node.dependency(mc), |ds, e| ds.union(&graph.edge(e).ds))
+        // The alternatives below the least number the label needs are not tried.
+        .union(&node.min_card_why(c.terms(), c.roles(), role, filler));
     Some(Guess {
         role,
         filler,
@@ -125,6 +127,13 @@ pub fn on_new_edge(
     if min > 1 {
         return false;
     }
+    let ds = ds
+        .union(
+            &c.graph()
+                .node(to)
+                .min_card_why(c.terms(), c.roles(), inverse, Terms::TOP),
+        )
+        .union(&c.roles().why_functional(inverse));
     let opened = c.open_branch(|number, mark| {
         Branch::guess(number, mark, to, (inverse, min, 1, Terms::TOP), ds)
     });

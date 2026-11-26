@@ -6,6 +6,7 @@ use crate::datatypes::DatatypeReasoner;
 use crate::expressivity::Expressivity;
 use crate::kb::abox::{Assertion, Assertions};
 use crate::kb::rbox::RoleBox;
+use crate::kb::Origins;
 use crate::options::Control;
 use crate::reasoner::Unsupported;
 use crate::rules::Rule;
@@ -80,13 +81,24 @@ pub struct Individuals<'a> {
     pub assertions: &'a Assertions,
     /// Classes the TBox absorbed onto individuals (`{a} subClassOf C`).
     pub absorbed: &'a [(IndividualId, TermId)],
+    /// The axioms behind each of `absorbed`; empty unless tracing.
+    pub absorbed_why: &'a [DepSet],
     /// One more class assertion, for an instance check.
     pub extra: Option<(IndividualId, TermId)>,
     /// The DL-safe rules to apply to the individuals.
     pub rules: &'a [Rule],
+    /// Where the assertions and rules came from, in a tracing run: the facts they give the
+    /// tableau then name the ontology axiom.
+    pub origins: Option<&'a Origins>,
 }
 
 impl Individuals<'_> {
+    /// The set naming the ontology axiom of assertion `i`; empty unless tracing.
+    fn assertion_why(&self, i: usize) -> DepSet {
+        self.origins
+            .map_or_else(DepSet::empty, |o| Origins::why(&o.abox, i))
+    }
+
     /// Whether there is nothing to make a node of.
     fn is_empty(&self) -> bool {
         self.count == 0 && self.extra.is_none()
@@ -164,7 +176,16 @@ pub(crate) fn run_graph(
     caches = caches.filter(|_| strategy == Strategy::EmptySriq);
     let rules = individuals
         .filter(|_| strategy == Strategy::ContinuousRules)
-        .map(|i| swrl::compile(terms, test.unfolder, test.roles, i.rules, i.count))
+        .map(|i| {
+            swrl::compile(
+                terms,
+                test.unfolder,
+                test.roles,
+                i.rules,
+                i.count,
+                i.origins,
+            )
+        })
         .unwrap_or_default();
     all_values::close_under_chains(terms, test.roles, &mut carried.chains_closed)?;
     intern_complements(terms);
@@ -242,7 +263,7 @@ fn prepare_individuals(
     terms: &mut Terms,
     roles: &RoleBox,
     individuals: Option<&Individuals<'_>>,
-) -> Vec<(IndividualId, TermId)> {
+) -> Vec<(IndividualId, TermId, DepSet)> {
     if terms.has_nominals() || individuals.is_some() {
         // The guess rule adds `min(m, r, C)` and `max(m, r, C)` to a nominal, and one
         // `min(1, s, Top)` and `max(1, s, Top)` for each inverse functional role.
@@ -261,14 +282,19 @@ fn prepare_individuals(
     let Some(individuals) = individuals else {
         return Vec::new();
     };
-    let mut classes = individuals.absorbed.to_vec();
-    for a in individuals.assertions.iter() {
+    let mut classes: Vec<_> = (individuals.absorbed.iter().enumerate())
+        .map(|(i, &(a, class))| {
+            let why = individuals.absorbed_why.get(i).cloned().unwrap_or_default();
+            (a, class, why)
+        })
+        .collect();
+    for (i, a) in individuals.assertions.iter().enumerate() {
         if let Assertion::Class { individual, class } = a {
-            classes.push((*individual, terms.nnf(*class)));
+            classes.push((*individual, terms.nnf(*class), individuals.assertion_why(i)));
         }
     }
     if let Some((individual, class)) = individuals.extra {
-        classes.push((individual, terms.nnf(class)));
+        classes.push((individual, terms.nnf(class), DepSet::empty()));
     }
     for i in 0..individuals.count {
         terms.nominal(IndividualId(i as u32));
@@ -282,52 +308,60 @@ fn prepare_individuals(
 fn load_individuals(
     c: &mut Completion<'_>,
     individuals: &Individuals<'_>,
-    classes: &[(IndividualId, TermId)],
+    classes: &[(IndividualId, TermId, DepSet)],
 ) {
     let terms = c.terms();
+    // The node standing for `i`, and the merges that made it so: what holds of `i` holds of the
+    // node because of them.
     let node = |c: &mut Completion<'_>, i: IndividualId| {
         let nominal = terms
             .find_nominal(i)
             .expect("interned by `prepare_individuals`");
         let n = c.individual_node(i, nominal);
-        c.graph().same(n)
+        (c.graph().same(n), c.graph().merge_dependency(n, true))
     };
-    let independent = DepSet::independent;
+    // Each assertion depends on its own ontology axiom when tracing, on nothing otherwise.
+    let why = |i: usize| DepSet::independent().union(&individuals.assertion_why(i));
     for i in 0..individuals.count {
         node(c, IndividualId(i as u32));
     }
-    for a in individuals.assertions.iter() {
+    for (i, a) in individuals.assertions.iter().enumerate() {
         if let Assertion::Same(x, y) = a {
-            let (x, y) = (node(c, *x), node(c, *y));
-            c.merge_to(x, y, independent());
+            let ((x, x_ds), (y, y_ds)) = (node(c, *x), node(c, *y));
+            c.merge_to(x, y, why(i).union(&x_ds).union(&y_ds));
         }
     }
-    for a in individuals.assertions.iter() {
+    for (i, a) in individuals.assertions.iter().enumerate() {
         match a {
             Assertion::Different(members) => {
                 for (k, &x) in members.iter().enumerate() {
                     for &y in &members[k + 1..] {
-                        let (x, y) = (node(c, x), node(c, y));
-                        c.graph_mut().set_different(x, y, independent());
+                        let ((x, x_ds), (y, y_ds)) = (node(c, x), node(c, y));
+                        c.graph_mut()
+                            .set_different(x, y, why(i).union(&x_ds).union(&y_ds));
                     }
                 }
             }
             Assertion::Role { role, from, to } => {
-                let (from, to) = (node(c, *from), node(c, *to));
-                c.add_edge(from, *role, to, independent());
+                let ((from, from_ds), (to, to_ds)) = (node(c, *from), node(c, *to));
+                c.add_edge(from, *role, to, why(i).union(&from_ds).union(&to_ds));
             }
             Assertion::Data { role, from, value } => {
-                let from = node(c, *from);
+                let (from, from_ds) = node(c, *from);
                 if let Some(literal) = c.valued_literal(*value, from) {
-                    c.add_edge(from, *role, literal, independent());
+                    c.add_edge(from, *role, literal, why(i).union(&from_ds));
                 }
             }
             Assertion::Class { .. } | Assertion::Same(..) => {}
         }
     }
-    for &(i, class) in classes {
-        let n = node(c, i);
-        c.add_type(n, class, independent());
+    for (i, class, class_why) in classes {
+        let (n, n_ds) = node(c, *i);
+        c.add_type(
+            n,
+            *class,
+            DepSet::independent().union(class_why).union(&n_ds),
+        );
     }
 }
 
@@ -1101,8 +1135,10 @@ mod tests {
             count: 2,
             assertions: &abox,
             absorbed: &absorbed.individuals,
+            absorbed_why: &[],
             extra: None,
             rules: &[],
+            origins: None,
         };
         let concept = concept.map(|c| f.t.nnf(c));
         let ex = worst_case();

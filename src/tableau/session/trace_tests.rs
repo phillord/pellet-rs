@@ -38,7 +38,7 @@ fn clash(terms: &mut Terms, list: &[RoleAxiom], tracing: bool, concept: TermId) 
     let axioms = role_axioms(list);
     let mut roles = RoleBox::prepare(&axioms, 5);
     if tracing {
-        roles = roles.with_tracing(&axioms, list.len(), list.len());
+        roles = roles.with_tracing(&axioms, (0..list.len() as u32).map(DepSet::axiom).collect());
     }
     let (unfolder, absorbed) = Unfolder::from_axioms(terms, &Default::default(), None);
     let concept = terms.nnf(concept);

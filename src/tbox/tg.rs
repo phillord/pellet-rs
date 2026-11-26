@@ -20,6 +20,7 @@
 //! dumps can differ in which definition holds a conjunct.
 
 use super::tu::{is_name, DefKind, TuBox};
+use crate::tableau::depset::DepSet;
 use crate::terms::{IndividualId, RoleExpr, Term, TermId, Terms};
 
 /// A role domain absorbed from a general axiom; the caller hands it to the role box.
@@ -33,7 +34,10 @@ pub type Typing = (IndividualId, TermId);
 #[derive(Debug, Default)]
 pub struct Absorption {
     pub domains: Vec<Domain>,
+    /// The axioms behind each domain, typing and derived axiom (empty unless tracing).
+    pub domain_why: Vec<DepSet>,
     pub individuals: Vec<Typing>,
+    pub individual_why: Vec<DepSet>,
     /// The subclass axioms absorption made, `sub subClassOf sup`: a name's definition from
     /// step II, or the general axiom kept by step VII. Pellet adds them to the TBox's axioms
     /// (`addAxiomExplanation`), so the classifier's told information sees them.
@@ -45,8 +49,8 @@ pub type DomainRoles<'a> = Option<&'a dyn Fn(RoleExpr) -> bool>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum General {
-    Sub(TermId, TermId),
-    Equivalent(TermId, TermId),
+    Sub(TermId, TermId, DepSet),
+    Equivalent(TermId, TermId, DepSet),
 }
 
 #[derive(Debug, Default)]
@@ -54,15 +58,18 @@ pub struct TgBox {
     axioms: Vec<General>,
     /// `not(C) or D` for each general axiom, built by [`TgBox::internalize`].
     uc: Vec<TermId>,
+    /// The axioms behind each term of `uc` (empty sets unless tracing).
+    uc_why: Vec<DepSet>,
 }
 
 impl TgBox {
-    pub fn add_sub(&mut self, sub: TermId, sup: TermId) {
-        self.axioms.push(General::Sub(sub, sup));
+    /// Add `sub subClassOf sup`, which comes from the ontology axioms `why`.
+    pub fn add_sub(&mut self, sub: TermId, sup: TermId, why: DepSet) {
+        self.axioms.push(General::Sub(sub, sup, why));
     }
 
-    pub fn add_equivalent(&mut self, c1: TermId, c2: TermId) {
-        self.axioms.push(General::Equivalent(c1, c2));
+    pub fn add_equivalent(&mut self, c1: TermId, c2: TermId, why: DepSet) {
+        self.axioms.push(General::Equivalent(c1, c2, why));
     }
 
     /// Number of general axioms held (before or after absorption).
@@ -80,20 +87,31 @@ impl TgBox {
         &self.uc
     }
 
+    /// The axioms behind each term of [`TgBox::uc`].
+    pub fn uc_why(&self) -> &[DepSet] {
+        &self.uc_why
+    }
+
     /// Build `UC` (Pellet `internalize`): `not(C) or D` in negation normal form for each
     /// subclass axiom, and both directions for an equivalence.
     pub fn internalize(&mut self, terms: &mut Terms) {
         let mut uc = Vec::with_capacity(self.axioms.len());
+        let mut uc_why = Vec::with_capacity(self.axioms.len());
         for axiom in &self.axioms {
-            match *axiom {
-                General::Sub(c1, c2) => uc.push(gci_term(terms, c1, c2)),
-                General::Equivalent(c1, c2) => {
-                    uc.push(gci_term(terms, c1, c2));
-                    uc.push(gci_term(terms, c2, c1));
+            match axiom {
+                General::Sub(c1, c2, why) => {
+                    uc.push(gci_term(terms, *c1, *c2));
+                    uc_why.push(why.clone());
+                }
+                General::Equivalent(c1, c2, why) => {
+                    uc.push(gci_term(terms, *c1, *c2));
+                    uc.push(gci_term(terms, *c2, *c1));
+                    uc_why.extend([why.clone(), why.clone()]);
                 }
             }
         }
         self.uc = uc;
+        self.uc_why = uc_why;
     }
 
     /// Absorb the general axioms into `tu`, into the individuals they name and, where
@@ -114,10 +132,10 @@ impl TgBox {
         };
         for axiom in std::mem::take(&mut self.axioms) {
             match axiom {
-                General::Sub(c1, c2) => absorber.absorb_sub(c1, c2),
-                General::Equivalent(c1, c2) => {
-                    absorber.absorb_sub(c1, c2);
-                    absorber.absorb_sub(c2, c1);
+                General::Sub(c1, c2, why) => absorber.absorb_sub(c1, c2, why),
+                General::Equivalent(c1, c2, why) => {
+                    absorber.absorb_sub(c1, c2, why.clone());
+                    absorber.absorb_sub(c2, c1, why);
                 }
             }
         }
@@ -151,12 +169,12 @@ struct Absorber<'a> {
 }
 
 impl Absorber<'_> {
-    fn absorb_sub(&mut self, sub: TermId, sup: TermId) {
+    fn absorb_sub(&mut self, sub: TermId, sup: TermId, why: DepSet) {
         let not_sup = self.terms.not(sup);
         let mut set = Set::new();
         insert(&mut set, self.terms.nnf(sub));
         insert(&mut set, self.terms.nnf(not_sup));
-        self.absorb_term(set);
+        self.absorb_term(set, why);
     }
 
     /// `not(and(set))` in negation normal form.
@@ -166,18 +184,20 @@ impl Absorber<'_> {
         self.terms.nnf(not_all)
     }
 
-    fn absorb_term(&mut self, mut set: Set) {
+    /// Absorb the set of concepts that cannot hold together, which follows from the axioms
+    /// `why` (and from the definitions step III uses, which it adds).
+    fn absorb_term(&mut self, mut set: Set, mut why: DepSet) {
         loop {
-            if self.absorb_nominal(&mut set) || self.absorb_named(&mut set) {
+            if self.absorb_nominal(&mut set, &why) || self.absorb_named(&mut set, &why) {
                 return;
             }
-            if self.expand_defined(&mut set) || self.split_and(&mut set) {
+            if self.expand_defined(&mut set, &mut why) || self.split_and(&mut set) {
                 continue;
             }
-            if self.split_or(&set) || self.absorb_domain(&mut set) {
+            if self.split_or(&set, &why) || self.absorb_domain(&mut set, &why) {
                 return;
             }
-            self.keep_general(&set);
+            self.keep_general(&set, why);
             return;
         }
     }
@@ -185,7 +205,7 @@ impl Absorber<'_> {
     /// Nominal and has-value absorption (Pellet `absorbNominal`): a nominal, a `oneOf`, or
     /// `some(r, {a})` in the set means the rest cannot hold at those individuals: each gets
     /// `not(and(rest))`, or for a value restriction `all(r-, not(and(rest)))` at `a`.
-    fn absorb_nominal(&mut self, set: &mut Set) -> bool {
+    fn absorb_nominal(&mut self, set: &mut Set, why: &DepSet) -> bool {
         for i in 0..set.len() {
             let (individuals, inverse_of) = match self.terms.get(set[i]) {
                 Term::Nominal(a) => (vec![*a], None),
@@ -214,9 +234,10 @@ impl Absorber<'_> {
                 Some(inverse) => self.terms.all(inverse, rest),
                 None => rest,
             };
-            self.absorbed
-                .individuals
-                .extend(individuals.into_iter().map(|a| (a, class)));
+            for a in individuals {
+                self.absorbed.individuals.push((a, class));
+                self.absorbed.individual_why.push(why.clone());
+            }
             return true;
         }
         false
@@ -225,7 +246,7 @@ impl Absorber<'_> {
     /// Step II: a name that has no equivalence definition gets `name subClassOf
     /// not(rest)` as a definition (without the cycle check). A name not yet defined is
     /// taken only if something else is in the set.
-    fn absorb_named(&mut self, set: &mut Set) -> bool {
+    fn absorb_named(&mut self, set: &mut Set, why: &DepSet) -> bool {
         let found = set.iter().position(|&t| {
             is_name(self.terms, t)
                 && (self.tu.contains(t) || set.len() > 1)
@@ -234,14 +255,15 @@ impl Absorber<'_> {
         let Some(i) = found else { return false };
         let name = set.remove(i);
         let body = self.none_of(set);
-        self.tu.add_def(self.terms, DefKind::SubClassOf, name, body);
+        self.tu
+            .add_def(self.terms, DefKind::SubClassOf, name, body, why.clone());
         self.absorbed.derived.push((name, body));
         true
     }
 
     /// Step III: replace a name (or negated class) that has an equivalence definition by
     /// the definition (or its negation).
-    fn expand_defined(&mut self, set: &mut Set) -> bool {
+    fn expand_defined(&mut self, set: &mut Set, why: &mut DepSet) -> bool {
         for i in 0..set.len() {
             let t = set[i];
             let (name, negated) = match *self.terms.get(t) {
@@ -251,9 +273,10 @@ impl Absorber<'_> {
             if !is_name(self.terms, name) || name == self.terms.top() {
                 continue;
             }
-            let Some(body) = self.tu.equivalent_body(name) else {
+            let Some((body, body_why)) = self.tu.equivalent_body(name) else {
                 continue;
             };
+            *why = why.union(body_why);
             set.remove(i);
             let replacement = if negated {
                 let not_body = self.terms.not(body);
@@ -281,7 +304,7 @@ impl Absorber<'_> {
     }
 
     /// Step VI: absorb once per disjunct of a disjunction.
-    fn split_or(&mut self, set: &Set) -> bool {
+    fn split_or(&mut self, set: &Set, why: &DepSet) -> bool {
         for (i, &t) in set.iter().enumerate() {
             let t = self.terms.nnf(t);
             if let Term::Or(operands) = self.terms.get(t).clone() {
@@ -290,7 +313,7 @@ impl Absorber<'_> {
                 for &disjunct in operands.iter() {
                     let mut branch = rest.clone();
                     insert(&mut branch, disjunct);
-                    self.absorb_term(branch);
+                    self.absorb_term(branch, why.clone());
                 }
                 return true;
             }
@@ -301,7 +324,7 @@ impl Absorber<'_> {
     /// Role absorption: `some(r, C)` (or `min(1, r, Top)`) in the set means that the
     /// subject has an `r` edge, so the rest holds as a domain of `r`. Like Pellet, a `some`
     /// stays in the set it negates; only `min(1, r, Top)` is dropped.
-    fn absorb_domain(&mut self, set: &mut Set) -> bool {
+    fn absorb_domain(&mut self, set: &mut Set, why: &DepSet) -> bool {
         let Some(domain_roles) = self.domain_roles else {
             return false;
         };
@@ -310,12 +333,14 @@ impl Absorber<'_> {
                 Term::Some(r, _) if domain_roles(r) => {
                     let domain = self.none_of(set);
                     self.absorbed.domains.push((r, domain));
+                    self.absorbed.domain_why.push(why.clone());
                     return true;
                 }
                 Term::Min(1, r, filler) if filler == self.terms.top() && domain_roles(r) => {
                     set.remove(i);
                     let domain = self.none_of(set);
                     self.absorbed.domains.push((r, domain));
+                    self.absorbed.domain_why.push(why.clone());
                     return true;
                 }
                 _ => {}
@@ -325,7 +350,7 @@ impl Absorber<'_> {
     }
 
     /// Step VII: nothing absorbs, so keep `first subClassOf not(rest)`.
-    fn keep_general(&mut self, set: &[TermId]) {
+    fn keep_general(&mut self, set: &[TermId], why: DepSet) {
         let sub = self.terms.nnf(set[0]);
         let sup = if set.len() == 1 {
             self.terms.not(sub)
@@ -334,6 +359,6 @@ impl Absorber<'_> {
         };
         let sup = self.terms.nnf(sup);
         self.absorbed.derived.push((sub, sup));
-        self.left.push(General::Sub(sub, sup));
+        self.left.push(General::Sub(sub, sup, why));
     }
 }

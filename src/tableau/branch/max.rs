@@ -44,7 +44,8 @@ impl Completion<'_> {
                 let edge = self.graph().edge(e);
                 let neighbor = edge.neighbor(node).expect("incident edge");
                 if neighbor == y || neighbor == z {
-                    ds = ds.union(&edge.ds);
+                    let why = self.graph().neighbor_edge_why(self.roles(), node, e, role);
+                    ds = ds.union(&edge.ds).union(&why);
                     y_edge |= neighbor == y;
                     z_edge |= neighbor == z;
                 }

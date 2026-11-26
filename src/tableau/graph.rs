@@ -349,6 +349,36 @@ impl Node {
             .unwrap_or(0)
     }
 
+    /// The dependency set behind [`Node::min_card`]: the minimum that gives the largest number
+    /// and the role axioms that put its role below `r`; empty if there is none.
+    pub fn min_card_why(
+        &self,
+        terms: &Terms,
+        roles: &impl RoleHierarchy,
+        r: RoleExpr,
+        q: TermId,
+    ) -> DepSet {
+        let best = self
+            .label
+            .bucket(Bucket::Min)
+            .iter()
+            .filter_map(|&t| match *terms.get(t) {
+                Term::Min(n, s, f) if roles.is_sub_role_of(s, r) && (f == q || q == Terms::TOP) => {
+                    Some((n, t, s))
+                }
+                _ => None,
+            })
+            .max_by_key(|&(n, ..)| n);
+        match best {
+            Some((_, t, s)) => self
+                .depends(t)
+                .cloned()
+                .unwrap_or_default()
+                .union(&roles.why_sub(s, r)),
+            None => DepSet::empty(),
+        }
+    }
+
     /// The dependency set of an unqualified `max(1, s)` at this node with `r` below `s` (Pellet
     /// `hasMax1`): at most one `r`-neighbour.
     pub fn has_max1(

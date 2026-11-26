@@ -229,15 +229,24 @@ fn cardinality(c: &mut Completion<'_>, x: NodeId) {
         })
         .collect();
     for &(_, _, r) in &mins {
-        let declared = roles.ranges(r).iter().copied().chain(
-            c.ranges
-                .iter()
-                .filter(|(range_role, _)| roles.is_sub_role_of(r, *range_role))
-                .map(|&(_, class)| class),
-        );
-        let declared: Vec<TermId> = declared.collect();
+        // The ranges of the role box and of the TBox, and the axioms behind them.
+        let mut declared: Vec<TermId> = roles.ranges(r).to_vec();
+        let mut why = DepSet::empty();
+        for &class in &declared {
+            why = why.union(&roles.why_domain(r.inverse(), class));
+        }
+        for (i, &(range_role, class)) in c.ranges.iter().enumerate() {
+            if roles.is_sub_role_of(r, range_role) {
+                declared.push(class);
+                why = why
+                    .union(&c.unfolder().range_why(i))
+                    .union(&roles.why_sub(r, range_role));
+            }
+        }
         if !declared.is_empty() {
-            ranges.entry(r).or_default().0.extend(declared);
+            let (list, ds) = ranges.entry(r).or_default();
+            list.extend(declared);
+            *ds = ds.union(&why);
         }
     }
     for (t, n, r) in mins {
@@ -246,7 +255,8 @@ fn cardinality(c: &mut Completion<'_>, x: NodeId) {
         for s in std::iter::once(r).chain(roles.super_roles(r).iter().copied()) {
             if let Some((list, range_ds)) = ranges.get(&s) {
                 drs.extend(list);
-                ds = ds.union(range_ds);
+                // The restrictions over `s` apply to `r` because it is below `s`.
+                ds = ds.union(range_ds).union(&roles.why_sub(r, s));
             }
         }
         if drs.is_empty() {

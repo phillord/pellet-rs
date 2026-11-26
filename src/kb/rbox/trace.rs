@@ -10,7 +10,7 @@
 //! empty set. A fact that holds without any axiom (a role below itself) has the empty set; so
 //! does one that holds by a built-in axiom (`owl:topObjectProperty`), which is no part of the
 //! ontology. A derivation that uses a domain the tableau absorbed from the TBox carries
-//! [`DepSet::UNTRACED`], since the TBox has no ids yet.
+//! the axioms of the TBox it came from (or [`DepSet::UNTRACED`] if it has none).
 //!
 //! The set is one justification, not all of them: the first the search finds, with the shortest
 //! sub-role path. The queries mirror [`RoleBox::prepare`] case for case, and the tests re-prepare
@@ -26,21 +26,16 @@ use crate::terms::{RoleExpr, TermId};
 #[derive(Clone, Debug)]
 pub(super) struct Trace {
     axioms: Vec<RoleAxiom>,
-    /// Ids below this are the ontology's own axioms.
-    asserted: usize,
-    /// Ids from here on come from the TBox; those between are built in.
-    built_in_end: usize,
+    /// For each axiom, the set that names it: its ontology axiom, nothing for a built-in one,
+    /// the TBox axioms an absorbed domain comes from.
+    why: Vec<DepSet>,
     /// For each role expression, the expressions it is directly below, with the axiom saying so.
     up: Vec<Vec<(RoleExpr, u32)>>,
 }
 
 impl Trace {
-    pub(super) fn new(
-        axioms: &RoleAxioms,
-        role_count: usize,
-        asserted: usize,
-        built_in_end: usize,
-    ) -> Self {
+    pub(super) fn new(axioms: &RoleAxioms, role_count: usize, why: Vec<DepSet>) -> Self {
+        debug_assert_eq!(axioms.len(), why.len());
         let mut up = vec![Vec::new(); 2 * role_count];
         let mut add = |sub: RoleExpr, sup: RoleExpr, id: u32| {
             if let Some(ups) = up.get_mut(index(sub)) {
@@ -65,19 +60,14 @@ impl Trace {
         }
         Trace {
             axioms: axioms.iter().cloned().collect(),
-            asserted,
-            built_in_end,
+            why,
             up,
         }
     }
 
-    /// The set of axiom `id`: itself, nothing for a built-in one, the marker for the TBox's.
+    /// The set naming axiom `id` (a position in the axioms the box was prepared from).
     fn axiom(&self, id: u32) -> DepSet {
-        match id as usize {
-            i if i < self.asserted => DepSet::axiom(id),
-            i if i < self.built_in_end => DepSet::empty(),
-            _ => DepSet::axiom(DepSet::UNTRACED),
-        }
+        self.why.get(id as usize).cloned().unwrap_or_default()
     }
 
     /// The axioms of a shortest chain of sub-role axioms from `sub` up to `sup`; `None` when
@@ -132,21 +122,12 @@ impl Trace {
 }
 
 impl RoleBox {
-    /// Make the box answer the `why_*` queries: `axioms` are those it was prepared from, the
-    /// first `asserted` the ontology's own and those before `built_in_end` the built-in ones
-    /// (see [`crate::kb::KnowledgeBase`]); later ones were absorbed from the TBox.
-    pub fn with_tracing(
-        mut self,
-        axioms: &RoleAxioms,
-        asserted: usize,
-        built_in_end: usize,
-    ) -> Self {
-        self.trace = Some(Box::new(Trace::new(
-            axioms,
-            self.role_count(),
-            asserted,
-            built_in_end,
-        )));
+    /// Make the box answer the `why_*` queries: `axioms` are those it was prepared from and
+    /// `why[i]` is the set that names axiom `i` in the answers: the ontology axiom it came
+    /// from, the empty set for a built-in axiom (no part of the ontology), the TBox axioms
+    /// for a domain absorbed from the TBox (see [`crate::kb::KnowledgeBase`]).
+    pub fn with_tracing(mut self, axioms: &RoleAxioms, why: Vec<DepSet>) -> Self {
+        self.trace = Some(Box::new(Trace::new(axioms, self.role_count(), why)));
         self
     }
 
