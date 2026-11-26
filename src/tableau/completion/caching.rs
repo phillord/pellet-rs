@@ -53,11 +53,13 @@ impl Completion<'_> {
                 self.queue.pop_front();
             }
             Some(false) => {
+                let mut key = Vec::new();
+                self.fill_node_key(x, &mut key);
+                let core = self.unsat_core(&key);
                 let node = self.graph.node(x);
-                let ds = node
-                    .label()
-                    .types()
-                    .fold(DepSet::empty(), |ds, c| ds.union(&node.dependency(c)));
+                let ds = core
+                    .iter()
+                    .fold(DepSet::empty(), |ds, &c| ds.union(&node.dependency(c)));
                 self.graph.set_clash(Clash::unexplained(x, ds));
             }
             None => return false,
@@ -68,6 +70,20 @@ impl Completion<'_> {
     /// Whether `x` is not to be expanded because the cache says its concept is satisfiable.
     pub(super) fn is_satisfiable_by_cache(&mut self, x: NodeId) -> bool {
         self.cached_sat(x, false) == Some(true)
+    }
+
+    /// The types of `x` that make the cached concept `key` unsatisfiable: the clash depends on
+    /// these alone, where Pellet takes all of `key`.
+    fn unsat_core(&mut self, key: &[TermId]) -> Vec<TermId> {
+        let env = Env {
+            terms: self.terms,
+            roles: self.roles,
+            unfolder: self.unfolder,
+        };
+        let Some(caching) = self.caching.as_mut() else {
+            return key.to_vec();
+        };
+        unsat_core_of_concept(caching.cache, env, key)
     }
 
     /// Put in `key` the concept of `x`: the conjunction of what its label has (Pellet
@@ -205,6 +221,24 @@ pub fn cached_sat_of_concept(
     };
     cache.put_sat(env.terms, key, sat);
     Some(sat)
+}
+
+/// The conjuncts of the unsatisfiable concept `key` that are enough to make it so (see
+/// `Completion::unsat_core`): each conjunct is dropped in turn if what is left is still known to
+/// be unsatisfiable, by an entry of its own or by a conjunct or two conjuncts that cannot merge.
+fn unsat_core_of_concept(cache: &mut ConceptCache, env: Env<'_>, key: &[TermId]) -> Vec<TermId> {
+    let mut core = key.to_vec();
+    let mut i = 0;
+    while core.len() > 1 && i < core.len() {
+        let mut rest = core.clone();
+        rest.remove(i);
+        if cached_sat_of_concept(cache, env, &rest) == Some(false) {
+            core = rest;
+        } else {
+            i += 1;
+        }
+    }
+    core
 }
 
 /// `addCacheSat`: the concept and, for a conjunction, each conjunct are satisfiable.
