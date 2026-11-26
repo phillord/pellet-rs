@@ -427,7 +427,7 @@ impl RoleBox {
     }
 
     pub fn is_sub_role_of(&self, sub: RoleExpr, sup: RoleExpr) -> bool {
-        self.sub_roles(sup).contains(&sub)
+        self.sub_roles(sup).binary_search(&sub).is_ok()
     }
 
     /// Transitive by assertion, through an inverse, or by being equivalent to

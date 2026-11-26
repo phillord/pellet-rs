@@ -98,7 +98,19 @@ struct Consequence {
 /// What a universal restriction over `chain` puts on a neighbour over each role: the pairs of
 /// [`steps`] with the restriction looked up.
 fn consequences(c: &Completion<'_>, chain: &[RoleExpr], filler: TermId) -> Vec<Consequence> {
+    consequences_where(c, chain, filler, |_, _| true)
+}
+
+/// [`consequences`] of the steps for which `keep(over, whole)` holds, the others not looked up
+/// (the lookup in the term arena is what a node with many restrictions spends its time on).
+fn consequences_where(
+    c: &Completion<'_>,
+    chain: &[RoleExpr],
+    filler: TermId,
+    keep: impl Fn(RoleExpr, bool) -> bool,
+) -> Vec<Consequence> {
     steps(c.roles(), chain)
+        .filter(|(over, rest, _)| keep(*over, rest.is_empty()))
         .map(|(over, rest, sub_chain)| {
             let concept = c
                 .terms()
@@ -134,12 +146,20 @@ pub fn on_new_type(c: &mut Completion<'_>, node: NodeId, concept: TermId) {
 /// `applyAllValues(x, av, ds)`: put what `all(chain, filler)` leaves on every neighbour of `x`
 /// over the first role of each step.
 fn apply(c: &mut Completion<'_>, x: NodeId, chain: &[RoleExpr], filler: TermId, ds: &DepSet) {
+    // A step over a role the node has no neighbour for adds nothing.
+    let has_neighbor = |over, _| {
+        c.roles().is_top(over)
+            || c.graph()
+                .r_neighbor_edges(c.roles(), x, over)
+                .next()
+                .is_some()
+    };
     for Consequence {
         over,
         whole,
         concept,
         why,
-    } in consequences(c, chain, filler)
+    } in consequences_where(c, chain, filler, has_neighbor)
     {
         let targets: Vec<_> = if c.roles().is_top(over) {
             // Every individual is a top-neighbour; no edge is involved.
@@ -190,22 +210,20 @@ fn along_edge(c: &mut Completion<'_>, subj: NodeId, pred: RoleExpr, obj: NodeId,
             .universal(av)
             .expect("the all bucket holds universal restrictions");
         let av_ds = c.graph().node(subj).dependency(av);
-        for Consequence {
-            over,
-            whole,
-            concept,
-            why,
-        } in consequences(c, chain, filler)
-        {
-            // Over the top role every node was reached when the restriction arrived or the
-            // node was made.
-            if !c.roles().is_top(over)
+        let obj_is_individual = c.graph().node(obj).is_individual();
+        // Over the top role every node was reached when the restriction arrived or the node
+        // was made.
+        let reaches = |over, whole| {
+            !c.roles().is_top(over)
                 && c.roles().is_sub_role_of(pred, over)
-                && (whole || c.graph().node(obj).is_individual())
-            {
-                let ds = ds.union(&av_ds).union(&why);
-                c.add_type(obj, concept, ds.union(&c.roles().why_sub(pred, over)));
-            }
+                && (whole || obj_is_individual)
+        };
+        for Consequence {
+            over, concept, why, ..
+        } in consequences_where(c, chain, filler, reaches)
+        {
+            let ds = ds.union(&av_ds).union(&why);
+            c.add_type(obj, concept, ds.union(&c.roles().why_sub(pred, over)));
         }
     }
 }

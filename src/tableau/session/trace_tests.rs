@@ -51,7 +51,8 @@ fn clash(terms: &mut Terms, list: &[RoleAxiom], tracing: bool, concept: TermId) 
         concept: Some(concept),
         individuals: None,
     };
-    let (satisfiable, ds) = run_with_clash(terms, test, &mut 0, None, None).expect("decided");
+    let (satisfiable, ds) =
+        run_with_clash(terms, test, &mut Carried::default(), None, None).expect("decided");
     assert_eq!(
         satisfiable,
         ds.is_none(),

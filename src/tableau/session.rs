@@ -9,6 +9,7 @@ use crate::kb::rbox::RoleBox;
 use crate::options::Control;
 use crate::reasoner::Unsupported;
 use crate::rules::Rule;
+use crate::tableau::branch::DisjunctStats;
 use crate::tableau::cache::{key_of, CachedNode, ConceptCache, Safety};
 use crate::tableau::choice::{Choice, Strategy};
 use crate::tableau::completion::caching::Caching;
@@ -45,7 +46,19 @@ pub fn is_satisfiable(
         concept: Some(concept),
         individuals: None,
     };
-    run(terms, test, &mut 0, None, None)
+    run(terms, test, &mut Carried::default(), None, None)
+}
+
+/// What the tests of one knowledge base state hand on to the next.
+#[derive(Debug, Default)]
+pub struct Carried {
+    /// How many terms are closed under transitivity for the role box (see
+    /// [`all_values::close_under_chains`]); 0 for a new role box.
+    pub chains_closed: usize,
+    /// How often each alternative of a disjunction failed: the tests share them, as the ABoxes
+    /// Pellet copies for a test share `disjBranchStats`, so what one test learns orders the
+    /// alternatives of the next. Only the order changes, never an answer.
+    pub disjunct_stats: DisjunctStats,
 }
 
 /// What a test needs to use the concept cache.
@@ -94,19 +107,18 @@ pub struct Test<'a> {
     pub individuals: Option<&'a Individuals<'a>>,
 }
 
-/// [`is_satisfiable`] for a caller that tests many concepts against one role box: `closed`
-/// counts the terms already closed under transitivity (see
-/// [`all_values::close_under_chains`]) and must start at 0 for each role box. `caches` is the
+/// [`is_satisfiable`] for a caller that tests many concepts against one role box: `carried`
+/// is what the earlier tests left (a new one for each role box). `caches` is the
 /// concept cache to use, if any (Pellet `ABox.isSatisfiable`), and `control` the run to stop
 /// when it says so. A test with individuals does not use the cache.
 pub fn run(
     terms: &mut Terms,
     test: Test<'_>,
-    closed: &mut usize,
+    carried: &mut Carried,
     caches: Option<Caches<'_>>,
     control: Option<&Control>,
 ) -> Result<bool, Unsupported> {
-    run_with_clash(terms, test, closed, caches, control).map(|(satisfiable, _)| satisfiable)
+    run_with_clash(terms, test, carried, caches, control).map(|(satisfiable, _)| satisfiable)
 }
 
 /// [`run`], and for an unsatisfiable test the dependency set of the clash that ended it, with
@@ -116,11 +128,11 @@ pub fn run(
 pub(crate) fn run_with_clash(
     terms: &mut Terms,
     test: Test<'_>,
-    closed: &mut usize,
+    carried: &mut Carried,
     caches: Option<Caches<'_>>,
     control: Option<&Control>,
 ) -> Result<(bool, Option<DepSet>), Unsupported> {
-    let (satisfiable, graph) = run_graph(terms, test, closed, caches, control)?;
+    let (satisfiable, graph) = run_graph(terms, test, carried, caches, control)?;
     let clash = graph
         .and_then(|g| g.clash().map(|c| c.ds.clone()))
         .filter(|_| !satisfiable);
@@ -132,7 +144,7 @@ pub(crate) fn run_with_clash(
 pub(crate) fn run_graph(
     terms: &mut Terms,
     test: Test<'_>,
-    closed: &mut usize,
+    carried: &mut Carried,
     mut caches: Option<Caches<'_>>,
     control: Option<&Control>,
 ) -> Result<(bool, Option<Graph>), Unsupported> {
@@ -154,7 +166,7 @@ pub(crate) fn run_graph(
         .filter(|_| strategy == Strategy::ContinuousRules)
         .map(|i| swrl::compile(terms, test.unfolder, test.roles, i.rules, i.count))
         .unwrap_or_default();
-    all_values::close_under_chains(terms, test.roles, closed)?;
+    all_values::close_under_chains(terms, test.roles, &mut carried.chains_closed)?;
     intern_complements(terms);
     let classes = prepare_individuals(terms, test.roles, test.individuals);
     let terms = &*terms;
@@ -185,7 +197,8 @@ pub(crate) fn run_graph(
         test.roles,
         test.ranges,
     )
-    .with_datatypes(test.datatypes);
+    .with_datatypes(test.datatypes)
+    .with_disjunct_stats(std::mem::take(&mut carried.disjunct_stats));
     if let Some(control) = control {
         completion = completion.with_control(control);
     }
@@ -201,6 +214,7 @@ pub(crate) fn run_graph(
         load_individuals(&mut completion, individuals, &classes);
     }
     let satisfiable = completion.complete()?;
+    carried.disjunct_stats = completion.take_disjunct_stats();
     let graph = completion.into_graph();
     if let (Some(c), Some(key), Some(root)) = (caches.filter(|c| c.cache_model), key, root) {
         if satisfiable {
@@ -1101,7 +1115,7 @@ mod tests {
             concept,
             individuals: Some(&individuals),
         };
-        run(&mut f.t, test, &mut 0, None, None).unwrap()
+        run(&mut f.t, test, &mut Carried::default(), None, None).unwrap()
     }
 
     const A_: IndividualId = IndividualId(0);

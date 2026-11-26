@@ -140,7 +140,7 @@ pub const SLOW_CASES: &[(&str, u64, &str)] = &[
     (
         "whelk/go-extract",
         120,
-        "its inverse-role conclusions go to the tableau over the whole ontology (TASK-134); over a minute in a debug build",
+        "classifying it takes about 30 s in a release build (TASK-161), over a minute in a debug build",
     ),
 ];
 

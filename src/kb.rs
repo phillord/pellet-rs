@@ -121,9 +121,9 @@ pub(crate) struct Prepared {
     pub(crate) ranges: Vec<Range>,
     /// Classes of individuals absorbed from general axioms with a nominal on the left.
     absorbed: Vec<(IndividualId, TermId)>,
-    /// How many terms are closed under transitivity for `roles` (see
-    /// [`session::is_satisfiable_closed`]).
-    chains_closed: usize,
+    /// What each test hands on to the next: how many terms are closed under transitivity for
+    /// `roles`, and the failure counts of the disjunctions.
+    carried: session::Carried,
     /// What the tests have found out about concepts (Pellet `ABox.cache`), lost with the rest of
     /// this when an axiom is added.
     cache: ConceptCache,
@@ -381,7 +381,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
                     .with_data_roles(self.data_roles.union(&self.declared_data_roles)),
                 ranges: absorbed.ranges,
                 absorbed: absorbed.individuals,
-                chains_closed: 0,
+                carried: Default::default(),
                 cache: ConceptCache::default(),
                 expressivity: None,
                 abox_model: None,
@@ -433,7 +433,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         session::run(
             &mut self.terms,
             test,
-            &mut p.chains_closed,
+            &mut p.carried,
             caches,
             Some(&self.control),
         )
@@ -626,7 +626,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         session::run_graph(
             &mut self.terms,
             test,
-            &mut p.chains_closed,
+            &mut p.carried,
             None,
             Some(&self.control),
         )

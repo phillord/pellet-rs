@@ -132,6 +132,17 @@ impl<'a> Completion<'a> {
         self
     }
 
+    /// Start with the failure counts of the disjunctions that earlier tests left.
+    pub fn with_disjunct_stats(mut self, stats: DisjunctStats) -> Self {
+        self.disjunct_stats = stats;
+        self
+    }
+
+    /// The failure counts of the disjunctions, to hand on to the next test.
+    pub fn take_disjunct_stats(&mut self) -> DisjunctStats {
+        std::mem::take(&mut self.disjunct_stats)
+    }
+
     /// Stop when `control` says so (see [`Self::complete`]).
     pub fn with_control(mut self, control: &'a Control) -> Self {
         self.control = Some(control);

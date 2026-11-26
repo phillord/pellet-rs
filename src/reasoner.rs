@@ -11,6 +11,7 @@ use horned_owl::model::{Build, Individual, RcStr};
 use horned_owl::ontology::set::SetOntology;
 
 use crate::api;
+use crate::el::classifier;
 use crate::kb::load::load;
 use crate::kb::KnowledgeBase;
 use crate::options::{Interruption, Options};
@@ -316,10 +317,17 @@ impl GoldStandardAdapter {
         el: impl FnOnce(&Classification) -> T,
         tableau: impl FnOnce(&mut KnowledgeBase<RcStr>) -> Result<T, Unsupported>,
     ) -> Result<T, Unsupported> {
+        // Classifying a DL ontology costs far more than the one test a query needs.
+        let mut kb = tableau_kb(ontology, &self.options);
+        if let Ok(kb) = kb.as_mut() {
+            if !classifier::is_el(kb) {
+                return tableau(kb);
+            }
+        }
         match self.classify(ontology) {
             Ok(c) => Ok(el(&c)),
             Err(e) if e.interruption().is_some() => Err(e),
-            Err(_) => tableau(&mut tableau_kb(ontology, &self.options)?),
+            Err(_) => tableau(&mut kb?),
         }
     }
 }
