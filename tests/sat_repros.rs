@@ -268,6 +268,28 @@ fn el_a_chain_of_reflexive_roles_is_reflexive() {
     ));
 }
 
+/// TASK-162. A chain of reflexive roles is reflexive, so with the domain or range on a super-role
+/// of the chain `Thing` is a `D`. Java Pellet's tableau misses this (it only applies the asserted
+/// reflexive roles; HermiT, the EL classifier and a hand proof agree with us), so the answer is a
+/// deviation from Pellet on purpose.
+#[test]
+fn tableau_a_chain_of_reflexive_roles_is_reflexive() {
+    for file in [
+        "pellet-reflexive-chain-domain.ofn",
+        "pellet-reflexive-chain-range.ofn",
+    ] {
+        let mut kb = load_kb(file);
+        let id = kb
+            .classes()
+            .find(|(_, iri)| iri.to_string().ends_with("#D"))
+            .map(|(id, _)| id)
+            .unwrap();
+        let d = kb.terms.class(id);
+        let top = kb.terms.top();
+        assert!(kb.is_subclass_of(top, d).unwrap(), "{file}");
+    }
+}
+
 /// TASK-156 (el-pellet-differs-051; role chains are not needed to reproduce it). Pellet's EL
 /// classifier uses the domains and ranges a role is asserted, not those of its super-roles
 /// (`RoleRestrictionCache`), so it does not find that `A` is an `E` (`r` below `s`, `s` with

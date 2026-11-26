@@ -102,6 +102,8 @@ pub struct RoleBox {
     chains: Vec<Vec<Vec<RoleExpr>>>,
     transitive: Vec<bool>,
     reflexive: Vec<bool>,
+    /// Named roles every element has to itself: see [`RoleBox::entailed_reflexive_roles`].
+    entailed_reflexive: Vec<RoleId>,
     irreflexive: Vec<bool>,
     asymmetric: Vec<bool>,
     /// For each role, the roles it is disjoint with, sorted: asserted, through inverses (the
@@ -299,12 +301,13 @@ impl RoleBox {
             })
             .collect();
 
-        RoleBox {
+        let mut boxed = RoleBox {
             subs,
             supers,
             chains,
             transitive,
             reflexive,
+            entailed_reflexive: Vec::new(),
             irreflexive,
             asymmetric,
             disjoint,
@@ -315,7 +318,9 @@ impl RoleBox {
             top: None,
             data: Vec::new(),
             trace: None,
-        }
+        };
+        boxed.entailed_reflexive = boxed.close_reflexive();
+        boxed
     }
 
     /// The functional roles among `supers` that have no other functional role above them (one
@@ -530,7 +535,11 @@ impl RoleBox {
     /// Named roles that every element has to itself: the asserted reflexive roles, their
     /// super-roles, and roles that a chain of such roles entails. (`is_reflexive` and
     /// [`Self::reflexive_roles`] are the asserted ones, as in Pellet.)
-    pub fn entailed_reflexive_roles(&self) -> Vec<RoleId> {
+    pub fn entailed_reflexive_roles(&self) -> &[RoleId] {
+        &self.entailed_reflexive
+    }
+
+    fn close_reflexive(&self) -> Vec<RoleId> {
         let n = self.role_count();
         let mut reflexive: Vec<bool> = (0..n)
             .map(|i| self.is_reflexive(RoleExpr::Named(RoleId(i as u32))))

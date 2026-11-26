@@ -144,7 +144,7 @@ impl Classifier<'_> {
             self.process_axiom(axiom)?;
         }
         // Everything reflexive roles say about their range holds of Top.
-        for r in self.roles.entailed_reflexive_roles() {
+        for &r in self.roles.entailed_reflexive_roles() {
             if let Some(range) = self.restrictions.range(RoleExpr::Named(r)) {
                 self.axiom(self.terms.top(), range)?;
             }
@@ -170,7 +170,7 @@ impl Classifier<'_> {
     fn add_reflexive_edges(&mut self) {
         let reflexive = self.roles.entailed_reflexive_roles();
         let concepts: Vec<_> = self.concepts.ids().filter(|&c| c != self.bottom).collect();
-        for r in reflexive {
+        for &r in reflexive {
             for &c in &concepts {
                 self.add_successor(c, RoleExpr::Named(r), c);
             }

@@ -229,15 +229,49 @@ impl RoleBox {
         })
     }
 
-    /// The axioms that make `r` reflexive ([`RoleBox::is_reflexive`]): asserted, for the role or
-    /// its inverse; nothing for the top role, which is reflexive by the built-in axiom.
+    /// The axioms that make `r` reflexive ([`RoleBox::is_reflexive`] and
+    /// [`RoleBox::entailed_reflexive_roles`]): asserted, for the role or its inverse; or a
+    /// reflexive sub-role or a chain of reflexive roles below it, with the way up. Nothing for the
+    /// top role, which is reflexive by the built-in axiom.
     pub fn why_reflexive(&self, r: RoleExpr) -> DepSet {
-        self.why(|t| {
-            t.with_ids().find_map(|(id, a)| match a {
-                RoleAxiom::Reflexive(s) if *s == r || s.inverse() == r => Some(t.axiom(id)),
-                _ => None,
+        self.why(|t| self.reflexive_justification(t, r, &mut Vec::new()))
+    }
+
+    /// One justification of `r` being entailed reflexive; `visiting` guards against cycles.
+    fn reflexive_justification(
+        &self,
+        t: &Trace,
+        r: RoleExpr,
+        visiting: &mut Vec<RoleExpr>,
+    ) -> Option<DepSet> {
+        let asserted = t.with_ids().find_map(|(id, a)| match a {
+            RoleAxiom::Reflexive(s) if *s == r || s.inverse() == r => Some(t.axiom(id)),
+            _ => None,
+        });
+        if asserted.is_some() || visiting.contains(&r) || r.is_inverse() {
+            return asserted;
+        }
+        visiting.push(r);
+        let below_role = self
+            .sub_roles(r)
+            .iter()
+            .copied()
+            .filter(|&s| s != r)
+            .find_map(|s| {
+                Some(
+                    self.reflexive_justification(t, s, visiting)?
+                        .union(&t.sub_path(s, r)?),
+                )
+            });
+        let found = below_role.or_else(|| {
+            self.sub_role_chains(r).iter().find_map(|chain| {
+                chain.iter().try_fold(self.why_chain(r, chain), |ds, &s| {
+                    Some(ds.union(&self.reflexive_justification(t, s, visiting)?))
+                })
             })
-        })
+        });
+        visiting.pop();
+        found
     }
 
     /// The axioms that make `r` and `s` disjoint ([`RoleBox::disjoint_roles`]): a disjointness

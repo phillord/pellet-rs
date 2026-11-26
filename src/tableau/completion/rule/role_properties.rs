@@ -54,8 +54,10 @@ fn clash_with_self_edge(c: &mut Completion<'_>, node: NodeId, role: RoleExpr, ds
 }
 
 /// A new node: the self edge of every reflexive role (Pellet `applyUniversalRestrictions`).
+/// Beyond Pellet, which only uses the asserted ones, the roles above a reflexive role and those
+/// a chain of reflexive roles entails are included (TASK-162, `RoleBox::entailed_reflexive_roles`).
 pub fn apply_universal_restrictions(c: &mut Completion<'_>, node: NodeId) {
-    for role in c.roles().reflexive_roles() {
+    for &role in c.roles().entailed_reflexive_roles() {
         let role = RoleExpr::Named(role);
         let ds = DepSet::independent().union(&c.roles().why_reflexive(role));
         c.add_edge(node, role, node, ds);
