@@ -1,0 +1,69 @@
+# Deviations from Pellet
+
+Pellet (Java) is the ground truth for pellet-rs, and success is defined as agreeing with the
+Pellet gold standard (W3C conformance, then the BioPortal cross-check). This file records every
+place where pellet-rs deliberately answers differently, and why.
+
+## Policy (Phil, 2026-11-27)
+
+pellet-rs may be **more complete than Pellet**. Where Pellet misses an entailment, or gets a
+datatype or rule case wrong, and we have a hand proof or a second reasoner (HermiT, hermit-rs)
+that agrees with us, we keep the correct answer. Rules:
+
+1. A deviation is a decision, not an accident. It gets an entry here, a reproducer in
+   `gold-standard/*-repros/` and a test that pins our answer.
+2. Never loosen a cross-check to hide a difference. Where the generators cannot avoid a Pellet
+   defect they leave the construct out, and say so in their docstring.
+3. A difference where pellet-rs is *less* complete than Pellet, or where we have no argument that
+   Pellet is wrong, is a bug, not a deviation.
+4. The cross-check numbers are therefore not expected to reach zero; every remaining difference
+   should trace to an entry below.
+5. Pellet defects are recorded here and as repros only. No upstream report is drafted or posted
+   (Phil, 2026-11-27).
+
+Detail for each entry is in `architecture.md`; this file is the index.
+
+## Entries
+
+| Area | Deviation | Kind | Repros | Detail |
+|---|---|---|---|---|
+| EL, reflexive roles | Reflexive role gives every concept a self edge (domain, chains, existentials apply); closed over super-roles and chains. Pellet only puts the range on Top. | more complete | `sat-repros/el-reflexive-*`, `el-pellet-differs-087/-329`, `pellet-reflexive-chain-*` | arch. 2.1 (TASK-156, 162) |
+| EL, inherited domain/range | Domain and range of super-roles are used. Pellet uses only the asserted ones. | more complete | `pellet-el-super-role-*`, `el-pellet-differs-051` | arch. 2.1 |
+| EL, crashes | Pellet's EL classifier throws on about 8% of random EL ontologies (stack overflow, `ConcurrentModificationException`). We do not. | Pellet defect | `pellet-el-range-stack-overflow.ofn` | arch. 2.1 |
+| EL, self-disjoint | `DisjointClasses(C0, and(C0, C0))` makes `C0` unsatisfiable; Pellet's EL ignores it. | more complete | `pellet-disjoint-and-of-self.ofn` | arch. 2.1 |
+| Asymmetric roles | Clash also fires for an edge over a role below both `s` and `inverse(s)`, and for two different sub-roles of one asymmetric role. | more complete | `sat-repros/asymmetric-subrole-both-ways.ofn` | TASK-139 |
+| Numeric datatypes | All numeric datatypes share one primitive (`owl:real`); Pellet splits them into `owl:real` and `xsd:decimal`. | Pellet wrong | `datatype-repros/` | arch. 15.4 (TASK-70) |
+| Boolean/string ranges | A range and its complement are unsatisfiable on one literal node. Pellet's `intersect` ignores negation. | Pellet wrong | `datatype-repros/` | arch. 15.4 |
+| float/double | Exclusive bounds at infinity, `NaN` in `values`/`exclude`, `+INF` lexical form; signed zeros are two values (Pellet is inconsistent between float and double). | Pellet wrong / open question | `datatype-repros/floating-*`, `signed-zeros-*` | arch. 15.4 (TASK-158) |
+| `owl:topDataProperty` | Has OWL 2 semantics (relates every individual to every literal). Pellet treats it as an ordinary data property. | Pellet wrong | `tests/datatypes.rs` | arch. 15.4 |
+| `DatatypeDefinition` | Nesting is expanded fully; Pellet expands one level. | more complete | | arch. 15.4 |
+| SWRL multi-head | A rule with several head atoms becomes one rule per atom. Pellet reads the conjunction as a disjunction. | Pellet wrong | `swrl-repros/pellet-multi-head-inconsistent.ofn` | arch. 22 (TASK-33) |
+| SWRL inverse atoms | `ObjectInverseOf` in an atom is used; Pellet drops the atom. | more complete | | arch. 22 |
+| SWRL, `differentFrom` in a body | Pellet ignores an individual argument (any asserted difference matches) and fires for every difference when a variable repeats. We match the argument. | Pellet wrong | `swrl-repros/pellet-differentfrom-constant` | arch. 22 |
+| SWRL, repeated atoms | Two `r(x, x)` atoms match one reflexive edge in Pellet. | Pellet wrong | `swrl-repros/pellet-two-reflexive-atoms` | arch. 22 |
+| SWRL, `differentFrom(x, z)` with `x` unbound | Pellet does not force every individual equal to `z`; we do (the right reading of the rule). | Pellet wrong | `swrl-repros/pellet-different-body-merges` | arch. 22 |
+| SWRL, EquivalentClasses with SameIndividual | Pellet calls the ontology inconsistent; we do not. | Pellet wrong | `swrl-repros/pellet-equivalent-same` | arch. 22 |
+| `not(self(r))` clash | Pellet's clash depends on the edge only, so backjumping is wrong and some consistent ontologies come out inconsistent. Also an unsound chain-in-chain filler. We follow the correct dependencies (HermiT sides with us). | Pellet wrong | `sat-repros/pellet-self-clash-ds.ofn`, `pellet-top-universal-*.ofn` | arch. 11 (TASK-20, 136) |
+| SWRL builtins | Rules we cannot handle are declined with a warning; Pellet ignores them silently. | different | | arch. 22 |
+| Realisation | Individuals of UO: Pellet omits one type that is a correct entailment. UO is a known failure. | more complete | `corpus/known_failures.txt` | arch. 24 (TASK-72) |
+| Merge flag | `mergeTo` keeps `merging` set until the outermost merge ends; Pellet clears it when the nodes are already the same. | implementation | | arch. 11 |
+| Blocking by chain | Differs from `isBlockedByChain`, which loops. | undecided (TASK-18) | | arch. 14 |
+| Operand order | `and`/`or`/`EquivalentClasses`/`DisjointClasses` operands are ordered by descending term id, not by aterm-java hash code, so disjuncts are tried in a different order and which of two equal names is defined by the other can differ. Answers are the same; search effort and timeouts can differ. | implementation (licence, TASK-127) | `sat-repros/slow-card-454.ofn` | arch. 11, 15 (TASK-175) |
+
+"Kind" says who is wrong: *more complete* (Pellet misses an entailment), *Pellet wrong* (Pellet
+gives an unsound or inconsistent answer), *Pellet defect* (crash), *different* (a choice, not a
+correctness gap), *implementation* (same answers, different mechanism).
+
+## Still waiting on Phil
+
+- Blocking by chain (TASK-18): keep our departure?
+- Signed zeros: two values or one (arch. 15.4)?
+- Eager realisation inside classify (TASK-72): acceptable?
+- Double-negation told-information quirk (TASK-154): copy Pellet or record as a defect?
+- Top-role and sub-role domain quirks in EL (TASK-113): copy or keep declining?
+
+## Adding an entry
+
+When a task finds a case where pellet-rs and Pellet disagree and we keep our answer: add the repro
+under `gold-standard/`, pin it in a test, write the argument in `architecture.md`, and add a row to
+the table above. If you cannot argue that Pellet is wrong, treat it as a bug.

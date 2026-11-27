@@ -249,32 +249,15 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// `owl:Nothing` are not classes here; the loader maps them to `Top` and
     /// `Bottom`.
     pub fn class(&mut self, iri: &IRI<A>) -> ClassId {
-        let c = ClassId(self.classes.intern(iri));
-        self.terms.set_class_name(c, iri.as_ref());
-        c
+        ClassId(self.classes.intern(iri))
     }
 
     pub fn role(&mut self, iri: &IRI<A>) -> RoleId {
-        let r = RoleId(self.roles.intern(iri));
-        let name = match iri.as_ref() {
-            TOP_OBJECT_PROPERTY => "_TOP_OBJECT_PROPERTY_",
-            BOTTOM_OBJECT_PROPERTY => "_BOTTOM_OBJECT_PROPERTY_",
-            other => other,
-        };
-        self.terms.set_role_name(r, name);
-        r
+        RoleId(self.roles.intern(iri))
     }
 
     pub fn individual(&mut self, i: &Individual<A>) -> IndividualId {
-        let id = IndividualId(self.individuals.intern(i));
-        // Pellet names an individual by its IRI (a blank node by its label); the order of the
-        // operands of a disjunction depends on the hash of that name.
-        let name = match i {
-            Individual::Named(n) => n.0.to_string(),
-            Individual::Anonymous(a) => format!("_:{}", a.0.as_ref()),
-        };
-        self.terms.set_individual_name(id, &name);
-        id
+        IndividualId(self.individuals.intern(i))
     }
 
     /// Named classes in registration order.

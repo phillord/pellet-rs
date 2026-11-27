@@ -17,11 +17,9 @@
 //! base keeps that set). No satisfiability semantics live in this module.
 //!
 //! `Top` and `Bottom` are explicit variants (Java Pellet encodes bottom as
-//! `not(TOP)`). The `and` and `or` operands are kept deduplicated and in Pellet's order (see
-//! [`pellet_hash`]), so `and(a, b)` and `and(b, a)` are the same term. Adding variants appends
+//! `not(TOP)`). The `and` and `or` operands are kept deduplicated and in a fixed order (see
+//! [`Terms::sort_operands`]), so `and(a, b)` and `and(b, a)` are the same term. Adding variants appends
 //! to the enum and does not change existing ids.
-
-pub(crate) mod pellet_hash;
 
 use rustc_hash::FxHashMap as HashMap;
 
@@ -88,15 +86,6 @@ impl RoleExpr {
     }
 }
 
-/// Record the hash code of the name of id `id`, growing the table with zeros (no name).
-fn set_name(names: &mut Vec<i32>, id: u32, name: &str) {
-    let i = id as usize;
-    if names.len() <= i {
-        names.resize(i + 1, 0);
-    }
-    names[i] = pellet_hash::name(name);
-}
-
 /// Handle to a term in a [`Terms`] arena. Only meaningful for the arena that
 /// made it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -152,14 +141,6 @@ pub struct Terms {
     fillers_scanned: usize,
     /// How many terms [`Terms::intern_guess_terms`] has already looked at.
     guesses_scanned: usize,
-    /// Pellet's hash codes of each term, parallel to `terms`.
-    keys: Vec<Keys>,
-    /// The hash code of the name of each class, role and individual, by id; ids whose name was
-    /// not given get a stand-in.
-    class_names: Vec<i32>,
-    role_names: Vec<i32>,
-    individual_names: Vec<i32>,
-    datatype_names: Vec<i32>,
     /// What the arena holds, kept as terms are interned so asking is not a scan.
     summary: Summary,
 }
@@ -194,15 +175,6 @@ impl Summary {
     }
 }
 
-/// The hash codes Pellet would give the normalised form of a term and of its negation: the
-/// order of the operands of an `and` is that of the first, of an `or` that of the second (Pellet
-/// builds `or` as `not(and(negations))` and sorts the list of negations).
-#[derive(Clone, Copy, Debug)]
-struct Keys {
-    term: i32,
-    negation: i32,
-}
-
 impl Default for Terms {
     fn default() -> Self {
         Self::new()
@@ -222,11 +194,6 @@ impl Terms {
             complements: HashMap::default(),
             fillers_scanned: 0,
             guesses_scanned: 0,
-            keys: Vec::new(),
-            class_names: Vec::new(),
-            role_names: Vec::new(),
-            individual_names: Vec::new(),
-            datatype_names: Vec::new(),
             summary: Summary::default(),
         };
         let top = t.intern(Term::Top);
@@ -276,162 +243,17 @@ impl Terms {
             return id;
         }
         let id = TermId(u32::try_from(self.terms.len()).expect("term arena exceeds u32 ids"));
-        let keys = self.keys_of(&term);
-        self.keys.push(keys);
         self.summary.note(&term);
         self.terms.push(term.clone());
         self.index.insert(term, id);
         id
     }
 
-    /// Give class `c` the name Pellet would know it by (its IRI); call before any term mentions it.
-    pub fn set_class_name(&mut self, c: ClassId, iri: &str) {
-        set_name(&mut self.class_names, c.0, iri);
-    }
-
-    /// As [`Terms::set_class_name`] for a role; Pellet names the built-in properties
-    /// `_TOP_OBJECT_PROPERTY_` and `_BOTTOM_OBJECT_PROPERTY_`.
-    pub fn set_role_name(&mut self, r: RoleId, iri: &str) {
-        set_name(&mut self.role_names, r.0, iri);
-    }
-
-    /// As [`Terms::set_class_name`] for an individual.
-    pub fn set_individual_name(&mut self, i: IndividualId, name: &str) {
-        set_name(&mut self.individual_names, i.0, name);
-    }
-
-    /// As [`Terms::set_class_name`] for a datatype.
-    pub fn set_datatype_name(&mut self, d: DatatypeId, iri: &str) {
-        set_name(&mut self.datatype_names, d.0, iri);
-    }
-
-    fn literal_hash(&self, l: &Literal) -> i32 {
-        use pellet_hash::{afun, appl, name};
-        let dt = Self::name_hash(&self.datatype_names, l.datatype.0, "datatype");
-        appl(afun("literal", 3), &[name(&l.lexical), name(&l.lang), dt])
-    }
-
-    fn name_hash(names: &[i32], id: u32, kind: &str) -> i32 {
-        names
-            .get(id as usize)
-            .copied()
-            .filter(|&h| h != 0)
-            .unwrap_or_else(|| pellet_hash::name(&format!("{kind}{id}")))
-    }
-
-    fn role_hash(&self, r: RoleExpr) -> i32 {
-        let name = Self::name_hash(&self.role_names, r.role().0, "role");
-        match r {
-            RoleExpr::Named(_) => name,
-            RoleExpr::Inverse(_) => pellet_hash::appl(pellet_hash::afun("inv", 1), &[name]),
-        }
-    }
-
-    /// The Pellet hash codes of `term`'s normal form and of its negation, from those of its
-    /// operands (Pellet normalises `or`, `some` and `max` to `not(and(..))`, `not(all(..))` and
-    /// `not(min(..))`).
-    fn keys_of(&self, term: &Term) -> Keys {
-        use pellet_hash::{afun, appl, list};
-        let not = |x: i32| appl(afun("not", 1), &[x]);
-        let positive = |h: i32| Keys {
-            term: h,
-            negation: not(h),
-        };
-        let negative = |h: i32| Keys {
-            term: not(h),
-            negation: h,
-        };
-        let key = |t: &TermId| self.keys[t.0 as usize];
-        match term {
-            Term::Top => positive(pellet_hash::name("_TOP_")),
-            Term::Bottom => negative(pellet_hash::name("_TOP_")),
-            Term::Class(c) => positive(Self::name_hash(&self.class_names, c.0, "class")),
-            Term::Nominal(i) => {
-                let name = Self::name_hash(&self.individual_names, i.0, "individual");
-                positive(appl(afun("value", 1), &[name]))
-            }
-            Term::SelfRestriction(r) => positive(appl(afun("self", 1), &[self.role_hash(*r)])),
-            Term::Datatype(d) => positive(Self::name_hash(&self.datatype_names, d.0, "datatype")),
-            Term::DataValue(l) => positive(appl(afun("value", 1), &[self.literal_hash(l)])),
-            Term::RestrictedDatatype(base, facets) => {
-                let facets: Vec<i32> = facets
-                    .iter()
-                    .map(|f| {
-                        appl(
-                            afun("facet", 2),
-                            &[pellet_hash::name(&f.iri), self.literal_hash(&f.value)],
-                        )
-                    })
-                    .collect();
-                let base = Self::name_hash(&self.datatype_names, base.0, "datatype");
-                positive(appl(afun("restrictedDatatype", 2), &[base, list(&facets)]))
-            }
-            Term::Not(x) => Keys {
-                term: key(x).negation,
-                negation: key(x).term,
-            },
-            Term::And(ops) => {
-                let hashes: Vec<i32> = self
-                    .in_order(ops, true)
-                    .iter()
-                    .map(|o| key(o).term)
-                    .collect();
-                positive(appl(afun("and", 1), &[list(&hashes)]))
-            }
-            Term::Or(ops) => {
-                let hashes: Vec<i32> = self
-                    .in_order(ops, false)
-                    .iter()
-                    .map(|o| key(o).negation)
-                    .collect();
-                negative(appl(afun("and", 1), &[list(&hashes)]))
-            }
-            Term::All(r, f) => positive(appl(afun("all", 2), &[self.role_hash(*r), key(f).term])),
-            Term::AllChain(chain, f) => {
-                let roles: Vec<i32> = chain.iter().map(|&r| self.role_hash(r)).collect();
-                positive(appl(afun("all", 2), &[list(&roles), key(f).term]))
-            }
-            Term::Some(r, f) => {
-                negative(appl(afun("all", 2), &[self.role_hash(*r), key(f).negation]))
-            }
-            Term::Min(n, r, f) => positive(self.min_hash(*n, *r, f)),
-            Term::Max(n, r, f) => negative(self.min_hash(n + 1, *r, f)),
-        }
-    }
-
-    fn min_hash(&self, n: u32, r: RoleExpr, f: &TermId) -> i32 {
-        pellet_hash::appl(
-            pellet_hash::afun("min", 3),
-            &[
-                self.role_hash(r),
-                pellet_hash::int(n as i32),
-                self.keys[f.0 as usize].term,
-            ],
-        )
-    }
-
-    /// Sort `terms` as `PelletVisitor` sorts the operands of an equivalence or disjointness axiom
-    /// (`ATermUtils.toSet`): by the hash code of the term. Equal terms stay (and are adjacent): the
-    /// caller decides what a repeated operand means. For a compound term the code is that of its
-    /// normal form, which is not the raw one the visitor sorts by.
-    pub fn sort_as_pellet(&self, terms: &mut [TermId]) {
-        terms.sort_by_key(|t| (self.keys[t.0 as usize].term, *t));
-    }
-
-    /// The hash code Pellet gives the normalised term (the order of `Comparators.termComparator`).
-    pub(crate) fn pellet_key(&self, t: TermId) -> i32 {
-        self.keys[t.0 as usize].term
-    }
-
-    /// `operands` in Pellet's order (`ATermUtils.toSet`): by signed hash code of the normalised
-    /// operand for `and`, of its negation for `or`; ties by id.
-    fn in_order(&self, operands: &[TermId], is_and: bool) -> Vec<TermId> {
-        let mut v = operands.to_vec();
-        v.sort_by_key(|t| {
-            let k = self.keys[t.0 as usize];
-            (if is_and { k.term } else { k.negation }, *t)
-        });
-        v
+    /// Sort `terms` into the order of the operands of an `and` or `or`: newest term id first (a
+    /// deterministic order that does not depend on names; TASK-175). Equal terms stay (and are
+    /// adjacent): the caller decides what a repeated operand means.
+    pub fn sort_operands(terms: &mut [TermId]) {
+        terms.sort_unstable_by_key(|&t| std::cmp::Reverse(t));
     }
 
     pub fn top(&self) -> TermId {
@@ -654,12 +476,9 @@ impl Terms {
     /// `Bottom`) if the arena has it; never interns.
     pub fn find_and(&self, operands: &[TermId]) -> Option<TermId> {
         let mut flat = operands.to_vec();
-        flat.sort_unstable();
+        Self::sort_operands(&mut flat);
         flat.dedup();
-        let ordered = self.in_order(&flat, true);
-        self.index
-            .get(&Term::And(ordered.into_boxed_slice()))
-            .copied()
+        self.index.get(&Term::And(flat.into_boxed_slice())).copied()
     }
 
     /// Dual of [`Terms::and`]: `Top` absorbs, `Bottom` is dropped, empty is
@@ -689,7 +508,7 @@ impl Terms {
         if flat.contains(&zero) {
             return zero;
         }
-        flat.sort_unstable();
+        Self::sort_operands(&mut flat);
         flat.dedup();
         let clash = flat
             .iter()
@@ -700,10 +519,7 @@ impl Terms {
         match flat.len() {
             0 => unit,
             1 => flat[0],
-            _ => {
-                let ordered = self.in_order(&flat, is_and);
-                self.intern(make(ordered.into_boxed_slice()))
-            }
+            _ => self.intern(make(flat.into_boxed_slice())),
         }
     }
 
@@ -748,7 +564,7 @@ impl Terms {
 
     /// `DataOneOf`: Pellet's `or` of `value(literal)` terms, so none is `Bottom` and one is the
     /// value itself. (Pellet takes the order of the literals from the OWL API set it iterates;
-    /// here, as for every `or`, the operands are in the order of their hash codes.)
+    /// here, as for every `or`, the operands are in [`Terms::sort_operands`] order.)
     pub fn data_one_of(&mut self, literals: impl IntoIterator<Item = Literal>) -> TermId {
         let values: Vec<TermId> = literals.into_iter().map(|l| self.data_value(l)).collect();
         self.or(values)
@@ -1130,26 +946,6 @@ mod tests {
         let a = t.class(ClassId(0));
         t.datatype(DatatypeId(0));
         assert_eq!((t.top(), t.bottom(), a), (TermId(0), TermId(1), TermId(2)));
-    }
-
-    #[test]
-    fn data_value_hashes_like_a_nominal_over_a_literal() {
-        use pellet_hash::{afun, appl, name};
-        let mut t = Terms::new();
-        t.set_datatype_name(DatatypeId(1), "http://www.w3.org/2001/XMLSchema#string");
-        let v = t.data_value(lit("abc"));
-        let literal = appl(
-            afun("literal", 3),
-            &[
-                name("abc"),
-                name(""),
-                name("http://www.w3.org/2001/XMLSchema#string"),
-            ],
-        );
-        assert_eq!(
-            t.keys[v.0 as usize].term,
-            appl(afun("value", 1), &[literal])
-        );
     }
 
     #[test]

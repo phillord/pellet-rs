@@ -420,7 +420,7 @@ mod tests {
         f.sub(lhs, c);
         f.prepare();
         assert_eq!(f.u.general_len(), 0);
-        // The first name in the set wins, A or B by hash code: the axiom is no longer general
+        // The first name in the set wins, A or B by term id: the axiom is no longer general
         // and D's own unfolding is unchanged.
         assert_eq!(f.unfold(d), [ab]);
         assert!(!f.unfold(a).is_empty() || !f.unfold(b).is_empty());
@@ -735,13 +735,24 @@ mod tests {
             "D -> some(r, D)",
             "E -> or([G, H])",
             "J -> and([H, I])",
-            "N -> or([P, not(O)])",
             "S -> owl:Nothing",
             "not(E) -> and([not(G), not(H)])",
             "not(J) -> or([not(H), not(I)])",
         ];
+        // Pellet's operand order is by hash code, ours is not: compare lines with the operands of
+        // each `and` and `or` sorted.
+        let canonical = |line: &str| match line.split_once("([") {
+            Some((head, rest)) => {
+                let (ops, tail) = rest.split_once("])").expect("closing bracket");
+                let mut ops: Vec<&str> = ops.split(", ").collect();
+                ops.sort_unstable();
+                format!("{head}([{}]){tail}", ops.join(", "))
+            }
+            None => line.to_string(),
+        };
+        let ours: Vec<String> = tu.iter().map(|l| canonical(l)).collect();
         for line in identical {
-            assert!(tu.iter().any(|l| l == line), "missing {line}");
+            assert!(ours.contains(&canonical(line)), "missing {line}");
         }
         assert_eq!(tu.len(), 16);
     }

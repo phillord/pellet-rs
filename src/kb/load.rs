@@ -253,7 +253,6 @@ impl<A: ForIRI> Loader<A> {
             match expr {
                 Ok(expr) if expr != DataExpr::Named(id) => {
                     self.kb.datatypes.define(id, expr);
-                    self.kb.terms.set_datatype_name(id, d.kind.0.as_ref());
                     defined.push((id, d.kind.0.to_string()));
                 }
                 Ok(_) => self.warn(kind, format!("datatype {} is defined as itself", d.kind.0)),
@@ -395,8 +394,8 @@ impl<A: ForIRI> Loader<A> {
             }
             Component::EquivalentClasses(ces) => {
                 if let Some(mut ts) = self.terms(kind, &ces.0) {
-                    // `PelletVisitor`: the operands sorted by hash code, the first against each other.
-                    self.kb.terms.sort_as_pellet(&mut ts);
+                    // `PelletVisitor`: the operands sorted (by `Terms::sort_operands`), the first against each other.
+                    crate::terms::Terms::sort_operands(&mut ts);
                     ts.dedup();
                     for &other in ts.iter().skip(1) {
                         self.kb.tbox.add(Axiom::EquivalentClasses(ts[0], other));
@@ -741,7 +740,7 @@ impl<A: ForIRI> Loader<A> {
     }
 
     fn add_disjoint(&mut self, mut ts: Vec<TermId>) {
-        self.kb.terms.sort_as_pellet(&mut ts);
+        crate::terms::Terms::sort_operands(&mut ts);
         if ts.len() >= 2 {
             self.kb.tbox.add(Axiom::DisjointClasses(ts));
         }
@@ -1037,7 +1036,6 @@ impl<A: ForIRI> Loader<A> {
     fn datatype(&mut self, iri: &str) -> Result<DatatypeId, String> {
         match self.kb.datatypes.lookup(iri) {
             Some(id) if self.kb.datatypes.is_defined(id) || self.being_defined.contains(&id) => {
-                self.kb.terms.set_datatype_name(id, iri);
                 Ok(id)
             }
             _ => Err(format!("datatype {iri} is not supported")),
@@ -1198,7 +1196,7 @@ mod tests {
 
     #[test]
     fn equivalent_classes_pair_the_first_with_each_other() {
-        // `PelletVisitor` sorts the operands by hash code and equates the first with each other one.
+        // `PelletVisitor` sorts the operands and equates the first with each other one.
         let b = b();
         let mut o = Onto::default();
         o.insert(EquivalentClasses(vec![

@@ -5,8 +5,8 @@
 //! The definition order lists every class after the classes its unfolded definition uses
 //! (primitives found by [`find_primitives`]), so a definition is classified once what it
 //! mentions is in the taxonomy. A cycle of definitions is collapsed into one vertex and its
-//! members are listed together. Ties are broken by the Pellet hash code of the class name
-//! (`Comparators.termComparator`), as Pellet does.
+//! members are listed together. Ties are broken by term id (Pellet uses the hash code of
+//! the class name; TASK-175).
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -75,14 +75,14 @@ impl DefinitionOrder {
                 }
             }
         }
-        let key = |i: usize| (kb.terms.pellet_key(classes[i]), classes[i]);
+        let key = |i: usize| classes[i];
         let mut cyclic = HashSet::default();
         let mut equivalents: HashMap<usize, Vec<usize>> = HashMap::default();
         for scc in graph.strongly_connected_components() {
             if scc.len() > 1 {
                 cyclic.extend(scc.iter().map(|&i| classes[i]));
-                // Pellet keeps whichever member its hash set yields first; the smallest key
-                // is as good a choice and is stable.
+                // Pellet keeps whichever member its hash set yields first; the smallest term id
+                // is a stable choice.
                 let rep = *scc.iter().min_by_key(|&&i| key(i)).expect("non-empty");
                 let others: Vec<usize> = scc.into_iter().filter(|&i| i != rep).collect();
                 graph.collapse(rep, &others);
@@ -419,7 +419,7 @@ mod tests {
         let at = |n: &str| order.iter().position(|x| x == n).unwrap();
         assert_eq!(order.first().map(String::as_str), Some("Thing"));
         assert_eq!(order.last().map(String::as_str), Some("Nothing"));
-        assert!(at("B") < at("A") && at("C") < at("A") && at("D") < at("B"));
+        assert!(at("B") < at("A") && at("C") < at("A") && at("B") < at("D"));
         let flag = |n: &str| flags.iter().find(|f| f.0 == n).map(|f| f.1);
         // E and G define each other (cyclic), A and B have definitions: non-primitive, and what
         // their definitions mention is primitive; F is primitive below a non-primitive.
@@ -428,7 +428,8 @@ mod tests {
         assert!(at("E").abs_diff(at("G")) == 1, "a cycle is listed together");
         assert_eq!(flag("A"), Some(ConceptFlag::NonPrimitive));
         assert_eq!(flag("C"), Some(ConceptFlag::Primitive));
-        assert_eq!(flag("D"), Some(ConceptFlag::Primitive));
+        // B and D are equivalent: whichever the operand order makes the definition is non-primitive.
+        assert_ne!(flag("B"), flag("D"));
     }
 
     #[test]

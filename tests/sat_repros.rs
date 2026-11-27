@@ -89,8 +89,9 @@ fn an_individual_named_only_in_a_class_expression_is_an_element() {
 }
 
 /// Pellet answers at once (about 40 clashes), because it tries the disjuncts in the order of
-/// their ATerm hash codes and absorbs the domain axioms; with the disjuncts in the order of
-/// their ids the tableau backtracked for minutes (TASK-127).
+/// their ATerm hash codes and absorbs the domain axioms; with the disjuncts in ascending id
+/// order the tableau backtracked for minutes (TASK-127). Operands are ordered by descending id
+/// (TASK-175), which is also fast.
 #[test]
 fn card_454_is_inconsistent_quickly() {
     assert!(!consistent("slow-card-454.ofn"));
