@@ -25,6 +25,12 @@ With `shoiq` (TASK-19) `shiqf` also gets nominals and individuals i0..i2: Object
 ObjectHasValue in class expressions, and ClassAssertion, ObjectPropertyAssertion, SameIndividual and
 DifferentIndividuals axioms; files shoiq-NNN. The cross-check then compares consistency and the
 unsatisfiable classes of the whole ontology, ABox included.
+With `forced` (TASK-160) the `shiqf` mode over three roles deliberately breaks the OWL 2 DL simple-role
+restrictions: any role (inverted or not) may be transitive, the target of a role chain, or have sub-roles, and
+any role may then be used in a number restriction, ObjectHasSelf, FunctionalObjectProperty,
+InverseFunctionalObjectProperty, IrreflexiveObjectProperty, AsymmetricObjectProperty or DisjointObjectProperties.
+Pellet is lenient: it forces such a role simple and drops its transitivity and chains (docs/architecture.md, 14.x),
+so this checks pellet-rs does the same; files forced-NNN.
 With `dataf` (TASK-158) the `data` mode uses xsd:float and xsd:double ranges and literals instead of the
 numbers (NaN, INF, signed zeros, small values and facets over them); files dataf-NNN.
 With `data` (TASK-70) the `func` mode also has the data properties d0 and d1 and individuals i0..i2:
@@ -50,16 +56,17 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "forced"), mode
 nom = mode == "shoiq"
-shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq")
+shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "forced")
+forced = mode == "forced"
 top = mode == "top"
 data = mode in ("data", "dataf")
 floats = mode == "dataf"
-card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf")
-func = mode in ("func", "shiqf", "shoiq", "data", "dataf")
+card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "forced")
+func = mode in ("func", "shiqf", "shoiq", "data", "dataf", "forced")
 sroiq = mode == "sroiq"
-nroles = 3 if sroiq else 2
+nroles = 3 if sroiq or forced else 2
 os.makedirs(out, exist_ok=True)
 
 
@@ -113,6 +120,33 @@ def sroiq_axiom():
     if k == 9:
         return "SubObjectPropertyOf(:r0 :r1)"
     return "TransitiveObjectProperty(:r2)"
+
+
+def forced_axiom():
+    """A role axiom that is not valid OWL 2 DL once another axiom makes the role non-simple."""
+    k = rng.randrange(16)
+    r = ":r%d" % rng.randrange(3)
+    if k < 3:
+        return "TransitiveObjectProperty(%s)" % r
+    if k < 6:
+        # Mostly regular (r only first or last, the other links other roles): irregular chains are a
+        # separate decline in the tableau, but a sub-role axiom can still make one.
+        others = [x for x in (":r0", ":r1", ":r2") if x != r]
+
+        def end():
+            x = rng.choice(others)
+            return "ObjectInverseOf(%s)" % x if rng.randrange(3) == 0 else x
+        shape = rng.randrange(5)
+        ends = ([end(), end()], [end(), end(), end()], [r, end()], [end(), r], [r, r])[shape]
+        return "SubObjectPropertyOf(ObjectPropertyChain(%s) %s)" % (" ".join(ends), r)
+    if k < 8:
+        return "SubObjectPropertyOf(%s %s)" % (role(), role())
+    kind = ["FunctionalObjectProperty", "InverseFunctionalObjectProperty", "IrreflexiveObjectProperty",
+            "AsymmetricObjectProperty", "ReflexiveObjectProperty", "SymmetricObjectProperty"]
+    if k >= 14:
+        return "DisjointObjectProperties(%s %s)" % tuple(rng.sample([":r0", ":r1", ":r2"], 2))
+    kind = kind[k - 8]
+    return "%s(%s)" % (kind, r)
 
 
 def pair(depth):
@@ -210,7 +244,7 @@ def dnumber(depth):
 
 
 def cls(depth):
-    k = rng.randrange((16 if nom else 13 if card else 11 if sroiq else 10) if depth else 3)
+    k = rng.randrange((16 if nom else 14 if forced else 13 if card else 11 if sroiq else 10) if depth else 3)
     if data and depth and rng.randrange(3) == 0:
         k = rng.randrange(5)
         if k == 0:
@@ -228,6 +262,8 @@ def cls(depth):
         return "ObjectHasValue(%s %s)" % (simple() if rng.randrange(2) else role(), individual())
     if sroiq and k == 10:
         return "ObjectHasSelf(%s)" % simple()
+    if forced and k == 13:
+        return "ObjectHasSelf(%s)" % role()
     if k >= 10:
         return number(depth)
     if k < 3:
@@ -248,6 +284,9 @@ for n in range(count):
         k = rng.randrange(15 if shi else 12)
         if sroiq and rng.randrange(3) == 0:
             axioms.append(sroiq_axiom())
+            continue
+        if forced and rng.randrange(2) == 0:
+            axioms.append(forced_axiom())
             continue
         if card and shi and k == 12:  # a transitive role is not simple, so no number restriction
             k = 13

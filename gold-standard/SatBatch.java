@@ -34,7 +34,7 @@ public class SatBatch {
             r.dispose();
         } catch (Throwable t) {
             out.setLength(0);
-            out.append("error\t" + String.valueOf(t.getMessage()).replace('\n', ' ') + "\n");
+            out.append("error\t" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()).replace('\n', ' ') + "\n");
         }
     }
 

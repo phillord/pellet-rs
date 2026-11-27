@@ -1,0 +1,10 @@
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:C1))
+Declaration(Class(:C3))
+Declaration(Class(:C4))
+Declaration(ObjectProperty(:r0))
+SubClassOf(:C4 ObjectIntersectionOf(ObjectHasSelf(:r0) ObjectComplementOf(:C4)))
+SubClassOf(ObjectIntersectionOf(:C3 :C4 ObjectHasSelf(:r0)) ObjectComplementOf(:C3))
+ReflexiveObjectProperty(:r0)
+)

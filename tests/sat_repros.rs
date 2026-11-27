@@ -327,3 +327,26 @@ fn a_class_is_disjoint_with_the_intersection_of_itself() {
         ["C0"]
     );
 }
+
+/// TASK-160. Found by `random_alc.py ... forced` (seeds 160 to 162): Pellet answers differently
+/// from pellet-rs, and HermiT (which accepts the ones that are valid OWL 2 DL) agrees with
+/// pellet-rs on every one it accepts; the first four do not need a role forced simple. Pellet calls `C3`
+/// unsatisfiable where only `C4` is, calls the functional-reflexive-inverse ontology consistent
+/// (it is not: every node needs two distinct `r0`-predecessors, and `r0` is functional), calls
+/// the reflexive-disjoint one inconsistent (it has an infinite model), and fails with a caching
+/// error or a ConcurrentModificationException on two more. The answers here are pellet-rs's.
+#[test]
+fn where_pellet_is_wrong_random_forced() {
+    assert_eq!(
+        unsat_classes("pellet-reflexive-self-unsat-extra-c3.ofn"),
+        ["C4"]
+    );
+    assert!(!consistent("pellet-self-inverse-reflexive-functional.ofn"));
+    assert!(consistent("pellet-reflexive-disjoint-self-min.ofn"));
+    assert!(consistent("pellet-disjoint-roles-card-self-004.ofn"));
+    assert!(consistent("pellet-concurrent-modification-forced-214.ofn"));
+    assert_eq!(
+        unsat_classes("pellet-caching-inconsistent-forced-310.ofn"),
+        ["C1"]
+    );
+}
