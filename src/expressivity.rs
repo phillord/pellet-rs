@@ -405,6 +405,9 @@ impl Norm {
         match self {
             Norm::Not(inner) => match *inner {
                 Norm::Not(twice) => twice.simplified(),
+                // Pellet's `BOTTOM` is `not(TOP)`, so the negation of either is the other.
+                Norm::Top => Norm::Bottom,
+                Norm::Bottom => Norm::Top,
                 Norm::Min(0, ..) => Norm::Bottom,
                 inner => Norm::Not(Box::new(inner)),
             },
@@ -595,6 +598,12 @@ pub fn dl_expressivity<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Expressivity {
             visitor.visit(*class);
         }
     }
+    // Classes the TBox absorbed onto individuals (`{a} subClassOf C`, `some(r, {a}) subClassOf C`):
+    // Pellet adds them to the ABox before it computes the expressivity, so a has-value on the left
+    // of an axiom shows as `I` (the absorbed class is `all(r-, ..)`), and a union as negation.
+    for &(_, class) in &prepared.absorbed {
+        visitor.visit(class);
+    }
     // What the tableau adds to a node of each class, and for `Top` the general axioms.
     for c in class_terms {
         for t in prepared
@@ -706,6 +715,36 @@ mod tests {
         assert_eq!(printed(body), "ALH(D)");
         let kb = load(&parse_ofn(body)).kb;
         assert!(el_expressivity(&kb, &kb.prepare_roles()).is_ok());
+    }
+
+    /// TASK-163. Pellet absorbs a nominal (or `some(r, {a})`) on the left of an axiom onto the
+    /// individual and then computes the expressivity, so the absorbed class counts: `I` for the
+    /// `all(r-, ..)` of a has-value, negation for what a union or intersection leaves. A plain
+    /// nominal (`{i} subClassOf C`) leaves only `C`: no nominal, no negation. Names are Pellet's
+    /// (`gold-standard/profile-repros/nominal-absorb-*.ofn`, `run_repros.sh`).
+    #[test]
+    fn nominal_absorption_counts_in_the_name() {
+        assert_eq!(printed("SubClassOf(ObjectOneOf(:i) :C)"), "AL");
+        assert_eq!(
+            printed("SubClassOf(ObjectUnionOf(ObjectOneOf(:i) :A) :C)"),
+            "AL"
+        );
+        let has_value = "SubClassOf(ObjectHasValue(:r :i) :C)";
+        assert_eq!(printed(has_value), "ALHI");
+        let in_union = "SubClassOf(ObjectUnionOf(ObjectHasValue(:r :i) :A) :C)";
+        assert_eq!(printed(in_union), "ALHI");
+        let in_and = "SubClassOf(ObjectIntersectionOf(:A ObjectHasValue(:r :i)) :C)";
+        assert_eq!(printed(in_and), "ALCHI");
+        // Pellet says ALCO for `Thing = {s}`: the trivial `{s} subClassOf Thing` of the equivalence is
+        // absorbed as `not(not(Thing))` and counted. We simplify it (docs/deviations.md).
+        assert_eq!(
+            printed("EquivalentClasses(<http://www.w3.org/2002/07/owl#Thing> ObjectOneOf(:s))"),
+            "ALO"
+        );
+        // `some(r, Nothing)` is `Nothing`, no existential (WebOnt-Restriction-001).
+        let empty =
+            "ClassAssertion(ObjectSomeValuesFrom(:r <http://www.w3.org/2002/07/owl#Nothing>) :a)";
+        assert_eq!(printed(empty), "ELH");
     }
 
     #[test]

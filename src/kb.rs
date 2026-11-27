@@ -153,7 +153,7 @@ pub(crate) struct Prepared {
     pub(crate) roles: RoleBox,
     pub(crate) ranges: Vec<Range>,
     /// Classes of individuals absorbed from general axioms with a nominal on the left.
-    absorbed: Vec<(IndividualId, TermId)>,
+    pub(crate) absorbed: Vec<(IndividualId, TermId)>,
     /// The axioms behind each of `absorbed` (empty sets unless tracing).
     absorbed_why: Vec<DepSet>,
     /// What each test hands on to the next: how many terms are closed under transitivity for
