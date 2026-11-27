@@ -1,0 +1,25 @@
+tool	id	bytes	status	wall_s	user_s	max_rss_mb	note
+pellet-rs	bench/GALEN	6068355	timeout	300.56	300.36	306	300 s limit
+pellet-rs	bench/GO	67345134	ok	389.64	385.66	10673	no gold standard; run beside a Pellet JVM
+pellet-rs	bench/EFO	171109064	timeout	616.18	614.74	4412	600 s limit
+pellet-rs	bench/NCIT	926388471	timeout	630.26	622.03	5273	600 s limit
+hermit-rs	bench/GALEN	6068355	timeout	600.10	599.35	1523	
+hermit-rs	bench/GO	67345134	ok	28.35	27.77	1191	
+hermit-rs	bench/EFO	171109064	ok	88.02	579.60	3701	
+hermit-rs	bench/NCIT	926388471	error(-6)	105.45	71.95	19613	out of memory under a 20 GB cap
+rustdl	bench/GALEN	6068355	error(-6)	323.52	7019.34	2731	SIGABRT under a 14 GB cap
+rustdl	bench/GO	67345134	ok	47.32	331.98	1671	
+rustdl	bench/EFO	171109064	timeout	600.09	3359.92	4329	
+rustdl	bench/NCIT	926388471	timeout	600.27	11956.49	8057	
+pellet-rs	corpus/FTC	24161625	ok	13.41	13.02	670	same as gold standard
+pellet-rs	corpus/FYPO	45287817	ok	1.89	1.75	260	same
+pellet-rs	corpus/TCO	1264736	ok-no-gold	5.89	5.80	147	
+pellet-rs	corpus/TTO	70851141	ok	2.57	2.35	326	same
+hermit-rs	corpus/FTC	24161625	timeout	300.04	299.62	613	
+hermit-rs	corpus/FYPO	45287817	ok	185.46	185.28	306	
+hermit-rs	corpus/TCO	1264736	timeout	300.06	299.44	934	
+hermit-rs	corpus/TTO	70851141	ok	3.11	2.82	603	
+rustdl	corpus/FTC	24161625	ok	19.30	18.89	694	
+rustdl	corpus/FYPO	45287817	ok	1.93	1.74	302	
+rustdl	corpus/TCO	1264736	ok	41.85	39.73	8206	
+rustdl	corpus/TTO	70851141	ok	2.94	2.54	635	

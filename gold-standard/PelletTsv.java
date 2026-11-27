@@ -17,7 +17,9 @@ import com.clarkparsia.pellet.owlapiv3.PelletReasonerFactory;
  * Imports are followed, resolved locally (LocalImports); one that is not in the closure is an error.
  * Wall times go to stderr as one line "timing TAB load_ms TAB consistency_ms TAB classify_ms TAB total_ms":
  * parse the document; create the reasoner and check consistency; classify every class (and the
- * individuals' types). Writing the TSV is not timed. run_corpus.sh keeps the line in <id>.time.
+ * individuals' types). Writing the TSV is not timed. run_corpus.sh keeps the line in <id>.time. Each
+ * phase also prints "phase TAB name TAB ms" when it ends, so a run that is killed shows how far it got
+ * (run_corpus.sh puts the last one in failures.tsv).
  */
 public class PelletTsv {
     public static void main(String[] args) throws Exception {
@@ -27,10 +29,12 @@ public class PelletTsv {
         OWLOntology o = m.loadOntologyFromOntologyDocument(new File(args[0]));
         OWLDataFactory df = m.getOWLDataFactory();
         long t1 = System.nanoTime();
+        System.err.println("phase\tloaded\t" + (t1 - t0) / 1000000);
         OWLReasoner r = PelletReasonerFactory.getInstance().createReasoner(o);
         PrintStream out = new PrintStream(System.out, false, "UTF-8");
         boolean ok = r.isConsistent();
         long t2 = System.nanoTime();
+        System.err.println("phase\tconsistency-checked\t" + (t2 - t1) / 1000000);
         long t3 = t2;
         out.print("consistent\t" + ok + "\n");
         if (ok) {

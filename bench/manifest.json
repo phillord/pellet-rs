@@ -2,9 +2,9 @@
   "version": 1,
   "roots": {"data": {"default": "data"}},
   "entries": [
-    {"id": "bench/GALEN", "source": "ontology-corpus (BioPortal) GALEN.gz, gunzipped", "root": "data", "path": "bench-corpus/GALEN.owl", "format": "rdf_xml", "expected": {"kind": "gold-standard", "status": "pending"}},
+    {"id": "bench/GALEN", "source": "ontology-corpus (BioPortal) GALEN.gz, converted to OFN by ROBOT (horned-owl refuses the RDF/XML as incomplete; OWL API drops 59 dangling intersectionOf triples, so both reasoners read this file)", "root": "data", "path": "bench-corpus/GALEN.ofn", "format": "ofn", "expected": {"kind": "gold-standard", "status": "pending"}},
     {"id": "bench/GO", "source": "ontology-corpus bench/docs/GO.ofn (GO.gz release 2026-06-15, converted to OFN)", "root": "data", "path": "bench-corpus/GO.ofn", "format": "ofn", "expected": {"kind": "gold-standard", "status": "pending"}},
     {"id": "bench/NCIT", "source": "ontology-corpus (BioPortal) NCIT.gz, ThesaurusInferred.owl unzipped", "root": "data", "path": "bench-corpus/NCIT.owl", "format": "rdf_xml", "expected": {"kind": "gold-standard", "status": "pending"}},
-    {"id": "bench/EFO", "source": "EFO v3.96.0 efo.owl from the EBISPOT/efo GitHub release", "root": "data", "path": "bench-corpus/EFO.owl", "format": "rdf_xml", "expected": {"kind": "gold-standard", "status": "pending"}}
+    {"id": "bench/EFO", "source": "EFO v3.96.0 efo.owl from the EBISPOT/efo GitHub release, converted to OFN by ROBOT (horned-owl refuses the RDF/XML as incomplete)", "root": "data", "path": "bench-corpus/EFO.ofn", "format": "ofn", "expected": {"kind": "gold-standard", "status": "pending"}}
   ]
 }

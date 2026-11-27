@@ -12,17 +12,18 @@ status: ok | timeout | error(rc) | no-gold-standard. vs_gold: same | DIFF | - (p
 compared with corpus/data/gold-standard/<id>.tsv as sorted line sets; the other tools print no
 comparable output). gold_s: Pellet's classification time from `<id>.time` (gold-standard/run_corpus.sh;
 JVM and load excluded) or "-". Ontologies that declare imports are loaded with the offline catalog
-(pellet-rs only). `--set corpus` is the EL corpus (corpus/manifest.json, ids `corpus/*`), `--set bench`
+(pellet-rs only). hermit-rs reads only .ofn and .owx: other inputs are read from the ROBOT conversion
+`corpus/data/bench-corpus/ofn/<name>.ofn` (status no-input without one). `--set corpus` is the EL corpus (corpus/manifest.json, ids `corpus/*`), `--set bench`
 the large ontologies (bench/manifest.json, ids `bench/*`). Env: PELLET_RS (binary, default
 target/release/pellet-rs), HERMIT_RS and RUSTDL (binaries, default in the sibling checkouts),
 BENCH_MAX_GB (address-space cap, default 8), BENCH_EXTRA (extra CLI args, e.g. "--no-caches").
 """
-import csv, json, os, resource, subprocess, sys, time
+import csv, json, os, resource, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "corpus/data")
 LIMIT = int(os.environ.get("BENCH_MAX_GB", "8")) << 30  # address-space cap per run
-REASONERS = os.path.join(ROOT, "../../")
+REASONERS = os.path.join(ROOT, "../../../")
 BINS = {
     "pellet-rs": os.environ.get("PELLET_RS", os.path.join(ROOT, "target/release/pellet-rs")),
     "hermit-rs": os.environ.get("HERMIT_RS", os.path.join(REASONERS, "hermit-rs/target/release/hermit")),
@@ -38,6 +39,14 @@ def command(tool, path, timeout):
     if tool == "hermit-rs":
         return [BINS[tool], "-c", path]
     return [BINS[tool], "classify", path, "--pair-timeout-ms", "0"]
+
+
+def hermit_input(path, name):
+    """hermit-rs reads only .ofn and .owx: the ROBOT conversion `bench-corpus/ofn/<name>.ofn` for the rest."""
+    if path.endswith((".ofn", ".owx")):
+        return path
+    converted = os.path.join(DATA, "bench-corpus/ofn", name + ".ofn")
+    return converted if os.path.exists(converted) else None
 
 
 def gold_seconds(entry_id):
@@ -78,14 +87,18 @@ def main():
             continue
         path = os.path.join(DATA, e["path"])
         name = e["id"].split("/", 1)[1]
+        size = os.path.getsize(path)
+        if tool == "hermit-rs" and not (path := hermit_input(path, name)):
+            print(f"{e['id']}\t{size}\tno-input\t-\t-\t-\t-\t-", flush=True)
+            continue
         cmd = command(tool, path, timeout) + (extra if tool == "pellet-rs" else [])
         if tool == "pellet-rs" and name in with_imports:
             cmd += ["--catalog", os.path.join(DATA, "imports/catalog.xml")]
         # Not /tmp: that is RAM and the output of a big ontology is large.
         out = os.path.join(ROOT, "target", f"bench-{os.getpid()}.out") if tool == "pellet-rs" else os.devnull
         t0 = time.time()
-        with open(out, "w") as fo:
-            p = subprocess.Popen(cmd, stdout=fo, stderr=subprocess.DEVNULL,
+        with open(out, "w") as fo, tempfile.TemporaryFile() as err:
+            p = subprocess.Popen(cmd, stdout=fo, stderr=err,
                                  preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (LIMIT, LIMIT)))
             killed = False
             while True:
@@ -95,8 +108,12 @@ def main():
                 if time.time() - t0 > timeout + (30 if tool == "pellet-rs" else 0):
                     p.kill(); killed = True
                 time.sleep(0.02)
+            err.seek(0)
+            stderr = err.read(1 << 16).decode(errors="replace")
         wall = time.time() - t0
         rc = -9 if killed else os.waitstatus_to_exitcode(st)
+        if rc == 0 and tool == "hermit-rs" and "pear-shaped" in stderr:
+            rc = 1  # hermit-rs reports a parse failure and exits 0
         status = "ok" if rc == 0 else "timeout" if rc in (4, -9) else f"error({rc})"
         gold = os.path.join(DATA, "gold-standard", e["id"] + ".tsv")
         cmp = "-"
@@ -109,7 +126,7 @@ def main():
                 status = "ok-no-gold"
         gold_s = gold_seconds(e["id"])
         gold_s = "-" if gold_s is None else f"{gold_s:.2f}"
-        print(f"{e['id']}\t{os.path.getsize(path)}\t{status}\t{wall:.2f}\t{ru.ru_utime:.2f}\t"
+        print(f"{e['id']}\t{size}\t{status}\t{wall:.2f}\t{ru.ru_utime:.2f}\t"
               f"{ru.ru_maxrss/1024:.0f}\t{cmp}\t{gold_s}", flush=True)
         if out != os.devnull:
             os.remove(out)

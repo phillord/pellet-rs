@@ -60,6 +60,14 @@ sides read only that copy.
   The CLI (`--catalog`), `tests/common::load_with_imports` and so the conformance and BioPortal runners use it
   for the documents that declare imports (`first_seen_in` in `imports.lock.tsv`).
 
+## Benchmark set (TASK-149)
+
+`bench/manifest.json` lists four large ontologies outside the conformance manifest: GO, GALEN, EFO and NCIT
+(`bench/prepare_data.sh` builds `data/bench-corpus/`). Pellet gives no result for any of them in 30 to 60 minutes
+(`failures.tsv`, with the last phase reached), so they have timings but no gold standard TSV. Run
+`MANIFEST=bench/manifest.json gold-standard/run_corpus.sh bench/` and `bench/run_bench.py --set bench`; see
+architecture.md section 20.
+
 ## Gold standard gaps (TASK-84)
 
 132 of the 141 corpus ontologies had an gold standard TSV after TASK-73; FTC and FYPO were then retried with a

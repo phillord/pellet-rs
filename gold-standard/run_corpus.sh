@@ -55,7 +55,7 @@ while read -r id path; do
     if [ $rc -eq 124 ] || [ $rc -eq 137 -a $dt -ge "$TIMEOUT" ]; then st=timeout; to=$((to+1))
     elif [ $rc -eq 137 ] || grep -q OutOfMemory "$tsv.err"; then st=memory-limit; mem=$((mem+1))
     else st=error; err=$((err+1)); fi
-    record_failure "$NAME" "$FAIL" "$id" "$st" "$dt" "$rc" "$(fail_detail "$tsv.err")"
+    record_failure "$NAME" "$FAIL" "$id" "$st" "$dt" "$rc" "$(fail_detail "$tsv.err") [last phase: $(grep '^phase' "$tsv.err" | tail -1 | tr '\t' ' ')]"
     rm -f "$tsv.part" "$tsv.err"
   fi
   echo "$id rc=$rc ${dt}s" >&2
