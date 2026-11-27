@@ -78,6 +78,8 @@ pub struct Completion<'a> {
     /// Whether the guess rule is on (Pellet adds it when the KB has a qualified number
     /// restriction).
     guesses: bool,
+    /// Whether the choose rule is on (Pellet adds it for qualified or data number restrictions).
+    chooses: bool,
     /// The SWRL rules, and how many individuals they range over (see `rule::swrl`).
     pub(super) rules: Vec<swrl::CompiledRule>,
     pub(super) individual_count: usize,
@@ -116,6 +118,7 @@ impl<'a> Completion<'a> {
             caching: None,
             control: None,
             guesses: expressivity.cardinality_q,
+            chooses: expressivity.cardinality_q || expressivity.cardinality_d,
             rules: Vec::new(),
             individual_count: 0,
             datatypes: data::default_reasoner(),
@@ -168,6 +171,11 @@ impl<'a> Completion<'a> {
     /// edge of each reflexive role. `Top` is added by the graph when the node is made.
     pub fn apply_universal_restrictions(&mut self, node: NodeId) {
         role_properties::apply_universal_restrictions(self, node);
+    }
+
+    /// Whether the choose rule is on.
+    pub fn chooses(&self) -> bool {
+        self.chooses
     }
 
     /// Whether the guess rule is on.

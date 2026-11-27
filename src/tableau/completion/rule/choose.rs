@@ -8,7 +8,7 @@ use crate::tableau::label::Bucket;
 use crate::terms::{Term, TermId, Terms};
 
 pub fn apply(c: &mut Completion<'_>, x: NodeId) {
-    if !c.graph().node(x).can_apply(Bucket::Max) {
+    if !c.chooses() || !c.graph().node(x).can_apply(Bucket::Max) {
         return;
     }
     for mc in c.graph().node(x).label().bucket(Bucket::Max).to_vec() {
