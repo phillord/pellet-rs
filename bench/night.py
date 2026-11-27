@@ -8,8 +8,8 @@
 Profiles (what to run; the machinery is shared):
   nightly    the queue first, then the large-ontology bench set (GO, EFO, GALEN, NCIT, TCO, FTC) for
              each tool in --tools, via bench/run_bench.py's command lines.
-  overnight  TASK-77: stage 1 (W3C conformance test), roundtrip (command from --roundtrip-cmd or
-             NIGHTLY_ROUNDTRIP_CMD; skipped and reported if none), stage 2 (BioPortal test).
+  overnight  TASK-77: stage 1 (W3C conformance test), roundtrip (tests/roundtrip.rs: write and re-read
+             every corpus ontology in ofn/owx/rdf, compare axioms and classification), stage 2 (BioPortal test).
 
 Every job runs alone, under `systemd-run --user --scope -p MemoryMax=NG -p MemorySwapMax=0`, with a
 timeout of min(job timeout, what is left of its stage budget, what is left of the global deadline).
@@ -159,12 +159,15 @@ def overnight_stages(args, entries, with_imports):
     bio, bio_env = cargo("bioportal", {"BIOPORTAL_FULL": "1",
                                        "BIOPORTAL_TIMEOUT_SECS": str(args.bioportal_timeout),
                                        "BIOPORTAL_REPORT_DIR": os.path.join(args.rundir, "bioportal")})
+    rt, rt_env = cargo("roundtrip", {"ROUNDTRIP_FULL": "1",
+                                     "ROUNDTRIP_CLASSIFY_SECS": str(args.roundtrip_timeout),
+                                     "ROUNDTRIP_REPORT_DIR": os.path.join(args.rundir, "roundtrip")})
     rt_cmd = args.roundtrip_cmd or os.environ.get("NIGHTLY_ROUNDTRIP_CMD", "")
+    if rt_cmd:  # an override replaces tests/roundtrip.rs
+        rt, rt_env = ["bash", "-c", rt_cmd], {}
     big = 86400  # the stage budget is the limit
     return [("w3c", args.budgets.get("w3c", 60), [Job("w3c", "cargo", "w3c", w3c, w3c_env, 8, big)]),
-            ("roundtrip", args.budgets.get("roundtrip", 60),
-             [Job("roundtrip", "shell", "roundtrip", ["bash", "-c", rt_cmd], {}, 8, big,
-                  skip=None if rt_cmd else "no roundtrip command (--roundtrip-cmd / NIGHTLY_ROUNDTRIP_CMD)")]),
+            ("roundtrip", args.budgets.get("roundtrip", 60), [Job("roundtrip", "cargo", "roundtrip", rt, rt_env, 8, big)]),
             ("bioportal", args.budgets.get("bioportal", 240), [Job("bioportal", "cargo", "bioportal", bio, bio_env, 10, big)])]
 
 
@@ -262,13 +265,21 @@ def append_history(path, rows):
             f.write("\t".join(str(r[h]) for h in HEADER) + "\n")
 
 
-def tail_summary(path, n=3):
-    """`test result:` / summary lines of a cargo test stage, else its last lines."""
-    try:
-        lines = [l.rstrip() for l in open(path, errors="replace") if l.strip()]
-    except OSError:
-        return []
-    key = [l for l in lines if l.startswith("test result") or "summary" in l.lower()]
+SUMMARY_MARKERS = ("test result", "conformance [", "bioportal stage 2", "agree ", "consistency checked",
+                   "total wall-clock", "roundtrip: ", "per syntax differing", "regressions", "roundtrip problems",
+                   "Fail\t", "UnexpectedPass\t", "DISAGREE", "FAILED")
+
+
+def tail_summary(paths, n=12):
+    """The summary lines of a cargo test stage: libtest's `test result:` and the runners' own summaries
+    (printed to stderr with --nocapture, so every path is searched), else the last lines."""
+    lines = []
+    for path in paths:
+        try:
+            lines += [l.rstrip() for l in open(path, errors="replace") if l.strip()]
+        except OSError:
+            pass
+    key = [l for l in lines if l.lstrip().startswith(SUMMARY_MARKERS)]
     return (key or lines)[-n:]
 
 
@@ -362,8 +373,9 @@ def execute(args):
                 row["note"] = f"{job.note} {os.path.relpath(res['err'], args.dir)}".strip()
                 if "CHANGED" in row["change"] or (job.tool in ("cargo", "shell") and res["status"] != "ok"):
                     bad = True
-                if res["out"]:
-                    log += [f"### {name}", "```"] + tail_summary(res["out"], 6) + ["```", ""]
+                if job.tool in ("cargo", "shell"):
+                    log += [f"### {name} ({res['status']}, {res['wall'] / 60:.1f} min)", "```"] \
+                        + tail_summary([res["out"], res["err"]]) + ["```", ""]
                 if getattr(job, "queue_line", None):
                     done_lines.append((job.queue_line, row))
             rows.append(row)
@@ -410,7 +422,8 @@ def main():
     r.add_argument("--max-load", type=float, default=max(2.0, (os.cpu_count() or 4) / 4))
     r.add_argument("--wait-backup", type=float, default=0, help="minutes to wait for ~/bin/local/backup")
     r.add_argument("--min-job-s", type=float, default=30, help="do not start a job with less time left")
-    r.add_argument("--roundtrip-cmd", default="")
+    r.add_argument("--roundtrip-cmd", default="", help="replace the roundtrip stage's command (default: tests/roundtrip.rs)")
+    r.add_argument("--roundtrip-timeout", type=int, default=60, help="per classification in the roundtrip stage, seconds")
     r.add_argument("--w3c-timeout", type=int, default=10)
     r.add_argument("--bioportal-timeout", type=int, default=60)
     r.add_argument("--queue", default=None)

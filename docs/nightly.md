@@ -8,9 +8,14 @@ anything bigger in the queue below.
 - `bench/night.py` is the shared machinery; `--profile` picks what is run:
   - `nightly` (default): the queue, then GO, EFO, GALEN, NCIT, FTC, TCO for each of `--tools`
     (`pellet-rs`, optionally `hermit-rs,rustdl`), using `bench/run_bench.py`'s command lines.
-  - `overnight` (TASK-77): `w3c` (`cargo test --release --test w3c`), `roundtrip`
-    (`--roundtrip-cmd` or `$NIGHTLY_ROUNDTRIP_CMD`; skipped and reported while none exists),
-    `bioportal` (`BIOPORTAL_FULL=1 cargo test --release --test bioportal`). Deadline 360 min.
+  - `overnight` (TASK-77): `w3c` (`cargo test --release --test w3c`, 60 min budget), `roundtrip`
+    (`ROUNDTRIP_FULL=1 cargo test --release --test roundtrip`, 60 min), `bioportal`
+    (`BIOPORTAL_FULL=1 cargo test --release --test bioportal`, 240 min). Deadline 360 min.
+    `bench/nightly.sh --profile overnight` is the whole TASK-77 command; the Pellet gold standard
+    (`corpus/data/gold-standard`, `conformance/data`) is read from the cache, never regenerated.
+    `--budget w3c=..,roundtrip=..,bioportal=..` and `--deadline-min` change the limits (reported in
+    the report's Stages table); `--w3c-timeout`, `--bioportal-timeout`, `--roundtrip-timeout` are
+    per-case limits in seconds.
 - A new profile is a function in `night.py` returning `(stage, default_budget_min, [Job, ...])`;
   budgets, deadline, caps, busy check, history, report and queue come with it.
 
@@ -71,8 +76,27 @@ Persistent=false
 WantedBy=timers.target
 ```
 
-Not installed yet. TASK-77: `bench/nightly.sh --profile overnight --roundtrip-cmd '...'`, or
-the same arguments to `bench/night.py run`.
+Not installed yet. TASK-77: `bench/nightly.sh --profile overnight`.
+
+## What "roundtrip" means (TASK-77, decided without asking)
+
+The task names roundtripping but no tool existed, and the corpus harness (horned-corpus) is a
+separate crate. `tests/roundtrip.rs` is the smallest useful reading: for every manifest document
+(BioPortal `corpus/` and the W3C `wg/` cases; whelk fixtures excluded; over `ROUNDTRIP_MAX_MB`,
+default 100, skipped) it reads the file with horned-owl 5.0.0, writes it as OWL functional syntax,
+OWL/XML and RDF/XML, reads each copy back and compares the axiom sets; then runs `pellet-rs classify`
+on the original and on the OWL/XML copy (limit `ROUNDTRIP_CLASSIFY_SECS`, 30 by default, 60 in the
+night job) and compares the hierarchies, so a writer or parser change cannot change reasoning
+results. Imports are not followed (both sides see the same document). `corpus/roundtrip_known.txt`
+lists the understood differences (all horned-owl reader/writer behaviour: `xsd:string` literals come
+back simple, `_:` kept on anonymous individual names in OFN, RDF/XML writer losses); anything else
+fails, as does a listed document that now round-trips. It takes about two minutes, so the 60 minute
+budget is generous; the output is `roundtrip.tsv` and `roundtrip-summary.txt` in
+`runs/<stamp>-overnight/roundtrip/`.
+
+The report's stage blocks hold each test's summary lines (the runners print to stderr, so both
+streams are searched): libtest's `test result`, `conformance [...]`, `bioportal stage 2` and
+`roundtrip:` lines, plus any failing case lines.
 
 ## Not done
 

@@ -1,0 +1,17 @@
+# Roundtrip differences expected by tests/roundtrip.rs: one manifest id per line, optional "# reason".
+# The test fails on any other difference, and on a listed id that now round-trips. All are horned-owl 5.0.0
+# reader/writer behaviour; none changes pellet-rs's classification (the classification column is "same").
+wg/string-integer-clash # owx: a typed "x"^^xsd:string literal comes back as a simple literal (OWL 2 equal, differs as a value) (also rdf)
+corpus/BIFO # as wg/string-integer-clash: annotation literals typed xsd:string come back simple (owx, rdf)
+corpus/MGBD # ofn writer prints an anonymous individual as `_:anon000001`, the reader keeps the `_:` in its name
+wg/WebOnt-backwardCompatibleWith-002 # as corpus/MGBD
+corpus/ARO # rdf writer/reader drops or changes three annotation assertions
+wg/FS2RDF-different-individuals-3-annotation-ar # rdf writer output is read back as an incomplete parse (axiom annotations on n-ary axioms)
+wg/FS2RDF-disjoint-classes-3-annotation-ar # as above
+wg/FS2RDF-equivalent-classes-3-annotation-ar # rdf writer output is rejected on re-read: unknown entity in equivalent class statement (undeclared a, b)
+wg/FS2RDF-domain-range-simple-ar # rdf: object property domain/range read back as data property domain (undeclared properties)
+wg/FS2RDF-equivalent-classes-3-ar # rdf: n-ary EquivalentClasses written pairwise, read back as different axioms
+wg/FS2RDF-no-builtin-prefixes-ar # as above, for SameIndividual
+wg/FS2RDF-ontology-annotation-annotation-ar # rdf: ontology annotation and equivalent classes differ after the roundtrip
+wg/New-Feature-BottomDataProperty-001 # rdf writer output is read back as an incomplete parse (owl:bottomDataProperty)
+wg/New-Feature-BottomObjectProperty-001 # rdf writer output is read back as an incomplete parse (owl:bottomObjectProperty)
