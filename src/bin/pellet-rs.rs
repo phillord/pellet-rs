@@ -10,7 +10,7 @@
 //! 3 `classify` on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
 //! `--timeout`, 5 `explain` of something the ontology does not entail.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -20,15 +20,18 @@ use std::time::Duration;
 use clap::{Parser, Subcommand, ValueEnum};
 use horned_owl::io::ofn;
 use horned_owl::model::{
-    AnnotatedComponent, Build, ClassExpression, Individual, ObjectPropertyExpression, RcStr, IRI,
+    AnnotatedComponent, Build, ClassExpression, ComponentKind, Individual,
+    ObjectPropertyExpression, RcStr, IRI,
 };
 use horned_owl::ontology::component_mapped::ComponentMappedOntology;
 use pellet::imports::load_with_imports;
+use pellet::kb::load::LoadWarning;
 use pellet::reasoner::Ontology;
 use pellet::syntax::{is_incomplete_parse, read_file, Syntax};
 use pellet::{
-    classify_properties_with, classify_with, explain, explain_all, expressivity, ClassHierarchy,
-    Entailment, Justification, Options, PelletReasoner, Progress, ProgressMonitor, Unsupported,
+    axiom_report, classify_properties_with, classify_with, explain, explain_all, expressivity,
+    ClassHierarchy, Entailment, Justification, Options, PelletReasoner, Progress, ProgressMonitor,
+    Unsupported,
 };
 
 #[derive(Parser)]
@@ -87,6 +90,12 @@ enum Command {
         /// For `--instances` and `--types`: only the direct ones (most specific)
         #[arg(long)]
         direct: bool,
+    },
+    /// Report which axioms are loaded, ignored (annotations, imports) or unsupported (they make
+    /// the other commands decline the ontology)
+    Axioms {
+        #[command(flatten)]
+        input: Input,
     },
     /// Print the DL expressivity of the ontology, as Pellet's `Expressivity: ...` line
     Expressivity {
@@ -258,6 +267,32 @@ fn parse_timeout(text: &str) -> Result<Duration, String> {
     Duration::try_from_secs_f64(seconds).map_err(|e| e.to_string())
 }
 
+/// The axiom type as OWL names it, e.g. `SubClassOf`.
+fn kind_name(kind: ComponentKind) -> String {
+    format!("{kind:?}")
+        .trim_start_matches("ComponentKind::")
+        .to_string()
+}
+
+/// How often each (kind, reason) occurs among `unsupported`.
+fn group(unsupported: &[LoadWarning]) -> BTreeMap<(ComponentKind, &str), usize> {
+    let mut counts = BTreeMap::new();
+    for w in unsupported {
+        *counts.entry((w.kind, w.message.as_str())).or_default() += 1;
+    }
+    counts
+}
+
+/// Each unsupported axiom (kind and reason, with how often) on standard error.
+fn print_unsupported(unsupported: &[LoadWarning]) {
+    for ((kind, message), n) in group(unsupported) {
+        eprintln!(
+            "pellet-rs: unsupported: {} (x{n}): {message}",
+            kind_name(kind)
+        );
+    }
+}
+
 /// Prints each report to standard error (`--progress`).
 struct PrintProgress;
 
@@ -317,7 +352,14 @@ impl Input {
 
     /// Load and classify, declining what neither classifier handles.
     fn classify(&self) -> Result<ClassHierarchy<horned_owl::model::RcStr>, Failure> {
-        classify_with(&self.load()?, self.options()).map_err(|e| self.failure(e))
+        let ontology = self.load()?;
+        classify_with(&ontology, self.options()).map_err(|e| {
+            if e.interruption().is_none() {
+                // the error names the first thing declined; say all of it
+                print_unsupported(&axiom_report(&ontology).unsupported);
+            }
+            self.failure(e)
+        })
     }
 }
 
@@ -404,6 +446,18 @@ fn run(cli: Cli) -> Result<(), Failure> {
                         format!("{}: no such individual or property", input.file.display()),
                     ))
                 }
+            }
+        }
+        Command::Axioms { input } => {
+            let report = axiom_report(&input.load()?);
+            for (kind, n) in &report.loaded {
+                println!("loaded\t{}\t{n}", kind_name(*kind));
+            }
+            for (kind, (n, why)) in &report.ignored {
+                println!("ignored\t{}\t{n}\t{why}", kind_name(*kind));
+            }
+            for ((kind, message), n) in group(&report.unsupported) {
+                println!("unsupported\t{}\t{n}\t{message}", kind_name(kind));
             }
         }
         Command::Expressivity { input } => {

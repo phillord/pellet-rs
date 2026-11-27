@@ -10,10 +10,10 @@
 //! datatypes, individuals outside EL, ...) is declined with [`Unsupported`], never answered
 //! wrongly. Everything is generic over horned-owl's [`ForIRI`].
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use horned_owl::model::{
-    AnnotatedComponent, Build, ClassExpression, ForIRI, Individual, Kinded,
+    AnnotatedComponent, Build, ClassExpression, ComponentKind, ForIRI, Individual, Kinded,
     ObjectPropertyExpression, IRI,
 };
 use horned_owl::model::{MutableOntology, Ontology};
@@ -37,6 +37,36 @@ use crate::terms::{IndividualId, RoleExpr, TermId};
 pub fn expressivity<A: ForIRI, O: Ontology<A>>(ontology: &O) -> (Expressivity, Vec<LoadWarning>) {
     let Loaded { mut kb, warnings } = load(ontology);
     (expressivity::expressivity(&mut kb), warnings)
+}
+
+/// What the reasoner does with the axioms of an ontology, per kind of component.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AxiomReport {
+    /// Components translated into the knowledge base, by kind.
+    pub loaded: BTreeMap<ComponentKind, usize>,
+    /// Components skipped on purpose (annotations, imports, ...), by kind, with the reason.
+    pub ignored: BTreeMap<ComponentKind, (usize, &'static str)>,
+    /// What the loader could not translate (or part of it), one per occurrence. Any of
+    /// these makes [`classify`] decline the ontology.
+    pub unsupported: Vec<LoadWarning>,
+}
+
+/// Which components of `ontology` are loaded, ignored or unsupported ([`AxiomReport`]).
+pub fn axiom_report<A: ForIRI, O: Ontology<A>>(ontology: &O) -> AxiomReport {
+    let mut report = AxiomReport {
+        unsupported: load(ontology).warnings,
+        ..Default::default()
+    };
+    for ac in ontology.iter() {
+        let kind = ac.component.kind();
+        match coverage(kind) {
+            Coverage::Ignored(why) => report.ignored.entry(kind).or_insert((0, why)).0 += 1,
+            Coverage::Loaded | Coverage::Deferred(_) => {
+                *report.loaded.entry(kind).or_default() += 1;
+            }
+        }
+    }
+    report
 }
 
 /// Classify `ontology`: the named classes arranged by entailed subsumption.

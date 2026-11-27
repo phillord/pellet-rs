@@ -4,7 +4,7 @@ A port of the [Pellet](https://github.com/stardog-union/pellet) OWL 2 reasoner
 (Java) to Rust, built on [horned-owl](https://github.com/phillord/horned-owl)
 5.0.0. Status: EL ontologies are classified with the EL fast path, other ontologies
 without individuals, nominals or datatypes with the tableau (top-down search with told
-subsumers; `pellet::classify`, `pellet::PelletReasoner`, and the `pellet-rs classify` and
+subsumers; `pellet::classify`, `pellet::PelletReasoner`, and the `pellet-rs classify` (and `pellet-rs axioms`, which reports loaded, ignored and unsupported axioms) and
 `consistency` commands; `pellet::classify_properties` and `pellet-rs properties` give the property
 hierarchies, inverses, domains and ranges). What neither handles is declined, not answered.
 

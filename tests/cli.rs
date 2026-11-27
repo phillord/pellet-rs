@@ -402,3 +402,39 @@ fn explain_prints_a_justification() {
     let o = run(&["explain"], &fixture("el.ofn", EL));
     assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
 }
+
+#[test]
+fn axioms_reports_loaded_ignored_and_unsupported() {
+    let text = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
+                SubClassOf(:A :B) AnnotationAssertion(<http://www.w3.org/2000/01/rdf-schema#label> :A \"a\"))\n";
+    let o = run(&["axioms"], &fixture("ax.ofn", text));
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let out = stdout(&o);
+    assert!(out.contains("loaded\tSubClassOf\t1"), "{out}");
+    assert!(out.contains("ignored\tAnnotationAssertion\t1\t"), "{out}");
+    assert!(!out.contains("unsupported"), "{out}");
+}
+
+#[test]
+fn a_declined_ontology_lists_every_unsupported_axiom() {
+    let text = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
+                ClassAssertion(:A :a)\n\
+                DLSafeRule(Body(ClassAtom(:A Variable(:x)) SameIndividualAtom(Variable(:x) Variable(:y))) \
+                Head(ClassAtom(:B Variable(:x))))\n\
+                DLSafeRule(Body(ClassAtom(:A Variable(:x)) SameIndividualAtom(Variable(:x) Variable(:y))) \
+                Head(ClassAtom(:C Variable(:x)))))\n";
+    let file = fixture("rules.ofn", text);
+    let o = run(&["classify"], &file);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(
+        stderr(&o).contains("unsupported: Rule (x2)"),
+        "{}",
+        stderr(&o)
+    );
+    let o = run(&["axioms"], &file);
+    assert!(
+        stdout(&o).contains("unsupported\tRule\t2\t"),
+        "{}",
+        stdout(&o)
+    );
+}
