@@ -335,3 +335,30 @@ fn contradictory_individuals_are_inconsistent() {
         assert!(!h.is_consistent(), "{body}");
     }
 }
+
+/// Compile-time check (TASK-184): the result and option types a user holds can move between
+/// and be shared across threads, for the thread-safe IRI backing `ArcStr`.
+///
+/// Deliberately absent, because they are neither `Send` nor `Sync` today: `KnowledgeBase` and
+/// `PelletReasoner` (the saturation cache holds `Rc<CachedNode>`). `Control` is `Send` only
+/// (`Cell` deadline and progress; it is made per run inside the engine).
+#[test]
+fn public_types_are_send_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    fn assert_send<T: Send>() {}
+    assert_send_sync::<GoldStandardAdapter>();
+    assert_send_sync::<pellet::reasoner::Classification>();
+    assert_send_sync::<pellet::reasoner::NullReasoner>();
+    assert_send_sync::<pellet::Options>();
+    assert_send_sync::<pellet::Interrupt>();
+    assert_send_sync::<pellet::Interruption>();
+    assert_send_sync::<pellet::Progress>();
+    assert_send::<pellet::options::Control>();
+    assert_send_sync::<pellet::Unsupported>();
+    assert_send_sync::<pellet::taxonomy::Taxonomy<String>>();
+    assert_send_sync::<pellet::PropertyTaxonomy<ArcStr>>();
+    assert_send_sync::<pellet::Explanations<ArcStr>>();
+    assert_send_sync::<pellet::Justification<ArcStr>>();
+    assert_send_sync::<Box<dyn pellet::ProgressMonitor>>();
+    assert_send_sync::<Box<dyn Reasoner + Send + Sync>>();
+}
