@@ -188,9 +188,11 @@ pub(crate) fn run_graph(
             )
         })
         .unwrap_or_default();
-    all_values::close_under_chains(terms, test.roles, &mut carried.chains_closed)?;
     intern_complements(terms);
     let classes = prepare_individuals(terms, test.roles, test.individuals);
+    // Last, so that the universals the two steps above intern (the negation normal form of
+    // an assertion, say) are closed too.
+    all_values::close_under_chains(terms, test.roles, &mut carried.chains_closed)?;
     let terms = &*terms;
     let key = test.concept.map(|c| key_of(terms, c));
     drop(t_prepare);

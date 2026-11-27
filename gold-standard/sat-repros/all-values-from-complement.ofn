@@ -1,0 +1,13 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t/all-values-from-complement>
+Declaration(Class(:A0))
+Declaration(Class(:A1))
+Declaration(Class(:A3))
+Declaration(ObjectProperty(:r0))
+Declaration(ObjectProperty(:r1))
+ObjectPropertyDomain(:r0 ObjectIntersectionOf(:A3 :A0))
+SubClassOf(ObjectUnionOf(:A0 :A1) ObjectMaxCardinality(0 :r0 ObjectSomeValuesFrom(:r1 :A1)))
+ReflexiveObjectProperty(:r0)
+SubObjectPropertyOf(ObjectPropertyChain(ObjectInverseOf(:r0) ObjectInverseOf(:r0)) :r1)
+)

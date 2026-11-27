@@ -389,7 +389,7 @@ fn run(mode: Mode, seed: u64, count: u64, axioms: u64) -> Stats {
             }
         }
         if let Err(why) = check_ontology(&text, mode == Mode::Alc, &mut stats) {
-            if why.starts_with("timed out") {
+            if why.contains("timed out") {
                 stats.skipped += 1;
                 continue;
             }

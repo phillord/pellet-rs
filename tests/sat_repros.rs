@@ -493,3 +493,13 @@ fn el_a_chain_implied_edge_has_the_domain_and_range() {
 fn el_the_range_applies_to_a_composed_edge() {
     assert!(el_subsumes("el-classifier-miss-708.ofn", "C2", "C4"));
 }
+
+/// TASK-197. `max(0, r0, some(r1, A1))` makes the filler's complement `all(r1, not(A1))` at the
+/// start of a run, after the universals were closed under the chain `inv(r0) inv(r0) -> r1`; the
+/// rule then found no restriction for the step and panicked. Pellet and HermiT: consistent, `A1`
+/// unsatisfiable.
+#[test]
+fn universal_from_a_filler_complement_is_closed_under_chains() {
+    assert!(consistent("all-values-from-complement.ofn"));
+    assert_eq!(unsat_classes("all-values-from-complement.ofn"), ["A1"]);
+}
