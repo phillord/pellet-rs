@@ -33,6 +33,10 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
     let ds = c.graph().node(x).dependency(mc);
     let neighbors = c.graph().r_neighbors(c.roles(), x, role);
     for y in neighbors {
+        // An earlier choice in this loop may have merged nodes and so pruned this neighbour.
+        if c.graph().node(y).is_pruned() {
+            continue;
+        }
         let label = c.graph().node(y).label();
         if !label.contains(filler) && !label.contains(not_filler) {
             let alternatives = vec![not_filler, filler];

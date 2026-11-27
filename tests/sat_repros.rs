@@ -70,6 +70,16 @@ fn disjoint_classes_with_equal_operands() {
     assert_eq!(unsat_classes("disjoint-equal-after-normalising.ofn"), ["A"]);
 }
 
+/// TASK-173. The choose rule goes over the `r`-neighbours of a node with a maximum restriction
+/// and opens a branch for each; an earlier branch can merge nodes (a functional super-role) and so
+/// prune a neighbour later in the list, and the rule then added a type to the pruned node (a panic
+/// found by `TRACING_RANDOM=15000`). `Q` is `not(A2)`, unsatisfiable here; HermiT agrees, Pellet
+/// (`gold-standard/sat_crosscheck.sh`) times out on this ontology.
+#[test]
+fn choose_skips_neighbours_pruned_by_an_earlier_choice() {
+    assert_eq!(unsat_classes("choose-on-pruned-neighbour.ofn"), ["Q"]);
+}
+
 /// Found by `random_alc.py ... shoiq` (TASK-19): an ontology with no individual and a TBox with no model
 /// (`Top subClassOf C2 or C4`, both unsatisfiable because `C0` needs three different `r1`-neighbours
 /// out of the two nominals `{i1, i2}`). The consistency check must test `Top` at a node of its own;
