@@ -1,0 +1,22 @@
+consistency	rc=0
+  out: Consistent: Yes
+classify	rc=0
+  out: 
+  out:  owl:Thing
+  out:     inc:B
+  out:        inc:A
+  out:  inc:U = owl:Nothing
+realize	rc=0
+  out: 
+  out:  owl:Thing
+  out:     inc:B
+  out:        inc:A - (inc:a)
+  out:  inc:U = owl:Nothing
+unsat	rc=0
+  out: 
+  out: Found 1 unsatisfiable concept(s):
+  out: inc:U
+explain	rc=0
+  out: Axiom: Thing subClassOf Nothing
+  out: 
+  out: Explanation: AXIOM IS NOT ENTAILED!

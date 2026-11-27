@@ -1,0 +1,134 @@
+//! Classification, realisation and the individual and property queries on inconsistent ontologies
+//! (TASK-194). The Pellet side is `gold-standard/inconsistent_crosscheck.sh`, whose results for the
+//! repros in `gold-standard/inconsistent-repros` are:
+//!
+//! - CLI `classify`, `realize` and `unsat` exit 1 with "Ontology is inconsistent"; `consistency` says
+//!   "Consistent: No" and `explain` gives the justification.
+//! - OWL API: `precomputeInferences` of classes and types, `isSatisfiable`, every class and individual query
+//!   throw `InconsistentOntologyException`; only the object property hierarchy still answers.
+//!
+//! pellet-rs: the command line errors (exit 3) where Pellet's does; the gold standard TSVs print only
+//! `consistent false`. The library API does not error but entails everything (docs/deviations.md).
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+use horned_owl::io::{ofn, ParserConfiguration};
+use horned_owl::model::{Build, RcStr};
+use horned_owl::ontology::set::SetOntology;
+use pellet::classify;
+
+const INCONSISTENT: [&str; 6] = [
+    "tbox-top-bottom",
+    "tbox-top-bottom-abox",
+    "abox-disjoint",
+    "abox-disjoint-nominal",
+    "abox-irreflexive",
+    "unsat-and-inconsistent",
+];
+const CONTROL: &str = "control-consistent-unsat";
+const A: &str = "http://example.org/inc#A";
+const A_IND: &str = "http://example.org/inc#a";
+
+fn repro(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("gold-standard/inconsistent-repros")
+        .join(format!("{name}.ofn"))
+}
+
+fn run(args: &[&str], name: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_pellet-rs"))
+        .args(args)
+        .arg(repro(name))
+        .output()
+        .unwrap()
+}
+
+fn out(o: &Output) -> String {
+    String::from_utf8(o.stdout.clone()).unwrap()
+}
+
+fn err(o: &Output) -> String {
+    String::from_utf8(o.stderr.clone()).unwrap()
+}
+
+#[test]
+fn the_command_line_errors_where_pellet_does() {
+    for name in INCONSISTENT {
+        for args in [
+            vec!["classify"],
+            vec!["individuals", "--instances", A],
+            vec!["individuals", "--types", A_IND],
+            vec!["individuals", "--same-as", A_IND],
+            vec!["individuals", "--is-different", A_IND, A_IND],
+        ] {
+            let o = run(&args, name);
+            assert_eq!(o.status.code(), Some(3), "{name} {args:?}: {}", err(&o));
+            assert!(
+                err(&o).contains("ontology is inconsistent"),
+                "{name} {args:?}"
+            );
+            assert_eq!(out(&o), "", "{name} {args:?}");
+        }
+    }
+}
+
+#[test]
+fn the_tsv_forms_and_consistency_report_the_verdict() {
+    for name in INCONSISTENT {
+        assert_eq!(
+            out(&run(&["consistency"], name)),
+            "Consistent: No\n",
+            "{name}"
+        );
+        for args in [
+            vec!["classify", "--format", "tsv"],
+            vec!["properties"],
+            vec!["individuals", "--tsv"],
+        ] {
+            let o = run(&args, name);
+            assert_eq!(o.status.code(), Some(0), "{name} {args:?}: {}", err(&o));
+            assert_eq!(out(&o), "consistent\tfalse\n", "{name} {args:?}");
+        }
+    }
+}
+
+#[test]
+fn explain_gives_the_reason() {
+    for name in INCONSISTENT {
+        let o = run(&["explain", "--inconsistent"], name);
+        assert_eq!(o.status.code(), Some(0), "{name}: {}", err(&o));
+        assert!(out(&o).starts_with("Justification 1:"), "{name}");
+    }
+}
+
+#[test]
+fn a_consistent_ontology_with_an_unsatisfiable_class_still_answers() {
+    // The control: unsatisfiable is not inconsistent, and Pellet classifies and answers it.
+    let o = run(&["classify"], CONTROL);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(out(&o).contains("= http://www.w3.org/2002/07/owl#Nothing"));
+    let o = run(&["individuals", "--types", A_IND, "--direct"], CONTROL);
+    assert_eq!(out(&o), format!("{A}\n"));
+    assert_eq!(
+        run(&["explain", "--inconsistent"], CONTROL).status.code(),
+        Some(5)
+    );
+}
+
+#[test]
+fn the_library_entails_everything_instead_of_throwing() {
+    for name in INCONSISTENT {
+        let text = std::fs::read_to_string(repro(name)).unwrap();
+        let (ontology, _): (SetOntology<RcStr>, _) = ofn::reader::read(
+            &mut text.as_bytes(),
+            ParserConfiguration::new(Build::<RcStr>::new()),
+        )
+        .unwrap();
+        let h = classify(&ontology).unwrap();
+        assert!(!h.is_consistent(), "{name}");
+        assert!(h.to_tree().is_none(), "{name}");
+        assert_eq!(h.to_tsv(), "consistent\tfalse\n", "{name}");
+        assert!(h.is_unsatisfiable(&Build::<RcStr>::new().iri(A)), "{name}");
+    }
+}

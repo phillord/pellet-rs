@@ -7,7 +7,7 @@
 //! are classified with the EL classifier, the rest with the tableau (no datatypes yet); what neither handles is declined, not answered.
 //!
 //! Exit codes: 0 success, 1 usage, file or parse error, 2 ontology neither classifier handles,
-//! 3 `classify` on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
+//! 3 `classify` or `individuals` (except `--tsv`) on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
 //! `--timeout`, 5 `explain` of something the ontology does not entail.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -350,6 +350,14 @@ impl Input {
         Failure(code, format!("{}: {error}", self.file.display()))
     }
 
+    /// The failure for a query that needs a model, as Pellet's `InconsistentOntologyException`.
+    fn inconsistent_failure(&self) -> Failure {
+        Failure(
+            3,
+            format!("{}: ontology is inconsistent", self.file.display()),
+        )
+    }
+
     /// Load and classify, declining what neither classifier handles.
     fn classify(&self) -> Result<ClassHierarchy<horned_owl::model::RcStr>, Failure> {
         let ontology = self.load()?;
@@ -374,12 +382,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
                 Output::Tsv => print!("{}", hierarchy.to_tsv()),
                 Output::Tree => match hierarchy.to_tree() {
                     Some(tree) => print!("{tree}"),
-                    None => {
-                        return Err(Failure(
-                            3,
-                            format!("{}: ontology is inconsistent", input.file.display()),
-                        ))
-                    }
+                    None => return Err(input.inconsistent_failure()),
                 },
             }
         }
@@ -433,6 +436,11 @@ fn run(cli: Cli) -> Result<(), Failure> {
             direct,
         } => {
             let mut reasoner = PelletReasoner::with_options(input.load()?, input.options());
+            // Pellet throws InconsistentOntologyException for every individual query; `--tsv` records the
+            // `consistent false` line like the other gold standard TSVs.
+            if !query.tsv && !reasoner.is_consistent().map_err(|e| input.failure(e))? {
+                return Err(input.inconsistent_failure());
+            }
             let answer = query
                 .run(&mut reasoner, direct)
                 .map_err(|e| input.failure(e))?;

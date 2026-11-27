@@ -1,0 +1,53 @@
+isConsistent	false
+precompute classes	EXCEPTION	org.mindswap.pellet.exceptions.InconsistentOntologyException	Cannot do reasoning with inconsistent ontologies!
+precompute types	EXCEPTION	org.mindswap.pellet.exceptions.InconsistentOntologyException	Cannot do reasoning with inconsistent ontologies!
+precompute properties	ok
+unsatisfiable	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+isSatisfiable A	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+equivalentClasses A	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+superClasses direct A	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+superClasses all A	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+subClasses direct A	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+subClasses all A	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+instances direct A	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+instances all A	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+isSatisfiable B	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+equivalentClasses B	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+superClasses direct B	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+superClasses all B	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+subClasses direct B	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+subClasses all B	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+instances direct B	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+instances all B	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+isSatisfiable Nothing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+equivalentClasses Nothing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+superClasses direct Nothing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+superClasses all Nothing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+subClasses direct Nothing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+subClasses all Nothing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+instances direct Nothing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+instances all Nothing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+isSatisfiable Thing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+equivalentClasses Thing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+superClasses direct Thing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+superClasses all Thing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+subClasses direct Thing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+subClasses all Thing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+instances direct Thing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+instances all Thing	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+types direct a	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+types all a	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+sameIndividual a	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+differentIndividuals a	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+objectPropertyValues a r	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+objectPropertyValues a s	EXCEPTION	org.semanticweb.owlapi.reasoner.InconsistentOntologyException	Inconsistent ontology
+equivalentObjectProperties r	[<http://example.org/inc#r>]
+superObjectProperties direct r	[<http://example.org/inc#s>]
+superObjectProperties all r	[<http://example.org/inc#s>, owl:topObjectProperty]
+subObjectProperties direct r	[owl:bottomObjectProperty]
+subObjectProperties all r	[owl:bottomObjectProperty]
+equivalentObjectProperties s	[<http://example.org/inc#s>]
+superObjectProperties direct s	[owl:topObjectProperty]
+superObjectProperties all s	[owl:topObjectProperty]
+subObjectProperties direct s	[<http://example.org/inc#r>]
+subObjectProperties all s	[<http://example.org/inc#r>, owl:bottomObjectProperty]

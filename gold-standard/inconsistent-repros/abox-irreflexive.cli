@@ -1,0 +1,12 @@
+consistency	rc=0
+  out: Consistent: No
+  out: Reason: Irreflexive property r
+classify	rc=1
+realize	rc=1
+unsat	rc=1
+explain	rc=0
+  out: Axiom: Thing subClassOf Nothing
+  out: 
+  out: Explanation(s): 
+  out: 1)   a r a
+  out:      Irreflexive r
