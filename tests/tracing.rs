@@ -11,7 +11,7 @@
 //!   is missing. It is not minimality (the set is the first justification found).
 //!
 //! A trace that is not `complete` (an untraced path took part) is counted but not checked.
-//! `TRACING_RANDOM=n` runs `n` ontologies per mode instead of the default.
+//! `TRACING_RANDOM=n` runs `n` ontologies per mode instead of the default (500; 15000 per mode passes, TASK-195/198).
 
 use std::collections::BTreeSet;
 
@@ -312,7 +312,7 @@ fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(
     if !consistent {
         let trace = traced.trace_inconsistent().map_err(|e| e.to_string())?;
         check(trace, "inconsistency", &|sub| {
-            !kb(sub, false).is_consistent().unwrap_or(true)
+            !kb_without_caches(sub).is_consistent().unwrap_or(true)
         })?;
     }
     for (i, name) in names.iter().enumerate() {
@@ -329,7 +329,7 @@ fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(
                 .map_err(|e| e.to_string())?;
             let name = name.clone();
             check(trace, &format!("{name} unsatisfiable"), &|sub| {
-                let mut k = kb(sub, false);
+                let mut k = kb_without_caches(sub);
                 let t = class_term(&mut k, &name);
                 // Where the test starts from the individuals (nominals about), an inconsistent
                 // ABox is what closes it.
@@ -363,7 +363,7 @@ fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(
                     .map_err(|e| e.to_string())?;
                 let (a, b) = (name.clone(), other.clone());
                 check(trace, &format!("{name} below {other}"), &|s| {
-                    let mut k = kb(s, false);
+                    let mut k = kb_without_caches(s);
                     let (x, y) = (class_term(&mut k, &a), class_term(&mut k, &b));
                     k.is_subclass_of(x, y).unwrap_or(false) || !k.is_consistent().unwrap_or(true)
                 })?;
@@ -393,6 +393,9 @@ fn run(mode: Mode, seed: u64, count: u64, axioms: u64) -> Stats {
                 stats.skipped += 1;
                 continue;
             }
+            if std::env::var_os("TRACING_LIST").is_some() {
+                eprintln!("FAIL {mode:?} {n}: {why}\n{text}");
+            }
             failures.push(format!("{why}\n{text}"));
         }
     }
@@ -415,25 +418,25 @@ fn count(default: u64) -> u64 {
 
 #[test]
 fn random_alc_ontologies_are_traced_correctly() {
-    let stats = run(Mode::Alc, 1, count(60), 7);
+    let stats = run(Mode::Alc, 1, count(500), 7);
     assert!(stats.traces > 10, "too few unsatisfiable cases: {stats:?}");
 }
 
 #[test]
 fn random_shiq_ontologies_are_traced_correctly() {
-    let stats = run(Mode::Shiq, 2, count(60), 9);
+    let stats = run(Mode::Shiq, 2, count(500), 9);
     assert!(stats.traces > 10, "too few unsatisfiable cases: {stats:?}");
 }
 
 #[test]
 fn random_sroiq_ontologies_are_traced_correctly() {
-    let stats = run(Mode::Sroiq, 3, count(60), 10);
+    let stats = run(Mode::Sroiq, 3, count(500), 10);
     assert!(stats.traces > 10, "too few unsatisfiable cases: {stats:?}");
 }
 
 #[test]
 fn random_individual_ontologies_are_traced_correctly() {
-    let stats = run(Mode::Shoiq, 4, count(60), 10);
+    let stats = run(Mode::Shoiq, 4, count(500), 10);
     assert!(stats.traces > 10, "too few unsatisfiable cases: {stats:?}");
 }
 
@@ -571,4 +574,33 @@ fn a_subsumption_of_an_unsatisfiable_class_holds_without_caches_and_when_tracing
         assert_eq!(cached, plain, "caches on ({case})");
         assert_eq!(traced, plain, "tracing ({case})");
     }
+}
+
+/// A trace is checked against the tableau without caches: with inverse roles the concept caches
+/// answer some subsumptions differently (see `cache-subsumption-differs-shiq.ofn`). This is
+/// another such case, found by the 15000-ontology run of TASK-195/198 (six of them, all of the
+/// same kind): the traced axioms do entail `A0 below A4`, the tableau and the tracing run say so,
+/// the cached KB of the sub-ontology says no (as Pellet's caches would).
+#[test]
+fn a_trace_is_sufficient_for_the_tableau_where_the_caches_differ() {
+    let path = format!(
+        "{}/gold-standard/sat-repros/cache-subsumption-differs-sroiq.ofn",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let ontology = ofn::reader::read(
+        &mut text.as_bytes(),
+        ParserConfiguration::new(Build::<RcStr>::new()),
+    )
+    .unwrap()
+    .0;
+    let mut traced = kb(&ontology, true);
+    let (a, b) = (class_term(&mut traced, "A0"), class_term(&mut traced, "A4"));
+    assert!(traced.is_subclass_of(a, b).unwrap());
+    let trace = traced.trace_subclass(a, b).unwrap().expect("subsumption");
+    assert!(trace.complete);
+    let sub = sub_ontology(&ontology, &trace);
+    let mut plain = kb_without_caches(&sub);
+    let (a, b) = (class_term(&mut plain, "A0"), class_term(&mut plain, "A4"));
+    assert!(plain.is_subclass_of(a, b).unwrap());
 }

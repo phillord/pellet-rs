@@ -1,0 +1,10 @@
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:A0))
+Declaration(Class(:A2))
+Declaration(Class(:A4))
+SubObjectPropertyOf(ObjectInverseOf(:r0) :r1)
+DisjointObjectProperties(:r0 :r0)
+FunctionalObjectProperty(ObjectInverseOf(:r1))
+SubClassOf(ObjectAllValuesFrom(:r1 ObjectAllValuesFrom(:r0 :A0)) ObjectIntersectionOf(ObjectIntersectionOf(ObjectComplementOf(:A2) :A4) ObjectMaxCardinality(0 ObjectInverseOf(:r2) :A4)))
+)
