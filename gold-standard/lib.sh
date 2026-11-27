@@ -18,6 +18,7 @@ FACT=${FACT_DIR:-$HOME/src/rust/reasoners/fact-plus-plus}
 J11=${JAVA11_HOME:-/usr/lib/jvm/java-11-openjdk-amd64}
 XMX=${XMX:-4g}                            # java heap inside the container
 MEM=${MEM:-6g}                            # docker memory cap, also the swap cap, so no swap is used
+# JAVA_OPTS: extra java options for pj_run_class, e.g. -Xss512m (Pellet overflows the default stack on GALEN)
 
 # The container has no network and is capped, so a runaway JVM cannot take the machine down.
 # $PJ is mounted at /pj, the working directory is /tmp and HOME is /tmp (the user is the caller's).
@@ -39,7 +40,7 @@ pj_javac_cmd() {
 pj_compile() { pj_docker 0 "$(pj_javac_cmd /cls "$@")" -v "$HERE":/h -v "$CLS":/cls; }
 
 pj_run_class() {
-  pj_docker "$2" "java -Xmx$XMX -Dimports.catalog=/d/imports/catalog.xml -cp '/cls:$LIB/*' $3 '/d/$4'" \
+  pj_docker "$2" "java -Xmx$XMX ${JAVA_OPTS:-} -Dimports.catalog=/d/imports/catalog.xml -cp '/cls:$LIB/*' $3 '/d/$4'" \
     --name "$1" -v "$DATA":/d:ro -v "$CLS":/cls >"$5.part" 2>"$5.err"
 }
 

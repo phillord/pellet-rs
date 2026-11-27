@@ -7,7 +7,10 @@
 # them. Entries already listed there are retried only if FORCE_RETRY=1. Summary: gold-standard/summary.txt.
 # Imports resolve only from corpus/data/imports/catalog.xml (corpus/fetch_imports.py); no network.
 # Env: TIMEOUT (default 300 s), MEM (docker cap, default 6g), XMX (default 4g), MIN_AVAIL_MB (default 6144),
-# PELLET_JAVA. With FORCE_RETRY=1 a retried id's old failures.tsv line is replaced.
+# PELLET_JAVA, MANIFEST (default corpus/manifest.json; bench/manifest.json for the benchmark set).
+# A successful run also writes <id>.time: PelletTsv's "timing" line (load, consistency, classify, total ms
+# inside the JVM) plus the docker wall seconds, as five tab-separated numbers.
+# With FORCE_RETRY=1 a retried id's old failures.tsv line is replaced.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib.sh"
@@ -24,7 +27,7 @@ mkdir -p "$OUT/corpus" "$CLS"; touch "$FAIL"
 
 pj_compile PelletTsv || { echo "compile failed" >&2; exit 1; }
 
-ids=$(python3 - "$CORPUS/manifest.json" "${1:-}" <<'P'
+ids=$(python3 - "${MANIFEST:-$CORPUS/manifest.json}" "${1:-}" <<'P'
 import json,sys
 for e in json.load(open(sys.argv[1]))['entries']:
     if e.get('expected',{}).get('kind')=='gold-standard' and e['root']=='data' and e['id'].startswith(sys.argv[2]):
@@ -46,7 +49,8 @@ while read -r id path; do
   pj_run_class "$NAME" "$TIMEOUT" PelletTsv "$path" "$tsv"
   rc=$?; dt=$(( $(date +%s) - t0 ))
   if [ $rc -eq 0 ] && [ -s "$tsv.part" ]; then
-    mv "$tsv.part" "$tsv"; rm -f "$tsv.err"; ok=$((ok+1))
+    mv "$tsv.part" "$tsv"; ok=$((ok+1))
+    { grep '^timing' "$tsv.err" | cut -f2-; echo "$dt"; } | paste -sd'\t' >"${tsv%.tsv}.time"; rm -f "$tsv.err"
   else
     if [ $rc -eq 124 ] || [ $rc -eq 137 -a $dt -ge "$TIMEOUT" ]; then st=timeout; to=$((to+1))
     elif [ $rc -eq 137 ] || grep -q OutOfMemory "$tsv.err"; then st=memory-limit; mem=$((mem+1))

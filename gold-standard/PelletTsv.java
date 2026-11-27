@@ -15,16 +15,23 @@ import com.clarkparsia.pellet.owlapiv3.PelletReasonerFactory;
  *   type       TAB individual TAB class (all entailed named types, incl. owl:Thing)
  * If inconsistent, only the consistent line is printed.
  * Imports are followed, resolved locally (LocalImports); one that is not in the closure is an error.
+ * Wall times go to stderr as one line "timing TAB load_ms TAB consistency_ms TAB classify_ms TAB total_ms":
+ * parse the document; create the reasoner and check consistency; classify every class (and the
+ * individuals' types). Writing the TSV is not timed. run_corpus.sh keeps the line in <id>.time.
  */
 public class PelletTsv {
     public static void main(String[] args) throws Exception {
         // Imports come only from the local closure (-Dimports.catalog=..., see LocalImports); none are fetched.
+        long t0 = System.nanoTime();
         OWLOntologyManager m = LocalImports.manager();
         OWLOntology o = m.loadOntologyFromOntologyDocument(new File(args[0]));
         OWLDataFactory df = m.getOWLDataFactory();
+        long t1 = System.nanoTime();
         OWLReasoner r = PelletReasonerFactory.getInstance().createReasoner(o);
         PrintStream out = new PrintStream(System.out, false, "UTF-8");
         boolean ok = r.isConsistent();
+        long t2 = System.nanoTime();
+        long t3 = t2;
         out.print("consistent\t" + ok + "\n");
         if (ok) {
             Set<OWLClass> classes = new TreeSet<>(o.getClassesInSignature(true));
@@ -42,11 +49,14 @@ public class PelletTsv {
             for (OWLNamedIndividual i : o.getIndividualsInSignature(true))
                 for (OWLClass c : r.getTypes(i, false).getFlattened())
                     type.add("type\t" + i.getIRI() + "\t" + c.getIRI());
+            t3 = System.nanoTime();
             for (List<String> l : Arrays.asList(unsat, sub, type)) {
                 Collections.sort(l);
                 for (String s : l) out.print(s + "\n");
             }
         }
         out.flush();
+        System.err.println("timing\t" + (t1 - t0) / 1000000 + "\t" + (t2 - t1) / 1000000 + "\t" + (t3 - t2) / 1000000
+            + "\t" + (t3 - t0) / 1000000);
     }
 }
