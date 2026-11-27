@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "roots": {"data": {"default": "data"}},
+  "entries": [
+    {"id": "bench/GALEN", "source": "ontology-corpus (BioPortal) GALEN.gz, gunzipped", "root": "data", "path": "bench-corpus/GALEN.owl", "format": "rdf_xml", "expected": {"kind": "gold-standard", "status": "pending"}},
+    {"id": "bench/GO", "source": "ontology-corpus bench/docs/GO.ofn (GO.gz release 2026-06-15, converted to OFN)", "root": "data", "path": "bench-corpus/GO.ofn", "format": "ofn", "expected": {"kind": "gold-standard", "status": "pending"}},
+    {"id": "bench/NCIT", "source": "ontology-corpus (BioPortal) NCIT.gz, ThesaurusInferred.owl unzipped", "root": "data", "path": "bench-corpus/NCIT.owl", "format": "rdf_xml", "expected": {"kind": "gold-standard", "status": "pending"}},
+    {"id": "bench/EFO", "source": "EFO v3.96.0 efo.owl from the EBISPOT/efo GitHub release", "root": "data", "path": "bench-corpus/EFO.owl", "format": "rdf_xml", "expected": {"kind": "gold-standard", "status": "pending"}}
+  ]
+}

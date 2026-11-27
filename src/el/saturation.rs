@@ -94,6 +94,7 @@ pub fn saturate(
         queue: VecDeque::new(),
         existentials: HashMap::default(),
         conjunctions: Conjunctions::default(),
+        wholes: Vec::new(),
     };
     c.create_concepts(tbox, classes)?;
     c.process_queue();
@@ -122,6 +123,8 @@ struct Classifier<'a> {
     existentials: HashMap<(RoleExpr, ConceptId), Vec<ConceptId>>,
     /// The intersections each concept is a conjunct of.
     conjunctions: Conjunctions,
+    /// Scratch space for [`Conjunctions::completed`], kept to save allocating per pair.
+    wholes: Vec<ConceptId>,
 }
 
 impl Classifier<'_> {
@@ -309,15 +312,18 @@ impl Classifier<'_> {
             _ => {}
         }
 
-        // Not add_to_queue: `conjunctions` stays borrowed in the loop.
-        for conjunction in self.conjunctions.containing(sup) {
-            let has = |c: ConceptId| self.concepts.has_super_class(sub, c);
-            if conjunction.others.iter().all(|&c| has(c))
-                && self.concepts.add_super_class(sub, conjunction.whole)
-            {
-                self.queue.push_back((sub, conjunction.whole));
-            }
+        let mut wholes = std::mem::take(&mut self.wholes);
+        self.conjunctions.completed(
+            sup,
+            |c| self.concepts.has_super_class(sub, c),
+            self.concepts.super_classes(sub),
+            self.concepts.super_class_count(sub),
+            &mut wholes,
+        );
+        for whole in wholes.drain(..) {
+            self.add_to_queue(sub, whole);
         }
+        self.wholes = wholes;
 
         // Most concepts have few existentials over `sup`, but a hub concept
         // can have very many predecessors: only collect those when needed.

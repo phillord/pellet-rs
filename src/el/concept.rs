@@ -119,6 +119,10 @@ impl Concepts {
         self.info(c).super_classes.iter().copied()
     }
 
+    pub fn super_class_count(&self, c: ConceptId) -> usize {
+        self.info(c).super_classes.len()
+    }
+
     /// The super classes of `c` that were added with [`Concepts::add_super_class`]:
     /// all super classes of `c` follow from them and from the super classes
     /// of those, so these are all that need passing on to `c`'s subclasses.
