@@ -478,13 +478,18 @@ impl<A: ForIRI> KnowledgeBase<A> {
         c: TermId,
         cache_model: bool,
     ) -> Result<(bool, Option<DepSet>), Unsupported> {
+        let _total = crate::prof::time(crate::prof::Phase::SatTotal);
+        let t_prep = crate::prof::time(crate::prof::Phase::KbPrep);
         self.check_rules_supported()?;
         self.ensure_prepared();
         let c = self.terms.nnf(c);
         if c != self.terms.top() && self.tbox_has_no_model()? {
             return Ok((false, None));
         }
+        drop(t_prep);
+        let t_ex = crate::prof::time(crate::prof::Phase::Expressivity);
         let ex = self.expressivity_for(Some(c));
+        drop(t_ex);
         let safety = self.cache_safety(&ex);
         let p = self.prepared.as_mut().expect("ensured");
         let caches = safety.map(|safety| Caches {

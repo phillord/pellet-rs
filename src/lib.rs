@@ -12,6 +12,7 @@ pub mod fsm;
 pub mod imports;
 pub mod kb;
 pub mod options;
+pub mod prof;
 pub mod properties;
 pub mod reasoner;
 pub mod rules;

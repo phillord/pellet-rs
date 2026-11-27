@@ -164,6 +164,7 @@ pub(crate) fn run_graph(
         control.test_started()?;
     }
     let individuals = test.individuals;
+    let t_prepare = crate::prof::time(crate::prof::Phase::Prepare);
     let strategy = Strategy::choose(
         test.expressivity,
         Choice {
@@ -192,11 +193,15 @@ pub(crate) fn run_graph(
     let classes = prepare_individuals(terms, test.roles, test.individuals);
     let terms = &*terms;
     let key = test.concept.map(|c| key_of(terms, c));
+    drop(t_prepare);
+    let t_lookup = crate::prof::time(crate::prof::Phase::Lookup);
     if let (Some(c), Some(key)) = (caches.as_mut().filter(|c| c.cache_model), key.as_ref()) {
         if let Some(known) = c.cache.get(key).filter(|k| k.is_complete()) {
             return Ok((!known.is_bottom(), None));
         }
     }
+    drop(t_lookup);
+    let t_setup = crate::prof::time(crate::prof::Phase::Setup);
     // A consistency check with no individuals tests `Top` at a node of its own (Pellet's
     // `emptyConsistencyCheck`), so that a TBox with no model is found.
     let concept = test.concept.or_else(|| {
@@ -234,13 +239,19 @@ pub(crate) fn run_graph(
         completion = completion.with_rules(rules, individuals.count);
         load_individuals(&mut completion, individuals, &classes);
     }
+    drop(t_setup);
+    let t_complete = crate::prof::time(crate::prof::Phase::Complete);
     let satisfiable = completion.complete()?;
+    drop(t_complete);
     carried.disjunct_stats = completion.take_disjunct_stats();
+    let t_into = crate::prof::time(crate::prof::Phase::IntoGraph);
     let graph = completion.into_graph();
+    drop(t_into);
     if let (Some(c), Some(key), Some(root)) = (caches.filter(|c| c.cache_model), key, root) {
+        let _t = crate::prof::time(crate::prof::Phase::CachePut);
         if satisfiable {
-            c.cache
-                .put(terms, key, CachedNode::from_graph(&graph, root));
+            let node = CachedNode::from_graph(terms, &graph, root);
+            c.cache.put(terms, key, node);
         } else {
             c.cache.put_sat(terms, &key, false);
         }

@@ -16,7 +16,7 @@
 use rustc_hash::FxHashSet as HashSet;
 
 use crate::kb::rbox::RoleBox;
-use crate::tableau::cache::{key_of, CachedNode, ConceptCache, Model};
+use crate::tableau::cache::{CachedNode, ConceptCache, Model};
 use crate::tableau::completion::rule::all_values::steps;
 use crate::tableau::graph::NodeId;
 use crate::taxonomy::Bool;
@@ -202,13 +202,13 @@ fn is_type(
         }
     }
     let mut known = Bool::Unknown;
-    if let Some(cached) = not_c.and_then(|n| cache.get(&key_of(env.terms, n))) {
+    if let Some(cached) = not_c.and_then(|n| cache.get_concept(env.terms, n)) {
         if cached.is_complete() {
             known = not(is_mergable(env, node, &cached));
         }
     }
     if known == Bool::Unknown {
-        if let Some(cached) = cache.get(&key_of(env.terms, c)) {
+        if let Some(cached) = cache.get_concept(env.terms, c) {
             known = check_nominal_edges(env, node, &cached);
         }
     }
@@ -224,7 +224,7 @@ pub fn is_known_subclass_of(
     c2: TermId,
     not_c2: Option<TermId>,
 ) -> Bool {
-    match cache.get(&key_of(env.terms, c1)) {
+    match cache.get_concept(env.terms, c1) {
         Some(node) => is_type(cache, env, &node, c2, not_c2),
         None => Bool::Unknown,
     }

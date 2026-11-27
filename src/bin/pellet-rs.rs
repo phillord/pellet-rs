@@ -325,6 +325,9 @@ fn run(cli: Cli) -> Result<(), Failure> {
     match cli.command {
         Command::Classify { input, format } => {
             let hierarchy = input.classify()?;
+            if pellet::prof::is_on() {
+                eprint!("{}", pellet::prof::report());
+            }
             match format {
                 Output::Tsv => print!("{}", hierarchy.to_tsv()),
                 Output::Tree => match hierarchy.to_tree() {

@@ -121,8 +121,12 @@ impl CachedNode {
 
     /// The pseudo-model of the root `root` of a clash-free completion graph (Pellet
     /// `CachedConceptNode` constructor). A root that was merged into another node is cached as
-    /// that node.
-    pub fn from_graph(graph: &Graph, root: NodeId) -> CachedNode {
+    /// that node. Disjunctions are left out of the types: the merge test looks for a concept and
+    /// its negation (a disjunction's is a conjunction of negated disjuncts, which the label
+    /// holds as separate types, as it does the disjunct chosen) and a disjunction is no
+    /// universal or maximum restriction, so it tells the test nothing the other types do not.
+    /// An ontology whose general axioms are disjunctions (GO) puts thousands in every label.
+    pub fn from_graph(terms: &Terms, graph: &Graph, root: NodeId) -> CachedNode {
         let independent = graph.merge_dependency(root, true).is_independent();
         let node = graph.node(graph.same(root));
         let copy = |edges: &[crate::tableau::graph::EdgeId], out: bool| {
@@ -138,16 +142,27 @@ impl CachedNode {
                 })
                 .collect()
         };
-        CachedNode::Model(Model {
+        let model = Model {
             types: node
                 .label()
                 .types()
+                .filter(|&c| !matches!(terms.get(c), Term::Or(_)))
                 .map(|c| (c, node.dependency(c)))
                 .collect(),
             out_edges: copy(node.out_edges(), true),
             in_edges: copy(node.in_edges(), false),
             independent,
-        })
+        };
+        if crate::prof::is_on() {
+            use std::sync::atomic::Ordering::Relaxed;
+            crate::prof::MODELS.fetch_add(1, Relaxed);
+            crate::prof::MODEL_TYPES.fetch_add(model.types.len() as u64, Relaxed);
+            crate::prof::MODEL_EDGES.fetch_add(
+                (model.out_edges.len() + model.in_edges.len()) as u64,
+                Relaxed,
+            );
+        }
+        CachedNode::Model(model)
     }
 }
 
@@ -222,6 +237,15 @@ impl ConceptCache {
         };
         entry.used = clock;
         Some(Rc::clone(&entry.node))
+    }
+
+    /// The cached node of the concept `c`, counted as used; looks up without making a [`Key`]
+    /// unless `c` is a conjunction.
+    pub fn get_concept(&mut self, terms: &Terms, c: TermId) -> Option<Rc<CachedNode>> {
+        match terms.get(c) {
+            Term::And(_) => self.get(&key_of(terms, c)),
+            _ => self.get(&[c]),
+        }
     }
 
     /// Whether `key` is satisfiable, if known (Pellet `getSat`).
