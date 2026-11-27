@@ -179,11 +179,16 @@ fn apply(c: &mut Completion<'_>, x: NodeId, chain: &[RoleExpr], filler: TermId, 
                 .collect()
         };
         for (y, edge_ds) in targets {
+            // An earlier addition can have merged `y` away (its edges are on what it was merged
+            // into, which gets the restriction from the moved edge) or merged `x` away.
+            if !c.graph().node(y).is_live() {
+                continue;
+            }
             // What is left of a chain only goes on to individuals.
             if whole || c.graph().node(y).is_individual() {
                 c.add_type(y, concept, ds.union(&edge_ds).union(&why));
             }
-            if c.graph().node(x).is_merged() {
+            if !c.graph().node(x).is_live() {
                 return;
             }
         }
@@ -201,6 +206,10 @@ pub fn on_new_edge(c: &mut Completion<'_>, x: NodeId, role: RoleExpr, y: NodeId,
 
 /// The restrictions of `subj` that reach `obj` over an edge labelled `pred`.
 fn along_edge(c: &mut Completion<'_>, subj: NodeId, pred: RoleExpr, obj: NodeId, ds: &DepSet) {
+    // The first end's additions may have merged an end of the edge away.
+    if !c.graph().node(subj).is_live() || !c.graph().node(obj).is_live() {
+        return;
+    }
     // Adding to `obj` may add to `subj` (a self edge), so the bucket is re-read each time.
     let mut i = 0;
     while let Some(&av) = c.graph().node(subj).label().bucket(Bucket::All).get(i) {
@@ -234,6 +243,11 @@ fn along_edge(c: &mut Completion<'_>, subj: NodeId, pred: RoleExpr, obj: NodeId,
         {
             let ds = ds.union(&av_ds).union(&why);
             c.add_type(obj, concept, ds.union(&c.roles().why_sub(pred, over)));
+            // The addition can merge `obj` or `subj` away; the edge is then on the node they
+            // went into, which has the restriction from its own new edge.
+            if !c.graph().node(obj).is_live() || !c.graph().node(subj).is_live() {
+                return;
+            }
         }
     }
 }
@@ -269,5 +283,8 @@ pub fn on_new_node(c: &mut Completion<'_>, x: NodeId) {
     }
     for (concept, ds) in found {
         c.add_type(x, concept, ds);
+        if !c.graph().node(x).is_live() {
+            return;
+        }
     }
 }

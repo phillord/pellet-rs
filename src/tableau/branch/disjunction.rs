@@ -106,9 +106,12 @@ impl Completion<'_> {
             let d = disjuncts[k];
             for m in 0..k {
                 if let Some(negation) = self.terms().find_complement(disjuncts[m]) {
+                    // A type added can merge `node` away: carry on with what stands for it.
+                    let node = self.graph().same(node);
                     self.add_type(node, negation, failed[m].clone());
                 }
             }
+            let node = self.graph().same(node);
             let known = self
                 .terms()
                 .find_complement(d)

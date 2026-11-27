@@ -48,7 +48,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
                 )
             });
         }
-        if c.is_closed() {
+        if c.is_closed() || !c.graph().node(x).is_live() {
             return;
         }
     }

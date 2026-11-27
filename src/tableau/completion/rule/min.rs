@@ -11,7 +11,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
         c,
         x,
         Bucket::Min,
-        |c| c.is_closed(),
+        |c| c.is_closed() || !c.graph().node(x).is_live(),
         |c, concept| apply_one(c, x, concept),
     );
 }
@@ -28,6 +28,10 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
     let ds = c.graph().node(x).dependency(mc);
     let mut created: Vec<NodeId> = Vec::new();
     for _ in 0..n {
+        // Adding an edge can merge `x` away (a functional role elsewhere).
+        if !c.graph().node(x).is_live() {
+            return;
+        }
         let y = if c.roles().is_data(role) {
             c.add_fresh_literal(ds.clone())
         } else {

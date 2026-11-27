@@ -31,6 +31,9 @@ any role may then be used in a number restriction, ObjectHasSelf, FunctionalObje
 InverseFunctionalObjectProperty, IrreflexiveObjectProperty, AsymmetricObjectProperty or DisjointObjectProperties.
 Pellet is lenient: it forces such a role simple and drops its transitivity and chains (docs/architecture.md, 14.x),
 so this checks pellet-rs does the same; files forced-NNN.
+With `merge` (TASK-199) `forced` also gets the nominals and individuals of `shoiq` and more functional and
+inverse functional roles, so that nodes are merged (by functional roles, maximum restrictions, nominals) as often as
+possible: the mode for looking for rules that go on with a node an earlier merge has pruned; files merge-NNN.
 With `dataf` (TASK-158) the `data` mode uses xsd:float and xsd:double ranges and literals instead of the
 numbers (NaN, INF, signed zeros, small values and facets over them); files dataf-NNN.
 With `data` (TASK-70) the `func` mode also has the data properties d0 and d1 and individuals i0..i2:
@@ -56,15 +59,16 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "forced"), mode
-nom = mode == "shoiq"
-shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "forced")
-forced = mode == "forced"
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "forced", "merge"), mode
+merge = mode == "merge"
+nom = mode in ("shoiq", "merge")
+shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "forced", "merge")
+forced = mode in ("forced", "merge")
 top = mode == "top"
 data = mode in ("data", "dataf")
 floats = mode == "dataf"
-card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "forced")
-func = mode in ("func", "shiqf", "shoiq", "data", "dataf", "forced")
+card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "forced", "merge")
+func = mode in ("func", "shiqf", "shoiq", "data", "dataf", "forced", "merge")
 sroiq = mode == "sroiq"
 nroles = 3 if sroiq or forced else 2
 os.makedirs(out, exist_ok=True)
@@ -287,6 +291,9 @@ for n in range(count):
             continue
         if forced and rng.randrange(2) == 0:
             axioms.append(forced_axiom())
+            continue
+        if merge and rng.randrange(3) == 0:
+            axioms.append(rng.choice(["Functional", "InverseFunctional"]) + "ObjectProperty(:r%d)" % rng.randrange(3))
             continue
         if card and shi and k == 12:  # a transitive role is not simple, so no number restriction
             k = 13

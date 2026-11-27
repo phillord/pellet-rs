@@ -18,7 +18,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     disjunctions.sort_by_key(|&d| node.depends(d).expect("in the label").max());
     for d in disjunctions {
         apply_one(c, x, d);
-        if c.is_closed() || c.graph().node(x).is_merged() {
+        if c.is_closed() || !c.graph().node(x).is_live() {
             return;
         }
     }

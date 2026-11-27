@@ -24,7 +24,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     while let Some(&mc) = c.graph().node(x).label().bucket(Bucket::Max).get(i) {
         i += 1;
         apply_one(c, x, mc);
-        if c.is_closed() || c.graph().node(x).is_merged() || c.graph().node(x).is_pruned() {
+        if c.is_closed() || !c.graph().node(x).is_live() {
             return;
         }
     }
@@ -41,7 +41,7 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
         return;
     }
     while merge_excess(c, x, role, filler, n, &ds) {
-        if c.is_closed() || c.graph().node(x).is_merged() {
+        if c.is_closed() || !c.graph().node(x).is_live() {
             return;
         }
         // Later merges depend on the earlier one, the newest branch.
@@ -155,7 +155,7 @@ pub fn apply_functional(
             .union(&c.roles().why_sub(role, r))
             .union(&c.roles().why_functional(r));
         merge_neighbors(c, x, r, filler, &mut ds);
-        if c.is_closed() {
+        if c.is_closed() || !c.graph().node(x).is_live() {
             return;
         }
     }
@@ -226,7 +226,8 @@ fn merge_neighbors(
             (source, target) = (head, next);
         }
         c.merge_to(source, target, ds.clone());
-        if c.is_closed() {
+        // The merge can merge `x` itself away.
+        if c.is_closed() || !c.graph().node(x).is_live() {
             return;
         }
         head = target;

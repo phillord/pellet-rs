@@ -230,6 +230,12 @@ impl Node {
     pub fn is_merged(&self) -> bool {
         self.merged_to.is_some()
     }
+    /// Neither merged away nor pruned: a rule that opened a branch or merged nodes checks this
+    /// before it goes on with a node (or neighbour) it found earlier, since adding to a pruned
+    /// node panics.
+    pub fn is_live(&self) -> bool {
+        !self.is_pruned() && !self.is_merged()
+    }
     /// The node this one was merged into, one step.
     pub fn merged_to(&self) -> Option<NodeId> {
         self.merged_to

@@ -18,7 +18,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
         c,
         x,
         Bucket::Some,
-        |c| c.is_closed() || c.graph().node(x).is_pruned(),
+        |c| c.is_closed() || !c.graph().node(x).is_live(),
         |c, concept| apply_one(c, x, concept),
     );
 }
@@ -73,6 +73,10 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
             return;
         }
         reused = reuse_over_functional_supers(c, x, role, &ds);
+        // The merges in it can merge `x` away.
+        if c.is_closed() || !c.graph().node(x).is_live() {
+            return;
+        }
     }
     let (y, ds) = match reused {
         Some((y, edge_ds)) => (y, ds.union(&edge_ds)),

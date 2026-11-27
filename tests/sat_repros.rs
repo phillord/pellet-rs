@@ -80,6 +80,46 @@ fn choose_skips_neighbours_pruned_by_an_earlier_choice() {
     assert_eq!(unsat_classes("choose-on-pruned-neighbour.ofn"), ["Q"]);
 }
 
+/// The unsatisfiable classes of `file`, or None if that takes longer than `limit` (see
+/// [`consistent_within`]).
+fn unsat_classes_within(file: &'static str, limit: std::time::Duration) -> Option<Vec<String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(unsat_classes(file));
+    });
+    rx.recv_timeout(limit).ok()
+}
+
+/// TASK-199, the audit of rules that go on with a node an earlier merge pruned. `r1` is
+/// functional (inverse functional and symmetric), so the minimum restriction's new `r0`-neighbours
+/// are merged and the node itself is merged away while the rule still has restrictions to apply;
+/// it then added an edge from the pruned node (a panic). Found by `random_alc.py ... shiqf`.
+/// Nothing is unsatisfiable (HermiT and Pellet agree: `gold-standard/sat_crosscheck.sh`).
+#[test]
+fn min_rule_stops_at_a_node_merged_away() {
+    assert!(unsat_classes("min-on-merged-node.ofn").is_empty());
+}
+
+/// TASK-199. An edge `r2` below the symmetric functional `r1` has the range `Self(r1)`; adding
+/// the range to the target merged nodes and the domain or range still to be added went to a
+/// pruned node (a panic). Found by `random_alc.py ... forced`.
+#[test]
+fn domain_and_range_skip_a_node_merged_away() {
+    assert!(unsat_classes("domain-range-on-pruned-node.ofn").is_empty());
+}
+
+/// TASK-199. A rule that went on at a node merged away by its own merge made no progress and
+/// never ended (the class tests after `consistent` did not return in 20 s); found by
+/// `random_alc.py ... forced`, minimised.
+#[test]
+fn rules_stop_at_a_node_merged_away() {
+    let limit = std::time::Duration::from_secs(60);
+    assert_eq!(
+        unsat_classes_within("merged-node-loop.ofn", limit),
+        Some(vec![])
+    );
+}
+
 /// Found by `random_alc.py ... shoiq` (TASK-19): an ontology with no individual and a TBox with no model
 /// (`Top subClassOf C2 or C4`, both unsatisfiable because `C0` needs three different `r1`-neighbours
 /// out of the two nominals `{i1, i2}`). The consistency check must test `Top` at a node of its own;

@@ -16,7 +16,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
         c,
         x,
         Bucket::Nom,
-        |c| c.is_closed() || c.graph().node(x).is_merged() || c.graph().node(x).is_pruned(),
+        |c| c.is_closed() || !c.graph().node(x).is_live(),
         |c, concept| apply_one(c, x, concept),
     );
 }

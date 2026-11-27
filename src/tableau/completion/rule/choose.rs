@@ -13,7 +13,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     }
     for mc in c.graph().node(x).label().bucket(Bucket::Max).to_vec() {
         apply_one(c, x, mc);
-        if c.is_closed() {
+        if c.is_closed() || !c.graph().node(x).is_live() {
             return;
         }
     }
@@ -34,7 +34,7 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
     let neighbors = c.graph().r_neighbors(c.roles(), x, role);
     for y in neighbors {
         // An earlier choice in this loop may have merged nodes and so pruned this neighbour.
-        if c.graph().node(y).is_pruned() {
+        if !c.graph().node(y).is_live() {
             continue;
         }
         let label = c.graph().node(y).label();
@@ -50,7 +50,7 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
                     ds.clone(),
                 )
             });
-            if c.is_closed() {
+            if c.is_closed() || !c.graph().node(x).is_live() {
                 return;
             }
         }

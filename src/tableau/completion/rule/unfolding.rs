@@ -28,7 +28,8 @@ pub fn apply(c: &mut Completion<'_>, node: NodeId) {
                 c.add_type(node, result, ds.clone());
             }
         }
-        if c.is_closed() {
+        // A type added can merge `node` away.
+        if c.is_closed() || !c.graph().node(node).is_live() {
             return;
         }
         j += 1;

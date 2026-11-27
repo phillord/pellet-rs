@@ -351,6 +351,10 @@ impl<'a> Completion<'a> {
     /// `max(1, ..)` allows, at either end (Pellet `applyFunctionality`): merge them at once.
     fn apply_functionality(&mut self, from: NodeId, role: RoleExpr, to: NodeId) {
         for (x, r) in [(from, role), (to, role.inverse())] {
+            // The merges at the first end can have merged the second away.
+            if !self.graph.node(x).is_live() || self.is_closed() {
+                return;
+            }
             if let Some(ds) = self.graph.node(x).at_most_one(self.terms, self.roles, r) {
                 max::apply_functional(self, x, r, Terms::TOP, ds);
             }
@@ -392,7 +396,10 @@ impl<'a> Completion<'a> {
             }
         }
         for (node, class, ds) in types {
-            self.add_type(node, class, ds);
+            // An earlier type can merge either end away; what it was merged into got the edge.
+            if self.graph.node(node).is_live() {
+                self.add_type(node, class, ds);
+            }
         }
     }
 
