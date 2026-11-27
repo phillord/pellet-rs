@@ -1,0 +1,7 @@
+Prefix(:=<http://example.org/tb#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/tb/top-sub-a-a-sub-bottom>
+Declaration(Class(:A))
+SubClassOf(owl:Thing :A)
+SubClassOf(:A owl:Nothing)
+)

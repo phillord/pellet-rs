@@ -351,3 +351,21 @@ fn where_pellet_is_wrong_random_forced() {
         ["C1"]
     );
 }
+
+/// TASK-185. `TOP subClassOf BOTTOM` makes the ontology inconsistent whether the ABox is empty, has
+/// only a declared individual or has a class assertion, as do other TBoxes with no model and no
+/// individuals; an empty TBox is consistent. All answers are Pellet 2.4's (`gold-standard/sat_crosscheck.sh`).
+#[test]
+fn top_subclass_of_bottom_is_inconsistent() {
+    for file in [
+        "top-bottom-empty-abox.ofn",
+        "top-bottom-declared-individual.ofn",
+        "top-bottom-abox.ofn",
+        "top-bottom-equivalent.ofn",
+        "top-sub-a-a-sub-bottom.ofn",
+        "top-sub-some-nothing.ofn",
+    ] {
+        assert!(!consistent(file), "{file}");
+    }
+    assert!(consistent("control-empty-tbox.ofn"));
+}
