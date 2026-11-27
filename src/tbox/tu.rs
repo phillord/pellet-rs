@@ -199,7 +199,9 @@ impl TuBox {
     /// Pellet (`absorbRanges`) leaves the absorbed `all` in the unfolding of `Top` unless
     /// nothing else is there; that is redundant, so it is dropped here.
     pub fn normalize(&mut self, terms: &mut Terms) -> Ranges {
-        let dirty: Vec<TermId> = self.dirty.drain().collect();
+        let mut dirty: Vec<TermId> = self.dirty.drain().collect();
+        // Hash-set order would decide which terms get which ids, and so the operand order; use load order.
+        dirty.sort_unstable();
         for name in dirty {
             let td = &self.defs[&name];
             let not_name = terms.not(name);
