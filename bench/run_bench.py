@@ -16,12 +16,13 @@ JVM and load excluded) or "-". Ontologies that declare imports are loaded with t
 `corpus/data/bench-corpus/ofn/<name>.ofn` (status no-input without one). `--set corpus` is the EL corpus (corpus/manifest.json, ids `corpus/*`), `--set bench`
 the large ontologies (bench/manifest.json, ids `bench/*`). Env: PELLET_RS (binary, default
 target/release/pellet-rs), HERMIT_RS and RUSTDL (binaries, default in the sibling checkouts),
-BENCH_MAX_GB (address-space cap, default 8), BENCH_EXTRA (extra CLI args, e.g. "--no-caches").
+BENCH_MAX_GB (address-space cap, default 8), BENCH_EXTRA (extra CLI args, e.g. "--no-caches"), PELLET_DATA (corpus data dir).
+For the nightly, memory-capped runner see bench/night.py (docs/nightly.md).
 """
 import csv, json, os, resource, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA = os.path.join(ROOT, "corpus/data")
+DATA = os.environ.get("PELLET_DATA", os.path.join(ROOT, "corpus/data"))  # gitignored: set it in a worktree
 LIMIT = int(os.environ.get("BENCH_MAX_GB", "8")) << 30  # address-space cap per run
 REASONERS = os.path.join(ROOT, "../../../")
 BINS = {
@@ -58,6 +59,15 @@ def gold_seconds(entry_id):
         return None
 
 
+def imports_names():
+    """Names of the ontologies that declare imports (corpus/imports.lock.tsv)."""
+    names = set()
+    with open(os.path.join(ROOT, "corpus/imports.lock.tsv")) as f:
+        for row in csv.DictReader(f, delimiter="\t"):
+            names.add(os.path.splitext(row["first_seen_in"])[0])
+    return names
+
+
 def main():
     args = sys.argv[1:]
     timeout, tool, which = 60.0, "pellet-rs", "corpus"
@@ -74,10 +84,7 @@ def main():
             sys.exit(__doc__)
     manifest_file, prefix = SETS[which]
     manifest = json.load(open(os.path.join(ROOT, manifest_file)))
-    with_imports = set()
-    with open(os.path.join(ROOT, "corpus/imports.lock.tsv")) as f:
-        for row in csv.DictReader(f, delimiter="\t"):
-            with_imports.add(os.path.splitext(row["first_seen_in"])[0])
+    with_imports = imports_names()
     extra = os.environ.get("BENCH_EXTRA", "").split()
     print("id\tbytes\tstatus\twall_s\tuser_s\tmax_rss_mb\tvs_gold\tgold_s", flush=True)
     for e in manifest["entries"]:
@@ -132,4 +139,5 @@ def main():
             os.remove(out)
 
 
-main()
+if __name__ == "__main__":
+    main()
