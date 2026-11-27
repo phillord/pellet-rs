@@ -49,6 +49,8 @@ Detail for each entry is in `architecture.md`; this file is the index.
 | Merge flag | `mergeTo` keeps `merging` set until the outermost merge ends; Pellet clears it when the nodes are already the same. | implementation | | arch. 11 |
 | Blocking by chain | Differs from `isBlockedByChain`, which loops. | undecided (TASK-18) | | arch. 14 |
 | Operand order | `and`/`or`/`EquivalentClasses`/`DisjointClasses` operands are ordered by descending term id, not by aterm-java hash code, so disjuncts are tried in a different order and which of two equal names is defined by the other can differ. Answers are the same; search effort and timeouts can differ. | implementation (licence, TASK-127) | `sat-repros/slow-card-454.ofn` | arch. 11, 15 (TASK-175) |
+| Blocking, self edges | Block3 and Block4 of double blocking count a node's own self edge (a reflexive role) as a neighbour in the other direction, so an existential over `inv(r)` met through `r`'s self edge lets the node be blocked. Pellet counts out-edges only, never blocks, and runs out of stack (or time). HermiT terminates and agrees. | Pellet defect (does not terminate) | `sat-repros/sroiq-slow-reflexive-invfunc*.ofn` | arch. 14 (TASK-171) |
+| Blocking, blocker search | The search for a blocker among non-ancestors visits each node once. Pellet recurses along out-edges without a visited set and overflows the stack on a cycle. | Pellet defect (does not terminate) | `sat-repros/sroiq-stack-overflow-blocker-search.ofn` | arch. 14 (TASK-171) |
 
 "Kind" says who is wrong: *more complete* (Pellet misses an entailment), *Pellet wrong* (Pellet
 gives an unsound or inconsistent answer), *Pellet defect* (crash), *different* (a choice, not a

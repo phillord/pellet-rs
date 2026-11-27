@@ -1083,6 +1083,31 @@ impl Graph {
         found
     }
 
+    /// The distinct `role`-successors of `n` that have `c`, as [`Graph::r_successors_with_type`],
+    /// plus `n` itself when it has `c` and a self edge over a role below the inverse of `role`
+    /// (a reflexive role gives every node one, as an out-edge of the other direction only). A
+    /// self edge is the one neighbour that is no ancestor and so survives a copy of the node,
+    /// which is why blocking counts it (TASK-171).
+    pub fn r_successors_or_self_with_type(
+        &self,
+        roles: &impl RoleHierarchy,
+        n: NodeId,
+        role: RoleExpr,
+        c: TermId,
+    ) -> Vec<NodeId> {
+        let mut found = self.r_successors_with_type(roles, n, role, c);
+        let inverse = role.inverse();
+        if !found.contains(&n)
+            && self.node(n).has_type(c)
+            && self
+                .r_successor_edges(roles, n, inverse)
+                .any(|e| self.edge(e).to == n)
+        {
+            found.push(n);
+        }
+        found
+    }
+
     /// Out-edges of `n` to `to`, any role (Pellet `getEdgesTo`).
     pub fn edges_to(&self, n: NodeId, to: NodeId) -> impl Iterator<Item = EdgeId> + '_ {
         self.node(n)

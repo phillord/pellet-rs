@@ -369,3 +369,32 @@ fn top_subclass_of_bottom_is_inconsistent() {
     }
     assert!(consistent("control-empty-tbox.ofn"));
 }
+
+/// TASK-171. With a reflexive and inverse-functional `r1` the tableau never ended: every node
+/// meets `some(inv(r1), A4)` through its own self edge, but Block4 of double blocking counted only
+/// out-edges over `inv(r1)`, so a node never matched its predecessor's label and the chain of
+/// `r0`-successors grew for ever. Pellet (30 s) loops on both files too; HermiT says consistent.
+/// The limit keeps a regression from hanging the run.
+#[test]
+fn reflexive_inverse_functional_chain_is_blocked() {
+    let limit = std::time::Duration::from_secs(30);
+    for file in [
+        "sroiq-slow-reflexive-invfunc.ofn",
+        "sroiq-slow-reflexive-invfunc-min.ofn",
+    ] {
+        assert_eq!(consistent_within(file, limit), Some(true), "{file}");
+    }
+}
+
+/// TASK-171. The search for a blocker below the root followed out-edges without remembering the
+/// nodes it had seen; a cycle (an edge back up the tree after a merge, or over an inverse role)
+/// overflowed the stack. Pellet overflows the stack on this file too; HermiT answers consistent.
+/// Random SROIQ seed 3 index 2618 of `tests/tracing.rs`.
+#[test]
+fn blocker_search_survives_a_cycle_of_edges() {
+    let limit = std::time::Duration::from_secs(30);
+    assert_eq!(
+        consistent_within("sroiq-stack-overflow-blocker-search.ofn", limit),
+        Some(true)
+    );
+}

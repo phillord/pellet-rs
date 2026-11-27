@@ -20,6 +20,7 @@ use crate::tableau::completion::rule::all_values;
 use crate::tableau::graph::{Graph, NodeId};
 use crate::tableau::label::Bucket;
 use crate::terms::{RoleExpr, Term, Terms};
+use rustc_hash::FxHashSet as HashSet;
 
 /// Which condition lets a node block another (Pellet `BlockingFactory`).
 #[derive(Clone, Copy)]
@@ -145,13 +146,21 @@ impl<'a> Blocking<'a> {
         // node of the tree can block, not only an ancestor. `blocker` is now the root above
         // `top`.
         let root = blocker.unwrap_or(top);
-        self.blocked_by_descendant(graph, &blocked, root)
+        self.blocked_by_descendant(graph, &blocked, root, &mut HashSet::default())
     }
 
     /// Search below `blocker` for a node that blocks (Pellet `isDirectlyBlockedByDescendant`).
-    /// The subtree of the blocked node's parent is not searched.
-    fn blocked_by_descendant(&self, graph: &Graph, blocked: &Blocked, blocker: NodeId) -> bool {
-        if blocker == blocked.parent {
+    /// The subtree of the blocked node's parent is not searched. The out-edges are followed, not
+    /// only the tree edges, and a merge or an edge over an inverse role can lead back to a node
+    /// already seen (a cycle: Pellet recurses for ever there), so each node is visited once.
+    fn blocked_by_descendant(
+        &self,
+        graph: &Graph,
+        blocked: &Blocked,
+        blocker: NodeId,
+        seen: &mut HashSet<NodeId>,
+    ) -> bool {
+        if blocker == blocked.parent || !seen.insert(blocker) {
             return false;
         }
         if !graph.node(blocker).is_root() && self.blocks(graph, blocked, blocker) {
@@ -165,8 +174,7 @@ impl<'a> Blocking<'a> {
                 && !n.is_pruned()
                 && !n.is_merged()
                 && !n.is_blocked()
-                && child != blocker
-                && self.blocked_by_descendant(graph, blocked, child)
+                && self.blocked_by_descendant(graph, blocked, child, seen)
         })
     }
 
@@ -284,7 +292,10 @@ fn block3(
                     .find_complement(c)
                     .is_some_and(|not_c| parent.has_type(not_c))
                 || (parent.has_type(c)
-                    && graph.r_successors_with_type(roles, blocker, s, c).len() < n as usize)
+                    && graph
+                        .r_successors_or_self_with_type(roles, blocker, s, c)
+                        .len()
+                        < n as usize)
         })
 }
 
@@ -310,7 +321,10 @@ fn block4(
                 _ => unreachable!("the min and some buckets hold min and some restrictions"),
             };
             (blocked.is_successor_over(role.inverse()) && parent.has_type(c))
-                || graph.r_successors_with_type(roles, blocker, role, c).len() >= m as usize
+                || graph
+                    .r_successors_or_self_with_type(roles, blocker, role, c)
+                    .len()
+                    >= m as usize
         })
 }
 

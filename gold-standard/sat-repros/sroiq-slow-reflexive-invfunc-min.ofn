@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t/sroiq-slow-reflexive-invfunc-min>
+Declaration(Class(:A4))
+ReflexiveObjectProperty(:r1)
+InverseFunctionalObjectProperty(:r1)
+SubClassOf(owl:Thing ObjectSomeValuesFrom(:r0 :A4))
+SubClassOf(ObjectMaxCardinality(1 :r1) ObjectSomeValuesFrom(ObjectInverseOf(:r1) :A4))
+)

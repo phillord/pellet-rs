@@ -1,0 +1,13 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t/sroiq-stack-overflow-blocker-search>
+Declaration(Class(:A0))
+Declaration(Class(:A1))
+Declaration(Class(:A4))
+SubObjectPropertyOf(:r2 ObjectInverseOf(:r0))
+ReflexiveObjectProperty(:r1)
+SymmetricObjectProperty(:r0)
+SubClassOf(ObjectSomeValuesFrom(:r0 ObjectMaxCardinality(1 :r1)) ObjectIntersectionOf(:A4 ObjectExactCardinality(2 :r1 ObjectComplementOf(:A4))))
+FunctionalObjectProperty(:r0)
+ObjectPropertyDomain(ObjectInverseOf(:r1) ObjectSomeValuesFrom(:r2 :A1))
+)
