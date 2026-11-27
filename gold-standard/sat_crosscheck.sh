@@ -18,7 +18,8 @@ sed -i 's|^FILE\t/t/|FILE\t|' pellet.out
 (cd "$HERE/.." && cargo build --release --example sat_dump 2>/dev/null)
 # One process per file, 30 s each like SatBatch, so a loop in the tableau is reported, not fatal.
 for f in $files; do
-  timeout 30 "$HERE/../target/release/examples/sat_dump" "$DIR/$f" 2>/dev/null ||
+  timeout 30 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 \
+    "$HERE/../target/release/examples/sat_dump" "$DIR/$f" 2>/dev/null ||
     printf 'FILE\t%s/%s\nerror\t%s\n' "$DIR" "$f" "$([ $? -eq 124 ] && echo timeout || echo failed)"
 done | sed "s|^FILE\t$DIR/|FILE\t|" >rust.out
 echo "$(echo "$files" | wc -l) ontologies"
