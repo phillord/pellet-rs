@@ -408,3 +408,48 @@ fn blocker_search_survives_a_cycle_of_edges() {
         Some(true)
     );
 }
+
+/// TASK-169 (el-649 and el-019 of random EL; HermiT agrees). A chain `r0 o r2 <= r1` gives `A`'s
+/// `r0`-successor an `r2`-successor that is also an `r1`-successor of `A`, though no `r1` edge is
+/// built. The domain of `r1` then makes `A` a `D` and its range makes the end of the chain an `R`
+/// (so `A` is unsatisfiable when that is disjoint with the end's class). The tableau used to
+/// apply a domain or range only to a built edge. Pellet's tableau and EL classifier both miss
+/// all of these; we keep the entailment (deviation, docs/deviations.md).
+#[test]
+fn tableau_a_chain_implied_edge_has_the_domain_and_range() {
+    for file in [
+        "tableau-chain-domain.ofn",
+        "tableau-chain-domain-reflexive-successor.ofn",
+    ] {
+        let mut kb = load_kb(file);
+        let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, name: &str| {
+            let id = kb
+                .classes()
+                .find(|(_, iri)| iri.to_string().ends_with(name))
+                .map(|(id, _)| id)
+                .unwrap();
+            kb.terms.class(id)
+        };
+        let (a, d) = (class(&mut kb, "#A"), class(&mut kb, "#D"));
+        assert!(kb.is_subclass_of(a, d).unwrap(), "{file}");
+    }
+    assert_eq!(unsat_classes("tableau-chain-range.ofn"), ["A"]);
+}
+
+/// The same for the EL classifier, which composes edges without building them from existentials.
+#[test]
+fn el_a_chain_implied_edge_has_the_domain_and_range() {
+    assert!(el_subsumes("tableau-chain-domain.ofn", "A", "D"));
+    assert!(el_classification("tableau-chain-range.ofn")
+        .0
+        .contains(&"A".to_string()));
+}
+
+/// TASK-169 (el-708 of random EL). `C4` is `some(r1, C3)` and `r1` has range `C1`, so the
+/// existential means `some(r1, C1 and C3)`. `C2`'s `r1`-successor reaches a `C3` along the chain
+/// `r1 o r2 <= r1`, and that end needs the range `C1` as well: the classifier composed the edge
+/// to the plain `C3` and missed `C2 subClassOf C4`. The tableau and HermiT find it.
+#[test]
+fn el_the_range_applies_to_a_composed_edge() {
+    assert!(el_subsumes("el-classifier-miss-708.ofn", "C2", "C4"));
+}

@@ -29,6 +29,7 @@ use abox::{Assertion, Assertions};
 use rbox::{RoleAxiom, RoleAxioms, RoleBox};
 
 pub mod abox;
+mod chain_implied;
 pub mod load;
 mod model;
 pub mod rbox;
@@ -418,11 +419,32 @@ impl<A: ForIRI> KnowledgeBase<A> {
             let simple = self.prepare_roles();
             let simple_role = |r| !simple.has_complex_sub_role(r);
             let tracing = self.tracing();
+            // The domains and ranges of chain-implied edges, as general axioms (see
+            // `chain_implied`). Each rests on role axioms only, so a trace names all of them.
+            let implied = chain_implied::axioms(&mut self.terms, &simple);
+            let mut with_implied = None;
+            let mut why = Origins::whys(
+                &self.origins.tbox,
+                if tracing { self.tbox.len() } else { 0 },
+            );
+            if !implied.is_empty() {
+                let mut tbox = self.tbox.clone();
+                let all_role_axioms = (0..self.rbox.len()).fold(DepSet::empty(), |all, i| {
+                    all.union(&Origins::why(&self.origins.rbox, i))
+                });
+                for (sub, sup) in implied {
+                    tbox.add(Axiom::SubClassOf { sub, sup });
+                    if tracing {
+                        why.push(all_role_axioms.clone());
+                    }
+                }
+                with_implied = Some(tbox);
+            }
+            let tbox = with_implied.as_ref().unwrap_or(&self.tbox);
             let (unfolder, absorbed) = if tracing {
-                let why = Origins::whys(&self.origins.tbox, self.tbox.len());
-                Unfolder::from_traced_axioms(&mut self.terms, &self.tbox, &why, Some(&simple_role))
+                Unfolder::from_traced_axioms(&mut self.terms, tbox, &why, Some(&simple_role))
             } else {
-                Unfolder::from_axioms(&mut self.terms, &self.tbox, Some(&simple_role))
+                Unfolder::from_axioms(&mut self.terms, tbox, Some(&simple_role))
             };
             let mut role_axioms = self.built_in_role_axioms();
             // What names each role axiom: its ontology axiom, nothing for a built-in one, the

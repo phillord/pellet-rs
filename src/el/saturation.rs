@@ -383,9 +383,32 @@ impl Classifier<'_> {
                 }
             }
             if self.complex {
-                work.extend(self.composed_edges(pred, p, succ));
+                for (pp, sup, ss) in self.composed_edges(pred, p, succ) {
+                    let ss = self.with_range(sup, ss);
+                    work.push((pp, sup, ss));
+                }
             }
         }
+    }
+
+    /// The target of an edge over `p` that was not made by an existential: the existential's
+    /// filler carries the range of `p` (see `create_concept`), but an edge composed from a role
+    /// chain or transitivity has a filler that is some other concept, so the target becomes that
+    /// concept conjoined with the range (TASK-169; el-708).
+    fn with_range(&mut self, p: RoleExpr, succ: ConceptId) -> ConceptId {
+        let Some(range) = self.restrictions.range(p) else {
+            return succ;
+        };
+        // Nominals get the range directly (see `add_successor`).
+        let succ_term = self.concepts.term(succ);
+        if matches!(self.terms.get(succ_term), Term::Nominal(_))
+            || self.concepts.has_super_class(succ, self.known(range))
+        {
+            return succ;
+        }
+        let ranged = self.terms.and([range, succ_term]);
+        self.create_concept(ranged)
+            .expect("a conjunction of EL concepts is EL")
     }
 
     /// The edges that the new edge `pred -p-> succ` gives by composition
