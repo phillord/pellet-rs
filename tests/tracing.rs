@@ -79,7 +79,7 @@ impl Rng {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Mode {
     /// Class axioms only.
     Alc,
@@ -255,14 +255,20 @@ fn class_term(kb: &mut KnowledgeBase<RcStr>, name: &str) -> pellet::terms::TermI
     kb.terms.class(id)
 }
 
-fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), String> {
+/// `caches_agree`: whether to compare a KB with the caches on as well. Pellet's own caches answer
+/// differently from its tableau with inverse roles and the port copies them (repro
+/// `gold-standard/sat-repros/cache-subsumption-differs-shiq.ofn`, same answers from Pellet), so
+/// only the modes without inverse roles are compared.
+fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(), String> {
     let ontology = parse(text);
     let (mut plain, mut traced) = (kb_without_caches(&ontology), kb(&ontology, true));
+    let mut cached = kb(&ontology, false);
     let names: Vec<String> = (0..CLASSES).map(|c| format!("A{c}")).collect();
     let (pt, tt): (Vec<_>, Vec<_>) = names
         .iter()
         .map(|n| (class_term(&mut plain, n), class_term(&mut traced, n)))
         .unzip();
+    let ct: Vec<_> = names.iter().map(|n| class_term(&mut cached, n)).collect();
     stats.ontologies += 1;
     // The tableau declines some ontologies (an irregular chain, say): not a subject here.
     let Ok(consistent) = plain.is_consistent() else {
@@ -300,6 +306,9 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), String> {
     if consistent != traced.is_consistent().map_err(|e| e.to_string())? {
         return Err("consistency differs under tracing".into());
     }
+    if caches_agree && consistent != cached.is_consistent().map_err(|e| e.to_string())? {
+        return Err("consistency differs with the caches on".into());
+    }
     if !consistent {
         let trace = traced.trace_inconsistent().map_err(|e| e.to_string())?;
         check(trace, "inconsistency", &|sub| {
@@ -310,6 +319,9 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), String> {
         let sat = plain.is_satisfiable(pt[i]).map_err(|e| e.to_string())?;
         if sat != traced.is_satisfiable(tt[i]).map_err(|e| e.to_string())? {
             return Err(format!("{name}: satisfiability differs under tracing"));
+        }
+        if caches_agree && sat != cached.is_satisfiable(ct[i]).map_err(|e| e.to_string())? {
+            return Err(format!("{name}: satisfiability differs with the caches on"));
         }
         if !sat {
             let trace = traced
@@ -336,6 +348,14 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             if sub != sub_traced {
                 return Err(format!("{name} below {other} differs under tracing"));
+            }
+            if caches_agree
+                && sub
+                    != cached
+                        .is_subclass_of(ct[i], ct[j])
+                        .map_err(|e| e.to_string())?
+            {
+                return Err(format!("{name} below {other} differs with the caches on"));
             }
             if sub {
                 let trace = traced
@@ -368,7 +388,7 @@ fn run(mode: Mode, seed: u64, count: u64, axioms: u64) -> Stats {
                 eprintln!("{text}");
             }
         }
-        if let Err(why) = check_ontology(&text, &mut stats) {
+        if let Err(why) = check_ontology(&text, mode == Mode::Alc, &mut stats) {
             if why.starts_with("timed out") {
                 stats.skipped += 1;
                 continue;
@@ -507,11 +527,11 @@ fn data_and_rules_are_traced() {
     assert_eq!(named.len(), 3, "{named:?}");
 }
 
-/// `gold-standard/sat-repros/cache-subsumption-differs-alc.ofn`: `A0` is unsatisfiable, so `A0
-/// subClassOf A1` holds, and the tableau without caches (and so a tracing run) says so. With the
-/// concept caches on, after `is_consistent` and `is_satisfiable(A0)`, `is_subclass_of(A0, A1)`
-/// answers false: a bug in the cache path found by the random test, not fixed here (the
-/// random test compares a tracing run with one without caches for that reason).
+/// `gold-standard/sat-repros/cache-subsumption-differs-alc.ofn` has a TBox with no model (Pellet
+/// says inconsistent), so `A0` is unsatisfiable and `A0 subClassOf A1` holds. With the concept
+/// caches on, `is_satisfiable(A0)` used to cache `not(A0)` as `Top` before the TBox was known to
+/// have no model, and `is_subclass_of(A0, A1)` then answered false (TASK-170). Every order of the
+/// questions must give the answer of the tableau without caches and of a tracing run.
 #[test]
 fn a_subsumption_of_an_unsatisfiable_class_holds_without_caches_and_when_tracing() {
     let path = format!(
@@ -525,24 +545,30 @@ fn a_subsumption_of_an_unsatisfiable_class_holds_without_caches_and_when_tracing
     )
     .unwrap()
     .0;
-    let answer = |mut k: KnowledgeBase<RcStr>| {
+    // The cached answer depends on what was asked before: try each combination of the earlier
+    // questions.
+    let answer = |mut k: KnowledgeBase<RcStr>, consistent: bool, satisfiable: bool| {
         let names: Vec<_> = (0..5)
             .map(|i| class_term(&mut k, &format!("A{i}")))
             .collect();
-        k.is_consistent().unwrap();
-        // The cached answer depends on what was asked before, so ask as the random test does.
-        eprintln!("A0 satisfiable: {}", k.is_satisfiable(names[0]).unwrap());
+        if consistent {
+            k.is_consistent().unwrap();
+        }
+        if satisfiable {
+            assert!(!k.is_satisfiable(names[0]).unwrap());
+        }
         k.is_subclass_of(names[0], names[1]).unwrap()
     };
-    let (cached, plain, traced) = (
-        answer(kb(&ontology, false)),
-        answer(kb_without_caches(&ontology)),
-        answer(kb(&ontology, true)),
-    );
-    eprintln!("cached {cached}, no caches {plain}, tracing {traced}");
-    assert!(plain, "an unsatisfiable class is below every class");
-    assert_eq!(
-        plain, traced,
-        "tracing must agree with the run without caches"
-    );
+    for (consistent, satisfiable) in [(false, false), (true, false), (false, true), (true, true)] {
+        let cached = answer(kb(&ontology, false), consistent, satisfiable);
+        let plain = answer(kb_without_caches(&ontology), consistent, satisfiable);
+        let traced = answer(kb(&ontology, true), consistent, satisfiable);
+        let case = format!("after consistent {consistent}, satisfiable {satisfiable}");
+        assert!(
+            plain,
+            "an unsatisfiable class is below every class ({case})"
+        );
+        assert_eq!(cached, plain, "caches on ({case})");
+        assert_eq!(traced, plain, "tracing ({case})");
+    }
 }

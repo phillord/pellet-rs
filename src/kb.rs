@@ -498,6 +498,9 @@ impl<A: ForIRI> KnowledgeBase<A> {
         self.check_rules_supported()?;
         self.ensure_prepared();
         let c = self.terms.nnf(c);
+        if c != self.terms.top() && self.tbox_has_no_model()? {
+            return Ok((false, None));
+        }
         let ex = self.expressivity_for(Some(c));
         let safety = self.cache_safety(&ex);
         let p = self.prepared.as_mut().expect("ensured");
@@ -506,16 +509,18 @@ impl<A: ForIRI> KnowledgeBase<A> {
             safety,
             cache_model,
         });
-        // A nominal is an individual of the ABox, so a test that may meet one starts from it.
-        let individuals = self.has_nominal_expressions.then_some(Individuals {
-            count: self.individuals.keys.len(),
-            assertions: &self.abox,
-            absorbed: &p.absorbed,
-            absorbed_why: &p.absorbed_why,
-            extra: None,
-            rules: self.rules.usable(),
-            origins: self.control.options().tracing.then_some(&self.origins),
-        });
+        // A nominal is an individual of the ABox, so a test that may meet one, in the KB or in
+        // `c`, starts from it (Pellet `ABox.isConsistent`: `expr.hasNominal()` with `c`).
+        let individuals =
+            (self.has_nominal_expressions || ex.has_nominal()).then_some(Individuals {
+                count: self.individuals.keys.len(),
+                assertions: &self.abox,
+                absorbed: &p.absorbed,
+                absorbed_why: &p.absorbed_why,
+                extra: None,
+                rules: self.rules.usable(),
+                origins: self.control.options().tracing.then_some(&self.origins),
+            });
         let test = Test {
             expressivity: &ex,
             unfolder: &p.unfolder,
@@ -532,6 +537,26 @@ impl<A: ForIRI> KnowledgeBase<A> {
             caches,
             Some(&self.control),
         )
+    }
+
+    /// Whether the TBox has no model (`Top` is unsatisfiable), so that every concept is. Only
+    /// asked when the caches are in use: the cache takes the negation of an unsatisfiable concept
+    /// to be `Top`, which holds only if `Top` is satisfiable, so a TBox without a model must be
+    /// found before any other concept is tested (Pellet's `KnowledgeBase.isSatisfiable` starts
+    /// with `ensureConsistency`).
+    fn tbox_has_no_model(&mut self) -> Result<bool, Unsupported> {
+        if !self.caches_usable() {
+            return Ok(false);
+        }
+        let top = self.terms.top();
+        let known = {
+            let p = self.prepared.as_mut().expect("prepared KB");
+            p.cache.get_sat(&cache::key_of(&self.terms, top))
+        };
+        match known {
+            Some(sat) => Ok(!sat),
+            None => self.satisfiable(top, true).map(|sat| !sat),
+        }
     }
 
     /// `Err` if a rule was declined at load time: an answer would ignore it (Pellet ignores a
@@ -1022,6 +1047,24 @@ mod tests {
         });
         assert_eq!(kb.is_instance_of(i, a), Ok(true));
         assert_eq!(kb.is_instance_of(j, a), Ok(false));
+    }
+
+    #[test]
+    fn a_nominal_in_the_tested_concept_starts_from_the_abox() {
+        // The KB has no nominal expression of its own; the tested concept does (as Pellet's
+        // `isConsistent` takes `expr.hasNominal()` with the concept in it).
+        let (mut kb, [a, ..]) = abc();
+        let i = kb.individual(&Individual::Named(
+            Build::<ArcStr>::new().named_individual("http://e.org/i"),
+        ));
+        kb.abox.add(Assertion::Class {
+            individual: i,
+            class: a,
+        });
+        assert!(!kb.has_nominal_expressions);
+        let (nominal, not_a) = (kb.terms.nominal(i), kb.terms.not(a));
+        let test = kb.terms.and([nominal, not_a]);
+        assert_eq!(kb.is_satisfiable(test), Ok(false));
     }
 
     #[test]

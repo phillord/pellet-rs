@@ -558,7 +558,11 @@ impl<A: ForIRI> Loader<A> {
                 }
             }
             Component::DifferentIndividuals(inds) => {
-                let ids = self.individuals(&inds.0);
+                // OWL API (so Pellet's gold standard) keeps the individuals as a set:
+                // `DifferentIndividuals(a a)` is `DifferentIndividuals(a)` and says nothing.
+                let mut ids = self.individuals(&inds.0);
+                let mut seen = HashSet::new();
+                ids.retain(|id| seen.insert(*id));
                 if ids.len() >= 2 {
                     self.kb.abox.add(Assertion::Different(ids));
                 }
@@ -1710,6 +1714,28 @@ mod tests {
         assert!(asserted
             .iter()
             .any(|a| matches!(a, Assertion::Different(ids) if ids.len() == 3)));
+    }
+
+    #[test]
+    fn repeated_different_individuals_are_a_set() {
+        let b = b();
+        let mut o = Onto::default();
+        o.insert(DifferentIndividuals(vec![ind(&b, "a"), ind(&b, "a")]));
+        o.insert(DifferentIndividuals(vec![
+            ind(&b, "a"),
+            ind(&b, "b"),
+            ind(&b, "a"),
+        ]));
+        let l = load(&o);
+        let different: Vec<_> =
+            l.kb.abox
+                .iter()
+                .filter_map(|a| match a {
+                    Assertion::Different(ids) => Some(ids.len()),
+                    _ => None,
+                })
+                .collect();
+        assert_eq!(different, [2]);
     }
 
     #[test]
