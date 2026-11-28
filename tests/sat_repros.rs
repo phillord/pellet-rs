@@ -92,6 +92,32 @@ fn choose_skips_neighbours_pruned_by_an_earlier_choice() {
     assert_eq!(unsat_classes("choose-on-pruned-neighbour.ofn"), ["Q"]);
 }
 
+/// TASK-217, found by `gold-standard/cache_crosscheck.sh shi` (cached against uncached). `r0` and
+/// `r1` are inverse, `r1` is symmetric and transitive, so `C1 = all(r0, not(C1))` in a child sends
+/// `all(r0, not(C1))` up to its parent, which sends it on to the child again and clashes. The
+/// cache safety check looked only at the parent having the filler and took the cached model of
+/// `C1` as safe: `C3` (below the unsatisfiable `C0`) was called satisfiable. Pellet, whose
+/// check is the same, gets `C1` wrong the other way (calls it unsatisfiable); see deviations.md.
+#[test]
+fn cache_safety_sees_a_universal_go_up_over_a_transitive_role() {
+    // The answers depend on what the consistency check (which `sat_dump` makes first) left in the cache.
+    let mut kb = load_kb("cache-transitive-all-up.ofn");
+    assert!(kb.is_consistent().unwrap());
+    assert_eq!(unsat_classes_of(kb), ["C0", "C3"]);
+}
+
+/// TASK-217, found by `gold-standard/cache_crosscheck.sh chaindr`. The only inverse is a step of a
+/// chain (`r1- o r1 o r1- <= r2`), which the expressivity does not count, so the cache safety
+/// check was off: the cached model of `C1 = not(C2 or C0)` (which has `all(r2, ..)`) was used
+/// below `r1`, where the chain gives it an `r2`-edge back to its parent. `C2` was called
+/// satisfiable. Pellet gets `C2` right but calls `C1`, which is satisfiable, unsatisfiable.
+#[test]
+fn cache_safety_counts_an_inverse_in_a_chain() {
+    let mut kb = load_kb("cache-chain-inverse.ofn");
+    assert!(kb.is_consistent().unwrap());
+    assert_eq!(unsat_classes_of(kb), ["C2"]);
+}
+
 /// The unsatisfiable classes of `file`, or None if that takes longer than `limit` (see
 /// [`consistent_within`]).
 fn unsat_classes_within(file: &'static str, limit: std::time::Duration) -> Option<Vec<String>> {
@@ -574,6 +600,17 @@ fn lazy_domain_does_not_cache_a_clash_of_the_neighbours() {
         unsat_classes("lazy-domain-unsat-cache.ofn"),
         Vec::<String>::new()
     );
+}
+
+/// TASK-217. Is the lazy-domain exclusion in `forget_cached_nodes` still needed after TASK-215? Yes:
+/// with it taken out, cached against uncached differs on this ontology (`cache_crosscheck.sh alc`
+/// with `PELLET_LAZY_DOMAINS_MIN=1`, seed 312): `C3` came out satisfiable. Pellet: `C0` and `C3`
+/// unsatisfiable.
+#[test]
+fn lazy_domain_exclusion_is_still_needed() {
+    let mut kb = load_kb("lazy-domain-cache-keeps-unsat.ofn");
+    assert!(kb.is_consistent().unwrap());
+    assert_eq!(unsat_classes_of(kb), ["C0", "C3"]);
 }
 
 /// TASK-215 (card-116 of the lazy domains cross-check). The cache called C3 unsatisfiable after a

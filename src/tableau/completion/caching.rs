@@ -190,6 +190,8 @@ impl Completion<'_> {
         // Not with lazy domains: the clash can then be at a node whose concept is not at fault,
         // one that a neighbour's class (arriving after the node was expanded) gave a type, and
         // the cache would call the concept unsatisfiable (random `alc` ontology 228 of seed 14).
+        // Still needed after TASK-215: without it a cached run misses an unsatisfiable class
+        // (`sat-repros/lazy-domain-cache-keeps-unsat.ofn`, TASK-217).
         let unsatisfiable = clash_node
             .filter(|n| {
                 own_clash

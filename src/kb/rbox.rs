@@ -624,6 +624,21 @@ impl RoleBox {
             || self.functional.iter().skip(1).step_by(2).any(|&f| f)
     }
 
+    /// The named roles whose inverse is a step of a sub-role chain of a named role (`r- o s o r-
+    /// <= t`). The expressivity does not count these as inverses, but a node can then be given
+    /// an edge and types from its far end (TASK-217).
+    pub fn chain_inverses(&self) -> impl Iterator<Item = RoleId> + '_ {
+        self.chains
+            .iter()
+            .step_by(2)
+            .flatten()
+            .flatten()
+            .filter_map(|r| match r {
+                RoleExpr::Inverse(id) => Some(*id),
+                RoleExpr::Named(_) => None,
+            })
+    }
+
     /// Whether any role is functional (Pellet `Expressivity.hasFunctionality`).
     pub fn has_functional_roles(&self) -> bool {
         self.functional.iter().any(|&f| f)

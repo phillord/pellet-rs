@@ -40,7 +40,7 @@ impl Safety {
     pub fn new(expressivity: &Expressivity, roles: &RoleBox) -> Safety {
         if expressivity.has_nominal() {
             Safety::Never
-        } else if expressivity.inverse {
+        } else if expressivity.inverse || roles.chain_inverses().next().is_some() {
             Safety::Dynamic(Dynamic::new(expressivity, roles))
         } else {
             Safety::Always
@@ -68,7 +68,9 @@ impl Safety {
 
 impl Dynamic {
     fn new(expressivity: &Expressivity, roles: &RoleBox) -> Dynamic {
-        let anon_inverses = expressivity.anon_inverses.clone();
+        // An inverse in a chain is no inverse of the expressivity, but it is one here.
+        let mut anon_inverses = expressivity.anon_inverses.clone();
+        anon_inverses.extend(roles.chain_inverses());
         let mut chain_alphabet = BTreeSet::new();
         if expressivity.complex_sub_roles {
             for &p in &anon_inverses {
@@ -244,7 +246,10 @@ fn has_r_neighbor_edge(roles: &RoleBox, node: &Model, role: RoleExpr) -> bool {
             .any(|e| roles.is_sub_role_of(e.role, role.inverse()))
 }
 
-/// `isAllValuesSafe`: `all(s, filler)` in the child would put `filler` on the parent.
+/// `isAllValuesSafe`: `all(s, filler)` in the child would put `filler` on the parent, and over a
+/// transitive sub-role of `s` that the parent is reached by also `all(t, filler)`, which goes on to
+/// the parent's other neighbours, the child among them (`gold-standard/sat-repros/cache-transitive-all-up.ofn`;
+/// Pellet checks the filler only).
 fn all_values_is_safe(
     roles: &RoleBox,
     graph: &Graph,
@@ -258,6 +263,10 @@ fn all_values_is_safe(
             .into_iter()
             .any(|t| roles.is_sub_role_of(role, t))
     } else {
-        !(roles.is_sub_role_of(role, s) && !graph.node(parent).has_type(filler))
+        !(roles.is_sub_role_of(role, s)
+            && (!graph.node(parent).has_type(filler)
+                || roles
+                    .transitive_sub_roles(s)
+                    .any(|t| roles.is_sub_role_of(role, t))))
     }
 }
