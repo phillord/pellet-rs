@@ -67,6 +67,15 @@ pub fn report() -> String {
         }
     }
     out += &format!(
+        "subsumption queries {} (marked {}, relative walks {}, tests {}); bottom searches {}, leaves {}\n",
+        QUERIES.load(Relaxed),
+        QUERY_MARKED.load(Relaxed),
+        QUERY_WALKS.load(Relaxed),
+        QUERY_TESTS.load(Relaxed),
+        BOTTOM_SEARCHES.load(Relaxed),
+        BOTTOM_LEAVES.load(Relaxed)
+    );
+    out += &format!(
         "models cached {}, types {}, edges {}\n",
         MODELS.load(Relaxed),
         MODEL_TYPES.load(Relaxed),
@@ -85,3 +94,16 @@ pub static MODELS: AtomicU64 = AtomicU64::new(0);
 pub static MODEL_TYPES: AtomicU64 = AtomicU64::new(0);
 pub static MODEL_EDGES: AtomicU64 = AtomicU64::new(0);
 pub static NODES_MAX: AtomicU64 = AtomicU64::new(0);
+
+/// Counters for the classification builder's subsumption queries (TASK-191).
+pub static QUERIES: AtomicU64 = AtomicU64::new(0);
+pub static QUERY_MARKED: AtomicU64 = AtomicU64::new(0);
+pub static QUERY_WALKS: AtomicU64 = AtomicU64::new(0);
+pub static QUERY_TESTS: AtomicU64 = AtomicU64::new(0);
+pub static BOTTOM_SEARCHES: AtomicU64 = AtomicU64::new(0);
+pub static BOTTOM_LEAVES: AtomicU64 = AtomicU64::new(0);
+
+/// Count one event (a relaxed add; the counters are only read when `PELLET_PROF` is set).
+pub fn count(counter: &AtomicU64, n: u64) {
+    counter.fetch_add(n, Relaxed);
+}

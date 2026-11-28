@@ -404,9 +404,12 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         c: TermId,
         top_down: bool,
     ) -> Result<bool, Unsupported> {
+        crate::prof::count(&crate::prof::QUERIES, 1);
         if let Some(m) = self.mark_of(node) {
+            crate::prof::count(&crate::prof::QUERY_MARKED, 1);
             return Ok(m);
         }
+        crate::prof::count(&crate::prof::QUERY_WALKS, 1);
         let others = self.relatives(node, top_down);
         if others.len() > 1 {
             // the nodes reached, each with the node it was reached from
@@ -437,6 +440,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
                 visited.insert(relative, Some(reached_from));
             }
         }
+        crate::prof::count(&crate::prof::QUERY_TESTS, 1);
         let name = *self.taxonomy.node(node).name();
         let result = if top_down {
             self.subsumes(name, c)?
@@ -574,13 +578,22 @@ impl<'a, A: ForIRI> Builder<'a, A> {
     /// The most general nodes `c` subsumes, below `supers`: the bottom node if none.
     fn bottom_search(&mut self, c: TermId, supers: &[NodeId]) -> Result<Vec<NodeId>, Unsupported> {
         let bottom = self.taxonomy.bottom();
-        let mut search_from = BTreeSet::new();
+        // A sub of `c` is under every super of `c`: start from the leaves under all of them.
+        let mut search_from: Option<BTreeSet<NodeId>> = None;
         for &sup in supers {
-            self.collect_leaves(sup, &mut search_from);
+            let mut leaves = BTreeSet::new();
+            self.collect_leaves(sup, &mut leaves);
+            search_from = Some(match search_from {
+                Some(so_far) => so_far.intersection(&leaves).copied().collect(),
+                None => leaves,
+            });
         }
+        let search_from = search_from.unwrap_or_default();
         if search_from.is_empty() {
             return Ok(vec![bottom]);
         }
+        crate::prof::count(&crate::prof::BOTTOM_SEARCHES, 1);
+        crate::prof::count(&crate::prof::BOTTOM_LEAVES, search_from.len() as u64);
         self.clear_marks();
         let top = self.taxonomy.top();
         self.mark(top, false, Propagate::None)?;
