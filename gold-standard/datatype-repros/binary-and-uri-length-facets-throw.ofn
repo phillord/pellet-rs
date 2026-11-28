@@ -1,0 +1,13 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+Declaration(Class(:C0)) Declaration(Class(:C1)) Declaration(Class(:C2)) Declaration(Class(:C3)) Declaration(Class(:C4))
+SubClassOf(:C0 ObjectIntersectionOf(DataHasValue(:p "0AFF"^^xsd:hexBinary) DataAllValuesFrom(:p DatatypeRestriction(xsd:hexBinary xsd:length "1"^^xsd:integer))))
+SubClassOf(:C1 ObjectIntersectionOf(DataHasValue(:p "SGVsbG8="^^xsd:base64Binary) DataAllValuesFrom(:p DatatypeRestriction(xsd:base64Binary xsd:length "8"^^xsd:integer))))
+SubClassOf(:C2 ObjectIntersectionOf(DataHasValue(:p "http://a.b/c"^^xsd:anyURI) DataAllValuesFrom(:p DatatypeRestriction(xsd:anyURI xsd:maxLength "11"^^xsd:integer))))
+SubClassOf(:C3 ObjectIntersectionOf(DataHasValue(:p "0AFF"^^xsd:hexBinary) DataAllValuesFrom(:p DatatypeRestriction(xsd:hexBinary xsd:length "2"^^xsd:integer))))
+SubClassOf(:C4 DataMinCardinality(2 :p DatatypeRestriction(xsd:hexBinary xsd:length "1"^^xsd:integer)))
+)

@@ -1173,6 +1173,21 @@ impl<A: ForIRI> Loader<A> {
                 lang: lang.to_lowercase().into(),
                 datatype: self.datatype(RDF_PLAIN_LITERAL)?,
             },
+            // An `rdf:PlainLiteral` is written `text@tag`, with no tag for none.
+            OwlLiteral::Datatype {
+                literal,
+                datatype_iri,
+            } if datatype_iri.as_ref() == RDF_PLAIN_LITERAL => {
+                let (text, lang) = literal
+                    .as_str()
+                    .rsplit_once('@')
+                    .ok_or_else(|| format!("\"{literal}\" has no `@` for a plain literal"))?;
+                Literal {
+                    lexical: text.into(),
+                    lang: lang.to_lowercase().into(),
+                    datatype: self.datatype(RDF_PLAIN_LITERAL)?,
+                }
+            }
             OwlLiteral::Datatype {
                 literal,
                 datatype_iri,

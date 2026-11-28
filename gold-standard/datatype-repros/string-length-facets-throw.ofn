@@ -1,0 +1,12 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+Declaration(Class(:C0)) Declaration(Class(:C1)) Declaration(Class(:C2)) Declaration(Class(:C3))
+SubClassOf(:C0 ObjectIntersectionOf(DataSomeValuesFrom(:p DatatypeRestriction(xsd:string xsd:length "3"^^xsd:integer)) DataAllValuesFrom(:p DatatypeRestriction(xsd:string xsd:minLength "5"^^xsd:integer))))
+SubClassOf(:C1 DataMinCardinality(2 :p DatatypeRestriction(xsd:string xsd:length "0"^^xsd:integer)))
+SubClassOf(:C2 DataMinCardinality(2 :p DatatypeRestriction(xsd:string xsd:length "1"^^xsd:integer)))
+SubClassOf(:C3 DataSomeValuesFrom(:p DataIntersectionOf(DatatypeRestriction(xsd:token xsd:maxLength "5"^^xsd:integer) DataComplementOf(DatatypeRestriction(xsd:token xsd:maxLength "2"^^xsd:integer)))))
+)

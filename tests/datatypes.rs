@@ -250,8 +250,9 @@ fn unsupported_datatypes_and_invalid_literals_are_declined() {
     assert!(declined(
         "SubClassOf(:A DataHasValue(:p \"1.5f\"^^xsd:double))"
     ));
+    // A length applies to strings, URIs and binary data, not to a duration.
     assert!(declined(
-        "SubClassOf(:A DataSomeValuesFrom(:p DatatypeRestriction(xsd:token xsd:length \"3\"^^xsd:integer)))"
+        "SubClassOf(:A DataSomeValuesFrom(:p DatatypeRestriction(xsd:duration xsd:length \"3\"^^xsd:integer)))"
     ));
     assert!(declined(
         "SubClassOf(:A DataHasValue(:p \"abc\"^^xsd:integer))"
@@ -306,6 +307,327 @@ fn the_string_types_nest() {
         &some("DataIntersectionOf(rdf:PlainLiteral DataComplementOf(xsd:string))"),
         "A"
     ));
+}
+
+/// A range of strings, URIs or binary data with some length facets.
+fn lengths(ty: &str, facets: &[(&str, u32)]) -> String {
+    let facets: Vec<String> = facets
+        .iter()
+        .map(|(name, n)| format!("xsd:{name} \"{n}\"^^xsd:integer"))
+        .collect();
+    format!("DatatypeRestriction({ty} {})", facets.join(" "))
+}
+
+/// Whether `A`, which has a value in `range` and has all values in `all`, is unsatisfiable.
+fn no_value_in_both(range: &str, all: &str) -> bool {
+    unsat(
+        &format!(
+            "SubClassOf(:A ObjectIntersectionOf(DataSomeValuesFrom(:p {range}) DataAllValuesFrom(:p {all})))"
+        ),
+        "A",
+    )
+}
+
+#[test]
+fn length_facets_cut_the_string_types() {
+    let s = |facets: &[(&str, u32)]| lengths("xsd:string", facets);
+    // Lengths meet and part like intervals.
+    assert!(no_value_in_both(
+        &s(&[("length", 3)]),
+        &s(&[("minLength", 5)])
+    ));
+    assert!(!no_value_in_both(
+        &s(&[("length", 3)]),
+        &s(&[("minLength", 3)])
+    ));
+    assert!(no_value_in_both(
+        &s(&[("minLength", 2)]),
+        &s(&[("maxLength", 1)])
+    ));
+    assert!(unsat(
+        &some(&format!(
+            "DataIntersectionOf({} {})",
+            s(&[("minLength", 3), ("maxLength", 2)]),
+            "xsd:string"
+        )),
+        "A"
+    ));
+    // Facets of one restriction meet, whichever order they are in.
+    assert!(unsat(&some(&s(&[("minLength", 3), ("length", 2)])), "A"));
+    assert!(!unsat(
+        &some(&s(&[("minLength", 2), ("maxLength", 2)])),
+        "A"
+    ));
+    // A complement takes the lengths away.
+    let not = |r: &str| format!("DataComplementOf({r})");
+    let between = |inner: String, outer: String| {
+        some(&format!("DataIntersectionOf({inner} {})", not(&outer)))
+    };
+    assert!(unsat(
+        &between(s(&[("maxLength", 2)]), s(&[("maxLength", 5)])),
+        "A"
+    ));
+    assert!(!unsat(
+        &between(s(&[("maxLength", 5)]), s(&[("maxLength", 2)])),
+        "A"
+    ));
+    assert!(!unsat(
+        &between(s(&[("minLength", 1)]), s(&[("length", 1)])),
+        "A"
+    ));
+    // Lengths count characters, not bytes.
+    assert!(!no_value_in_both(
+        &s(&[("length", 1)]),
+        "DataOneOf(\"\u{1F600}\"^^xsd:string)"
+    ));
+    // The string types keep their own lengths: the empty string is a token and no name.
+    let t = |ty: &str, n| lengths(ty, &[("length", n)]);
+    assert!(!unsat(&some(&t("xsd:token", 0)), "A"));
+    assert!(unsat(&some(&t("xsd:NMTOKEN", 0)), "A"));
+    assert!(unsat(
+        &some(&format!(
+            "DataIntersectionOf({} xsd:Name)",
+            t("xsd:token", 0)
+        )),
+        "A"
+    ));
+    // Tokens collapse their white space first, so "a  b" has three characters.
+    assert!(!unsat(
+        "SubClassOf(:A ObjectIntersectionOf(DataHasValue(:p \"a  b\"^^xsd:token) DataAllValuesFrom(:p DatatypeRestriction(xsd:string xsd:length \"3\"^^xsd:integer))))",
+        "A"
+    ));
+    assert!(unsat(
+        "SubClassOf(:A ObjectIntersectionOf(DataHasValue(:p \"a  b\") DataAllValuesFrom(:p DatatypeRestriction(xsd:string xsd:length \"3\"^^xsd:integer))))",
+        "A"
+    ));
+    // Data assertions are in the ranges of their property.
+    let range = lengths("xsd:string", &[("maxLength", 3)]);
+    assert!(consistent(&format!(
+        "DataPropertyRange(:p {range}) DataPropertyAssertion(:p :i \"abc\")"
+    )));
+    assert!(!consistent(&format!(
+        "DataPropertyRange(:p {range}) DataPropertyAssertion(:p :i \"abcd\")"
+    )));
+    // A length is a non-negative integer.
+    assert!(declined(&some(
+        "DatatypeRestriction(xsd:string xsd:length \"-1\"^^xsd:integer)"
+    )));
+    assert!(declined(&some(
+        "DatatypeRestriction(xsd:string xsd:length \"x\"^^xsd:string)"
+    )));
+    // Nothing else of a string is a number.
+    assert!(declined(&some(
+        "DatatypeRestriction(xsd:string xsd:minInclusive \"1\"^^xsd:integer)"
+    )));
+}
+
+#[test]
+fn length_facets_count_the_strings_there_are() {
+    let min = |n: u32, range: &str| format!("SubClassOf(:A DataMinCardinality({n} :p {range}))");
+    let s = |ty: &str, n| lengths(ty, &[("length", n)]);
+    // One string without characters.
+    assert!(!unsat(&min(1, &s("xsd:string", 0)), "A"));
+    assert!(unsat(&min(2, &s("xsd:string", 0)), "A"));
+    assert!(unsat(&min(2, &s("xsd:token", 0)), "A"));
+    // Many of one character, and of every other length.
+    assert!(!unsat(&min(100, &s("xsd:string", 1)), "A"));
+    assert!(!unsat(&min(100, &s("xsd:string", 7)), "A"));
+    assert!(!unsat(
+        &min(100, &lengths("xsd:string", &[("maxLength", 1)])),
+        "A"
+    ));
+    // Three strings of one character have a line end in them, and none is a normalised string.
+    let ends = |n| {
+        min(
+            n,
+            &format!(
+                "DataIntersectionOf({} DataComplementOf(xsd:normalizedString))",
+                s("xsd:string", 1)
+            ),
+        )
+    };
+    assert!(!unsat(&ends(3), "A"));
+    assert!(unsat(&ends(4), "A"));
+    // A maximum meets a range with one value, and one it has not.
+    let max_one = "DataMaxCardinality(1 :p)";
+    let two = format!(
+        "SubClassOf(:A ObjectIntersectionOf({max_one} DataSomeValuesFrom(:p {}) DataSomeValuesFrom(:p DataOneOf(\"a\"))))",
+        s("xsd:string", 0)
+    );
+    assert!(unsat(&two, "A"));
+    let one = format!(
+        "SubClassOf(:A ObjectIntersectionOf({max_one} DataSomeValuesFrom(:p {}) DataSomeValuesFrom(:p DataOneOf(\"\"))))",
+        s("xsd:string", 0)
+    );
+    assert!(!unsat(&one, "A"));
+    // Every value of a property is in a range that has one value, so two do not exist.
+    let range = lengths("xsd:string", &[("maxLength", 0)]);
+    assert!(unsat(
+        &format!(
+            "SubClassOf(:A ObjectIntersectionOf(DataMinCardinality(2 :p) DataAllValuesFrom(:p {range})))"
+        ),
+        "A"
+    ));
+}
+
+#[test]
+fn length_facets_of_uris_and_binary_data() {
+    // Binary lengths are in octets, URI lengths in characters.
+    let has = |value: &str, ty: &str, facets: &[(&str, u32)]| {
+        no_value_in_both(
+            &format!("DataOneOf(\"{value}\"^^{ty})"),
+            &lengths(ty, facets),
+        )
+    };
+    assert!(!has("0AFF", "xsd:hexBinary", &[("length", 2)]));
+    assert!(has("0AFF", "xsd:hexBinary", &[("length", 1)]));
+    assert!(has("", "xsd:hexBinary", &[("minLength", 1)]));
+    assert!(!has("", "xsd:hexBinary", &[("length", 0)]));
+    assert!(!has("SGVsbG8=", "xsd:base64Binary", &[("length", 5)]));
+    assert!(has("SGVsbG8=", "xsd:base64Binary", &[("length", 8)]));
+    assert!(!has("http://a.b/c", "xsd:anyURI", &[("length", 12)]));
+    assert!(has("http://a.b/c", "xsd:anyURI", &[("maxLength", 11)]));
+    for ty in ["xsd:hexBinary", "xsd:base64Binary", "xsd:anyURI"] {
+        let r = |facets: &[(&str, u32)]| lengths(ty, facets);
+        let min = |n: u32, range: &str| {
+            unsat(
+                &format!("SubClassOf(:A DataMinCardinality({n} :p {range}))"),
+                "A",
+            )
+        };
+        assert!(min(2, &r(&[("length", 0)])), "{ty}: one empty value");
+        assert!(!min(1, &r(&[("length", 0)])), "{ty}");
+        assert!(!min(2, &r(&[("length", 1)])), "{ty}");
+        assert!(
+            unsat(&some(&r(&[("minLength", 3), ("maxLength", 2)])), "A"),
+            "{ty}"
+        );
+        let not_more = format!(
+            "DataIntersectionOf({} DataComplementOf({}))",
+            r(&[("maxLength", 2)]),
+            r(&[("maxLength", 5)])
+        );
+        assert!(unsat(&some(&not_more), "A"), "{ty}");
+    }
+    // Two octets are 65536 values, one octet 256.
+    let octet = lengths("xsd:hexBinary", &[("length", 1)]);
+    let both = "DataOneOf(\"00\"^^xsd:hexBinary \"0000\"^^xsd:hexBinary)";
+    assert!(!unsat(
+        &some(&format!("DataIntersectionOf({octet} {both})")),
+        "A"
+    ));
+    assert!(unsat(
+        &format!("SubClassOf(:A DataMinCardinality(2 :p DataIntersectionOf({octet} {both})))"),
+        "A"
+    ));
+    // A single octet is not a base64 value, and the datatypes stay apart.
+    assert!(unsat(
+        &some(&format!(
+            "DataIntersectionOf({} {})",
+            lengths("xsd:hexBinary", &[("maxLength", 9)]),
+            lengths("xsd:base64Binary", &[("maxLength", 9)])
+        )),
+        "A"
+    ));
+}
+
+#[test]
+fn language_ranges_filter_the_tags() {
+    let lang = |r: &str| {
+        format!("DatatypeRestriction(rdf:PlainLiteral rdf:langRange \"{r}\"^^xsd:string)")
+    };
+    let value = |v: &str, range: &str| no_value_in_both(&format!("DataOneOf({v})"), &lang(range));
+    // Basic filtering: a range matches itself and the tags that extend it by subtags.
+    assert!(!value("\"x\"@en", "en"));
+    assert!(!value("\"x\"@en-US", "en"));
+    assert!(!value("\"x\"@en-US", "EN-us"));
+    assert!(value("\"x\"@en-US", "de"));
+    assert!(value("\"x\"@eng", "en"));
+    assert!(value("\"x\"@en", "en-us"));
+    // `*` is every tag, and no string without one is in a range.
+    assert!(!value("\"x\"@fr", "*"));
+    assert!(value("\"x\"", "*"));
+    assert!(value("\"x\"", "en"));
+    let meet = |a: &str, b: &str| {
+        unsat(
+            &some(&format!("DataIntersectionOf({} {})", lang(a), lang(b))),
+            "A",
+        )
+    };
+    assert!(meet("en", "de"));
+    assert!(!meet("en", "en-us"));
+    assert!(!meet("en-us", "en"));
+    assert!(!meet("*", "en"));
+    let less = |a: &str, b: &str| {
+        unsat(
+            &some(&format!(
+                "DataIntersectionOf({} DataComplementOf({}))",
+                lang(a),
+                lang(b)
+            )),
+            "A",
+        )
+    };
+    assert!(less("en", "en"));
+    assert!(less("en-us", "en"));
+    assert!(!less("en", "en-us"), "en-gb");
+    assert!(less("en", "*"));
+    assert!(!less("*", "en"));
+    // The tags are unbounded, so there are values to spare, but the strings of no tag are not
+    // among them, and a length does not change that.
+    let min = |n: u32, range: &str| {
+        unsat(
+            &format!("SubClassOf(:A DataMinCardinality({n} :p {range}))"),
+            "A",
+        )
+    };
+    assert!(!min(50, &lang("en")));
+    assert!(!min(
+        3,
+        &format!(
+            "DataIntersectionOf({} {})",
+            lang("en"),
+            lengths("rdf:PlainLiteral", &[("length", 0)])
+        )
+    ));
+    assert!(min(
+        2,
+        &format!("DataIntersectionOf({} xsd:string)", lang("en"))
+    ));
+    // With a length, and the string types.
+    let both = |len: u32| {
+        no_value_in_both(
+            "DataOneOf(\"xyz\"@fr)",
+            &format!(
+                "DataIntersectionOf({} {})",
+                lang("*"),
+                lengths("rdf:PlainLiteral", &[("length", len)])
+            ),
+        )
+    };
+    assert!(!both(3));
+    assert!(both(2));
+    // The written form of a plain literal is `text@tag`.
+    assert!(!value("\"x@en-US\"^^rdf:PlainLiteral", "en"));
+    assert!(value("\"x@en-US\"^^rdf:PlainLiteral", "de"));
+    assert!(value("\"x@\"^^rdf:PlainLiteral", "en"));
+    assert!(declined(
+        "DataPropertyAssertion(:p :i \"no tag\"^^rdf:PlainLiteral)"
+    ));
+    // Only plain literals have tags; a range must be a basic language range.
+    assert!(declined(&some(
+        "DatatypeRestriction(xsd:string rdf:langRange \"en\"^^xsd:string)"
+    )));
+    for bad in ["", "en-", "*-us", "e n", "toolongsubtag"] {
+        assert!(declined(&some(&lang(bad))), "{bad}");
+    }
+    assert!(declined(&some(
+        "DatatypeRestriction(rdf:PlainLiteral rdf:langRange \"1\"^^xsd:integer)"
+    )));
+    // The patterns of XSD stay unsupported, as in Pellet.
+    assert!(declined(&some(
+        "DatatypeRestriction(rdf:PlainLiteral xsd:pattern \"a*\"^^xsd:string)"
+    )));
 }
 
 #[test]
@@ -577,6 +899,35 @@ fn where_pellet_is_wrong() {
     assert!(!GoldStandardAdapter::default()
         .is_consistent(&repro("negative-assertion-after-one-of"))
         .unwrap());
+}
+
+/// `gold-standard/datatype-repros`: facets Pellet throws on (`UnsupportedOperationException`).
+#[test]
+fn facets_pellet_throws_on() {
+    for (file, unsat_classes, sat_classes) in [
+        (
+            "string-length-facets-throw",
+            &["C0", "C1"][..],
+            &["C2", "C3"][..],
+        ),
+        (
+            "binary-and-uri-length-facets-throw",
+            &["C0", "C1", "C2"][..],
+            &["C3", "C4"][..],
+        ),
+        (
+            "lang-range-facets-throw",
+            &["C0", "C1", "C2"][..],
+            &["C3"][..],
+        ),
+    ] {
+        for c in unsat_classes {
+            assert!(repro_unsat(file, c), "{file} {c}");
+        }
+        for c in sat_classes {
+            assert!(!repro_unsat(file, c), "{file} {c}");
+        }
+    }
 }
 
 #[test]

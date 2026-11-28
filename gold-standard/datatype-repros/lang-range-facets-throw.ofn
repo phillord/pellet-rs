@@ -1,0 +1,12 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+Declaration(Class(:C0)) Declaration(Class(:C1)) Declaration(Class(:C2)) Declaration(Class(:C3))
+SubClassOf(:C0 ObjectIntersectionOf(DataHasValue(:p "x"@en-US) DataAllValuesFrom(:p DatatypeRestriction(rdf:PlainLiteral rdf:langRange "de"^^xsd:string))))
+SubClassOf(:C1 ObjectIntersectionOf(DataHasValue(:p "x") DataAllValuesFrom(:p DatatypeRestriction(rdf:PlainLiteral rdf:langRange "en"^^xsd:string))))
+SubClassOf(:C2 DataSomeValuesFrom(:p DataIntersectionOf(DatatypeRestriction(rdf:PlainLiteral rdf:langRange "en"^^xsd:string) DatatypeRestriction(rdf:PlainLiteral rdf:langRange "de"^^xsd:string))))
+SubClassOf(:C3 ObjectIntersectionOf(DataHasValue(:p "x"@en-US) DataAllValuesFrom(:p DatatypeRestriction(rdf:PlainLiteral rdf:langRange "en"^^xsd:string))))
+)

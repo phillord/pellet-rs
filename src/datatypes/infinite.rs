@@ -1,6 +1,6 @@
 //! Datatypes whose ranges are all, or none, of infinitely many values: the datatypes the
 //! reasoner does not know (Pellet `InfiniteNamedDatatype`) and, as ranges, those it knows but
-//! gives no facets (`xsd:anyURI`, `xsd:duration`, the binary types).
+//! gives no facets (`xsd:duration`).
 
 use std::any::Any;
 use std::collections::HashSet;

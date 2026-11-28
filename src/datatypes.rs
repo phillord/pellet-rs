@@ -17,8 +17,8 @@
 //! Core datatypes in this module: `rdfs:Literal`, `rdf:PlainLiteral`, `xsd:string` and the
 //! string types derived from it, `xsd:boolean`, the numbers (`owl:real`, `owl:rational`,
 //! `xsd:decimal`, `xsd:integer` and its derived types), the date and time types, `xsd:duration`,
-//! `xsd:anyURI`, the binary types, `xsd:float` and `xsd:double`. Facets on strings are
-//! added by a later datatype task: a new
+//! `xsd:anyURI`, the binary types, `xsd:float` and `xsd:double`. The length and language range facets of the string, URI and binary
+//! types are supported, `xsd:pattern` is not. A new
 //! datatype is a [`Datatype`] and a [`Restricted`] implementation plus a [`Value`]
 //! variant, and registers in [`DatatypeReasoner::new`]. Datatypes the reasoner does not know
 //! are, as in Pellet (`UndefinedDatatypeHandling`), by default infinite sets of values
@@ -29,6 +29,7 @@ mod expr;
 mod float;
 mod infinite;
 mod intervals;
+mod length;
 mod lexical;
 mod number;
 mod range;

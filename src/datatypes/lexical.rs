@@ -1,11 +1,17 @@
 //! `xsd:anyURI`, `xsd:duration`, `xsd:hexBinary` and `xsd:base64Binary` (Pellet `XSDAnyURI`,
-//! `XSDDuration`; Pellet has no binary types). Their ranges have no facets and are all infinite
-//! ([`InfiniteRange`]), so only the values matter: a literal is the value of its lexical form,
+//! `XSDDuration`; Pellet has no binary types). A literal is the value of its lexical form,
 //! written in one canonical way, so that literals of one value are equal.
+//!
+//! The range of a duration has no facets and is all infinite ([`InfiniteRange`]). The others have
+//! the length facets (Pellet throws on them): a range is a set of lengths ([`LengthRange`]), in
+//! characters for a URI and in octets for binary data, as in XSD.
 
-use std::sync::Arc;
+use std::any::Any;
+use std::collections::HashSet;
+use std::sync::{Arc, OnceLock};
 
 use super::infinite::InfiniteRange;
+use super::length::{length_facet, Alphabet, Cells, Count, LengthSet, Strings, CAP};
 use super::number::Number;
 use super::reasoner::Datatype;
 use super::{DatatypeError, Restricted, Value};
@@ -64,7 +70,238 @@ impl Datatype for LexicalType {
     }
 
     fn range(&self) -> Arc<dyn Restricted> {
-        InfiniteRange::all(self.id)
+        match self.kind {
+            Lexical::Duration => InfiniteRange::all(self.id),
+            kind => Arc::new(LengthRange {
+                datatype: self.id,
+                kind,
+                lengths: LengthSet::all(),
+                excluded: HashSet::new(),
+            }),
+        }
+    }
+}
+
+impl Lexical {
+    /// The length of a value, given its canonical form: characters of a URI, octets of binary
+    /// data (the form is two hex digits an octet).
+    fn length(self, form: &str) -> u64 {
+        match self {
+            Lexical::AnyUri => form.chars().count() as u64,
+            _ => form.len() as u64 / 2,
+        }
+    }
+
+    /// How many values there are of each length.
+    fn cells(self) -> &'static Cells {
+        static URI: OnceLock<Cells> = OnceLock::new();
+        static OCTETS: OnceLock<Cells> = OnceLock::new();
+        match self {
+            Lexical::AnyUri => URI.get_or_init(|| Cells::build(uri_count)),
+            _ => OCTETS.get_or_init(|| {
+                Cells::build(|n| {
+                    u32::try_from(n)
+                        .ok()
+                        .and_then(|n| 256u128.checked_pow(n))
+                        .unwrap_or(CAP)
+                })
+            }),
+        }
+    }
+
+    /// The value of every string of `n` characters (octets) that is one, as a canonical form.
+    fn forms(self, n: u64) -> Box<dyn Iterator<Item = String>> {
+        let n = n as usize;
+        match self {
+            Lexical::AnyUri => Box::new(
+                Strings::new(Alphabet::All, n).filter(|s| canonical_uri(s).as_deref() == Some(s)),
+            ),
+            _ => Box::new(
+                Strings::new(Alphabet::Octets, n)
+                    .map(|s| s.chars().map(|c| format!("{:02X}", c as u32)).collect()),
+            ),
+        }
+    }
+}
+
+/// How many `xsd:anyURI` values have `n` characters: the strings [`canonical_uri`] takes whole.
+fn uri_count(n: u64) -> u128 {
+    if n == 0 {
+        return 1;
+    }
+    // How many characters there are of the kinds it tells apart.
+    let (mut plain, mut white) = (0u128, 0u128);
+    for c in (0..0x110000).filter_map(char::from_u32) {
+        let bad = c.is_ascii_control() || " <>\"{}|\\^`%#".contains(c);
+        match (bad, c.is_whitespace()) {
+            (false, false) => plain += 1,
+            (false, true) => white += 1,
+            _ => {}
+        }
+    }
+    // States: the hex digits still to come (0 to 2), a `#` seen, a white space last.
+    let index = |pending: usize, hash: bool, space: bool| {
+        (pending * 2 + hash as usize) * 2 + space as usize
+    };
+    let mut now = [0u128; 12];
+    now[index(0, false, false)] = plain;
+    now[index(2, false, false)] = 1;
+    now[index(0, true, false)] = 1;
+    for _ in 1..n {
+        let mut next = [0u128; 12];
+        for hash in [false, true] {
+            for space in [false, true] {
+                let here = now[index(0, hash, space)];
+                next[index(0, hash, false)] += here * plain;
+                next[index(0, hash, true)] += here * white;
+                next[index(2, hash, false)] += here;
+                if !hash {
+                    next[index(0, true, false)] += here;
+                }
+                next[index(1, hash, false)] += now[index(2, hash, space)] * 22;
+                next[index(0, hash, false)] += now[index(1, hash, space)] * 22;
+            }
+        }
+        now = next;
+    }
+    [false, true]
+        .iter()
+        .map(|&hash| now[index(0, hash, false)])
+        .sum()
+}
+
+/// A set of the values of a URI or binary datatype by their lengths, less some excluded values.
+#[derive(Clone, Debug)]
+struct LengthRange {
+    datatype: DatatypeId,
+    kind: Lexical,
+    lengths: LengthSet,
+    excluded: HashSet<Value>,
+}
+
+impl LengthRange {
+    fn of(other: &dyn Restricted) -> &LengthRange {
+        other
+            .as_any()
+            .downcast_ref()
+            .expect("ranges of one primitive datatype are of one Rust type")
+    }
+
+    fn with(&self, lengths: LengthSet, excluded: HashSet<Value>) -> Arc<dyn Restricted> {
+        Arc::new(LengthRange {
+            lengths,
+            excluded,
+            ..self.clone()
+        })
+    }
+
+    fn count(&self) -> Count {
+        let total = self.kind.cells().count(&self.lengths);
+        total.less(self.excluded.iter().filter(|v| self.in_lengths(v)).count())
+    }
+
+    fn in_lengths(&self, value: &Value) -> bool {
+        match value {
+            Value::Canonical { datatype, form } => {
+                *datatype == self.datatype && self.lengths.contains(self.kind.length(form))
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Restricted for LengthRange {
+    fn primitive(&self) -> DatatypeId {
+        self.datatype
+    }
+
+    fn contains(&self, value: &Value) -> bool {
+        self.in_lengths(value) && !self.excluded.contains(value)
+    }
+
+    fn contains_at_least(&self, n: usize) -> bool {
+        n == 0 || self.count().at_least(n)
+    }
+
+    fn is_finite(&self) -> bool {
+        self.count().is_finite()
+    }
+
+    fn is_enumerable(&self) -> bool {
+        self.is_finite()
+    }
+
+    fn size(&self) -> usize {
+        self.count().size()
+    }
+
+    fn values(&self) -> Box<dyn Iterator<Item = Value>> {
+        assert!(self.is_finite(), "an infinite range is not enumerable");
+        let (kind, datatype, excluded) = (self.kind, self.datatype, self.excluded.clone());
+        let lengths: Vec<u64> = self
+            .lengths
+            .intervals()
+            .iter()
+            .flat_map(|&(lo, hi)| lo..=hi)
+            .collect();
+        Box::new(
+            lengths
+                .into_iter()
+                .flat_map(move |n| kind.forms(n))
+                .map(move |form| Value::Canonical {
+                    datatype,
+                    form: form.into(),
+                })
+                .filter(move |v| !excluded.contains(v)),
+        )
+    }
+
+    fn apply_facet(
+        &self,
+        facet: &str,
+        value: &Value,
+    ) -> Result<Arc<dyn Restricted>, DatatypeError> {
+        match length_facet(facet, value)? {
+            Some(lengths) => Ok(self.with(self.lengths.intersect(&lengths), self.excluded.clone())),
+            None => Err(DatatypeError::Unsupported(
+                "a facet but a length on a URI or binary datatype",
+            )),
+        }
+    }
+
+    fn intersect(&self, other: &dyn Restricted, negated: bool) -> Arc<dyn Restricted> {
+        let o = Self::of(other);
+        debug_assert!(!negated || o.excluded.is_empty());
+        let mut excluded = self.excluded.clone();
+        let theirs = if negated {
+            o.lengths.complement()
+        } else {
+            excluded.extend(o.excluded.iter().cloned());
+            o.lengths.clone()
+        };
+        self.with(self.lengths.intersect(&theirs), excluded)
+    }
+
+    fn exclude(&self, values: &[Value]) -> Arc<dyn Restricted> {
+        let mut excluded = self.excluded.clone();
+        excluded.extend(values.iter().cloned());
+        self.with(self.lengths.clone(), excluded)
+    }
+
+    fn union(&self, other: &dyn Restricted) -> Arc<dyn Restricted> {
+        let o = Self::of(other);
+        let excluded = self
+            .excluded
+            .iter()
+            .chain(&o.excluded)
+            .filter(|v| !self.contains(v) && !o.contains(v))
+            .cloned()
+            .collect();
+        self.with(self.lengths.union(&o.lengths), excluded)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
     }
 }
 
