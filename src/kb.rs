@@ -26,7 +26,7 @@ use crate::tbox::unfolder::Unfolder;
 use crate::tbox::{Axiom, Axioms};
 use crate::terms::{ClassId, IndividualId, RoleExpr, RoleId, TermId, Terms};
 use abox::{Assertion, Assertions};
-use rbox::{RoleAxiom, RoleAxioms, RoleBox};
+use rbox::{LazyDomain, RoleAxiom, RoleAxioms, RoleBox};
 
 pub mod abox;
 mod chain_implied;
@@ -142,6 +142,9 @@ pub struct KnowledgeBase<A: ForIRI> {
     roles: Interner<IRI<A>>,
     individuals: Interner<Individual<A>>,
     pub(crate) prepared: Option<Prepared>,
+    /// How many absorbed domains over named classes make them lazy (see
+    /// [`KnowledgeBase::LAZY_DOMAINS_MIN`]).
+    pub lazy_domains_min: usize,
 }
 
 /// What the tableau needs besides the terms, built from the axioms once per KB state.
@@ -195,8 +198,20 @@ impl<A: ForIRI> KnowledgeBase<A> {
             roles: Interner::default(),
             individuals: Interner::default(),
             prepared: None,
+            lazy_domains_min: std::env::var("PELLET_LAZY_DOMAINS_MIN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(Self::LAZY_DOMAINS_MIN),
         }
     }
+
+    /// From how many absorbed domains `some(r, X) SubClassOf Y` (with `X` a named class) on, the
+    /// domains wait for `X` instead of going on every node with an `r` edge (TASK-188). Fewer
+    /// are cheap, and the disjunction `or(all(r, not X), Y)` prunes a search earlier: a random
+    /// unsatisfiable ontology of 11 axioms took 5 million backtracks instead of none. The
+    /// environment variable `PELLET_LAZY_DOMAINS_MIN` overrides it (the random cross-checks of
+    /// the lazy domains run with 1).
+    pub const LAZY_DOMAINS_MIN: usize = 100;
 
     /// Use `options` from now on, and start the clock of [`Options::timeout`].
     pub fn set_options(&mut self, options: Options) {
@@ -451,13 +466,67 @@ impl<A: ForIRI> KnowledgeBase<A> {
             // TBox axioms of an absorbed domain.
             let mut why = Origins::whys(&self.origins.rbox, self.rbox.len());
             why.resize(role_axioms.len(), DepSet::empty());
+            // A domain `or(all(r, not X), Y)` (from `some(r, X) SubClassOf Y`) with a named `X`
+            // is applied when `X` arrives at a neighbour (TASK-188), not to every node with an
+            // `r` edge: GO has thousands of them. Not with inverse roles and number
+            // restrictions together (double blocking): a node that gets the filler late can then
+            // keep a branch from ending (random `gci` ontology 067 of seed 11).
+            let inverse = self.terms.has_inverse_roles()
+                || role_axioms.iter().any(crate::expressivity::has_inverse);
+            let numbers = self.terms.number_restrictions().0
+                || role_axioms
+                    .iter()
+                    .any(|a| matches!(a, RoleAxiom::Functional(_)));
+            let mut candidates = Vec::new();
+            let mut candidates_why = Vec::new();
             for (&(role, class), domain_why) in absorbed.domains.iter().zip(&absorbed.domain_why) {
-                role_axioms.add(RoleAxiom::Domain { role, class });
-                why.push(domain_why.clone());
+                // The filler must be a class whose membership is whatever its label says: not
+                // one with an equivalence definition, which the unfolder reads off the
+                // definition when the label has neither the class nor its negation.
+                let lazy_domain = LazyDomain::of(&self.terms, role, class).filter(|d| {
+                    !(inverse && numbers) && unfolder.is_primitive(&self.terms, d.filler)
+                });
+                if let Some(d) = lazy_domain {
+                    candidates.push(d);
+                    candidates_why.push(domain_why.clone());
+                } else {
+                    role_axioms.add(RoleAxiom::Domain { role, class });
+                    why.push(domain_why.clone());
+                }
+            }
+            // Too few: keep them as the disjunctions.
+            let candidates_are_lazy = candidates.len() >= self.lazy_domains_min;
+            let without_candidates =
+                (candidates_are_lazy && !candidates.is_empty()).then(|| role_axioms.clone());
+            for (d, domain_why) in candidates.iter().zip(candidates_why) {
+                role_axioms.add(RoleAxiom::Domain {
+                    role: d.role,
+                    class: d.domain,
+                });
+                why.push(domain_why);
             }
             let mut roles = RoleBox::prepare(&role_axioms, self.role_count())
                 .with_top(self.role_named(TOP_OBJECT_PROPERTY))
                 .with_data_roles(self.data_roles.union(&self.declared_data_roles));
+            if let Some(mut eager_axioms) = without_candidates {
+                // A neighbour over a transitive role is no edge (nor one over a chain, or the
+                // top role), so the filler does not arrive at an edge's end.
+                let (lazy, eager): (Vec<_>, Vec<_>) = candidates.into_iter().partition(|d| {
+                    roles.sub_role_chains(d.role).is_empty()
+                        && !roles.has_top()
+                        && !roles.is_data(d.role)
+                });
+                for d in eager {
+                    eager_axioms.add(RoleAxiom::Domain {
+                        role: d.role,
+                        class: d.domain,
+                    });
+                }
+                if !lazy.is_empty() {
+                    let eager = RoleBox::prepare(&eager_axioms, self.role_count());
+                    roles = roles.with_lazy_domains(&eager, &lazy);
+                }
+            }
             if tracing {
                 roles = roles.with_tracing(&role_axioms, why);
             }
@@ -972,6 +1041,78 @@ mod tests {
         let prepared = kb.prepared.as_ref().expect("prepared");
         assert!(prepared.roles.domains(r).is_empty());
         assert_eq!(prepared.unfolder.general_len(), 1);
+    }
+
+    /// A domain `some(r, B) subClassOf C` waits for `B` to arrive at a neighbour instead of going
+    /// on every node with an `r` edge (TASK-188), unless `B` has an equivalence definition, whose
+    /// truth the label does not tell.
+    #[test]
+    fn a_domain_of_a_primitive_filler_is_lazy() {
+        let (mut kb, [_, b, c]) = abc();
+        let r = RoleExpr::Named(kb.role(&Build::<ArcStr>::new().iri("http://e.org/r")));
+        let some_b = kb.terms.some(r, b);
+        kb.tbox.add(Axiom::SubClassOf {
+            sub: some_b,
+            sup: c,
+        });
+        // Too few to be lazy.
+        kb.ensure_prepared();
+        let roles = &kb.prepared.as_ref().expect("prepared").roles;
+        assert!(!roles.has_lazy_domains());
+        assert_eq!(roles.eager_domains(r), roles.domains(r));
+        kb.lazy_domains_min = 1;
+        kb.prepared = None;
+        kb.ensure_prepared();
+        let roles = &kb.prepared.as_ref().expect("prepared").roles;
+        assert_eq!(roles.domains(r).len(), 1);
+        assert!(roles.eager_domains(r).is_empty());
+        assert!(roles.has_lazy_domains() && roles.is_lazy_filler(b));
+        assert_eq!(roles.lazy_domains(r, b).len(), 1);
+        assert_eq!(roles.lazy_domains(r, b)[0].0, c);
+
+        // `B` is now defined: the domain applies to every node with an `r` edge.
+        let d = kb.terms.not(c);
+        kb.tbox.add(Axiom::EquivalentClasses(b, d));
+        kb.ensure_prepared();
+        let roles = &kb.prepared.as_ref().expect("prepared").roles;
+        assert!(!roles.has_lazy_domains());
+        assert_eq!(roles.eager_domains(r), roles.domains(r));
+    }
+
+    /// What the lazy domain gives: a node with an `r` successor in `B` (which the label shows
+    /// only after the unfolding of the successor's class), and what it must not: one whose
+    /// successor is in an unrelated class, in a class that is a superclass of `B` only, or that
+    /// has no successor.
+    #[test]
+    fn a_lazy_domain_fires_when_its_filler_arrives() {
+        let b = Build::<ArcStr>::new();
+        let mut kb = KnowledgeBase::new();
+        kb.lazy_domains_min = 1;
+        let [a, a2, a3, b1, b0, c, x] = ["A", "A2", "A3", "B1", "B0", "C", "X"].map(|n| {
+            let id = kb.class(&b.iri(format!("http://e.org/{n}")));
+            kb.terms.class(id)
+        });
+        let r = RoleExpr::Named(kb.role(&b.iri("http://e.org/r")));
+        let some = |kb: &mut KnowledgeBase<ArcStr>, c| kb.terms.some(r, c);
+        // some(r, B0) subClassOf C; B1 subClassOf B0; A subClassOf some(r, B1);
+        // A2 subClassOf some(r, B0) is the filler itself; A3 subClassOf some(r, X); B0 subClassOf X.
+        let (some_b0, some_b1, some_x) = (some(&mut kb, b0), some(&mut kb, b1), some(&mut kb, x));
+        for (sub, sup) in [
+            (some_b0, c),
+            (b1, b0),
+            (a, some_b1),
+            (a2, some_b0),
+            (a3, some_x),
+            (b0, x),
+        ] {
+            kb.tbox.add(Axiom::SubClassOf { sub, sup });
+        }
+        // The successor's `B0` is not in its label when the edge is made.
+        assert_eq!(kb.is_subclass_of(a, c), Ok(true));
+        assert_eq!(kb.is_subclass_of(a2, c), Ok(true));
+        // `X` is above `B0`, not below it.
+        assert_eq!(kb.is_subclass_of(a3, c), Ok(false));
+        assert_eq!(kb.is_subclass_of(c, a), Ok(false));
     }
 
     #[test]

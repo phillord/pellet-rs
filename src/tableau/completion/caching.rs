@@ -119,6 +119,9 @@ impl Completion<'_> {
             roles: self.roles,
             unfolder: self.unfolder,
         };
+        // A node a lazy domain looks at is expanded whatever the cache says (see
+        // `lazy_domain_is_over_edge_of`); an unsatisfiable answer holds anyway.
+        let lazy_edge = self.lazy_domain_is_over_edge_of(x);
         let caching = self.caching.as_mut()?;
         let Some(sat) = cached_sat_of_concept(caching.cache, env, key) else {
             if record {
@@ -135,6 +138,7 @@ impl Completion<'_> {
             .safety
             .is_safe(caching.cache, self.terms, self.roles, &self.graph, x, key)
             .then_some(sat)
+            .filter(|&sat| !(sat && lazy_edge))
     }
 
     /// Every concept remembered for a node is satisfiable: the graph is clash-free (Pellet
@@ -166,8 +170,15 @@ impl Completion<'_> {
         if caching.nodes.is_empty() {
             return;
         }
+        // Not with lazy domains: the clash can then be at a node whose concept is not at fault,
+        // one that a neighbour's class (arriving after the node was expanded) gave a type, and
+        // the cache would call the concept unsatisfiable (random `alc` ontology 228 of seed 14).
         let unsatisfiable = clash_node
-            .filter(|n| n.0 as usize >= kept && matches!(caching.safety, Safety::Always))
+            .filter(|n| {
+                n.0 as usize >= kept
+                    && matches!(caching.safety, Safety::Always)
+                    && !self.roles.has_lazy_domains()
+            })
             .and_then(|n| caching.nodes.get(&n).cloned());
         caching
             .nodes

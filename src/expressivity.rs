@@ -194,7 +194,7 @@ fn is_bottom(terms: &Terms, t: TermId) -> bool {
 }
 
 /// Whether a role axiom mentions an inverse role.
-fn has_inverse(axiom: &RoleAxiom) -> bool {
+pub(crate) fn has_inverse(axiom: &RoleAxiom) -> bool {
     match axiom {
         RoleAxiom::SubRole { sub, sup } | RoleAxiom::EquivalentRoles(sub, sup) => {
             sub.is_inverse() || sup.is_inverse()

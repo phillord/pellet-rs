@@ -15,7 +15,7 @@ stay out, since a number restriction over a non-simple role is not allowed in OW
 is `shi` and `card` together, with the number restrictions over the plain roles only
 (simple roles), files card-NNN and shiq-NNN. With `func` (TASK-126) the `card` mode also has
 FunctionalObjectProperty and InverseFunctionalObjectProperty axioms (and, being inverse-functional,
-already has inverse roles); `shiqf` is `shiq` with them; files func-NNN and shiqf-NNN.
+already has inverse roles); `shiqf` is `shiq` with them; `gci` (TASK-188) is `func` (no inverse roles) and `gcii` is `shi` (no number restrictions), with half the axioms absorbable domain GCIs `some(r, Ci) SubClassOf D` and their surroundings (the lazy domains are off with inverse roles and number restrictions together); files func-NNN and shiqf-NNN.
 With `sroiq` (TASK-20) the roles r0 and r1 are simple and r2 is the complex one: restrictions
 use all three, inverted or not; ObjectHasSelf, ReflexiveObjectProperty, IrreflexiveObjectProperty,
 AsymmetricObjectProperty, SymmetricObjectProperty, DisjointObjectProperties (r0, r1 only, which
@@ -59,16 +59,16 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "forced", "merge"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "forced", "merge", "gci", "gcii"), mode
 merge = mode == "merge"
 nom = mode in ("shoiq", "merge")
-shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "forced", "merge")
+shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "forced", "merge", "gcii")
 forced = mode in ("forced", "merge")
 top = mode == "top"
 data = mode in ("data", "dataf")
 floats = mode == "dataf"
-card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "forced", "merge")
-func = mode in ("func", "shiqf", "shoiq", "data", "dataf", "forced", "merge")
+card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "forced", "merge", "gci")
+func = mode in ("func", "shiqf", "shoiq", "data", "dataf", "forced", "merge", "gci")
 sroiq = mode == "sroiq"
 nroles = 3 if sroiq or forced else 2
 os.makedirs(out, exist_ok=True)
@@ -294,6 +294,21 @@ for n in range(count):
             continue
         if merge and rng.randrange(3) == 0:
             axioms.append(rng.choice(["Functional", "InverseFunctional"]) + "ObjectProperty(:r%d)" % rng.randrange(3))
+            continue
+        if mode in ("gci", "gcii") and rng.randrange(2) == 0:
+            # TASK-188: `some(r, Ci) SubClassOf D`, which the tableau absorbs as a role domain, and
+            # what it needs around it: a subclass hierarchy and existentials with named fillers.
+            g = rng.randrange(5)
+            c = ":C%d" % rng.randrange(5)
+            if g < 2:
+                axioms.append("SubClassOf(ObjectSomeValuesFrom(%s %s) %s)" % (role(), c, cls(1)))
+            elif g == 2:
+                axioms.append("SubClassOf(ObjectSomeValuesFrom(%s %s) %s)" % (role(), c, ":C%d" % rng.randrange(5)))
+            elif g == 3:
+                axioms.append("SubClassOf(%s ObjectSomeValuesFrom(%s %s))" % (cls(1), role(), c))
+            else:
+                a, b = rng.sample(range(5), 2)
+                axioms.append("SubClassOf(:C%d :C%d)" % (a, b))
             continue
         if card and shi and k == 12:  # a transitive role is not simple, so no number restriction
             k = 13

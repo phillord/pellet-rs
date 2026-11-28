@@ -266,6 +266,7 @@ impl<'a> Completion<'a> {
             }
         } else {
             all_values::on_new_type(self, node, concept);
+            self.apply_lazy_domains(node, concept);
             role_properties::on_new_type(self, node, concept);
         }
     }
@@ -369,10 +370,15 @@ impl<'a> Completion<'a> {
         let roles = self.roles;
         let why = |r: RoleExpr, class: TermId| ds.union(&roles.why_domain(r, class));
         let mut types: Vec<(NodeId, TermId, DepSet)> = Vec::new();
-        types.extend(roles.domains(role).iter().map(|&d| (from, d, why(role, d))));
         types.extend(
             roles
-                .ranges(role)
+                .eager_domains(role)
+                .iter()
+                .map(|&d| (from, d, why(role, d))),
+        );
+        types.extend(
+            roles
+                .eager_ranges(role)
                 .iter()
                 .map(|&r| (to, r, why(role.inverse(), r))),
         );
@@ -395,10 +401,93 @@ impl<'a> Completion<'a> {
                 }
             }
         }
+        if roles.has_lazy_domains() {
+            self.lazy_domains_along(from, role, to, ds, &mut types);
+            self.lazy_domains_along(to, role.inverse(), from, ds, &mut types);
+        }
         for (node, class, ds) in types {
             // An earlier type can merge either end away; what it was merged into got the edge.
             if self.graph.node(node).is_live() {
                 self.add_type(node, class, ds);
+            }
+        }
+    }
+
+    /// The classes `subject` gets from the domains that wait for a filler, over the edge to
+    /// `neighbour` (which `subject` sees as `role`): those whose filler `neighbour` is in.
+    fn lazy_domains_along(
+        &self,
+        subject: NodeId,
+        role: RoleExpr,
+        neighbour: NodeId,
+        edge_ds: &DepSet,
+        out: &mut Vec<(NodeId, TermId, DepSet)>,
+    ) {
+        let label = self.graph.node(neighbour).label();
+        for filler in label.types().filter(|&t| self.roles.is_lazy_filler(t)) {
+            for &(then, domain) in self.roles.lazy_domains(role, filler) {
+                let ds = edge_ds
+                    .union(label.depends(filler).expect("in the label"))
+                    .union(&self.roles.why_domain(role, domain));
+                out.push((subject, then, ds));
+            }
+        }
+    }
+
+    /// Whether a lazy domain can fire from `x` or onto it, over an edge it has: a domain that
+    /// waits for its filler needs the label of that neighbour to be complete, which a node left
+    /// unexpanded because the cache knows its concept is not (it has none of what the concept
+    /// entails but does not name).
+    pub(super) fn lazy_domain_is_over_edge_of(&self, x: NodeId) -> bool {
+        if !self.roles.has_lazy_domains() {
+            return false;
+        }
+        let n = self.graph.node(x);
+        // The subject of an edge sees the edge's role, the object its inverse.
+        n.in_edges()
+            .iter()
+            .any(|&e| self.roles.has_lazy_domains_over(self.graph.edge(e).role))
+            || n.out_edges().iter().any(|&e| {
+                self.roles
+                    .has_lazy_domains_over(self.graph.edge(e).role.inverse())
+            })
+    }
+
+    /// `node` is now in the named class `filler`: each node with an edge to it that a lazy
+    /// domain covers is in the class that domain gives ([`RoleBox::lazy_domains`]).
+    pub(super) fn apply_lazy_domains(&mut self, node: NodeId, filler: TermId) {
+        if !self.roles.is_lazy_filler(filler) {
+            return;
+        }
+        let n = self.graph.node(node);
+        let mut found = Vec::new();
+        // The subject of an edge sees the edge's role, the object its inverse.
+        let edges = n
+            .in_edges()
+            .iter()
+            .map(|&e| (e, false))
+            .chain(n.out_edges().iter().map(|&e| (e, true)));
+        for (e, outgoing) in edges {
+            let edge = self.graph.edge(e);
+            let (subject, role) = if outgoing {
+                (edge.to, edge.role.inverse())
+            } else {
+                (edge.from, edge.role)
+            };
+            if !self.graph.node(subject).is_live() {
+                continue;
+            }
+            for &(then, domain) in self.roles.lazy_domains(role, filler) {
+                let ds = edge
+                    .ds
+                    .union(self.graph.node(node).depends(filler).expect("just added"))
+                    .union(&self.roles.why_domain(role, domain));
+                found.push((subject, then, ds));
+            }
+        }
+        for (subject, then, ds) in found {
+            if self.graph.node(subject).is_live() && self.graph.node(node).is_live() {
+                self.add_type(subject, then, ds);
             }
         }
     }

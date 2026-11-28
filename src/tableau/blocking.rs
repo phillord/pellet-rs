@@ -24,7 +24,16 @@ use rustc_hash::FxHashSet as HashSet;
 
 /// Which condition lets a node block another (Pellet `BlockingFactory`).
 #[derive(Clone, Copy)]
-pub enum Blocking<'a> {
+pub struct Blocking<'a> {
+    pub kind: Kind<'a>,
+    /// The role box, if it has domains that wait for their filler: a node must not be blocked
+    /// by one that is in a class they wait for when it is not.
+    lazy: Option<&'a RoleBox>,
+}
+
+/// The condition on the labels (see [`Blocking`]).
+#[derive(Clone, Copy)]
+pub enum Kind<'a> {
     /// Block1 only: every concept of the blocked node is at the blocker.
     Subset,
     /// Block1 and Block2, needed once inverse roles can send a universal restriction back up.
@@ -63,24 +72,52 @@ impl Blocked {
     }
 }
 
+impl Blocking<'static> {
+    /// Subset blocking with no lazy domains.
+    pub const SUBSET: Self = Blocking {
+        kind: Kind::Subset,
+        lazy: None,
+    };
+}
+
 impl<'a> Blocking<'a> {
+    pub fn equality(context: Context<'a>) -> Self {
+        Blocking {
+            kind: Kind::Equality(context),
+            lazy: None,
+        }
+    }
+
+    pub fn double(context: Context<'a>) -> Self {
+        Blocking {
+            kind: Kind::Double(context),
+            lazy: None,
+        }
+    }
+
     /// The blocking for a KB (Pellet `BlockingFactory.createBlocking`): with inverse roles,
     /// optimised double blocking if there is functionality or any number restriction, equality
     /// blocking otherwise; subset blocking without inverse roles.
     pub fn for_expressivity(expr: &Expressivity, terms: &'a Terms, roles: &'a RoleBox) -> Self {
-        if !expr.inverse {
-            Blocking::Subset
+        let context = Context { terms, roles };
+        let mut blocking = if !expr.inverse {
+            Blocking {
+                kind: Kind::Subset,
+                lazy: None,
+            }
         } else if expr.functionality || expr.cardinality || expr.cardinality_q {
-            Blocking::Double(Context { terms, roles })
+            Blocking::double(context)
         } else {
-            Blocking::Equality(Context { terms, roles })
-        }
+            Blocking::equality(context)
+        };
+        blocking.lazy = roles.has_lazy_domains().then_some(roles);
+        blocking
     }
 
     /// Whether a block can be lost as nodes gain concepts, so a node must be looked at again
     /// after its own rules ran (Pellet `Blocking.isDynamic`): true with equality or double blocking.
     pub fn is_dynamic(&self) -> bool {
-        !matches!(self, Blocking::Subset)
+        !matches!(self.kind, Kind::Subset) || self.lazy.is_some()
     }
 
     /// Whether `x` is blocked (Pellet `Blocking.isBlocked`): a root never is, a node whose
@@ -180,25 +217,62 @@ impl<'a> Blocking<'a> {
 
     /// What equality and double blocking read; `None` for subset blocking.
     fn context(&self) -> Option<Context<'a>> {
-        match *self {
-            Blocking::Subset => None,
-            Blocking::Equality(context) | Blocking::Double(context) => Some(context),
+        match self.kind {
+            Kind::Subset => None,
+            Kind::Equality(context) | Kind::Double(context) => Some(context),
         }
     }
 
     /// Whether `blocker` may block `blocked`.
     fn blocks(&self, graph: &Graph, blocked: &Blocked, blocker: NodeId) -> bool {
-        if !subset(graph, blocked.node, blocker) {
+        if !subset(graph, blocked.node, blocker)
+            || !self.has_lazy_fillers_of(graph, blocked, blocker)
+        {
             return false;
         }
         let Some(Context { terms, roles }) = self.context() else {
             return true;
         };
         block2(graph, terms, roles, blocked, blocker)
-            && (!matches!(self, Blocking::Double(_))
+            && (!matches!(self.kind, Kind::Double(_))
                 || (block4(graph, terms, roles, blocked, blocker)
                     && (block3(graph, terms, roles, blocked, blocker)
                         || block5(graph, terms, blocked, blocker))))
+    }
+
+    /// Whether the neighbours of the blocked node have what the lazy domains give them for the
+    /// classes of `blocker`. The blocked node stands for a copy of the blocker, so each class a
+    /// lazy domain waits for that the blocker is in and the blocked node is not has to be
+    /// harmless: the neighbour already has what the domain gives. (With the disjunction of the
+    /// domain, the neighbour chose either `not X` for the blocked node, which the blocker cannot
+    /// contradict, or what the domain gives.)
+    fn has_lazy_fillers_of(&self, graph: &Graph, blocked: &Blocked, blocker: NodeId) -> bool {
+        let Some(roles) = self.lazy else {
+            return true;
+        };
+        let node = graph.node(blocked.node);
+        graph
+            .node(blocker)
+            .label()
+            .types()
+            .filter(|&c| roles.is_lazy_filler(c) && !node.has_type(c))
+            .all(|c| {
+                // The neighbour sees an out-edge inverted, an in-edge as it is.
+                let out = node
+                    .out_edges()
+                    .iter()
+                    .map(|&e| (graph.edge(e).to, graph.edge(e).role.inverse()));
+                let inn = node
+                    .in_edges()
+                    .iter()
+                    .map(|&e| (graph.edge(e).from, graph.edge(e).role));
+                out.chain(inn).all(|(neighbour, role)| {
+                    roles
+                        .lazy_domains(role, c)
+                        .iter()
+                        .all(|&(then, _)| graph.node(neighbour).has_type(then))
+                })
+            })
     }
 
     /// The roles of the edges from `parent` to `x` and their super-roles; empty unless the
@@ -379,22 +453,22 @@ mod tests {
         // root, a{1,2}, b{1}, c{1}: b is blocked by a, c is blocked indirectly through b.
         let (g, n) = chain(&mut t, &[&[1, 2, 3], &[1, 2], &[1], &[1]]);
         assert!(
-            !Blocking::Subset.is_blocked(&g, n[0]),
+            !Blocking::SUBSET.is_blocked(&g, n[0]),
             "a root is never blocked"
         );
         assert!(
-            !Blocking::Subset.is_blocked(&g, n[1]),
+            !Blocking::SUBSET.is_blocked(&g, n[1]),
             "the child of a root has no possible blocker"
         );
-        assert!(Blocking::Subset.is_blocked(&g, n[2]));
-        assert!(Blocking::Subset.is_blocked(&g, n[3]));
+        assert!(Blocking::SUBSET.is_blocked(&g, n[2]));
+        assert!(Blocking::SUBSET.is_blocked(&g, n[3]));
     }
 
     #[test]
     fn a_bigger_label_is_not_blocked() {
         let mut t = Terms::new();
         let (g, n) = chain(&mut t, &[&[], &[1], &[1, 2]]);
-        assert!(!Blocking::Subset.is_blocked(&g, n[2]));
+        assert!(!Blocking::SUBSET.is_blocked(&g, n[2]));
     }
 
     #[test]
@@ -418,12 +492,12 @@ mod tests {
         let b = child(&mut g, &mut t, root, &[3]);
         let c = child(&mut g, &mut t, b, &[1]);
         assert!(
-            Blocking::Subset.is_blocked(&g, c),
+            Blocking::SUBSET.is_blocked(&g, c),
             "a blocks c although it is not an ancestor"
         );
         let d = child(&mut g, &mut t, b, &[1, 2, 3]);
         assert!(
-            !Blocking::Subset.is_blocked(&g, d),
+            !Blocking::SUBSET.is_blocked(&g, d),
             "no other node has all of d's concepts"
         );
     }
@@ -432,25 +506,25 @@ mod tests {
     fn update_follows_the_label_and_restore_brings_back_the_flag() {
         let mut t = Terms::new();
         let (mut g, n) = chain(&mut t, &[&[], &[1, 2], &[1], &[1, 2, 3]]);
-        assert!(Blocking::Subset.update(&mut g, n[2]), "blocked by n1");
+        assert!(Blocking::SUBSET.update(&mut g, n[2]), "blocked by n1");
         assert!(
-            Blocking::Subset.update(&mut g, n[3]),
+            Blocking::SUBSET.update(&mut g, n[3]),
             "blocked through its blocked parent's flag"
         );
         let mark = g.mark();
         let c3 = t.class(ClassId(3));
         g.add_type(&t, &NoHierarchy, n[2], c3, DepSet::independent());
         assert!(
-            !Blocking::Subset.update(&mut g, n[2]),
+            !Blocking::SUBSET.update(&mut g, n[2]),
             "a concept the blocker lacks unblocks it"
         );
         assert!(
-            !Blocking::Subset.update(&mut g, n[3]),
+            !Blocking::SUBSET.update(&mut g, n[3]),
             "and its child with it"
         );
         g.restore(mark);
         assert!(g.node(n[2]).is_blocked() && g.node(n[3]).is_blocked());
-        assert!(Blocking::Subset.update(&mut g, n[2]));
+        assert!(Blocking::SUBSET.update(&mut g, n[2]));
     }
 
     /// root -> a -> b -> c with `a` blocking `c` by subset; `a` holds `all(r, C)` and the edge
@@ -507,11 +581,11 @@ mod tests {
         ];
         for (transitive, edge, parent, blocked) in cases {
             let (t, roles, g, c) = equality_fixture(transitive, edge, parent);
-            let equality = Blocking::Equality(Context {
+            let equality = Blocking::equality(Context {
                 terms: &t,
                 roles: &roles,
             });
-            assert!(Blocking::Subset.is_blocked(&g, c), "subset blocking blocks");
+            assert!(Blocking::SUBSET.is_blocked(&g, c), "subset blocking blocks");
             assert_eq!(equality.is_blocked(&g, c), blocked, "{transitive} {edge:?}");
         }
     }
@@ -563,11 +637,11 @@ mod tests {
         let max_s = t.max(1, S, c);
         let max_back = t.max(0, S.inverse(), Terms::TOP);
         let roles = RoleBox::prepare(&RoleAxioms::default(), 2);
-        let double = Blocking::Double(Context {
+        let double = Blocking::double(Context {
             terms: &t,
             roles: &roles,
         });
-        let equality = Blocking::Equality(Context {
+        let equality = Blocking::equality(Context {
             terms: &t,
             roles: &roles,
         });

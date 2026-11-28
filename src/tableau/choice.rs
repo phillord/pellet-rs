@@ -53,7 +53,7 @@ impl Strategy {
 mod tests {
     use super::*;
     use crate::kb::rbox::RoleBox;
-    use crate::tableau::blocking::Blocking;
+    use crate::tableau::blocking::{Blocking, Kind};
     use crate::terms::{IndividualId, Terms};
 
     const CHOICE: Choice = Choice {
@@ -128,10 +128,10 @@ mod tests {
     #[test]
     fn blocking_follows_inverse_roles_then_cardinality() {
         let (terms, roles) = (Terms::new(), RoleBox::prepare(&Default::default(), 0));
-        let kind = |ex: &Expressivity| match Blocking::for_expressivity(ex, &terms, &roles) {
-            Blocking::Subset => "subset",
-            Blocking::Equality(_) => "equality",
-            Blocking::Double(_) => "double",
+        let kind = |ex: &Expressivity| match Blocking::for_expressivity(ex, &terms, &roles).kind {
+            Kind::Subset => "subset",
+            Kind::Equality(_) => "equality",
+            Kind::Double(_) => "double",
         };
         // Without inverse roles nothing else matters.
         for ex in [

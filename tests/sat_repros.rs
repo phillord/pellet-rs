@@ -30,7 +30,11 @@ fn load_kb(file: &str) -> pellet::kb::KnowledgeBase<RcStr> {
     let (ontology, _): (Ontology, _) = ofn::reader::read(&mut text.as_bytes(), cfg).unwrap();
     let loaded = load(&ontology);
     assert!(loaded.warnings.is_empty());
-    loaded.kb
+    let mut kb = loaded.kb;
+    // Domains that wait for their filler whenever there are any (TASK-188), so that the
+    // repros of the lazy domains test them.
+    kb.lazy_domains_min = 1;
+    kb
 }
 
 /// The names (after `#`) of the unsatisfiable classes of `file`, sorted.
@@ -502,4 +506,40 @@ fn el_the_range_applies_to_a_composed_edge() {
 fn universal_from_a_filler_complement_is_closed_under_chains() {
     assert!(consistent("all-values-from-complement.ofn"));
     assert_eq!(unsat_classes("all-values-from-complement.ofn"), ["A1"]);
+}
+
+/// TASK-188. A domain `some(r, X) SubClassOf Y` waits for `X` to arrive at a neighbour instead of
+/// going on every node with an `r` edge. Two cases the first version got wrong (random `gci`
+/// ontologies 077 and 033 of seed 11; they have inverse roles and number restrictions, which now
+/// switch the lazy domains off, so these only keep the eager path honest): `C4` has an equivalence
+/// definition, so a node that satisfies the definition is in `C4` without the label saying so;
+/// and the cached models of `C1` and of the negation of `C2` can merge only if the neighbour of
+/// one root, whose domain `C1` is the filler of, is left alone by the other root's classes.
+/// Pellet: inconsistent; `C1 subClassOf C2`.
+#[test]
+fn lazy_domain_with_a_defined_filler_and_cached_models() {
+    assert!(!consistent("lazy-domain-defined-filler.ofn"));
+    let mut kb = load_kb("lazy-domain-cache-merge.ofn");
+    let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, name: &str| {
+        let id = kb
+            .classes()
+            .find(|(_, iri)| iri.to_string().ends_with(name))
+            .map(|(id, _)| id)
+            .unwrap();
+        kb.terms.class(id)
+    };
+    let (c1, c2) = (class(&mut kb, "#C1"), class(&mut kb, "#C2"));
+    assert_eq!(kb.is_subclass_of(c1, c2), Ok(true));
+}
+
+/// TASK-188 (random `alc` ontology 228 of seed 14). With lazy domains the first version cached
+/// the concept of the clash node as unsatisfiable when a restore threw the node away, though the
+/// clash came from a type a neighbour's class gave the node after it was expanded, and `C0`,
+/// `C3` and `C4` came out unsatisfiable. Pellet: all satisfiable.
+#[test]
+fn lazy_domain_does_not_cache_a_clash_of_the_neighbours() {
+    assert_eq!(
+        unsat_classes("lazy-domain-unsat-cache.ofn"),
+        Vec::<String>::new()
+    );
 }

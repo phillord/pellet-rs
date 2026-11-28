@@ -135,6 +135,14 @@ pub fn is_mergable(env: Env<'_>, node1: &CachedNode, node2: &CachedNode) -> Bool
         }
     }
 
+    // A domain that waits for its filler (see `RoleBox::lazy_domains`) is not in the label of a
+    // neighbour, so the merged root's new classes can fire it at a neighbour of the other root.
+    if env.roles.has_lazy_domains()
+        && (lazy_domain_clash(env.roles, m1, m2) || lazy_domain_clash(env.roles, m2, m1))
+    {
+        return Bool::Unknown;
+    }
+
     if env.roles.has_functional_roles() {
         let edges = |m: &Model| m.out_edges.len() + m.in_edges.len();
         let (root, other) = if edges(m1) < edges(m2) {
@@ -149,6 +157,22 @@ pub fn is_mergable(env: Env<'_>, node1: &CachedNode, node2: &CachedNode) -> Bool
 
     // No obvious clash: the conjunction is satisfiable.
     Bool::True
+}
+
+/// A neighbour of `root` has a lazy domain over its edge to `root` whose filler is a class of
+/// `other`, which the merged root will be in.
+fn lazy_domain_clash(roles: &RoleBox, root: &Model, other: &Model) -> bool {
+    // The neighbour sees an out-edge of the root inverted, an in-edge as it is.
+    let out = root.out_edges.iter().map(|e| e.role.inverse());
+    let inn = root.in_edges.iter().map(|e| e.role);
+    out.chain(inn)
+        .filter(|&role| roles.has_lazy_domains_over(role))
+        .any(|role| {
+            other
+                .types
+                .keys()
+                .any(|&c| !roles.lazy_domains(role, c).is_empty())
+        })
 }
 
 /// `all(role, _)` at one root and a neighbour for it at the other (`checkAllValuesClash`).
