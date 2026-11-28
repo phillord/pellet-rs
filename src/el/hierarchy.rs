@@ -248,6 +248,7 @@ mod tests {
                 concepts,
                 top,
                 bottom,
+                trace: None,
             };
             let tax = build(&terms, &sat);
             let first = terms.class(ClassId(0));

@@ -47,9 +47,11 @@ use super::concept::{ConceptId, Concepts, Shape};
 use super::conjunctions::Conjunctions;
 use super::role_chains::RoleChainCache;
 use super::role_restrictions::RoleRestrictionCache;
+use super::trace::{Edge, Tracer};
 use crate::kb::rbox::RoleBox;
 use crate::options::{Control, Interruption};
 use crate::reasoner::Unsupported;
+use crate::tableau::depset::DepSet;
 use crate::tbox::{Axiom, Axioms};
 use crate::terms::{ClassId, RoleExpr, Term, TermId, Terms};
 
@@ -94,12 +96,21 @@ pub struct Saturation {
     pub concepts: Concepts,
     pub top: ConceptId,
     pub bottom: ConceptId,
+    /// The axioms behind each fact, if the run was traced ([`saturate_traced`]).
+    pub trace: Option<Tracer>,
 }
 
 impl Saturation {
     /// Whether `c` is a subclass of `Bottom`.
     pub fn is_unsatisfiable(&self, c: ConceptId) -> bool {
         self.concepts.has_super_class(c, self.bottom)
+    }
+
+    /// The axioms behind `sub SubClassOf sup`, which must hold, in a traced run.
+    pub fn why_super(&self, sub: ConceptId, sup: ConceptId) -> DepSet {
+        self.trace
+            .as_ref()
+            .map_or_else(DepSet::empty, |t| t.pair(sub, sup))
     }
 }
 
@@ -112,6 +123,30 @@ pub fn saturate(
     roles: &RoleBox,
     classes: impl IntoIterator<Item = ClassId>,
     control: &Control,
+) -> Result<Saturation, ElError> {
+    run(terms, tbox, roles, classes, control, None)
+}
+
+/// [`saturate`], recording the axioms behind every fact in the result's [`Saturation::trace`].
+/// `roles` should be traced ([`RoleBox::with_tracing`]) for the sub-role steps to be named.
+pub fn saturate_traced(
+    terms: &mut Terms,
+    tbox: &Axioms,
+    roles: &RoleBox,
+    classes: impl IntoIterator<Item = ClassId>,
+    control: &Control,
+    tracer: Tracer,
+) -> Result<Saturation, ElError> {
+    run(terms, tbox, roles, classes, control, Some(tracer))
+}
+
+fn run(
+    terms: &mut Terms,
+    tbox: &Axioms,
+    roles: &RoleBox,
+    classes: impl IntoIterator<Item = ClassId>,
+    control: &Control,
+    trace: Option<Tracer>,
 ) -> Result<Saturation, ElError> {
     let restrictions = RoleRestrictionCache::new(terms, roles);
     let complex = roles.has_complex_roles();
@@ -133,6 +168,7 @@ pub fn saturate(
         conjunctions: Conjunctions::default(),
         wholes: Vec::new(),
         scratch: Vec::new(),
+        trace,
     };
     let t = crate::prof::time(crate::prof::Phase::ElSetup);
     c.create_concepts(tbox, classes)?;
@@ -143,6 +179,7 @@ pub fn saturate(
         concepts: c.concepts,
         top,
         bottom,
+        trace: c.trace,
     })
 }
 
@@ -169,6 +206,13 @@ struct Classifier<'a> {
     wholes: Vec<ConceptId>,
     /// Scratch space for the super classes passed on per pair.
     scratch: Vec<ConceptId>,
+    /// The axioms behind each fact, when tracing.
+    trace: Option<Tracer>,
+}
+
+/// A fact that holds by the shape of the concepts alone.
+fn structural(_: &Tracer) -> DepSet {
+    DepSet::empty()
 }
 
 impl Classifier<'_> {
@@ -180,20 +224,23 @@ impl Classifier<'_> {
         classes: impl IntoIterator<Item = ClassId>,
     ) -> Result<(), NotEl> {
         // Top and Bottom already exist; give them their own rules.
-        self.add_to_queue(self.bottom, self.top);
+        self.add_to_queue(self.bottom, self.top, structural);
         self.concepts.add_super_class(self.top, self.top);
         self.concepts.add_super_class(self.bottom, self.bottom);
         for class in classes {
             let t = self.terms.class(class);
             self.create_concept(t)?;
         }
-        for axiom in tbox.iter() {
+        for (i, axiom) in tbox.iter().enumerate() {
+            if let Some(t) = &mut self.trace {
+                t.load_axiom(i);
+            }
             self.process_axiom(axiom)?;
         }
         // Everything reflexive roles say about their range holds of Top.
         for &r in self.roles.entailed_reflexive_roles() {
             if let Some(range) = self.restrictions.range(RoleExpr::Named(r)) {
-                self.axiom(self.terms.top(), range)?;
+                self.axiom(self.terms.top(), range, Tracer::role_axioms)?;
             }
         }
         // Domains and ranges are looked up by term while saturating.
@@ -219,23 +266,24 @@ impl Classifier<'_> {
         let concepts: Vec<_> = self.concepts.ids().filter(|&c| c != self.bottom).collect();
         for &r in reflexive {
             for &c in &concepts {
-                self.add_successor(c, RoleExpr::Named(r), c);
+                let why = self.tw(Tracer::role_axioms);
+                self.add_successor(c, RoleExpr::Named(r), c, why);
             }
         }
     }
 
     fn process_axiom(&mut self, axiom: &Axiom) -> Result<(), NotEl> {
         match axiom {
-            Axiom::SubClassOf { sub, sup } => self.axiom(*sub, *sup),
+            Axiom::SubClassOf { sub, sup } => self.axiom(*sub, *sup, Tracer::asserted),
             Axiom::EquivalentClasses(a, b) => {
-                self.axiom(*a, *b)?;
-                self.axiom(*b, *a)
+                self.axiom(*a, *b, Tracer::asserted)?;
+                self.axiom(*b, *a, Tracer::asserted)
             }
             Axiom::DisjointClasses(cs) => {
                 for (i, &a) in cs.iter().enumerate() {
                     for &b in &cs[i + 1..] {
                         let both = self.terms.and([a, b]);
-                        self.axiom(both, self.terms.bottom())?;
+                        self.axiom(both, self.terms.bottom(), Tracer::asserted)?;
                     }
                 }
                 Ok(())
@@ -243,12 +291,22 @@ impl Classifier<'_> {
         }
     }
 
-    /// Queue `sub SubClassOf sup`, creating the concepts it needs.
-    fn axiom(&mut self, sub: TermId, sup: TermId) -> Result<(), NotEl> {
+    /// Queue `sub SubClassOf sup`, creating the concepts it needs. `why` names its axioms.
+    fn axiom(
+        &mut self,
+        sub: TermId,
+        sup: TermId,
+        why: impl FnOnce(&Tracer) -> DepSet,
+    ) -> Result<(), NotEl> {
         let sub = self.create_concept(sub)?;
         let sup = self.create_concept(sup)?;
-        self.add_to_queue(sub, sup);
+        self.add_to_queue(sub, sup, why);
         Ok(())
+    }
+
+    /// What `why` says of the axioms behind a fact, or the empty set when not tracing.
+    fn tw(&self, why: impl FnOnce(&Tracer) -> DepSet) -> DepSet {
+        self.trace.as_ref().map_or_else(DepSet::empty, why)
     }
 
     /// The concept for `t` and, first, for everything inside it.
@@ -267,7 +325,7 @@ impl Classifier<'_> {
                 let mut conjuncts = Vec::with_capacity(operands.len());
                 for &operand in operands.iter() {
                     let conjunct = self.create_concept(operand)?;
-                    self.add_to_queue(id, conjunct);
+                    self.add_to_queue(id, conjunct, structural);
                     conjuncts.push(conjunct);
                 }
                 self.conjunctions.add(id, &conjuncts);
@@ -299,13 +357,13 @@ impl Classifier<'_> {
                 // pair is processed. Adding it here would miss inferences
                 // through sub-roles. This is before id is its own super
                 // class (below), so the queueing has an effect.
-                self.add_to_queue(id, id);
+                self.add_to_queue(id, id, structural);
                 id
             }
             _ => return Err(NotEl(format!("{term:?} is not an EL expression"))),
         };
         self.concepts.add_super_class(id, id);
-        self.add_to_queue(id, self.top);
+        self.add_to_queue(id, self.top, structural);
         Ok(id)
     }
 
@@ -326,8 +384,17 @@ impl Classifier<'_> {
     }
 
     /// Record `sup` as a super class of `sub`, and queue it if new.
-    fn add_to_queue(&mut self, sub: ConceptId, sup: ConceptId) {
+    fn add_to_queue(
+        &mut self,
+        sub: ConceptId,
+        sup: ConceptId,
+        why: impl FnOnce(&Tracer) -> DepSet,
+    ) {
         if self.concepts.add_super_class(sub, sup) {
+            if let Some(t) = &mut self.trace {
+                let why = why(t);
+                t.set_pair(sub, sup, why);
+            }
             self.queue.push_back((sub, sup));
         }
     }
@@ -336,8 +403,10 @@ impl Classifier<'_> {
     fn add_super_class(&mut self, sub: ConceptId, sup: ConceptId) {
         if sup == self.bottom {
             let preds = self.all_predecessors(sub);
-            for pred in preds {
-                self.add_to_queue(pred, sup);
+            for (pred, p) in preds {
+                self.add_to_queue(pred, sup, |t| {
+                    t.pair(sub, sup).union(&t.edge((pred, p, sub)))
+                });
             }
             return;
         }
@@ -351,6 +420,10 @@ impl Classifier<'_> {
             crate::prof::count(&crate::prof::EL_INHERIT_TRIES, 1);
             if sup_of_sup != sup && self.concepts.add_inherited_super_class(sub, sup_of_sup) {
                 crate::prof::count(&crate::prof::EL_INHERIT_NEW, 1);
+                if let Some(t) = &mut self.trace {
+                    let why = t.pair(sub, sup).union(&t.pair(sup, sup_of_sup));
+                    t.set_pair(sub, sup_of_sup, why);
+                }
                 self.queue.push_back((sub, sup_of_sup));
             }
         }
@@ -360,10 +433,17 @@ impl Classifier<'_> {
             Shape::And { start, len } => {
                 for i in start..start + len {
                     let conjunct = self.concepts.conjunct(i);
-                    self.add_to_queue(sub, conjunct);
+                    self.add_to_queue(sub, conjunct, |t| t.pair(sub, sup));
                 }
             }
-            Shape::Some(p, succ) => self.add_successor(sub, p, succ),
+            Shape::Some(p, succ) => {
+                // The existential may be a rewritten one, whose filler carries the range of `p`.
+                let mut why = self.tw(|t| t.pair(sub, sup));
+                if self.trace.is_some() && self.restrictions.range(p).is_some() {
+                    why = why.union(&self.tw(Tracer::role_axioms));
+                }
+                self.add_successor(sub, p, succ, why);
+            }
             Shape::Other => {}
         }
 
@@ -376,7 +456,8 @@ impl Classifier<'_> {
             &mut wholes,
         );
         for whole in wholes.drain(..) {
-            self.add_to_queue(sub, whole);
+            let why = self.conjuncts_why(sub, whole);
+            self.add_to_queue(sub, whole, |_| why);
         }
         self.wholes = wholes;
 
@@ -390,8 +471,13 @@ impl Classifier<'_> {
             }
             let preds: Vec<_> = self.concepts.predecessors(sub, p).collect();
             for pred in preds {
-                for &some in &somes {
-                    self.add_to_queue(pred, some);
+                for &(r, some) in &somes {
+                    let roles = self.roles;
+                    self.add_to_queue(pred, some, |t| {
+                        t.pair(sub, sup)
+                            .union(&t.edge((pred, p, sub)))
+                            .union(&roles.why_sub(p, r))
+                    });
                 }
             }
         }
@@ -399,13 +485,12 @@ impl Classifier<'_> {
 
     /// The existentials `some(r, ..)` over `sup` that have a concept, for every
     /// super-role `r` of `p`: what a `p`-predecessor of a `sup` gets.
-    fn existentials_over(&self, p: RoleExpr, sup: ConceptId) -> Vec<ConceptId> {
+    fn existentials_over(&self, p: RoleExpr, sup: ConceptId) -> Vec<(RoleExpr, ConceptId)> {
         self.roles
             .super_roles(p)
             .iter()
-            .filter_map(|&r| self.existentials.get(&(r, sup)))
-            .flatten()
-            .copied()
+            .filter_map(|&r| Some((r, self.existentials.get(&(r, sup))?)))
+            .flat_map(|(r, somes)| somes.iter().map(move |&some| (r, some)))
             .collect()
     }
 
@@ -414,38 +499,59 @@ impl Classifier<'_> {
     /// An edge is recorded when it is put on the work list, not when it is taken off, so no edge
     /// is on the list twice (a concept with hundreds of super classes gave each edge to each of
     /// them hundreds of times). The edges are the same; their consequences come in another order.
-    fn add_successor(&mut self, pred: ConceptId, p: RoleExpr, succ: ConceptId) {
+    fn add_successor(&mut self, pred: ConceptId, p: RoleExpr, succ: ConceptId, why: DepSet) {
         if !self.concepts.add_successor(pred, p, succ) {
             return;
+        }
+        if let Some(t) = &mut self.trace {
+            t.set_edge((pred, p, succ), why);
         }
         let mut work = vec![(pred, p, succ)];
         while let Some((pred, p, succ)) = work.pop() {
             crate::prof::count(&crate::prof::EL_EDGE_NEW, 1);
             if succ == self.bottom {
-                self.add_to_queue(pred, self.bottom);
+                self.add_to_queue(pred, self.bottom, |t| t.edge((pred, p, succ)));
                 continue;
             }
             // An edge to a concept is an edge to all its super classes.
+            let start = work.len();
             self.concepts.add_edges_to_supers(pred, p, succ, &mut work);
-            for some in self.existentials_over(p, succ) {
-                self.add_to_queue(pred, some);
+            if let Some(t) = &mut self.trace {
+                for &(pred, p, s) in &work[start..] {
+                    let why = t.edge((pred, p, succ)).union(&t.pair(succ, s));
+                    t.set_edge((pred, p, s), why);
+                }
+            }
+            for (r, some) in self.existentials_over(p, succ) {
+                let roles = self.roles;
+                self.add_to_queue(pred, some, |t| {
+                    t.edge((pred, p, succ)).union(&roles.why_sub(p, r))
+                });
             }
             if let Some(domain) = self.restrictions.domain(p) {
                 let domain = self.known(domain);
-                self.add_to_queue(pred, domain);
+                self.add_to_queue(pred, domain, |t| {
+                    t.edge((pred, p, succ)).union(&t.role_axioms())
+                });
             }
             // Individuals have no existential to carry a range, so it is
             // applied to them directly.
             if matches!(self.terms.get(self.concepts.term(succ)), Term::Nominal(_)) {
                 if let Some(range) = self.restrictions.range(p) {
                     let range = self.known(range);
-                    self.add_to_queue(succ, range);
+                    self.add_to_queue(succ, range, |t| {
+                        t.edge((pred, p, succ)).union(&t.role_axioms())
+                    });
                 }
             }
             if self.complex {
-                for (pp, sup, ss) in self.composed_edges(pred, p, succ) {
+                for ((pp, sup, ss), first, second) in self.composed_edges(pred, p, succ) {
                     let ss = self.with_range(sup, ss);
                     if self.concepts.add_successor(pp, sup, ss) {
+                        if let Some(t) = &mut self.trace {
+                            let why = t.edge(first).union(&t.edge(second)).union(&t.role_axioms());
+                            t.set_edge((pp, sup, ss), why);
+                        }
                         work.push((pp, sup, ss));
                     }
                 }
@@ -474,25 +580,25 @@ impl Classifier<'_> {
     }
 
     /// The edges that the new edge `pred -p-> succ` gives by composition
-    /// with the edges into `pred` and out of `succ`.
+    /// with the edges into `pred` and out of `succ`, each with the two edges it is composed of.
     fn composed_edges(
         &self,
         pred: ConceptId,
         p: RoleExpr,
         succ: ConceptId,
-    ) -> Vec<(ConceptId, RoleExpr, ConceptId)> {
+    ) -> Vec<(Edge, Edge, Edge)> {
         let mut edges = Vec::new();
         for before in self.concepts.predecessor_roles(pred) {
             for sup in self.chains.super_roles(before, p) {
                 for pp in self.concepts.predecessors(pred, before) {
-                    edges.push((pp, sup, succ));
+                    edges.push(((pp, sup, succ), (pp, before, pred), (pred, p, succ)));
                 }
             }
         }
         for after in self.concepts.successor_roles(succ) {
             for sup in self.chains.super_roles(p, after) {
                 for ss in self.concepts.successors(succ, after) {
-                    edges.push((pred, sup, ss));
+                    edges.push(((pred, sup, ss), (pred, p, succ), (succ, after, ss)));
                 }
             }
         }
@@ -508,11 +614,25 @@ impl Classifier<'_> {
             .expect("every sub-term of a concept has a concept")
     }
 
-    fn all_predecessors(&self, c: ConceptId) -> Vec<ConceptId> {
+    fn all_predecessors(&self, c: ConceptId) -> Vec<(ConceptId, RoleExpr)> {
         self.concepts
             .predecessor_roles(c)
-            .flat_map(|p| self.concepts.predecessors(c, p))
+            .flat_map(|p| self.concepts.predecessors(c, p).map(move |pred| (pred, p)))
             .collect()
+    }
+
+    /// The axioms behind `sub SubClassOf whole` for an intersection `whole` that `sub` has every
+    /// conjunct of.
+    fn conjuncts_why(&self, sub: ConceptId, whole: ConceptId) -> DepSet {
+        let Some(t) = &self.trace else {
+            return DepSet::empty();
+        };
+        let Shape::And { start, len } = self.concepts.shape(whole) else {
+            return DepSet::empty();
+        };
+        (start..start + len).fold(DepSet::empty(), |why, i| {
+            why.union(&t.pair(sub, self.concepts.conjunct(i)))
+        })
     }
 }
 

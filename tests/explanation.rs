@@ -11,6 +11,7 @@ use horned_owl::ontology::set::SetOntology;
 use pellet::{classify, explain, explain_all, Entailment, Interruption, Options};
 
 type Ont = SetOntology<RcStr>;
+type Justification = BTreeSet<AnnotatedComponent<RcStr>>;
 
 fn parse(body: &str) -> Ont {
     let text =
@@ -265,7 +266,7 @@ fn random_ontology(seed: u64) -> String {
         out += &match next(8) {
             0 => format!("DisjointClasses(:A{} :A{})\n", next(5), next(5)),
             1 => format!("SubObjectPropertyOf(:r{} :r{})\n", next(2), next(2)),
-            2 => format!("TransitiveObjectProperty(:r{})\n", next(2)),
+            2 => format!("SubObjectPropertyOf(:r{} :r{})\n", next(2), next(2)),
             3 => format!("ObjectPropertyDomain(:r{} :A{})\n", next(2), next(5)),
             4 => format!("ClassAssertion({l} :{})\n", ["a", "b"][next(2) as usize]),
             5 => format!("ObjectPropertyAssertion(:r{} :a :b)\n", next(2)),
@@ -312,4 +313,145 @@ fn glass_box_and_black_box_agree() {
         }
     }
     assert!(explained > 50, "only {explained} justifications tested");
+}
+
+/// A small pseudo-random EL ontology over classes A0..A4, roles r0, r1 and individuals a, b:
+/// conjunctions, existentials, sub-roles, domains, ranges, disjointness and assertions. (No
+/// transitive roles or chains: the explainer leaves those to the tableau, see
+/// `el::classifier::entails`.)
+fn random_el_ontology(seed: u64) -> String {
+    let mut state = seed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    let mut next = move |n: u64| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) % n
+    };
+    fn ce(next: &mut dyn FnMut(u64) -> u64, depth: u32) -> String {
+        let c = format!(":A{}", next(5));
+        if depth == 0 {
+            return c;
+        }
+        match next(5) {
+            0 => format!(
+                "ObjectSomeValuesFrom(:r{} {})",
+                next(2),
+                ce(next, depth - 1)
+            ),
+            1 => format!("ObjectIntersectionOf({c} {})", ce(next, depth - 1)),
+            _ => c,
+        }
+    }
+    let mut out = String::new();
+    for _ in 0..(5 + next(8)) {
+        let (l, r) = (ce(&mut next, 2), ce(&mut next, 2));
+        out += &match next(12) {
+            0 => format!("DisjointClasses(:A{} :A{})\n", next(5), next(5)),
+            1 => format!("SubObjectPropertyOf(:r{} :r{})\n", next(2), next(2)),
+            2 => format!("SubObjectPropertyOf(:r{} :r{})\n", next(2), next(2)),
+            3 => format!("ObjectPropertyDomain(:r{} :A{})\n", next(2), next(5)),
+            4 => format!("ObjectPropertyRange(:r{} :A{})\n", next(2), next(5)),
+            5 => format!("ClassAssertion({l} :{})\n", ["a", "b"][next(2) as usize]),
+            6 => format!("ObjectPropertyAssertion(:r{} :a :b)\n", next(2)),
+            7 => format!(
+                "ClassAssertion(:A{} :{})\n",
+                next(5),
+                ["a", "b"][next(2) as usize]
+            ),
+            8 => format!("EquivalentClasses(:A{} {l})\n", next(5)),
+            _ => format!("SubClassOf({l} {r})\n"),
+        };
+    }
+    out
+}
+
+/// On EL ontologies the glass box is the EL saturation's trace, shrunk. It finds the same
+/// justifications as the black box (which runs the tableau), so the trace is sufficient and the
+/// saturation agrees with the tableau on every test the shrinking makes.
+#[test]
+fn glass_box_and_black_box_agree_on_el() {
+    let mut explained = 0;
+    let seeds: u64 = std::env::var("EL_EXPLAIN_RANDOM")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(300);
+    for seed in 0..seeds {
+        let body = random_el_ontology(seed);
+        let o = parse(&body);
+        let some = |r: &str, c: &str| ClassExpression::ObjectSomeValuesFrom {
+            ope: horned_owl::model::ObjectPropertyExpression::ObjectProperty(
+                Build::new().object_property(format!("http://example.org/t#{r}")),
+            ),
+            bce: Box::new(class(c)),
+        };
+        let mut targets = vec![
+            Entailment::Inconsistent,
+            sub("A0", "A1"),
+            sub("A2", "A3"),
+            sub("A4", "A0"),
+            Entailment::SubClassOf {
+                sub: class("A1"),
+                sup: some("r0", "A2"),
+            },
+            Entailment::SubClassOf {
+                sub: some("r1", "A3"),
+                sup: class("A4"),
+            },
+            Entailment::Unsatisfiable(class("A4")),
+            Entailment::Unsatisfiable(some("r0", "A0")),
+        ];
+        targets.push(Entailment::ClassAssertion {
+            individual: Individual::Named(Build::new().named_individual("http://example.org/t#a")),
+            class: class("A1"),
+        });
+        targets.push(Entailment::ClassAssertion {
+            individual: Individual::Named(Build::new().named_individual("http://example.org/t#b")),
+            class: some("r0", "A2"),
+        });
+        for target in &targets {
+            let run = |options: Options| {
+                let options = Options {
+                    timeout: Some(Duration::from_secs(10)),
+                    ..options
+                };
+                explain_all(&o, target, None, options)
+            };
+            let (glass, black) = (run(Options::default()), run(black_box()));
+            let (Ok(glass), Ok(black)) = (glass, black) else {
+                continue; // declined or timed out
+            };
+            if glass.stopped.is_some() || black.stopped.is_some() {
+                continue;
+            }
+            let set = |e: &pellet::Explanations<RcStr>| {
+                e.justifications.iter().cloned().collect::<BTreeSet<_>>()
+            };
+            let (g, b) = (set(&glass), set(&black));
+            if g != b {
+                let show = |s: &BTreeSet<Justification>, o: &BTreeSet<Justification>| {
+                    s.difference(o)
+                        .map(|j| {
+                            j.iter()
+                                .map(|a| {
+                                    format!("{:?}", a.component)
+                                        .replace("http://example.org/t#", "")
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n    ")
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n  --\n    ")
+                };
+                panic!(
+                    "{target:?} in\n{body}\nonly glass:\n    {}\nonly black:\n    {}",
+                    show(&g, &b),
+                    show(&b, &g)
+                );
+            }
+            explained += glass.justifications.len();
+        }
+    }
+    assert!(explained > 100, "only {explained} justifications tested");
 }

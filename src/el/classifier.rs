@@ -12,11 +12,14 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::concept::ConceptId;
 use super::hierarchy;
-use super::saturation::{saturate, ElError, Saturation};
+use super::saturation::{saturate, saturate_traced, ElError, Saturation};
+use super::trace::Tracer;
 use crate::expressivity::{self, NotEl};
 use crate::kb::abox::{Assertion, Identities};
-use crate::kb::rbox::RoleAxiom;
-use crate::kb::{KnowledgeBase, TOP_OBJECT_PROPERTY};
+use crate::kb::rbox::{RoleAxiom, RoleBox};
+use crate::kb::trace::Trace;
+use crate::kb::{KnowledgeBase, Origins, TOP_OBJECT_PROPERTY};
+use crate::tableau::depset::DepSet;
 use crate::taxonomy::Taxonomy;
 use crate::tbox::{Axiom, Axioms};
 use crate::terms::{IndividualId, RoleExpr, TermId};
@@ -62,15 +65,32 @@ fn check_top_role<A: ForIRI>(kb: &KnowledgeBase<A>) -> Result<(), NotEl> {
 /// assertion `i : C`, `{i} SubClassOf some(r, {j})` for `r(i, j)`, and
 /// `{i} EquivalentClasses {j}` for `SameIndividual`. Every individual gets
 /// a concept, so those with no assertions still have `Top` as a type.
-fn abox_axioms<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Axioms {
+///
+/// With `why` the sets naming each axiom of the result by ontology component are also made, in
+/// order (see [`super::trace`]).
+fn abox_axioms<A: ForIRI>(kb: &mut KnowledgeBase<A>, mut why: Option<&mut Vec<DepSet>>) -> Axioms {
     let mut axioms = kb.tbox.clone();
+    if let Some(why) = why.as_deref_mut() {
+        why.extend(Origins::whys(&kb.origins.tbox, kb.tbox.len()));
+    }
+    let mut note = |set: DepSet| {
+        if let Some(why) = why.as_deref_mut() {
+            why.push(set);
+        }
+    };
     let individuals: Vec<_> = kb.individuals().map(|(i, _)| i).collect();
     for i in individuals {
         let (sub, sup) = (kb.terms.nominal(i), kb.terms.top());
         axioms.add(Axiom::SubClassOf { sub, sup });
+        note(DepSet::empty());
     }
-    for assertion in kb.abox.iter() {
+    for (index, assertion) in kb.abox.iter().enumerate() {
         let terms = &mut kb.terms;
+        // A data role is never EL.
+        if matches!(assertion, Assertion::Different(_) | Assertion::Data { .. }) {
+            continue;
+        }
+        note(Origins::why(&kb.origins.abox, index));
         axioms.add(match *assertion {
             Assertion::Class { individual, class } => Axiom::SubClassOf {
                 sub: terms.nominal(individual),
@@ -84,8 +104,7 @@ fn abox_axioms<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Axioms {
                 }
             }
             Assertion::Same(a, b) => Axiom::EquivalentClasses(terms.nominal(a), terms.nominal(b)),
-            // A data role is never EL.
-            Assertion::Different(_) | Assertion::Data { .. } => continue,
+            Assertion::Different(_) | Assertion::Data { .. } => unreachable!("skipped above"),
         });
     }
     axioms
@@ -136,7 +155,7 @@ pub fn classify<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Result<Classified, ElEr
     let axioms = if kb.individual_count() == 0 {
         Cow::Borrowed(&kb.tbox)
     } else {
-        Cow::Owned(abox_axioms(kb))
+        Cow::Owned(abox_axioms(kb, None))
     };
     let sat = saturate(&mut kb.terms, &axioms, &roles, classes, &kb.control)?;
     let individuals: Vec<_> = kb.individuals().map(|(i, _)| i).collect();
@@ -153,4 +172,89 @@ pub fn classify<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Result<Classified, ElEr
         hierarchy::build(&kb.terms, &sat),
         types,
     ))
+}
+
+/// Refuse what the saturation can miss, which an explanation must not (the tableau then
+/// decides, TASK-238): with transitive roles or role chains it can lose an entailment. Found:
+/// `r1 <= r0`, `r0 <= r1`, `r0 o r0 <= r1` and `A SubClassOf B`, `A = some(r1, C)` do not give
+/// `some(r1, A) SubClassOf A`; and a range on a composed role is not passed on to the other
+/// concepts that stand for the same successor. A classification keeps its answer; an
+/// explanation's "not entailed" has to be exact.
+fn check_complete(roles: &RoleBox) -> Result<(), NotEl> {
+    if roles.has_complex_roles() {
+        return Err(NotEl("transitive roles or role chains".into()));
+    }
+    Ok(())
+}
+
+/// What to find in a saturation, for [`entails`].
+#[derive(Clone, Copy, Debug)]
+pub enum Goal {
+    /// The ontology has no model.
+    Inconsistent,
+    /// `sub SubClassOf sup`, with `sub` and `sup` terms of the knowledge base (`sup` may be
+    /// `Bottom`); an individual's `sub` is its nominal.
+    Subsumed { sub: TermId, sup: TermId },
+}
+
+/// Whether the EL knowledge base `kb` entails `goal` (an inconsistent one entails everything),
+/// and, if `traced`, the ontology axioms behind it (the glass box for EL, TASK-238; the ids
+/// are those of [`Trace`]). `Ok(None)` means it is not entailed. A set is a sufficient one, not
+/// a minimal one. `NotEl` for what the saturation cannot decide (the caller uses the tableau).
+pub fn entails<A: ForIRI>(
+    kb: &mut KnowledgeBase<A>,
+    goal: Goal,
+    traced: bool,
+) -> Result<Option<Trace>, ElError> {
+    let roles = if traced {
+        kb.prepare_roles_traced()
+    } else {
+        kb.prepare_roles()
+    };
+    expressivity::el_expressivity(kb, &roles)?;
+    check_top_role(kb)?;
+    check_complete(&roles)?;
+    if Identities::new(&kb.abox, kb.individual_count()).is_contradictory() {
+        return Err(NotEl("SameIndividual and DifferentIndividuals clash".into()).into());
+    }
+    let classes: Vec<_> = kb.classes().map(|(c, _)| c).collect();
+    let mut why = Vec::new();
+    let axioms = Cow::Owned(abox_axioms(kb, traced.then_some(&mut why)));
+    let sat = if traced {
+        let role_axioms = (0..kb.rbox.len()).fold(DepSet::empty(), |all, i| {
+            all.union(&Origins::why(&kb.origins.rbox, i))
+        });
+        let tracer = Tracer::new(why, role_axioms);
+        saturate_traced(&mut kb.terms, &axioms, &roles, classes, &kb.control, tracer)?
+    } else {
+        saturate(&mut kb.terms, &axioms, &roles, classes, &kb.control)?
+    };
+    let individuals: Vec<_> = kb.individuals().map(|(i, _)| i).collect();
+    // An inconsistent ontology entails anything: the set is that of the inconsistency.
+    let mut unsatisfiable = vec![sat.top];
+    unsatisfiable.extend(individuals.iter().map(|&i| individual_concept(kb, &sat, i)));
+    let found = unsatisfiable.into_iter().find(|&c| sat.is_unsatisfiable(c));
+    let derived = match (found, goal) {
+        (Some(c), _) => Some(sat.why_super(c, sat.bottom)),
+        (None, Goal::Inconsistent) => None,
+        (None, Goal::Subsumed { sub, sup }) => {
+            let concept = |t| {
+                sat.concepts
+                    .find(t)
+                    .expect("the goal's terms are in the TBox")
+            };
+            let (sub, sup) = (concept(sub), concept(sup));
+            if sat.is_unsatisfiable(sub) {
+                Some(sat.why_super(sub, sat.bottom))
+            } else if sat.concepts.has_super_class(sub, sup) {
+                Some(sat.why_super(sub, sup))
+            } else {
+                None
+            }
+        }
+    };
+    Ok(derived.map(|set| Trace {
+        complete: !set.axioms().any(|a| a == DepSet::UNTRACED),
+        axioms: set.axioms().filter(|&a| a != DepSet::UNTRACED).collect(),
+    }))
 }

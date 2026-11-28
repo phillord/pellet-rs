@@ -329,6 +329,15 @@ impl<A: ForIRI> KnowledgeBase<A> {
             .with_data_roles(self.data_roles.union(&self.declared_data_roles))
     }
 
+    /// [`Self::prepare_roles`] that answers the `why_*` queries, each role axiom named by its
+    /// ontology component (see [`Origins`]); built-in axioms are named by nothing.
+    pub fn prepare_roles_traced(&self) -> RoleBox {
+        let axioms = self.built_in_role_axioms();
+        let mut why = Origins::whys(&self.origins.rbox, self.rbox.len());
+        why.resize(axioms.len(), DepSet::empty());
+        self.prepare_roles().with_tracing(&axioms, why)
+    }
+
     /// The asserted role axioms with those Pellet's `RBox` gives the built-in
     /// roles when they occur: `owl:topObjectProperty` is reflexive and above
     /// every role; `owl:bottomObjectProperty` is below every role and has

@@ -12,3 +12,4 @@ pub mod hierarchy;
 pub mod role_chains;
 pub mod role_restrictions;
 pub mod saturation;
+pub mod trace;

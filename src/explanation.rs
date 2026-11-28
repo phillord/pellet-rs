@@ -37,7 +37,10 @@ use horned_owl::model::{
 use horned_owl::ontology::set::SetOntology;
 use horned_owl::visitor::immutable::{Visit, Walk};
 
+use crate::el::classifier::{self as el, Goal};
+use crate::el::saturation::ElError;
 use crate::kb::load::{coverage, load_with, source_order, Coverage};
+use crate::kb::trace::Trace;
 use crate::kb::KnowledgeBase;
 use crate::options::{Interruption, Options};
 use crate::reasoner::Unsupported;
@@ -45,6 +48,9 @@ use crate::terms::TermId;
 
 /// IRI of the class standing for the target in the test ontologies.
 const TARGET: &str = "urn:pellet-rs:explanation#target";
+
+/// IRI of the class standing for the super class of a subsumption in the EL test ontologies.
+const TARGET_SUP: &str = "urn:pellet-rs:explanation#target-sup";
 
 /// A minimal set of axioms with an entailment.
 pub type Justification<A> = BTreeSet<AnnotatedComponent<A>>;
@@ -110,6 +116,19 @@ pub fn explain_all<A: ForIRI, O: Ontology<A>>(
     })
 }
 
+/// The target put as a question for the EL saturation, which has no negation: the classes
+/// standing for the sides of the subsumption are defined by the entailment's expressions.
+struct ElTarget<A: ForIRI> {
+    /// What every test ontology gets besides the subset, in place of `Explainer::extra`.
+    extra: Vec<AnnotatedComponent<A>>,
+    /// The individual whose class is asked, if any.
+    individual: Option<Individual<A>>,
+    /// Whether the super class is `Bottom`, and not the class [`TARGET_SUP`].
+    sup_bottom: bool,
+    /// For `Inconsistent`, which has no subsumption.
+    inconsistent: bool,
+}
+
 struct Explainer<A: ForIRI> {
     /// The ontology's logical axioms, in a fixed order; justifications are lists of indices.
     axioms: Vec<AnnotatedComponent<A>>,
@@ -117,6 +136,8 @@ struct Explainer<A: ForIRI> {
     signatures: Vec<HashSet<IRI<A>>>,
     /// Axioms every test ontology gets besides the subset, defining the target.
     extra: Vec<AnnotatedComponent<A>>,
+    /// How the EL saturation tests the target (TASK-238).
+    el: ElTarget<A>,
     /// The IRIs of the entailment.
     target_signature: HashSet<IRI<A>>,
     /// Whether the target is the satisfiability of the class [`TARGET`].
@@ -141,6 +162,36 @@ impl<A: ForIRI> Explainer<A> {
 
         let build = Build::<A>::new();
         let target = ClassExpression::Class(build.class(TARGET));
+        let target_sup = ClassExpression::Class(build.class(TARGET_SUP));
+        let el = match entailment {
+            Entailment::Inconsistent => ElTarget {
+                extra: vec![],
+                individual: None,
+                sup_bottom: true,
+                inconsistent: true,
+            },
+            Entailment::Unsatisfiable(c) => ElTarget {
+                extra: vec![equivalent(target.clone(), c.clone())],
+                individual: None,
+                sup_bottom: true,
+                inconsistent: false,
+            },
+            Entailment::SubClassOf { sub, sup } => ElTarget {
+                extra: vec![
+                    equivalent(target.clone(), sub.clone()),
+                    equivalent(target_sup, sup.clone()),
+                ],
+                individual: None,
+                sup_bottom: false,
+                inconsistent: false,
+            },
+            Entailment::ClassAssertion { individual, class } => ElTarget {
+                extra: vec![equivalent(target_sup, class.clone())],
+                individual: Some(individual.clone()),
+                sup_bottom: false,
+                inconsistent: false,
+            },
+        };
         let (extra, target_class, target_signature) = match entailment {
             Entailment::Inconsistent => (vec![], false, HashSet::new()),
             Entailment::Unsatisfiable(c) => (
@@ -172,6 +223,7 @@ impl<A: ForIRI> Explainer<A> {
             axioms,
             signatures,
             extra,
+            el,
             target_signature,
             target_class,
             options,
@@ -185,6 +237,11 @@ impl<A: ForIRI> Explainer<A> {
 
     /// Is the target entailed by the axioms at `indices`?
     fn entailed(&self, indices: &[usize]) -> Result<bool, Unsupported> {
+        if self.options.glass_box {
+            if let Some(found) = self.el_trace(indices, false)? {
+                return Ok(found.is_some());
+            }
+        }
         let options = self.test_options()?;
         let test = self.test_ontology(indices);
         let mut kb = load_with(&test, options.operand_order).into_kb(options)?;
@@ -201,11 +258,20 @@ impl<A: ForIRI> Explainer<A> {
 
     /// The test ontology of the axioms at `indices`, with the definition of the target.
     fn test_ontology(&self, indices: &[usize]) -> SetOntology<A> {
+        self.test_ontology_with(indices, &self.extra)
+    }
+
+    /// The test ontology of the axioms at `indices`, with `extra` the definition of the target.
+    fn test_ontology_with(
+        &self,
+        indices: &[usize],
+        extra: &[AnnotatedComponent<A>],
+    ) -> SetOntology<A> {
         let mut test = SetOntology::default();
         for &i in indices {
             test.insert(self.axioms[i].clone());
         }
-        for ac in &self.extra {
+        for ac in extra {
             test.insert(ac.clone());
         }
         test
@@ -229,7 +295,12 @@ impl<A: ForIRI> Explainer<A> {
 
     /// The class standing for the target in `kb`.
     fn target_term(kb: &mut KnowledgeBase<A>) -> TermId {
-        let target_iri = Build::<A>::new().iri(TARGET);
+        Self::class_term(kb, TARGET)
+    }
+
+    /// The class `iri` of the test ontology.
+    fn class_term(kb: &mut KnowledgeBase<A>, iri: &str) -> TermId {
+        let target_iri = Build::<A>::new().iri(iri);
         let target = kb
             .classes()
             .find(|(_, iri)| **iri == target_iri)
@@ -259,9 +330,14 @@ impl<A: ForIRI> Explainer<A> {
         let Some(trace) = trace.filter(|t| t.complete) else {
             return Ok(None);
         };
-        // The ids are positions in the sorted test ontology; those of the target's own
-        // definition are not axioms of the ontology.
-        let order = source_order(&test);
+        Ok(Some(self.named_axioms(&test, pool, &trace)))
+    }
+
+    /// The axioms among `pool` that the trace of a run over `test` names. The ids are positions
+    /// in the sorted test ontology; those of the target's own definition are not axioms of the
+    /// ontology.
+    fn named_axioms(&self, test: &SetOntology<A>, pool: &[usize], trace: &Trace) -> Vec<usize> {
+        let order = source_order(test);
         let by_axiom: HashMap<&AnnotatedComponent<A>, usize> =
             pool.iter().map(|&i| (&self.axioms[i], i)).collect();
         let mut found: Vec<usize> = trace
@@ -270,20 +346,66 @@ impl<A: ForIRI> Explainer<A> {
             .filter_map(|&id| by_axiom.get(order[id as usize]).copied())
             .collect();
         found.sort_unstable();
-        Ok(Some(found))
+        found
+    }
+
+    /// Ask the EL saturation whether the axioms at `pool` entail the target, and if `traced`
+    /// which of them it used (a sufficient set). `Ok(None)` if the saturation cannot say (not
+    /// EL, or a trace it cannot complete), and the tableau must; otherwise `Some(None)` is "not
+    /// entailed" and `Some(Some(set))` the set (empty when not traced).
+    fn el_trace(
+        &self,
+        pool: &[usize],
+        traced: bool,
+    ) -> Result<Option<Option<Vec<usize>>>, Unsupported> {
+        let target = &self.el;
+        let options = self.test_options()?;
+        let test = self.test_ontology_with(pool, &target.extra);
+        let mut kb = load_with(&test, options.operand_order).into_kb(options)?;
+        kb.control().check()?;
+        let goal = if target.inconsistent {
+            Goal::Inconsistent
+        } else {
+            let sub = match &target.individual {
+                Some(individual) => {
+                    let id = kb.individual(individual);
+                    kb.terms.nominal(id)
+                }
+                None => Self::target_term(&mut kb),
+            };
+            let sup = if target.sup_bottom {
+                kb.terms.bottom()
+            } else {
+                Self::class_term(&mut kb, TARGET_SUP)
+            };
+            Goal::Subsumed { sub, sup }
+        };
+        match el::entails(&mut kb, goal, traced) {
+            Ok(None) => Ok(Some(None)),
+            Ok(Some(_)) if !traced => Ok(Some(Some(Vec::new()))),
+            Ok(Some(trace)) if trace.complete => {
+                Ok(Some(Some(self.named_axioms(&test, pool, &trace))))
+            }
+            Ok(Some(_)) | Err(ElError::NotEl(_)) => Ok(None),
+            Err(ElError::Interrupted(why)) => Err(why.into()),
+        }
     }
 
     /// One justification within `pool`, or `None` if `pool` does not entail the target.
     fn justification(&self, pool: &[usize]) -> Result<Option<Vec<usize>>, Unsupported> {
         if self.options.glass_box {
-            if let Some(found) = self.traced(pool)? {
-                // The trace is a sufficient set (checked, as it is one test on a small set), so
-                // shrinking it is all that is left. Anything else goes to the black box.
+            // EL: the saturation names the axioms (and so also decides whether it is entailed).
+            // Otherwise the tracing tableau does.
+            let found = match self.el_trace(pool, true)? {
+                Some(None) => return Ok(None),
+                Some(Some(found)) => Some(found),
+                None => self.traced(pool)?,
+            };
+            // The trace is a sufficient set (checked, as it is one test on a small set), so
+            // shrinking it is all that is left. Anything else goes to the black box.
+            if let Some(found) = found {
                 if self.entailed(&found)? {
-                    let mut justification = Vec::new();
-                    self.contract(&mut Vec::new(), false, &found, &mut justification)?;
-                    justification.sort_unstable();
-                    return Ok(Some(justification));
+                    return self.shrink(&found).map(Some);
                 }
             }
         }
@@ -291,10 +413,15 @@ impl<A: ForIRI> Explainer<A> {
             return Ok(None);
         }
         let expanded = self.expand(pool)?;
+        self.shrink(&expanded).map(Some)
+    }
+
+    /// A justification within `entailing`, a set that entails the target.
+    fn shrink(&self, entailing: &[usize]) -> Result<Vec<usize>, Unsupported> {
         let mut justification = Vec::new();
-        self.contract(&mut Vec::new(), false, &expanded, &mut justification)?;
+        self.contract(&mut Vec::new(), false, entailing, &mut justification)?;
         justification.sort_unstable();
-        Ok(Some(justification))
+        Ok(justification)
     }
 
     /// A subset of `pool` that entails the target, grown from the axioms that mention the
