@@ -74,3 +74,4 @@ correctness gap), *implementation* (same answers, different mechanism).
 When a task finds a case where pellet-rs and Pellet disagree and we keep our answer: add the repro
 under `gold-standard/`, pin it in a test, write the argument in `architecture.md`, and add a row to
 the table above. If you cannot argue that Pellet is wrong, treat it as a bug.
+| Concept cache, unsatisfiable at restore | We do not cache a clash node's concept as unsatisfiable when the node's parent has a universal or maximum restriction (the clash may be the parent's); Pellet caches it, and can call a satisfiable class unsatisfiable. | Pellet defect (order-dependent) | `sat-repros/cache-unsat-parent-universal.ofn` | arch. 14 (TASK-215) |

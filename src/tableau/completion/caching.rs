@@ -159,11 +159,28 @@ impl Completion<'_> {
         }
     }
 
+    /// Whether the clash at `n` can be blamed on the concept `n` was expanded with. It cannot if
+    /// the parent has universal or number restrictions: a universal adds its filler to `n`, and a
+    /// maximum can merge a sibling into `n`, after the concept was looked up and remembered, and
+    /// the clash can be theirs (`gold-standard/sat-repros/cache-unsat-parent-universal.ofn`).
+    /// Ask before the restore, which takes the labels back.
+    pub(crate) fn clash_is_of_own_concept(&self, n: NodeId) -> bool {
+        self.graph.node(n).parent().is_none_or(|p| {
+            let label = self.graph.node(p).label();
+            label.bucket(Bucket::All).is_empty() && label.bucket(Bucket::Max).is_empty()
+        })
+    }
+
     /// The graph was restored: forget the concepts of the nodes it removed, and cache as
-    /// unsatisfiable the one of the node where the clash was found if that was removed
-    /// (Pellet `restore`). `clash_node` is where the clash was; the nodes from `kept` on are
-    /// gone.
-    pub(crate) fn forget_cached_nodes(&mut self, clash_node: Option<NodeId>, kept: usize) {
+    /// unsatisfiable the one of the node where the clash was found if that was removed and the
+    /// clash was its own (Pellet `restore`). `clash_node` is where the clash was; the nodes from
+    /// `kept` on are gone.
+    pub(crate) fn forget_cached_nodes(
+        &mut self,
+        clash_node: Option<NodeId>,
+        own_clash: bool,
+        kept: usize,
+    ) {
         let Some(caching) = self.caching.as_mut() else {
             return;
         };
@@ -175,7 +192,8 @@ impl Completion<'_> {
         // the cache would call the concept unsatisfiable (random `alc` ontology 228 of seed 14).
         let unsatisfiable = clash_node
             .filter(|n| {
-                n.0 as usize >= kept
+                own_clash
+                    && n.0 as usize >= kept
                     && matches!(caching.safety, Safety::Always)
                     && !self.roles.has_lazy_domains()
             })

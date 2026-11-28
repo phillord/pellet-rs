@@ -21,6 +21,11 @@ fn consistent(file: &str) -> bool {
 }
 
 fn load_kb(file: &str) -> pellet::kb::KnowledgeBase<RcStr> {
+    load_kb_lazy_from(file, 1)
+}
+
+/// `file` with domains that wait for their filler from `lazy_domains_min` of them on.
+fn load_kb_lazy_from(file: &str, lazy_domains_min: usize) -> pellet::kb::KnowledgeBase<RcStr> {
     let path = format!(
         "{}/gold-standard/sat-repros/{file}",
         env!("CARGO_MANIFEST_DIR")
@@ -33,13 +38,16 @@ fn load_kb(file: &str) -> pellet::kb::KnowledgeBase<RcStr> {
     let mut kb = loaded.kb;
     // Domains that wait for their filler whenever there are any (TASK-188), so that the
     // repros of the lazy domains test them.
-    kb.lazy_domains_min = 1;
+    kb.lazy_domains_min = lazy_domains_min;
     kb
 }
 
 /// The names (after `#`) of the unsatisfiable classes of `file`, sorted.
 fn unsat_classes(file: &str) -> Vec<String> {
-    let mut kb = load_kb(file);
+    unsat_classes_of(load_kb(file))
+}
+
+fn unsat_classes_of(mut kb: pellet::kb::KnowledgeBase<RcStr>) -> Vec<String> {
     let classes: Vec<_> = kb
         .classes()
         .map(|(id, iri)| (id, iri.to_string()))
@@ -542,4 +550,16 @@ fn lazy_domain_does_not_cache_a_clash_of_the_neighbours() {
         unsat_classes("lazy-domain-unsat-cache.ofn"),
         Vec::<String>::new()
     );
+}
+
+/// TASK-215 (card-116 of the lazy domains cross-check). The cache called C3 unsatisfiable after a
+/// clash at a node expanded as `C3` alone, where the clash was the parent's `all(r1, not(C3))`
+/// (from `C2`) reaching the node after the lookup. Pellet and HermiT say every class is
+/// satisfiable. Both with domains that wait for their filler (which never used that rule) and
+/// without (the usual path below 100 domains).
+#[test]
+fn cache_does_not_blame_a_concept_for_its_parents_universal() {
+    let file = "cache-unsat-parent-universal.ofn";
+    assert!(unsat_classes_of(load_kb_lazy_from(file, 1)).is_empty());
+    assert!(unsat_classes_of(load_kb_lazy_from(file, usize::MAX)).is_empty());
 }
