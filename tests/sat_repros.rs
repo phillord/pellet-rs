@@ -586,3 +586,18 @@ fn counting_through_a_nominal_over_inverse_roles_is_exact() {
     assert!(consistent("count-multiplication-2-2-4.ofn"));
     assert!(consistent("count-multiplication-2-3-6.ofn"));
 }
+
+/// TASK-203 (`chaindr` of random_alc.py, chaindr-171 and -296; HermiT agrees with the tableau,
+/// Pellet answers otherwise). 171: Pellet finds `C3` unsatisfiable, a chain `r2 o r0 <= r2` with
+/// the reflexive `r0` and a domain and range on `r2` and its inverse. 296: Pellet finds the
+/// ontology inconsistent, a chain into `r2` with the reflexive `r0 <= r1` and a range on `r1-`;
+/// only `C1` is unsatisfiable.
+#[test]
+fn chain_implied_domains_and_ranges_with_reflexive_subroles() {
+    assert!(unsat_classes("chain-random-reflexive-range.ofn").is_empty());
+    assert!(consistent("chain-reflexive-subrole-inverse-range.ofn"));
+    assert_eq!(
+        unsat_classes("chain-reflexive-subrole-inverse-range.ofn"),
+        ["C1"]
+    );
+}

@@ -16,6 +16,8 @@ is `shi` and `card` together, with the number restrictions over the plain roles 
 (simple roles), files card-NNN and shiq-NNN. With `func` (TASK-126) the `card` mode also has
 FunctionalObjectProperty and InverseFunctionalObjectProperty axioms (and, being inverse-functional,
 already has inverse roles); `shiqf` is `shiq` with them; `gci` (TASK-188) is `func` (no inverse roles) and `gcii` is `shi` (no number restrictions), with half the axioms absorbable domain GCIs `some(r, Ci) SubClassOf D` and their surroundings (the lazy domains are off with inverse roles and number restrictions together); files func-NNN and shiqf-NNN.
+With `chaindr` (TASK-203) `sroiq` also gets about a third of its axioms as chains into r2 and domains or ranges
+of r2, its inverse, r0 and r1: the axioms of src/kb/chain_implied.rs; files chaindr-NNN.
 With `sroiq` (TASK-20) the roles r0 and r1 are simple and r2 is the complex one: restrictions
 use all three, inverted or not; ObjectHasSelf, ReflexiveObjectProperty, IrreflexiveObjectProperty,
 AsymmetricObjectProperty, SymmetricObjectProperty, DisjointObjectProperties (r0, r1 only, which
@@ -59,7 +61,7 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "forced", "merge", "gci", "gcii"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "forced", "merge", "gci", "gcii", "chaindr"), mode
 merge = mode == "merge"
 nom = mode in ("shoiq", "merge")
 shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "forced", "merge", "gcii")
@@ -69,7 +71,8 @@ data = mode in ("data", "dataf")
 floats = mode == "dataf"
 card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "forced", "merge", "gci")
 func = mode in ("func", "shiqf", "shoiq", "data", "dataf", "forced", "merge", "gci")
-sroiq = mode == "sroiq"
+sroiq = mode in ("sroiq", "chaindr")
+chaindr = mode == "chaindr"
 nroles = 3 if sroiq or forced else 2
 os.makedirs(out, exist_ok=True)
 
@@ -286,6 +289,15 @@ for n in range(count):
     axioms = []
     for _ in range(rng.randrange(2, max_axioms)):
         k = rng.randrange(15 if shi else 12)
+        if chaindr and rng.randrange(3) == 0:
+            # TASK-203: a chain into r2 and a domain or range on r2 (or its inverse, or a sub-role
+            # that has one), the axioms of chain_implied.rs.
+            if rng.randrange(2):
+                axioms.append(chain_axiom())
+            else:
+                s = rng.choice([":r2", ":r2", "ObjectInverseOf(:r2)", ":r0", ":r1"])
+                axioms.append("ObjectProperty%s(%s %s)" % (rng.choice(["Domain", "Range"]), s, cls(1)))
+            continue
         if sroiq and rng.randrange(3) == 0:
             axioms.append(sroiq_axiom())
             continue
