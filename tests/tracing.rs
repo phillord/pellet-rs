@@ -11,7 +11,7 @@
 //!   is missing. It is not minimality (the set is the first justification found).
 //!
 //! A trace that is not `complete` (an untraced path took part) is counted but not checked.
-//! `TRACING_RANDOM=n` runs `n` ontologies per mode instead of the default (500; 15000 per mode passes, TASK-195/198; with `TRACING_LIST` the skipped ontologies are printed, the two shoiq ones of TASK-195 were one requeue loop, fixed in TASK-210).
+//! `TRACING_RANDOM=n` runs `n` ontologies per mode instead of the default (500; 15000 per mode passes, TASK-195/198; with `TRACING_LIST` the skipped ontologies (too slow, or declined by the tableau, with the reason) are printed, the two shoiq ones of TASK-195 were one requeue loop, fixed in TASK-210).
 
 use std::collections::BTreeSet;
 
@@ -302,9 +302,15 @@ fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(
     let ct: Vec<_> = names.iter().map(|n| class_term(&mut cached, n)).collect();
     stats.ontologies += 1;
     // The tableau declines some ontologies (an irregular chain, say): not a subject here.
-    let Ok(consistent) = plain.is_consistent() else {
-        stats.skipped += 1;
-        return Ok(());
+    let consistent = match plain.is_consistent() {
+        Ok(consistent) => consistent,
+        Err(declined) => {
+            stats.skipped += 1;
+            if std::env::var_os("TRACING_LIST").is_some() {
+                eprintln!("DECLINED ({declined:?})\n{text}");
+            }
+            return Ok(());
+        }
     };
     let mut check = |trace: Option<Trace>,
                      what: &str,

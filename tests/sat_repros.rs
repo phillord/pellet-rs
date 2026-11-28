@@ -819,3 +819,102 @@ fn a_negative_existential_over_top_turns_the_caches_off() {
         .collect();
     assert_eq!(unsat, ["C0"]);
 }
+
+/// TASK-241. A child made for `some(inv(r), C)` is stored as an edge from the child over `r`, so
+/// `r_successors_or_self_with_type` (what blocking counts as witnesses of the blocker's
+/// existentials and minimums) missed it, no node was ever blocked and the tree grew for ever
+/// (random shiq ontology of the TASK-210 tracing run at 15000). HermiT answers at once: `A3` is
+/// the only unsatisfiable class; Pellet overflows its stack.
+#[test]
+fn a_child_over_an_inverse_role_witnesses_the_blockers_existential() {
+    let file = "blocking-inverse-child-witness.ofn";
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send((consistent(file), unsat_classes(file)));
+    });
+    let answer = rx.recv_timeout(std::time::Duration::from_secs(20));
+    assert_eq!(answer, Ok((true, vec!["A3".to_string()])));
+}
+
+/// TASK-241. Random cross-check against Pellet after TASK-210 (`sat_crosscheck.sh` with `shoiq`,
+/// `shiq`, `sroiq`, `merge`, `forced`): ontologies where Pellet is wrong and HermiT agrees with
+/// pellet-rs, reduced by hand. A number restriction over a nominal class with fewer members than
+/// the number (`=3 r1.{i0}`) is unsatisfiable, and an individual with it is inconsistent; Pellet
+/// calls the classes satisfiable and the ontology consistent.
+#[test]
+fn where_pellet_is_wrong_exact_cardinality_over_nominals() {
+    assert_eq!(unsat_classes("pellet-exact-card-nominal-203.ofn"), ["C2"]);
+    assert_eq!(unsat_classes("pellet-exact-card-nominal-248.ofn"), ["C1"]);
+    assert_eq!(unsat_classes("pellet-exact-card-nominal-049.ofn"), ["C2"]);
+    assert!(!consistent("pellet-exact-card-nominal-036.ofn"));
+}
+
+/// TASK-241. As above, for `self(r)` with a reflexive role (the family of TASK-239): Pellet calls
+/// `self(r1)` inconsistent when `r1` is reflexive, or loses a satisfiable class; and calls `C2`
+/// unsatisfiable where it is not (a symmetric role and a number restriction over it).
+#[test]
+fn where_pellet_is_wrong_reflexive_self_and_max_card() {
+    assert!(consistent("pellet-reflexive-self-subclass-209.ofn"));
+    assert!(consistent("pellet-reflexive-self-all-046.ofn"));
+    assert_eq!(
+        unsat_classes("pellet-reflexive-self-all-inverse-236.ofn"),
+        ["C1"]
+    );
+    assert_eq!(unsat_classes("pellet-reflexive-self-union-173.ofn"), ["C2"]);
+    assert!(unsat_classes("pellet-self-sub-role-forced-202.ofn").is_empty());
+    assert!(unsat_classes("pellet-max-card-symmetric-unsat-shiq-214.ofn").is_empty());
+}
+
+/// TASK-241, open. After other classes were asked about, the unsatisfiability test of `C4`
+/// does not end (it does on a fresh KB, and Pellet and HermiT answer): the order of the
+/// disjuncts depends on the earlier queries, and some order never gets a node blocked
+/// (`exactly(3, inv(r0))` over a symmetric role). Remove the `ignore` when it is fixed.
+#[test]
+#[ignore = "open bug: non-termination after earlier queries (slow-shiq-053-after-other-classes.ofn)"]
+fn an_exact_cardinality_over_a_symmetric_role_ends_after_other_classes() {
+    let file = "slow-shiq-053-after-other-classes.ofn";
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(unsat_classes(file));
+    });
+    assert_eq!(
+        rx.recv_timeout(std::time::Duration::from_secs(20)),
+        Ok(Vec::<String>::new())
+    );
+}
+
+/// TASK-241, open. Reflexive `r1` with `r0` and `r2` both its inverse and a maximum and an exact
+/// number restriction (valid OWL 2 DL): the tree grows for ever, three unblocked nodes a level.
+/// HermiT: consistent, nothing unsatisfiable. Pellet throws a ConcurrentModificationException.
+#[test]
+#[ignore = "open bug: non-termination (slow-reflexive-inverse-max-exact.ofn)"]
+fn a_reflexive_role_with_an_inverse_max_and_exact_cardinality_ends() {
+    let file = "slow-reflexive-inverse-max-exact.ofn";
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send((consistent(file), unsat_classes(file)));
+    });
+    assert_eq!(
+        rx.recv_timeout(std::time::Duration::from_secs(20)),
+        Ok((true, Vec::<String>::new()))
+    );
+}
+
+/// TASK-241 (`classify_crosscheck.sh`, random `sroiq` and `forced`; HermiT agrees with pellet-rs
+/// on both). With `r1` reflexive, `some(r1, C3)` holds at every `C3`, so `C3 <= C1`, which
+/// Pellet's classification misses; and `self(r1)` with reflexive functional `r1` has a model,
+/// which Pellet calls inconsistent.
+#[test]
+fn where_pellet_is_wrong_in_classification_with_reflexive_roles() {
+    let mut kb = load_kb("pellet-reflexive-some-subsumption-013.ofn");
+    let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, n: &str| {
+        let iri = horned_owl::model::Build::<RcStr>::new().iri(format!("http://example.org/t#{n}"));
+        let id = kb.class(&iri);
+        kb.terms.class(id)
+    };
+    let (c3, c1) = (class(&mut kb, "C3"), class(&mut kb, "C1"));
+    assert!(kb.is_subclass_of(c3, c1).unwrap());
+    assert!(consistent(
+        "pellet-reflexive-self-functional-forced-003.ofn"
+    ));
+}

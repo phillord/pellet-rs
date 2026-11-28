@@ -1090,10 +1090,12 @@ impl Graph {
     }
 
     /// The distinct `role`-successors of `n` that have `c`, as [`Graph::r_successors_with_type`],
-    /// plus `n` itself when it has `c` and a self edge over a role below the inverse of `role`
-    /// (a reflexive role gives every node one, as an out-edge of the other direction only). A
-    /// self edge is the one neighbour that is no ancestor and so survives a copy of the node,
-    /// which is why blocking counts it (TASK-171).
+    /// plus the nodes that have `c` and an edge to `n` over a role below the inverse of `role`,
+    /// except `n`'s parent. Those are neighbours over `role` that a copy of `n` (a blocked
+    /// node) has too: `n` itself (a reflexive role gives every node a self edge, TASK-171) and
+    /// a child `n` made for `some(role, C)` when `role` is an inverse, which is stored as an
+    /// edge from the child over the named role. The parent is left out: a copy of `n` has a
+    /// parent of its own, which blocking asks about separately.
     pub fn r_successors_or_self_with_type(
         &self,
         roles: &impl RoleHierarchy,
@@ -1102,14 +1104,12 @@ impl Graph {
         c: TermId,
     ) -> Vec<NodeId> {
         let mut found = self.r_successors_with_type(roles, n, role, c);
-        let inverse = role.inverse();
-        if !found.contains(&n)
-            && self.node(n).has_type(c)
-            && self
-                .r_successor_edges(roles, n, inverse)
-                .any(|e| self.edge(e).to == n)
-        {
-            found.push(n);
+        let parent = self.node(n).parent();
+        for e in self.r_predecessor_edges(roles, n, role.inverse()) {
+            let y = self.edge(e).from;
+            if Some(y) != parent && self.node(y).has_type(c) && !found.contains(&y) {
+                found.push(y);
+            }
         }
         found
     }
