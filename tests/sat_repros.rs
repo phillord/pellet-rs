@@ -564,6 +564,23 @@ fn cache_does_not_blame_a_concept_for_its_parents_universal() {
     assert!(unsat_classes_of(load_kb_lazy_from(file, usize::MAX)).is_empty());
 }
 
+/// TASK-211 (random `alc` ontology 13131 at 15000). The TBox has no model, so every class is
+/// unsatisfiable and every subsumption holds (HermiT; Pellet refuses to answer an inconsistent
+/// ontology). After `is_satisfiable(A0)` the cache held `A0` as `Top` (its negation failed in the
+/// search for a model of `Top`) and `is_subclass_of(A0, A2)` answered false.
+#[test]
+fn subsumption_holds_in_a_tbox_without_a_model_after_a_satisfiability_test() {
+    let mut kb = load_kb("cache-subsumption-no-model-alc.ofn");
+    let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, n: &str| {
+        let iri = horned_owl::model::Build::<RcStr>::new().iri(format!("http://example.org/t#{n}"));
+        let id = kb.class(&iri);
+        kb.terms.class(id)
+    };
+    let (a0, a2) = (class(&mut kb, "A0"), class(&mut kb, "A2"));
+    assert!(!kb.is_satisfiable(a0).unwrap());
+    assert!(kb.is_subclass_of(a0, a2).unwrap());
+}
+
 /// TASK-226 (WebOnt-description-logic-909/-910 in small form; HermiT: inconsistent, Pellet says
 /// consistent). A blockable node must not be blocked by one that has an edge to a nominal the
 /// blocked node has not made yet: the blocked node stands for a copy of its blocker, edges to

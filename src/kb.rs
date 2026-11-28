@@ -714,6 +714,11 @@ impl<A: ForIRI> KnowledgeBase<A> {
         if sub == sup {
             return Ok(true);
         }
+        // A TBox without a model: the cache has taken whole concepts for `Top`, so it must not
+        // answer (Pellet's `isSubClassOf` starts with `ensureConsistency`; here everything holds).
+        if self.tbox_has_no_model()? {
+            return Ok(true);
+        }
         if let Some(known) = self.known_subclass_of(sub, sup) {
             return Ok(known);
         }
