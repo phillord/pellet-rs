@@ -20,7 +20,7 @@
 //!   individuals) is ported, so the caches are not used when the ontology has a nominal. Pellet's `CacheSafetyAlwaysSafe` and `Never` are `Safety::Always` and `Never`.
 
 use rustc_hash::FxHashMap as HashMap;
-use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::{Graph, NodeId};
@@ -207,10 +207,12 @@ impl CachedNode {
     }
 }
 
-/// A cache entry and when it was last used.
+/// A cache entry and when it was last used. The time is an atomic so that a lookup takes `&self`
+/// (and so hands out a reference to the node, with no reference count to take) and the cache
+/// stays `Sync`; relaxed, as one thread uses a cache at a time.
 struct Entry {
-    node: Rc<CachedNode>,
-    used: u64,
+    node: CachedNode,
+    used: AtomicU64,
 }
 
 /// The concept cache of one knowledge base state (Pellet `ConceptCacheLRU`).
@@ -218,7 +220,7 @@ pub struct ConceptCache {
     primitive: HashMap<Key, Entry>,
     other: HashMap<Key, Entry>,
     max_size: usize,
-    clock: u64,
+    clock: AtomicU64,
 }
 
 impl std::fmt::Debug for ConceptCache {
@@ -256,7 +258,7 @@ impl ConceptCache {
             primitive: HashMap::default(),
             other: HashMap::default(),
             max_size,
-            clock: 0,
+            clock: AtomicU64::new(0),
         }
     }
 
@@ -269,20 +271,17 @@ impl ConceptCache {
     }
 
     /// The cached node of `key`, counted as used.
-    pub fn get(&mut self, key: &[TermId]) -> Option<Rc<CachedNode>> {
-        self.clock += 1;
-        let clock = self.clock;
-        let entry = match self.primitive.get_mut(key) {
-            Some(e) => e,
-            None => self.other.get_mut(key)?,
-        };
-        entry.used = clock;
-        Some(Rc::clone(&entry.node))
+    pub fn get(&self, key: &[TermId]) -> Option<&CachedNode> {
+        let clock = self.clock.load(Ordering::Relaxed) + 1;
+        self.clock.store(clock, Ordering::Relaxed);
+        let entry = self.primitive.get(key).or_else(|| self.other.get(key))?;
+        entry.used.store(clock, Ordering::Relaxed);
+        Some(&entry.node)
     }
 
     /// The cached node of the concept `c`, counted as used; looks up without making a [`Key`]
     /// unless `c` is a conjunction.
-    pub fn get_concept(&mut self, terms: &Terms, c: TermId) -> Option<Rc<CachedNode>> {
+    pub fn get_concept(&self, terms: &Terms, c: TermId) -> Option<&CachedNode> {
         match terms.get(c) {
             Term::And(_) => self.get(&key_of(terms, c)),
             _ => self.get(&[c]),
@@ -290,16 +289,17 @@ impl ConceptCache {
     }
 
     /// Whether `key` is satisfiable, if known (Pellet `getSat`).
-    pub fn get_sat(&mut self, key: &[TermId]) -> Option<bool> {
+    pub fn get_sat(&self, key: &[TermId]) -> Option<bool> {
         self.get(key).map(|n| !n.is_bottom())
     }
 
     /// Cache `node` for `key`, replacing what was there.
     pub fn put(&mut self, terms: &Terms, key: Key, node: CachedNode) {
-        self.clock += 1;
+        let clock = self.clock.load(Ordering::Relaxed) + 1;
+        self.clock.store(clock, Ordering::Relaxed);
         let entry = Entry {
-            node: Rc::new(node),
-            used: self.clock,
+            node,
+            used: AtomicU64::new(clock),
         };
         if is_primitive_or_negated(terms, &key) {
             self.primitive.insert(key, entry);
@@ -313,10 +313,15 @@ impl ConceptCache {
 
     /// Drop the least recently used tenth of the entries that are not named classes.
     fn evict(&mut self) {
-        let mut used: Vec<u64> = self.other.values().map(|e| e.used).collect();
+        let mut used: Vec<u64> = self
+            .other
+            .values()
+            .map(|e| e.used.load(Ordering::Relaxed))
+            .collect();
         used.sort_unstable();
         let cut = used[(used.len() / 10).max(1) - 1];
-        self.other.retain(|_, e| e.used > cut);
+        self.other
+            .retain(|_, e| e.used.load(Ordering::Relaxed) > cut);
     }
 
     /// Record that `key` is (un)satisfiable without a model (Pellet `putSat`). An unsatisfiable

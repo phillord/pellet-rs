@@ -210,7 +210,7 @@ fn functionality_clash(roles: &RoleBox, root: &Model, other: &Model) -> bool {
 /// `Pellet ABox.isType(CachedNode, c)`: whether a cached node is known to be (or not to be) of
 /// type `c`, with `not_c` its complement.
 fn is_type(
-    cache: &mut ConceptCache,
+    cache: &ConceptCache,
     env: Env<'_>,
     node: &CachedNode,
     c: TermId,
@@ -228,12 +228,12 @@ fn is_type(
     let mut known = Bool::Unknown;
     if let Some(cached) = not_c.and_then(|n| cache.get_concept(env.terms, n)) {
         if cached.is_complete() {
-            known = not(is_mergable(env, node, &cached));
+            known = not(is_mergable(env, node, cached));
         }
     }
     if known == Bool::Unknown {
         if let Some(cached) = cache.get_concept(env.terms, c) {
-            known = check_nominal_edges(env, node, &cached);
+            known = check_nominal_edges(env, node, cached);
         }
     }
     known
@@ -242,14 +242,14 @@ fn is_type(
 /// Is `c1` known to be (not) a subclass of `c2`, from the cached models alone (Pellet
 /// `ABox.isKnownSubClassOf`)? `not_c2` is the complement of `c2`.
 pub fn is_known_subclass_of(
-    cache: &mut ConceptCache,
+    cache: &ConceptCache,
     env: Env<'_>,
     c1: TermId,
     c2: TermId,
     not_c2: Option<TermId>,
 ) -> Bool {
     match cache.get_concept(env.terms, c1) {
-        Some(node) => is_type(cache, env, &node, c2, not_c2),
+        Some(node) => is_type(cache, env, node, c2, not_c2),
         None => Bool::Unknown,
     }
 }

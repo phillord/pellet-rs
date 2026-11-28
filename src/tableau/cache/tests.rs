@@ -228,7 +228,7 @@ fn a_cached_model_without_a_primitive_name_is_not_of_that_type() {
     // nothing cached for the first class: nothing known
     let c = f.terms.class(ClassId(2));
     assert_eq!(
-        is_known_subclass_of(&mut cache, f.env(), c, a, None),
+        is_known_subclass_of(&cache, f.env(), c, a, None),
         Bool::Unknown
     );
 }

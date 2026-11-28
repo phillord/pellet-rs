@@ -339,13 +339,11 @@ fn contradictory_individuals_are_inconsistent() {
 /// Compile-time check (TASK-184): the result and option types a user holds can move between
 /// and be shared across threads, for the thread-safe IRI backing `ArcStr`.
 ///
-/// Deliberately absent, because they are neither `Send` nor `Sync` today: `KnowledgeBase` and
-/// `PelletReasoner` (the saturation cache holds `Rc<CachedNode>`). `Control` is `Send` only
-/// (`Cell` deadline and progress; it is made per run inside the engine).
+/// `KnowledgeBase` and `PelletReasoner` are included since TASK-193 (the saturation cache holds
+/// `Arc<CachedNode>`, and `Control` keeps its clock and counters in atomics).
 #[test]
 fn public_types_are_send_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
-    fn assert_send<T: Send>() {}
     assert_send_sync::<GoldStandardAdapter>();
     assert_send_sync::<pellet::reasoner::Classification>();
     assert_send_sync::<pellet::reasoner::NullReasoner>();
@@ -353,7 +351,9 @@ fn public_types_are_send_sync() {
     assert_send_sync::<pellet::Interrupt>();
     assert_send_sync::<pellet::Interruption>();
     assert_send_sync::<pellet::Progress>();
-    assert_send::<pellet::options::Control>();
+    assert_send_sync::<pellet::options::Control>();
+    assert_send_sync::<pellet::kb::KnowledgeBase<ArcStr>>();
+    assert_send_sync::<pellet::PelletReasoner<ArcStr>>();
     assert_send_sync::<pellet::Unsupported>();
     assert_send_sync::<pellet::taxonomy::Taxonomy<String>>();
     assert_send_sync::<pellet::PropertyTaxonomy<ArcStr>>();

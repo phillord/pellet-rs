@@ -7,7 +7,6 @@
 //! model of the node is checked against the edge to the parent first.
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
 
 use crate::expressivity::Expressivity;
 use crate::kb::rbox::RoleBox;
@@ -52,7 +51,7 @@ impl Safety {
     /// (Pellet `isSafe(c, ind)`).
     pub fn is_safe(
         &self,
-        cache: &mut ConceptCache,
+        cache: &ConceptCache,
         terms: &Terms,
         roles: &RoleBox,
         graph: &Graph,
@@ -87,7 +86,7 @@ impl Dynamic {
 
     fn is_safe(
         &self,
-        cache: &mut ConceptCache,
+        cache: &ConceptCache,
         terms: &Terms,
         roles: &RoleBox,
         graph: &Graph,
@@ -106,7 +105,7 @@ impl Dynamic {
         }
         if self.interacts_with_inverses(roles, role) {
             for node in nodes {
-                match &*node {
+                match node {
                     CachedNode::Bottom => return true,
                     CachedNode::Model(m) => {
                         if !model_is_safe(terms, roles, graph, parent, role.inverse(), m) {
@@ -193,7 +192,7 @@ fn parent_is_safe(
 
 /// `getCachedNodes`: the cached node of the concept, or those of its conjuncts when each has
 /// one (just the bottom node if one conjunct is unsatisfiable); none if some are unknown.
-fn cached_nodes(cache: &mut ConceptCache, key: &[TermId]) -> Vec<Rc<CachedNode>> {
+fn cached_nodes<'a>(cache: &'a ConceptCache, key: &[TermId]) -> Vec<&'a CachedNode> {
     if let Some(node) = cache.get(key) {
         return vec![node];
     }

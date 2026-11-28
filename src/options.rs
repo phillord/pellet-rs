@@ -13,10 +13,9 @@
 //! A run that is stopped ends with an [`Unsupported`](crate::Unsupported) whose
 //! [`interruption`](crate::Unsupported::interruption) says why; nothing partial is returned.
 
-use std::cell::Cell;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 /// What the reasoner may use, and when it must stop (Pellet's `PelletOptions`, the ones ported
@@ -144,13 +143,75 @@ pub trait ProgressMonitor: Send + Sync {
 /// How often, in expansions, the monitor hears of progress.
 const REPORT_EVERY: u64 = 256;
 
-/// The [`Options`] of the run in progress and its clock and counters, owned by the knowledge
-/// base. Counters are `Cell`s so the tableau can share it read-only.
+/// The origin of [`Control`] deadlines, which are kept as nanoseconds since it so that they fit
+/// an atomic.
+fn epoch() -> Instant {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
+
+/// No deadline.
+const NO_DEADLINE: u64 = u64::MAX;
+
+/// The counters of [`Progress`] as atomics (relaxed: the run is on one thread, and the others
+/// only read), so that [`Control`] is `Sync`.
 #[derive(Debug, Default)]
+struct Counters {
+    tests: AtomicU64,
+    expansions: AtomicU64,
+    backtracks: AtomicU64,
+    classes_done: AtomicU64,
+    classes_total: AtomicU64,
+}
+
+impl Counters {
+    fn bump(counter: &AtomicU64) -> u64 {
+        let n = counter.load(Ordering::Relaxed) + 1;
+        counter.store(n, Ordering::Relaxed);
+        n
+    }
+
+    fn get(&self) -> Progress {
+        Progress {
+            tests: self.tests.load(Ordering::Relaxed),
+            expansions: self.expansions.load(Ordering::Relaxed),
+            backtracks: self.backtracks.load(Ordering::Relaxed),
+            classes_done: self.classes_done.load(Ordering::Relaxed),
+            classes_total: self.classes_total.load(Ordering::Relaxed),
+        }
+    }
+
+    fn reset(&self) {
+        for c in [
+            &self.tests,
+            &self.expansions,
+            &self.backtracks,
+            &self.classes_done,
+            &self.classes_total,
+        ] {
+            c.store(0, Ordering::Relaxed);
+        }
+    }
+}
+
+/// The [`Options`] of the run in progress and its clock and counters, owned by the knowledge
+/// base. Counters are atomics so the tableau can share it read-only and the knowledge base is
+/// `Send + Sync`.
+#[derive(Debug)]
 pub struct Control {
     options: Options,
-    deadline: Cell<Option<Instant>>,
-    progress: Cell<Progress>,
+    deadline: AtomicU64,
+    progress: Counters,
+}
+
+impl Default for Control {
+    fn default() -> Self {
+        Control {
+            options: Options::default(),
+            deadline: AtomicU64::new(NO_DEADLINE),
+            progress: Counters::default(),
+        }
+    }
 }
 
 impl Control {
@@ -169,9 +230,12 @@ impl Control {
 
     /// Start the clock and zero the counters, for a new call.
     pub fn start(&self) {
-        self.deadline
-            .set(self.options.timeout.map(|t| Instant::now() + t));
-        self.progress.set(Progress::default());
+        let deadline = self.options.timeout.map_or(NO_DEADLINE, |t| {
+            let at = Instant::now() + t - epoch();
+            u64::try_from(at.as_nanos()).unwrap_or(NO_DEADLINE - 1)
+        });
+        self.deadline.store(deadline, Ordering::Relaxed);
+        self.progress.reset();
     }
 
     pub fn progress(&self) -> Progress {
@@ -189,16 +253,13 @@ impl Control {
         {
             return Err(Interruption::Cancelled);
         }
-        match self.deadline.get() {
-            Some(d) if Instant::now() >= d => Err(Interruption::TimedOut),
+        match self.deadline.load(Ordering::Relaxed) {
+            NO_DEADLINE => Ok(()),
+            d if Instant::now().duration_since(epoch()).as_nanos() >= u128::from(d) => {
+                Err(Interruption::TimedOut)
+            }
             _ => Ok(()),
         }
-    }
-
-    fn update(&self, change: impl FnOnce(&mut Progress)) {
-        let mut p = self.progress.get();
-        change(&mut p);
-        self.progress.set(p);
     }
 
     fn report(&self) {
@@ -209,18 +270,14 @@ impl Control {
 
     /// A satisfiability test starts.
     pub fn test_started(&self) -> Result<(), Interruption> {
-        self.update(|p| p.tests += 1);
+        Counters::bump(&self.progress.tests);
         self.report();
         self.check()
     }
 
     /// A node of the tableau is about to be expanded.
     pub fn node_expanding(&self) -> Result<(), Interruption> {
-        let mut expansions = 0;
-        self.update(|p| {
-            p.expansions += 1;
-            expansions = p.expansions;
-        });
+        let expansions = Counters::bump(&self.progress.expansions);
         if expansions % REPORT_EVERY == 0 {
             self.report();
         }
@@ -228,18 +285,18 @@ impl Control {
     }
 
     pub fn backtracked(&self) {
-        self.update(|p| p.backtracks += 1);
+        Counters::bump(&self.progress.backtracks);
     }
 
     /// `total` classes are to be classified.
     pub fn classes_to_place(&self, total: usize) {
-        self.update(|p| {
-            p.classes_total = total as u64;
-            p.classes_done = 0;
-        });
+        self.progress
+            .classes_total
+            .store(total as u64, Ordering::Relaxed);
+        self.progress.classes_done.store(0, Ordering::Relaxed);
     }
 
     pub fn class_placed(&self) {
-        self.update(|p| p.classes_done += 1);
+        Counters::bump(&self.progress.classes_done);
     }
 }

@@ -220,11 +220,11 @@ pub fn cached_sat_of_concept(
     if key.len() < 2 {
         return None;
     }
-    let mut models: Vec<std::rc::Rc<CachedNode>> = Vec::new();
+    let mut models: Vec<&CachedNode> = Vec::new();
     let mut sat = None;
     for &d in key.iter() {
         match cache.get(&[d]) {
-            Some(node) if node.is_complete() => match &*node {
+            Some(node) if node.is_complete() => match node {
                 CachedNode::Bottom => {
                     sat = Some(Bool::False);
                     break;

@@ -727,7 +727,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             roles: &p.roles,
             unfolder: &p.unfolder,
         };
-        match cache::is_known_subclass_of(&mut p.cache, env, sub, sup, Some(not_sup)) {
+        match cache::is_known_subclass_of(&p.cache, env, sub, sup, Some(not_sup)) {
             Bool::True => Some(true),
             Bool::False => Some(false),
             Bool::Unknown => None,
