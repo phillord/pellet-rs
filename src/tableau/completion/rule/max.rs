@@ -83,7 +83,7 @@ fn merge_excess(
     if found <= k as usize {
         return false;
     }
-    let (pairs, difference_ds) = find_merge_nodes(c, x, &neighbors);
+    let (pairs, difference_ds) = find_merge_nodes(c, x, &merge_candidates(c, &neighbors, k));
     let ds = ds.union(&difference_ds);
     if pairs.is_empty() {
         // All the neighbours are different: the restriction is violated. The clash depends on
@@ -104,6 +104,32 @@ fn merge_excess(
         c.open_branch(|number, mark| Branch::max(number, mark, x, (role, k, filler), pairs, ds));
     // One merge removes one neighbour, which is all it takes if there was one too many.
     opened && found > k as usize + 1
+}
+
+/// `k + 1` of the `neighbors`, among which two must be the same in any model: the merge need
+/// only be tried between them (Pellet tries every pair of all the neighbours, which is many
+/// more alternatives when the neighbours are mostly different, as after a guess). A greedy
+/// maximal set of pairwise different neighbours comes first, so that if there are `k + 1` such
+/// the restriction is violated, and otherwise the rest of the set is the nodes that may merge
+/// with them.
+fn merge_candidates(c: &Completion<'_>, neighbors: &[NodeId], k: u32) -> Vec<NodeId> {
+    let graph = c.graph();
+    let mut different: Vec<NodeId> = Vec::new();
+    let mut rest: Vec<NodeId> = Vec::new();
+    for &y in neighbors {
+        if different.len() <= k as usize && different.iter().all(|&z| graph.is_different(y, z)) {
+            different.push(y);
+        } else {
+            rest.push(y);
+        }
+    }
+    let wanted = k as usize + 1;
+    if different.len() >= wanted {
+        different.truncate(wanted);
+        return different;
+    }
+    different.extend(rest.into_iter().take(wanted - different.len()));
+    different
 }
 
 /// The pairs of `neighbors` that may be merged, with the direction (Pellet `findMergeNodes`),

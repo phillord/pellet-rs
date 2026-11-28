@@ -130,6 +130,9 @@ pub enum Term {
     RestrictedDatatype(DatatypeId, Box<[Facet]>),
 }
 
+/// The largest `n` for which the guess rule guesses for an unqualified `max(n, r, Top)`.
+pub const UNQUALIFIED_GUESS_LIMIT: u32 = 32;
+
 /// Arena of hash-consed terms.
 #[derive(Debug)]
 pub struct Terms {
@@ -362,15 +365,22 @@ impl Terms {
         }
     }
 
+    /// Whether the guess rule may guess for `max(n, r, filler)`: it tries each number of nominal
+    /// neighbours up to `n`, so an unqualified restriction with a large `n` (the W3C counting
+    /// tests have 601, and 1000000000 for a bound nobody meets) is left unguessed.
+    pub fn guessable(n: u32, filler: TermId) -> bool {
+        n > 0 && (filler != Self::TOP || n <= UNQUALIFIED_GUESS_LIMIT)
+    }
+
     /// Intern the restrictions the guess rule adds to a nominal: `min(m, r, C)` and `max(m, r, C)`
-    /// for each `max(n, r, C)` in the arena and each `m` from 1 to `n` (the tableau shares the
-    /// arena read-only, so it cannot make them as it goes). Each call looks at the terms added
-    /// since the last one.
+    /// for each guessable `max(n, r, C)` in the arena and each `m` from 1 to `n` (the tableau
+    /// shares the arena read-only, so it cannot make them as it goes). Each call looks at the
+    /// terms added since the last one.
     pub fn intern_guess_terms(&mut self) {
         let maxima: Vec<(u32, RoleExpr, TermId)> = self.terms[self.guesses_scanned..]
             .iter()
             .filter_map(|t| match *t {
-                Term::Max(n, r, f) if n > 0 => Some((n, r, f)),
+                Term::Max(n, r, f) if Self::guessable(n, f) => Some((n, r, f)),
                 _ => None,
             })
             .collect();

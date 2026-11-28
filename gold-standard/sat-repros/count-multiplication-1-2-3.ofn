@@ -1,0 +1,29 @@
+# TASK-228: WebOnt-description-logic-910 with the counts 1/2/3 in place of 20/30/601: the individual d has
+# exactly 1 p-predecessors (N), each N exactly 2 q-predecessors (NM), each NM an r edge to d, and d exactly
+# 3 r-predecessors; q, r, p functional. 1 x 2 = 2, so the ontology is inconsistent (HermiT agrees).
+# Before the fix the guess rule was off without a qualified number restriction, and a blockable
+# r-predecessor of d was pruned by a merge higher up, so d counted too few.
+Prefix(:=<http://example.org/c910#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/c910>
+InverseObjectProperties(:invP :p)
+InverseObjectProperties(:invQ :q)
+InverseObjectProperties(:invR :r)
+FunctionalObjectProperty(:p)
+ObjectPropertyDomain(:p :N)
+ObjectPropertyRange(:p :OnlyD)
+FunctionalObjectProperty(:q)
+ObjectPropertyDomain(:q :NM)
+ObjectPropertyRange(:q :N)
+FunctionalObjectProperty(:r)
+ObjectPropertyDomain(:r :NM)
+ObjectPropertyRange(:r :OnlyD)
+EquivalentClasses(:N ObjectSomeValuesFrom(:p :OnlyD))
+EquivalentClasses(:N ObjectExactCardinality(2 :invQ))
+EquivalentClasses(:NM ObjectSomeValuesFrom(:q :N))
+EquivalentClasses(:NM ObjectSomeValuesFrom(:r :OnlyD))
+EquivalentClasses(:OnlyD ObjectOneOf(:d))
+EquivalentClasses(:OnlyD ObjectExactCardinality(1 :invP))
+EquivalentClasses(:OnlyD ObjectExactCardinality(3 :invR))
+ClassAssertion(owl:Thing :d)
+)

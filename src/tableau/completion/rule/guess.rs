@@ -4,9 +4,14 @@
 //! `r`-neighbours with `C` it has, from `n` down to the least its label already demands (Pellet
 //! `GuessRule`, with [`Branch::guess`] as its `GuessBranch`).
 //!
-//! As in Pellet the rule is only on when some restriction is qualified (`hasCardinalityQ`); a
+//! Pellet adds the rule only when some restriction is qualified (`hasCardinalityQ`); a
 //! nominal's unqualified restrictions get the fresh nominal of the functional max rule and the
-//! guess on inverse functional roles ([`on_new_edge`]) instead.
+//! guess on inverse functional roles ([`on_new_edge`]) instead. Deviation (TASK-228): the rule is
+//! also on for unqualified restrictions with `2 <= n <= UNQUALIFIED_GUESS_LIMIT`, since without
+//! it a blockable node with an edge to a nominal can be pruned by a merge higher up and the
+//! nominal then counts too few neighbours (`gold-standard/sat-repros/count-inverse-nominal-*.ofn`).
+//! With a qualified restriction in the KB the unqualified `max(1, r, Top)` is guessed too, as
+//! before.
 //!
 //! Where Pellet's rule runs over every maximum restriction at each sweep, here
 //! [`pending`] says whether it would do anything at a node, so the strategy can look for nodes
@@ -77,7 +82,8 @@ fn plan(c: &Completion<'_>, x: NodeId, mc: TermId) -> Option<Guess> {
     let blockable_neighbor = graph
         .r_predecessor_edges(c.roles(), x, role.inverse())
         .any(|e| graph.node(graph.edge(e).from).is_blockable());
-    if n == 0
+    if !Terms::guessable(n, filler)
+        || (filler == Terms::TOP && n == 1 && !c.guesses_qualified())
         || !blockable_neighbor
         || node.max_card(c.terms(), c.roles(), role) < n
         || graph.has_distinct_r_neighbors_for_min(c.roles(), x, role, n, Terms::TOP, true)

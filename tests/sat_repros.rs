@@ -572,3 +572,17 @@ fn cache_does_not_blame_a_concept_for_its_parents_universal() {
 fn a_node_is_not_blocked_by_one_with_an_edge_to_a_nominal_it_lacks() {
     assert!(!consistent("blocked-node-misses-nominal-edge.ofn"));
 }
+
+/// TASK-228 (WebOnt-description-logic-910 with small counts n/m/k: d has n p-predecessors, each
+/// has m q-predecessors that have an r edge to d, and d has k r-predecessors; consistent exactly
+/// when n x m = k). The guess rule used to be off without a qualified number restriction, so a
+/// blockable r-predecessor of the nominal d could be pruned by a merge higher up and d counted
+/// too few. Checked against HermiT. 2/2/5 and the real cases (20/30/601) need a search that
+/// neither pellet-rs nor HermiT finishes, so they stay out.
+#[test]
+fn counting_through_a_nominal_over_inverse_roles_is_exact() {
+    assert!(!consistent("count-multiplication-1-2-3.ofn"));
+    assert!(!consistent("count-multiplication-2-2-3.ofn"));
+    assert!(consistent("count-multiplication-2-2-4.ofn"));
+    assert!(consistent("count-multiplication-2-3-6.ofn"));
+}

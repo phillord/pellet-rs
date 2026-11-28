@@ -76,8 +76,10 @@ pub struct Completion<'a> {
     /// The run to stop when it says so, and to count the work of.
     control: Option<&'a Control>,
     /// Whether the guess rule is on (Pellet adds it when the KB has a qualified number
-    /// restriction).
+    /// restriction; here also for an unqualified one, see `rule::guess`).
     guesses: bool,
+    /// Whether some restriction is qualified, which also turns on the guess for `max(1, r, Top)`.
+    guesses_qualified: bool,
     /// Whether the choose rule is on (Pellet adds it for qualified or data number restrictions).
     chooses: bool,
     /// The SWRL rules, and how many individuals they range over (see `rule::swrl`).
@@ -117,7 +119,8 @@ impl<'a> Completion<'a> {
             merge_list: VecDeque::new(),
             caching: None,
             control: None,
-            guesses: expressivity.cardinality_q,
+            guesses: expressivity.cardinality_q || expressivity.cardinality,
+            guesses_qualified: expressivity.cardinality_q,
             chooses: expressivity.cardinality_q || expressivity.cardinality_d,
             rules: Vec::new(),
             individual_count: 0,
@@ -181,6 +184,11 @@ impl<'a> Completion<'a> {
     /// Whether the guess rule is on.
     pub fn guesses(&self) -> bool {
         self.guesses
+    }
+
+    /// Whether the guess rule also guesses for `max(1, r, Top)` (some restriction is qualified).
+    pub fn guesses_qualified(&self) -> bool {
+        self.guesses_qualified
     }
 
     pub fn graph(&self) -> &Graph {

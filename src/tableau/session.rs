@@ -280,7 +280,7 @@ fn prepare_individuals(
     if terms.has_nominals() || individuals.is_some() {
         // The guess rule adds `min(m, r, C)` and `max(m, r, C)` to a nominal, and one
         // `min(1, s, Top)` and `max(1, s, Top)` for each inverse functional role.
-        if terms.number_restrictions().1 {
+        if terms.number_restrictions().0 {
             terms.intern_guess_terms();
         }
         for id in 0..roles.role_count() as u32 {
