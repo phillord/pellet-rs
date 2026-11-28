@@ -92,15 +92,20 @@ fn an_inconsistent_ontology_entails_everything() {
 
 #[test]
 fn classify_declines_what_neither_classifier_handles() {
-    for body in [
-        "SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#QName>))",
-        "SubClassOf(:A ObjectSomeValuesFrom(<http://www.w3.org/2002/07/owl#topObjectProperty> :B))",
-        "ObjectPropertyDomain(<http://www.w3.org/2002/07/owl#topObjectProperty> :A)",
-    ] {
-        let body = body.replace("owl:Thing", "<http://www.w3.org/2002/07/owl#Thing>");
-        let err = classify(&parse::<RcStr>(&body)).unwrap_err();
-        assert!(err.to_string().starts_with("unsupported: "), "{body}");
-    }
+    let body = "SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#QName>))";
+    let err = classify(&parse::<RcStr>(body)).unwrap_err();
+    assert!(err.to_string().starts_with("unsupported: "), "{body}");
+}
+
+/// TASK-113: the top role in a restriction or a domain is classified (by the tableau), not declined.
+#[test]
+fn classify_answers_the_top_role_in_a_restriction_or_domain() {
+    let h = classify(&parse::<RcStr>(
+        "SubClassOf(:A ObjectSomeValuesFrom(<http://www.w3.org/2002/07/owl#topObjectProperty> :B))
+         ObjectPropertyDomain(<http://www.w3.org/2002/07/owl#topObjectProperty> :Z)",
+    ))
+    .unwrap();
+    assert!(h.is_subclass_of(&iri("A"), &iri("Z")));
 }
 
 const BOTTOM: &str = "<http://www.w3.org/2002/07/owl#bottomObjectProperty>";

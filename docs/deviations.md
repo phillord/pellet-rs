@@ -28,8 +28,9 @@ Detail for each entry is in `architecture.md`; this file is the index.
 | Area | Deviation | Kind | Repros | Detail |
 |---|---|---|---|---|
 | EL, reflexive roles | Reflexive role gives every concept a self edge (domain, chains, existentials apply); closed over super-roles and chains. Pellet only puts the range on Top. | more complete | `sat-repros/el-reflexive-*`, `el-pellet-differs-087/-329`, `pellet-reflexive-chain-*` | arch. 2.1 (TASK-156, 162) |
-| EL, inherited domain/range | Domain and range of super-roles are used. Pellet uses only the asserted ones. | more complete | `pellet-el-super-role-*`, `el-pellet-differs-051` | arch. 2.1 |
+| EL, inherited domain/range | Domain and range of super-roles are used. Pellet uses only the asserted ones; kept (TASK-113), it only adds subsumptions. | more complete | `pellet-el-super-role-*`, `el-pellet-differs-051` | arch. 2.1 |
 | Tableau, chain-implied edges | A domain or range of a role `s` holds at the ends of an edge a chain `a o b <= s` implies, though the edge is never built (`kb/chain_implied.rs`). Pellet applies it only to built edges and misses the entailment (its EL classifier too when a reflexive role is involved). HermiT agrees with us. | more complete | `sat-repros/tableau-chain-domain*.ofn`, `tableau-chain-range.ofn` | arch. 2.1 (TASK-169) |
+| EL, top role in a restriction or domain (TASK-113) | `A <= some(r, B)`, `B <= C`, `some(top, C) <= X` entails `A <= X`; Pellet's EL classifier makes `A` unsatisfiable. A domain on `top` holds of everything (and of `A`); Pellet does not pass it to sub-roles. The EL saturation would miss global effects of `some(top, C)` too, so these ontologies are classified by the tableau (`classifier::is_el` is false; `classify` used to answer unsupported). Pellet's tableau and HermiT are not in doubt: hand proof (`top` relates every element to itself). | Pellet wrong | `sat-repros/pellet-el-top-role-restriction.ofn`, `pellet-el-top-role-domain.ofn` | arch. 2.1 (TASK-113) |
 | EL, cyclic sub-roles with a chain | `r1 <= r0`, `r0 <= r1`, `r0 o r0 <= r1`, `A3 = some(r1, A1)`, `A3 <= A4`, `X = some(r1, A3)` entail `X <= A3`; the EL saturation misses it, and so does Pellet's EL classifier (docker Pellet checked), so `classify` agrees with Pellet and the tableau knows more. The explainer leaves ontologies with chains or transitive roles to the tableau because of this. Not found by 1250 random files (random_el.py el and inv, 5 seeds, and 400 cyclic-role files): `classify` equals the tableau on all of them. | Pellet defect (kept, incomplete like Pellet) | `sat-repros/el-cyclic-subroles-chain-missed.ofn` | TASK-240 |
 | EL, crashes | Pellet's EL classifier throws on about 8% of random EL ontologies (stack overflow, `ConcurrentModificationException`). We do not. | Pellet defect | `pellet-el-range-stack-overflow.ofn` | arch. 2.1 |
 | EL, self-disjoint | `DisjointClasses(C0, and(C0, C0))` makes `C0` unsatisfiable; Pellet's EL ignores it. | more complete | `pellet-disjoint-and-of-self.ofn` | arch. 2.1 |
@@ -83,7 +84,6 @@ correctness gap), *implementation* (same answers, different mechanism).
 - Signed zeros: two values or one (arch. 15.4)?
 - Eager realisation inside classify (TASK-72): acceptable?
 - Double-negation told-information quirk (TASK-154): copy Pellet or record as a defect?
-- Top-role and sub-role domain quirks in EL (TASK-113): copy or keep declining?
 
 ## Adding an entry
 

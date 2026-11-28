@@ -1,0 +1,11 @@
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:A))
+Declaration(Class(:B))
+Declaration(Class(:C))
+Declaration(Class(:X))
+Declaration(ObjectProperty(:r))
+SubClassOf(:A ObjectSomeValuesFrom(:r :B))
+SubClassOf(:B :C)
+SubClassOf(ObjectSomeValuesFrom(<http://www.w3.org/2002/07/owl#topObjectProperty> :C) :X)
+)

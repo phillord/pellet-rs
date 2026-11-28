@@ -37,13 +37,14 @@ pub enum Classified {
     Taxonomy(Taxonomy<TermId>, Types),
 }
 
-/// Refuse the uses of `owl:topObjectProperty` where Pellet's EL classifier
-/// gives answers this one does not reproduce (found with the gold standard,
-/// TASK-110): the role in an existential restriction, where Pellet loses
-/// subsumptions or makes classes unsatisfiable (`A SubClassOf some(r, B)`,
-/// `B SubClassOf C`, `some(top, C) SubClassOf X` makes `A` unsatisfiable), and
-/// a domain on it, which Pellet does not pass on to sub-roles. Being a
-/// super-role of the other roles, and having a range, are handled.
+/// Refuse the uses of `owl:topObjectProperty` the saturation cannot decide: the role in an
+/// existential restriction (`some(top, C)` holds everywhere once `C` has an instance, a global
+/// fact the saturation does not track) and a domain on it. Pellet's EL classifier answers these
+/// wrongly (found with the gold standard, TASK-110: `A SubClassOf some(r, B)`, `B SubClassOf C`,
+/// `some(top, C) SubClassOf X` makes `A` unsatisfiable, and a domain on `top` is not passed on to
+/// sub-roles), so we do not reproduce it: [`is_el`] is false for these and the tableau, which is
+/// right (HermiT agrees), classifies them. A deviation from Pellet, TASK-113 (`docs/deviations.md`).
+/// Being a super-role of the other roles, and having a range, are handled.
 fn check_top_role<A: ForIRI>(kb: &KnowledgeBase<A>) -> Result<(), NotEl> {
     let Some(top) = kb.role_named(TOP_OBJECT_PROPERTY) else {
         return Ok(());
@@ -138,9 +139,11 @@ fn types<A: ForIRI>(kb: &mut KnowledgeBase<A>, sat: &Saturation) -> Types {
     types
 }
 
-/// Is `kb` EL, so that Pellet classifies it with the EL classifier (and not the tableau)?
+/// Is `kb` EL, so that Pellet classifies it with the EL classifier (and not the tableau), and
+/// one the saturation decides (not with `owl:topObjectProperty` in a restriction or a domain,
+/// which the tableau classifies)?
 pub fn is_el<A: ForIRI>(kb: &KnowledgeBase<A>) -> bool {
-    expressivity::el_expressivity(kb, &kb.prepare_roles()).is_ok()
+    expressivity::el_expressivity(kb, &kb.prepare_roles()).is_ok() && check_top_role(kb).is_ok()
 }
 
 /// Classify the named classes of `kb`, which must be an EL ontology.

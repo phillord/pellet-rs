@@ -8,7 +8,10 @@ DisjointClasses, SubObjectPropertyOf, role chains, TransitiveObjectProperty, Ref
 ObjectPropertyDomain and ObjectPropertyRange. With MODE `inv` (TASK-203) the domains and ranges are
 also over inverse roles, and chains and sub-roles are more common (the roles then have the domains
 and ranges that src/kb/chain_implied.rs gives to the ends of chains); the files are not EL, so
-`pellet-rs classify` uses the tableau (files inv-NNN). Compare with classify_crosscheck.sh (Pellet's
+`pellet-rs classify` uses the tableau (files inv-NNN). With MODE `top` (TASK-113) owl:topObjectProperty
+is a fourth role, in restrictions, domains, ranges, sub-roles and chains (files top-NNN); Pellet's EL
+classifier is wrong on these (docs/deviations.md), so compare the EL classifier with the tableau
+(examples/tableau_classify.rs) instead. Compare with classify_crosscheck.sh (Pellet's
 classification against `pellet-rs classify`), or with examples/tableau_classify.rs.
 """
 import os
@@ -20,12 +23,14 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 100
 seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "el"
-assert mode in ("el", "inv"), mode
+assert mode in ("el", "inv", "top"), mode
 inv = mode == "inv"
 rng = random.Random(seed)
 os.makedirs(out, exist_ok=True)
 CLASSES = [":C%d" % i for i in range(5)]
 ROLES = [":r%d" % i for i in range(3)]
+if mode == "top":
+    ROLES.append("<http://www.w3.org/2002/07/owl#topObjectProperty>")
 
 
 def expr(depth):
@@ -68,7 +73,7 @@ def axiom():
 for n in range(count):
     lines = ["Prefix(:=<http://example.org/t#>)", "Ontology(<http://example.org/t>"]
     lines += ["Declaration(Class(%s))" % c for c in CLASSES]
-    lines += ["Declaration(ObjectProperty(%s))" % r for r in ROLES]
+    lines += ["Declaration(ObjectProperty(%s))" % r for r in ROLES if r.startswith(":")]
     lines += [axiom() for _ in range(rng.randint(3, max_axioms))]
     lines.append(")")
     with open(os.path.join(out, "%s-%03d.ofn" % (mode, n)), "w") as f:

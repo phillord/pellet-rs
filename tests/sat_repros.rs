@@ -393,6 +393,24 @@ fn el_domain_and_range_of_a_super_role_apply() {
     assert!(el_subsumes("el-pellet-differs-051.ofn", "C0", "C3"));
 }
 
+/// TASK-113 (found in TASK-110). `owl:topObjectProperty` in a restriction: `A subClassOf some(r, B)`,
+/// `B subClassOf C` and `some(top, C) subClassOf X` entail `A subClassOf X` (and `B subClassOf X`:
+/// `B` is a `C`, which `top` relates to itself). Pellet's EL classifier makes `A` unsatisfiable
+/// instead. The saturation does not track what `some(top, C)` says globally (random_el.py `top`:
+/// it misses some entailments that the tableau finds), so such ontologies are classified by the
+/// tableau; HermiT and a hand proof agree with it. A domain on `top` is not passed on by Pellet
+/// to `r`, so `A` is not a `Z`; it is, and so is everything. Deviations from Pellet, on purpose.
+#[test]
+fn a_top_role_in_a_restriction_or_domain_is_classified_correctly() {
+    let (unsat, subs) = el_classification("pellet-el-top-role-restriction.ofn");
+    assert!(unsat.is_empty(), "{unsat:?}");
+    assert!(subs.contains(&("A".into(), "X".into())));
+    assert!(subs.contains(&("B".into(), "X".into())));
+    let (_, subs) = el_classification("pellet-el-top-role-domain.ofn");
+    assert!(subs.contains(&("A".into(), "Z".into())));
+    assert!(subs.contains(&("Thing".into(), "Z".into())));
+}
+
 /// TASK-156. Pellet's EL classifier overflows its stack (error with no message) on a range that
 /// has an existential over its own role: it rewrites `some(r, C)` to `some(r, range and C)`
 /// again and again. Ours terminates. Pellet defect; 25 of 300 random EL ontologies showed it.
