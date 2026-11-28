@@ -39,6 +39,8 @@ def hermit(binary, path):
     text = run.stdout + run.stderr
     if "HermiT cannot handle this datatype" in text:
         return {"consistent": None, "unsat": set(), "error": "declined"}
+    if "It all went pear-shaped" in text:  # not OWL 2 DL (irregular or non-simple role), as `forced` files are
+        return {"consistent": None, "unsat": set(), "error": "declined"}
     if "InconsistentOntologyException" in text:
         return {"consistent": "false", "unsat": set(), "error": None}
     nothing = text.split("equivalent to 'owl:Nothing'", 1)[-1] if "owl:Nothing" in text else ""

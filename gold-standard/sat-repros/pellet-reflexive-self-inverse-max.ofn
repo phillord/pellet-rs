@@ -1,0 +1,11 @@
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:C0))
+Declaration(Class(:C1))
+Declaration(Class(:C3))
+Declaration(ObjectProperty(:r0))
+Declaration(ObjectProperty(:r1))
+Declaration(ObjectProperty(:r2))
+ReflexiveObjectProperty(:r2)
+SubClassOf(ObjectIntersectionOf(ObjectHasSelf(:r2) ObjectHasSelf(ObjectInverseOf(:r1))) ObjectMaxCardinality(0 :r0 ObjectAllValuesFrom(:r0 :C1)))
+)

@@ -391,6 +391,30 @@ fn a_class_is_disjoint_with_the_intersection_of_itself() {
     );
 }
 
+/// TASK-239. `random_alc.py ... forced` at seed 208: forced-193, -423, -757 and -765, each cut
+/// down to the axioms that matter (HermiT agrees with pellet-rs on all of them). A reflexive role makes
+/// every node a `self(r)` node: the first three have a model, which Pellet calls inconsistent (the `not(self(r))` clash of
+/// `pellet-self-clash-ds.ofn` is the likely cause: its dependency set misses the concept, so the
+/// backjump goes too far); in the fourth, `r1` is the inverse of the reflexive `r0` and so is
+/// reflexive too, which makes `C0` and `C3` disjoint with everything and so unsatisfiable, a
+/// consequence Pellet misses.
+#[test]
+fn where_pellet_is_wrong_reflexive_self_forced_208() {
+    for file in [
+        "pellet-reflexive-self-and-concept.ofn",
+        "pellet-reflexive-self-equivalent-min.ofn",
+        "pellet-reflexive-self-inverse-max.ofn",
+    ] {
+        assert!(consistent(file), "{file}");
+    }
+    assert_eq!(
+        unsat_classes("pellet-reflexive-inverse-is-reflexive.ofn"),
+        ["C0", "C3"]
+    );
+    // forced-160: Pellet overflows its stack.
+    assert!(consistent("pellet-stack-overflow-all-inverse-max0.ofn"));
+}
+
 /// TASK-160. Found by `random_alc.py ... forced` (seeds 160 to 162): Pellet answers differently
 /// from pellet-rs, and HermiT (which accepts the ones that are valid OWL 2 DL) agrees with
 /// pellet-rs on every one it accepts; the first four do not need a role forced simple. Pellet calls `C3`
