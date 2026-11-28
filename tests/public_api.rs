@@ -362,3 +362,25 @@ fn public_types_are_send_sync() {
     assert_send_sync::<Box<dyn pellet::ProgressMonitor>>();
     assert_send_sync::<Box<dyn Reasoner + Send + Sync>>();
 }
+
+/// Runtime counterpart of `public_types_are_send_sync` (TASK-232): a `PelletReasoner<ArcStr>`
+/// moved into a spawned thread classifies there, including after it has already been used on
+/// the parent thread (so any caches it holds cross the thread boundary populated).
+#[test]
+fn a_reasoner_can_be_moved_to_a_thread_and_classify() {
+    let body = "SubClassOf(:A ObjectUnionOf(:B :C)) SubClassOf(:B :D) SubClassOf(:C :D) \
+                SubClassOf(:E ObjectSomeValuesFrom(:r :A)) DisjointClasses(:B :C)";
+    let mut r = PelletReasoner::new(parse::<ArcStr>(body));
+    assert!(r.is_subclass_of(&iri("B"), &iri("D")).unwrap());
+
+    let handle = std::thread::spawn(move || {
+        assert!(r.is_consistent().unwrap());
+        assert!(r.is_subclass_of(&iri("A"), &iri("D")).unwrap());
+        assert!(!r.is_subclass_of(&iri("D"), &iri("A")).unwrap());
+        r
+    });
+    let mut r = handle
+        .join()
+        .expect("classifying on another thread panicked");
+    assert!(r.is_subclass_of(&iri("A"), &iri("D")).unwrap());
+}
