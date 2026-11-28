@@ -1,0 +1,10 @@
+Prefix(:=<http://example.org/t208#>)
+Ontology(<http://example.org/t208a>
+Declaration(Class(:A))
+Declaration(Class(:B))
+Declaration(ObjectProperty(:r))
+Declaration(NamedIndividual(:i))
+Declaration(NamedIndividual(:j))
+SubClassOf(:A ObjectMinCardinality(2 :r ObjectOneOf(:i)))
+SubClassOf(:B ObjectMinCardinality(3 :r ObjectOneOf(:i :j)))
+)

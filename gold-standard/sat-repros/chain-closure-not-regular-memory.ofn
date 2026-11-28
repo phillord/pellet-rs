@@ -1,0 +1,12 @@
+Prefix(:=<http://example.org/t208#>)
+Ontology(<http://example.org/t208b>
+Declaration(Class(:C2))
+Declaration(ObjectProperty(:r0))
+Declaration(ObjectProperty(:r1))
+Declaration(ObjectProperty(:r2))
+SubObjectPropertyOf(:r1 :r2)
+SymmetricObjectProperty(:r1)
+ObjectPropertyDomain(:r1 :C2)
+SubObjectPropertyOf(ObjectPropertyChain(:r0 :r2) :r0)
+SubObjectPropertyOf(ObjectPropertyChain(:r0 :r0 :r0) :r1)
+)

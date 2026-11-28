@@ -601,3 +601,22 @@ fn chain_implied_domains_and_ranges_with_reflexive_subroles() {
         ["C1"]
     );
 }
+
+/// TASK-208 (merge-551 and -751 of random_alc.py's `merge` mode). `min(n, r, {i, ..})` with
+/// fewer than `n` nominals cannot hold, so the class is unsatisfiable; HermiT agrees with the
+/// tableau, Pellet says satisfiable.
+#[test]
+fn a_minimum_over_fewer_nominals_is_unsatisfiable() {
+    assert_eq!(unsat_classes("min-over-fewer-nominals.ofn"), ["A", "B"]);
+}
+
+/// TASK-208 (forced-580). Closing the role box under its chains (`r0 o r2 <= r0` with
+/// `r0 o r0 o r0 <= r1 <= r2`, not regular) made ever longer chains and ran out of memory (4 GB)
+/// before the term count limit; the tableau now declines it by the total length as well. Pellet
+/// answers consistent.
+#[test]
+fn a_chain_closure_that_only_grows_longer_is_declined_not_out_of_memory() {
+    assert!(load_kb("chain-closure-not-regular-memory.ofn")
+        .is_consistent()
+        .is_err());
+}

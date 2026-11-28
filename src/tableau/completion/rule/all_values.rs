@@ -38,6 +38,11 @@ use crate::terms::{RoleExpr, TermId, Terms};
 /// How many terms closing a role box under its chains may add before it is called non-regular.
 const CLOSURE_LIMIT: usize = 200_000;
 
+/// How many roles, summed over the chains of the terms added, closing may intern before the box is
+/// called non-regular: a chain that grows on every step makes few terms but each one longer, and
+/// the sum of their lengths (not their number) is what fills the memory.
+const CLOSURE_ROLES_LIMIT: usize = 4_000_000;
+
 /// What `all(chain, C)` does at a node: to each neighbour over a role at or below the first of
 /// the pair, add `all(rest, C)` (just `C` when `rest` is empty). The pairs are the chain itself
 /// and, for each sub-role chain `a o tail <= first`, `a` with `tail o rest`. The third part is
@@ -71,11 +76,16 @@ pub fn close_under_chains(
     closed: &mut usize,
 ) -> Result<(), Unsupported> {
     let start = terms.len();
+    let mut role_count = 0;
     while *closed < terms.len() {
         let end = terms.len();
         for (chain, filler) in terms.universals_from(*closed) {
             for (_, rest, _) in steps(roles, &chain) {
+                role_count += rest.len();
                 terms.all_chain(&rest, filler);
+            }
+            if role_count > CLOSURE_ROLES_LIMIT {
+                return Err(Unsupported::new("role chains that are not regular"));
             }
         }
         *closed = end;
