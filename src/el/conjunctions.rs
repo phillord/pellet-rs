@@ -114,7 +114,7 @@ mod tests {
     /// Concepts `a`, `b`, `c`, `d`, `e` and the intersections `ab = a and b`, `abc = a and b and c`.
     fn setup() -> (Conjunctions, [ConceptId; 7]) {
         let mut terms = Terms::new();
-        let mut concepts = Concepts::new(false);
+        let mut concepts = Concepts::new();
         let ids = [0, 1, 2, 3, 4, 5, 6].map(|i| {
             let t = terms.class(ClassId(i));
             concepts.intern(t)

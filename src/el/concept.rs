@@ -16,37 +16,47 @@ pub struct ConceptId(u32);
 /// Edges labelled by a role, as `role -> concepts`.
 type Edges = HashMap<RoleExpr, HashSet<ConceptId>>;
 
+/// What the completion rules need to know of a concept's term, so they need not read the term.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shape {
+    /// Neither an intersection nor an existential.
+    #[default]
+    Other,
+    /// An intersection whose conjuncts are `conjuncts[start..start + len]` of the arena's pool.
+    And { start: u32, len: u32 },
+    /// `some(p, filler)`, with the concept of the filler.
+    Some(RoleExpr, ConceptId),
+}
+
 #[derive(Debug)]
 struct ConceptInfo {
     term: TermId,
+    shape: Shape,
     super_classes: HashSet<ConceptId>,
     /// The super classes that were not found by following other super classes
     /// (the rest of `super_classes` is their transitive closure).
     direct_super_classes: HashSet<ConceptId>,
     predecessors: Edges,
-    /// Only kept when the arena stores successors (complex roles).
-    successors: Option<Edges>,
+    /// The same edges seen from the predecessor: composing edges needs them (complex roles), and
+    /// they answer "is there already an edge from `pred`" from one small set, not from the
+    /// predecessor sets of many different concepts.
+    successors: Edges,
 }
 
 /// All concepts of one saturation run, one per distinct term.
 ///
-/// Successors are only recorded when asked for, as in Pellet: they are only
-/// needed to compose edges for transitive roles and role chains. A concept is
-/// its term's identity, so [`Concepts::intern`] is idempotent.
-#[derive(Debug)]
+/// A concept is its term's identity, so [`Concepts::intern`] is idempotent.
+#[derive(Debug, Default)]
 pub struct Concepts {
-    store_successors: bool,
     infos: Vec<ConceptInfo>,
+    /// The conjuncts of the intersections, each as a [`Shape::And`] range.
+    conjuncts: Vec<ConceptId>,
     index: HashMap<TermId, ConceptId>,
 }
 
 impl Concepts {
-    pub fn new(store_successors: bool) -> Self {
-        Concepts {
-            store_successors,
-            infos: Vec::new(),
-            index: HashMap::default(),
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     pub fn len(&self) -> usize {
@@ -65,13 +75,37 @@ impl Concepts {
         let id = ConceptId(u32::try_from(self.infos.len()).expect("more than u32::MAX concepts"));
         self.infos.push(ConceptInfo {
             term,
+            shape: Shape::Other,
             super_classes: HashSet::default(),
             direct_super_classes: HashSet::default(),
             predecessors: Edges::default(),
-            successors: self.store_successors.then(Edges::default),
+            successors: Edges::default(),
         });
         self.index.insert(term, id);
         id
+    }
+
+    /// The shape of `c` (see [`Shape`]); `Other` until it is set.
+    pub fn shape(&self, c: ConceptId) -> Shape {
+        self.info(c).shape
+    }
+
+    /// Say that `c` is the intersection of `conjuncts`.
+    pub fn set_conjuncts(&mut self, c: ConceptId, conjuncts: &[ConceptId]) {
+        let start = u32::try_from(self.conjuncts.len()).expect("too many conjuncts");
+        self.conjuncts.extend_from_slice(conjuncts);
+        let len = conjuncts.len() as u32;
+        self.info_mut(c).shape = Shape::And { start, len };
+    }
+
+    /// Say that `c` is `some(p, filler)`, with `filler` the concept of the filler.
+    pub fn set_existential(&mut self, c: ConceptId, p: RoleExpr, filler: ConceptId) {
+        self.info_mut(c).shape = Shape::Some(p, filler);
+    }
+
+    /// The `i`th conjunct of an intersection, as in [`Shape::And`] (`start + i`).
+    pub fn conjunct(&self, i: u32) -> ConceptId {
+        self.conjuncts[i as usize]
     }
 
     /// Make `term` another name for the existing concept `c`. Pellet does
@@ -141,16 +175,46 @@ impl Concepts {
         {
             return false;
         }
-        if let Some(successors) = &mut self.info_mut(pred).successors {
-            successors.entry(p).or_default().insert(succ);
-        }
+        self.info_mut(pred)
+            .successors
+            .entry(p)
+            .or_default()
+            .insert(succ);
         true
     }
 
-    /// Whether the edge `pred -p-> succ` exists (read from the predecessor
-    /// side, so it is known even when successors are not stored).
+    /// Whether the edge `pred -p-> succ` exists.
     pub fn has_successor(&self, pred: ConceptId, p: RoleExpr, succ: ConceptId) -> bool {
-        self.predecessors(succ, p).any(|x| x == pred)
+        self.info(pred)
+            .successors
+            .get(&p)
+            .is_some_and(|s| s.contains(&succ))
+    }
+
+    /// Record, and push onto `work`, the edges `pred -p-> s` for each super class `s` of `succ`
+    /// that is not already an edge of `pred`.
+    pub fn add_edges_to_supers(
+        &mut self,
+        pred: ConceptId,
+        p: RoleExpr,
+        succ: ConceptId,
+        work: &mut Vec<(ConceptId, RoleExpr, ConceptId)>,
+    ) {
+        let start = work.len();
+        let supers = &self.info(succ).super_classes;
+        match self.info(pred).successors.get(&p) {
+            Some(known) => work.extend(
+                supers
+                    .iter()
+                    .filter(|s| !known.contains(s))
+                    .map(|&s| (pred, p, s)),
+            ),
+            None => work.extend(supers.iter().map(|&s| (pred, p, s))),
+        }
+        for &(pred, p, s) in &work[start..] {
+            let fresh = self.add_successor(pred, p, s);
+            debug_assert!(fresh);
+        }
     }
 
     /// The `p`-predecessors of `c`.
@@ -163,17 +227,14 @@ impl Concepts {
         self.info(c).predecessors.keys().copied()
     }
 
-    /// The `p`-successors of `c`. Empty unless the arena stores successors.
+    /// The `p`-successors of `c`.
     pub fn successors(&self, c: ConceptId, p: RoleExpr) -> impl Iterator<Item = ConceptId> + '_ {
-        let edges = self.info(c).successors.as_ref();
-        edges.into_iter().flat_map(move |e| Self::edges(e, p))
+        Self::edges(&self.info(c).successors, p)
     }
 
-    /// Roles with at least one successor edge out of `c`. Empty unless the
-    /// arena stores successors.
+    /// Roles with at least one successor edge out of `c`.
     pub fn successor_roles(&self, c: ConceptId) -> impl Iterator<Item = RoleExpr> + '_ {
-        let edges = self.info(c).successors.as_ref();
-        edges.into_iter().flat_map(|e| e.keys().copied())
+        self.info(c).successors.keys().copied()
     }
 
     fn edges(edges: &Edges, p: RoleExpr) -> impl Iterator<Item = ConceptId> + '_ {
@@ -197,9 +258,9 @@ mod tests {
     const R: RoleExpr = RoleExpr::Named(RoleId(0));
     const S: RoleExpr = RoleExpr::Named(RoleId(1));
 
-    fn three(store: bool) -> (Concepts, [ConceptId; 3]) {
+    fn three() -> (Concepts, [ConceptId; 3]) {
         let mut t = Terms::new();
-        let mut cs = Concepts::new(store);
+        let mut cs = Concepts::new();
         let ids = [0, 1, 2].map(|i| {
             let term = t.class(ClassId(i));
             cs.intern(term)
@@ -211,7 +272,7 @@ mod tests {
     fn intern_is_one_concept_per_term() {
         let mut t = Terms::new();
         let a = t.class(ClassId(0));
-        let mut cs = Concepts::new(false);
+        let mut cs = Concepts::new();
         assert!(cs.is_empty());
         let ca = cs.intern(a);
         assert_eq!(ca, cs.intern(a));
@@ -226,7 +287,7 @@ mod tests {
 
     #[test]
     fn super_classes_report_novelty() {
-        let (mut cs, [a, b, _]) = three(false);
+        let (mut cs, [a, b, _]) = three();
         assert!(!cs.has_super_class(a, b));
         assert!(cs.add_super_class(a, b));
         assert!(!cs.add_super_class(a, b));
@@ -237,7 +298,7 @@ mod tests {
 
     #[test]
     fn successor_edges_are_recorded_both_ways() {
-        let (mut cs, [a, b, c]) = three(true);
+        let (mut cs, [a, b, c]) = three();
         assert!(cs.add_successor(a, R, b));
         assert!(!cs.add_successor(a, R, b));
         assert!(cs.add_successor(a, S, b));
@@ -254,15 +315,5 @@ mod tests {
         assert_eq!(roles, [R, S]);
         assert_eq!(cs.successor_roles(c).collect::<Vec<_>>(), [R]);
         assert_eq!(cs.predecessors(a, R).count(), 0);
-    }
-
-    #[test]
-    fn successors_are_not_kept_unless_asked() {
-        let (mut cs, [a, b, _]) = three(false);
-        assert!(cs.add_successor(a, R, b));
-        assert!(cs.has_successor(a, R, b));
-        assert_eq!(cs.predecessors(b, R).collect::<Vec<_>>(), [a]);
-        assert_eq!(cs.successors(a, R).count(), 0);
-        assert_eq!(cs.successor_roles(a).count(), 0);
     }
 }

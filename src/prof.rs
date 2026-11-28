@@ -18,9 +18,15 @@ pub enum Phase {
     CachePut,
     GraphDrop,
     SatTotal,
+    ElSetup,
+    ElQueue,
+    ElHierarchy,
+    Load,
+    ClassifyAll,
+    Output,
 }
 
-const NAMES: [&str; 10] = [
+const NAMES: [&str; 16] = [
     "kb-prep (nnf, tbox_has_no_model)",
     "expressivity_for",
     "run_graph prepare (chains, complements)",
@@ -31,10 +37,16 @@ const NAMES: [&str; 10] = [
     "cache put (model copy)",
     "graph drop",
     "satisfiable total",
+    "el: create concepts",
+    "el: process queue",
+    "el: hierarchy and types",
+    "load ontology",
+    "classify_with total",
+    "output",
 ];
 
-static NANOS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
-static COUNT: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
+static NANOS: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
+static COUNT: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
 
 fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -76,6 +88,13 @@ pub fn report() -> String {
         BOTTOM_LEAVES.load(Relaxed)
     );
     out += &format!(
+        "el: pairs {}, inherited tries {} new {}, edges {}\n",
+        EL_PAIRS.load(Relaxed),
+        EL_INHERIT_TRIES.load(Relaxed),
+        EL_INHERIT_NEW.load(Relaxed),
+        EL_EDGE_NEW.load(Relaxed)
+    );
+    out += &format!(
         "models cached {}, types {}, edges {}\n",
         MODELS.load(Relaxed),
         MODEL_TYPES.load(Relaxed),
@@ -101,6 +120,10 @@ pub static QUERY_MARKED: AtomicU64 = AtomicU64::new(0);
 pub static QUERY_WALKS: AtomicU64 = AtomicU64::new(0);
 pub static QUERY_TESTS: AtomicU64 = AtomicU64::new(0);
 pub static BOTTOM_SEARCHES: AtomicU64 = AtomicU64::new(0);
+pub static EL_PAIRS: AtomicU64 = AtomicU64::new(0);
+pub static EL_INHERIT_TRIES: AtomicU64 = AtomicU64::new(0);
+pub static EL_INHERIT_NEW: AtomicU64 = AtomicU64::new(0);
+pub static EL_EDGE_NEW: AtomicU64 = AtomicU64::new(0);
 pub static BOTTOM_LEAVES: AtomicU64 = AtomicU64::new(0);
 
 /// Count one event (a relaxed add; the counters are only read when `PELLET_PROF` is set).

@@ -360,7 +360,10 @@ impl Input {
 
     /// Load and classify, declining what neither classifier handles.
     fn classify(&self) -> Result<ClassHierarchy<horned_owl::model::RcStr>, Failure> {
+        let t = pellet::prof::time(pellet::prof::Phase::Load);
         let ontology = self.load()?;
+        drop(t);
+        let _t = pellet::prof::time(pellet::prof::Phase::ClassifyAll);
         classify_with(&ontology, self.options()).map_err(|e| {
             if e.interruption().is_none() {
                 // the error names the first thing declined; say all of it
@@ -375,15 +378,17 @@ fn run(cli: Cli) -> Result<(), Failure> {
     match cli.command {
         Command::Classify { input, format } => {
             let hierarchy = input.classify()?;
-            if pellet::prof::is_on() {
-                eprint!("{}", pellet::prof::report());
-            }
+            let _t = pellet::prof::time(pellet::prof::Phase::Output);
             match format {
                 Output::Tsv => print!("{}", hierarchy.to_tsv()),
                 Output::Tree => match hierarchy.to_tree() {
                     Some(tree) => print!("{tree}"),
                     None => return Err(input.inconsistent_failure()),
                 },
+            }
+            drop(_t);
+            if pellet::prof::is_on() {
+                eprint!("{}", pellet::prof::report());
             }
         }
         Command::Properties { input } => {

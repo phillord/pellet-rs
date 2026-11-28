@@ -43,7 +43,7 @@ use std::collections::VecDeque;
 
 use rustc_hash::FxHashMap as HashMap;
 
-use super::concept::{ConceptId, Concepts};
+use super::concept::{ConceptId, Concepts, Shape};
 use super::conjunctions::Conjunctions;
 use super::role_chains::RoleChainCache;
 use super::role_restrictions::RoleRestrictionCache;
@@ -79,7 +79,7 @@ pub fn saturate(
 ) -> Result<Saturation, NotEl> {
     let restrictions = RoleRestrictionCache::new(terms, roles);
     let complex = roles.has_complex_roles();
-    let mut concepts = Concepts::new(complex);
+    let mut concepts = Concepts::new();
     let top = concepts.intern(terms.top());
     let bottom = concepts.intern(terms.bottom());
     let mut c = Classifier {
@@ -95,8 +95,12 @@ pub fn saturate(
         existentials: HashMap::default(),
         conjunctions: Conjunctions::default(),
         wholes: Vec::new(),
+        scratch: Vec::new(),
     };
+    let t = crate::prof::time(crate::prof::Phase::ElSetup);
     c.create_concepts(tbox, classes)?;
+    drop(t);
+    let _t = crate::prof::time(crate::prof::Phase::ElQueue);
     c.process_queue();
     Ok(Saturation {
         concepts: c.concepts,
@@ -125,6 +129,8 @@ struct Classifier<'a> {
     conjunctions: Conjunctions,
     /// Scratch space for [`Conjunctions::completed`], kept to save allocating per pair.
     wholes: Vec<ConceptId>,
+    /// Scratch space for the super classes passed on per pair.
+    scratch: Vec<ConceptId>,
 }
 
 impl Classifier<'_> {
@@ -227,6 +233,7 @@ impl Classifier<'_> {
                     conjuncts.push(conjunct);
                 }
                 self.conjunctions.add(id, &conjuncts);
+                self.concepts.set_conjuncts(id, &conjuncts);
                 id
             }
             Term::Some(p, filler) => {
@@ -245,6 +252,7 @@ impl Classifier<'_> {
                 }
                 let id = self.concepts.intern(t);
                 let succ = self.create_concept(filler)?;
+                self.concepts.set_existential(id, p, succ);
                 let same_filler = self.existentials.entry((p, succ)).or_default();
                 if !same_filler.contains(&id) {
                     same_filler.push(id);
@@ -267,6 +275,7 @@ impl Classifier<'_> {
 
     fn process_queue(&mut self) {
         while let Some((sub, sup)) = self.queue.pop_front() {
+            crate::prof::count(&crate::prof::EL_PAIRS, 1);
             self.add_super_class(sub, sup);
         }
     }
@@ -291,25 +300,26 @@ impl Classifier<'_> {
         // Passing on only the direct super classes of `sup` is enough: each
         // inherited one is then passed on by the pair that gave it. Passing
         // on all of them made a chain of n classes cost n^3.
-        let supers: Vec<_> = self.concepts.direct_super_classes(sup).collect();
-        for sup_of_sup in supers {
+        let mut supers = std::mem::take(&mut self.scratch);
+        supers.extend(self.concepts.direct_super_classes(sup));
+        for sup_of_sup in supers.drain(..) {
+            crate::prof::count(&crate::prof::EL_INHERIT_TRIES, 1);
             if sup_of_sup != sup && self.concepts.add_inherited_super_class(sub, sup_of_sup) {
+                crate::prof::count(&crate::prof::EL_INHERIT_NEW, 1);
                 self.queue.push_back((sub, sup_of_sup));
             }
         }
+        self.scratch = supers;
 
-        match self.terms.get(self.concepts.term(sup)).clone() {
-            Term::And(operands) => {
-                for operand in operands.iter() {
-                    let conjunct = self.known(*operand);
+        match self.concepts.shape(sup) {
+            Shape::And { start, len } => {
+                for i in start..start + len {
+                    let conjunct = self.concepts.conjunct(i);
                     self.add_to_queue(sub, conjunct);
                 }
             }
-            Term::Some(p, filler) => {
-                let succ = self.known(filler);
-                self.add_successor(sub, p, succ);
-            }
-            _ => {}
+            Shape::Some(p, succ) => self.add_successor(sub, p, succ),
+            Shape::Other => {}
         }
 
         let mut wholes = std::mem::take(&mut self.wholes);
@@ -355,18 +365,23 @@ impl Classifier<'_> {
     }
 
     /// Make the edge `pred -p-> succ`, and what follows from a new edge.
+    ///
+    /// An edge is recorded when it is put on the work list, not when it is taken off, so no edge
+    /// is on the list twice (a concept with hundreds of super classes gave each edge to each of
+    /// them hundreds of times). The edges are the same; their consequences come in another order.
     fn add_successor(&mut self, pred: ConceptId, p: RoleExpr, succ: ConceptId) {
+        if !self.concepts.add_successor(pred, p, succ) {
+            return;
+        }
         let mut work = vec![(pred, p, succ)];
         while let Some((pred, p, succ)) = work.pop() {
-            if !self.concepts.add_successor(pred, p, succ) {
-                continue;
-            }
+            crate::prof::count(&crate::prof::EL_EDGE_NEW, 1);
             if succ == self.bottom {
                 self.add_to_queue(pred, self.bottom);
                 continue;
             }
             // An edge to a concept is an edge to all its super classes.
-            work.extend(self.concepts.super_classes(succ).map(|s| (pred, p, s)));
+            self.concepts.add_edges_to_supers(pred, p, succ, &mut work);
             for some in self.existentials_over(p, succ) {
                 self.add_to_queue(pred, some);
             }
@@ -385,7 +400,9 @@ impl Classifier<'_> {
             if self.complex {
                 for (pp, sup, ss) in self.composed_edges(pred, p, succ) {
                     let ss = self.with_range(sup, ss);
-                    work.push((pp, sup, ss));
+                    if self.concepts.add_successor(pp, sup, ss) {
+                        work.push((pp, sup, ss));
+                    }
                 }
             }
         }

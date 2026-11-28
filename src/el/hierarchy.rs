@@ -230,7 +230,7 @@ mod tests {
         let n = 5_000;
         let direct_supers = crate::test_support::on_small_stack(move || {
             let mut terms = Terms::new();
-            let mut concepts = Concepts::new(false);
+            let mut concepts = Concepts::new();
             let ids: Vec<_> = (0..n)
                 .map(|i| concepts.intern(terms.class(ClassId(i))))
                 .collect();

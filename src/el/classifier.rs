@@ -147,6 +147,7 @@ pub fn classify<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Result<Classified, NotE
     if inconsistent {
         return Ok(Classified::Inconsistent);
     }
+    let _t = crate::prof::time(crate::prof::Phase::ElHierarchy);
     let types = types(kb, &sat);
     Ok(Classified::Taxonomy(
         hierarchy::build(&kb.terms, &sat),
