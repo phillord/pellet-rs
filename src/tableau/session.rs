@@ -83,8 +83,8 @@ pub struct Individuals<'a> {
     pub absorbed: &'a [(IndividualId, TermId)],
     /// The axioms behind each of `absorbed`; empty unless tracing.
     pub absorbed_why: &'a [DepSet],
-    /// One more class assertion, for an instance check.
-    pub extra: Option<(IndividualId, TermId)>,
+    /// More class assertions, for an instance check (one) or a partition test (several).
+    pub extra: &'a [(IndividualId, TermId)],
     /// The DL-safe rules to apply to the individuals.
     pub rules: &'a [Rule],
     /// Where the assertions and rules came from, in a tracing run: the facts they give the
@@ -101,7 +101,7 @@ impl Individuals<'_> {
 
     /// Whether there is nothing to make a node of.
     fn is_empty(&self) -> bool {
-        self.count == 0 && self.extra.is_none()
+        self.count == 0 && self.extra.is_empty()
     }
 }
 
@@ -306,7 +306,7 @@ fn prepare_individuals(
             classes.push((*individual, terms.nnf(*class), individuals.assertion_why(i)));
         }
     }
-    if let Some((individual, class)) = individuals.extra {
+    for &(individual, class) in individuals.extra {
         classes.push((individual, terms.nnf(class), DepSet::empty()));
     }
     for i in 0..individuals.count {
@@ -1149,7 +1149,7 @@ mod tests {
             assertions: &abox,
             absorbed: &absorbed.individuals,
             absorbed_why: &[],
-            extra: None,
+            extra: &[],
             rules: &[],
             origins: None,
         };

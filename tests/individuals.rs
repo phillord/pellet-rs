@@ -216,6 +216,106 @@ fn object_property_values() {
     );
 }
 
+/// A linked ABox of 40 individuals in a ring: `r` to the next, every fifth an `A`, every seventh a
+/// `B`, `f` (functional) from every eighth to its two successors (so they are the same), and
+/// `A`, `B` and `D` disjoint (so most are entailed different).
+fn ring() -> (PelletReasoner<RcStr>, Vec<IRI<RcStr>>) {
+    let n = 40;
+    let mut body = String::from(
+        "FunctionalObjectProperty(:f) SubObjectPropertyOf(:s :r) DisjointClasses(:A :B :D) \
+         SubClassOf(:A2 :A) ",
+    );
+    for i in 0..n {
+        body += &format!("ObjectPropertyAssertion(:r :i{i} :i{}) ", (i + 1) % n);
+        if i % 3 == 0 {
+            body += &format!("ObjectPropertyAssertion(:s :i{i} :i{}) ", (i + 5) % n);
+        }
+        if i % 5 == 0 {
+            body += &format!("ClassAssertion(:A2 :i{i}) ");
+        }
+        if i % 7 == 1 {
+            body += &format!("ClassAssertion(:B :i{i}) ");
+        }
+        if i % 8 == 2 {
+            body += &format!("ClassAssertion(:D :i{i}) ");
+        }
+        if i % 8 == 0 {
+            body += &format!(
+                "ObjectPropertyAssertion(:f :i{i} :i{}) ObjectPropertyAssertion(:f :i{i} :i{}) ",
+                (i + 3) % n,
+                (i + 4) % n
+            );
+        }
+    }
+    let ids = (0..n).map(|i| iri(&format!("i{i}"))).collect();
+    (reasoner(&body), ids)
+}
+
+#[test]
+fn set_queries_give_the_answers_of_the_one_by_one_queries() {
+    let (mut r, ids) = ring();
+    let some = |role: &str, c: ClassExpression<RcStr>| ClassExpression::ObjectSomeValuesFrom {
+        ope: property(role),
+        bce: Box::new(c),
+    };
+    let not = |c: ClassExpression<RcStr>| ClassExpression::ObjectComplementOf(Box::new(c));
+    let expressions = [
+        some("r", class("A")),
+        some("r", not(class("A"))),
+        some("r", some("r", class("B"))),
+        not(some("r", class("D"))),
+        some("s", class("A")),
+        some("r", class("A2")),
+        ClassExpression::ObjectAllValuesFrom {
+            ope: property("r"),
+            bce: Box::new(class("B")),
+        },
+        some("r", class(THING)),
+        some("r", class("http://www.w3.org/2002/07/owl#Nothing")),
+    ];
+    for e in &expressions {
+        let mut one_by_one = BTreeSet::new();
+        for i in &ids {
+            if r.is_instance_of(i, e).unwrap() == Some(true) {
+                one_by_one.insert(i.clone());
+            }
+        }
+        assert_eq!(r.instances(e, false).unwrap(), one_by_one, "{e:?}");
+    }
+    let mut same = 0;
+    for a in &ids {
+        let (mut sames, mut differents, mut values) =
+            (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        for b in ids.iter().filter(|b| *b != a) {
+            if r.is_same_individual(a, b).unwrap() == Some(true) {
+                sames.insert(b.clone());
+            }
+            if r.is_different_individual(a, b).unwrap() == Some(true) {
+                differents.insert(b.clone());
+            }
+        }
+        for b in &ids {
+            if r.has_property_value(a, &property("r"), b).unwrap() == Some(true) {
+                values.insert(b.clone());
+            }
+        }
+        same += sames.len();
+        assert_eq!(r.same_individuals(a).unwrap(), Some(sames), "same {a}");
+        assert_eq!(
+            r.different_individuals(a).unwrap(),
+            Some(differents),
+            "different {a}"
+        );
+        assert_eq!(
+            r.property_values(a, &property("r")).unwrap(),
+            Some(values),
+            "values {a}"
+        );
+    }
+    // The functional edges make some individuals the same, so the test is not vacuous.
+    assert!(same > 0);
+}
+
 #[test]
 fn an_inconsistent_ontology_entails_everything() {
     let mut r = reasoner("ClassAssertion(:A :i) ClassAssertion(:B :j) DisjointClasses(:A :A)");

@@ -32,6 +32,7 @@ pub mod abox;
 mod chain_implied;
 pub mod load;
 mod model;
+mod partition;
 pub mod rbox;
 pub mod trace;
 
@@ -596,7 +597,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 assertions: &self.abox,
                 absorbed: &p.absorbed,
                 absorbed_why: &p.absorbed_why,
-                extra: None,
+                extra: &[],
                 rules: self.rules.usable(),
                 origins: self.control.options().tracing.then_some(&self.origins),
             });
@@ -740,16 +741,12 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// `SameIndividual` and nominals tie the individuals together, so then the tableau starts
     /// from all of them.
     pub fn is_consistent(&mut self) -> Result<bool, Unsupported> {
-        self.is_consistent_with(None)
+        self.is_consistent_with(&[])
     }
 
-    /// [`Self::is_consistent`] with the class assertion `extra` added.
-    fn is_consistent_with(
-        &mut self,
-        extra: Option<(IndividualId, TermId)>,
-    ) -> Result<bool, Unsupported> {
-        self.check_rules_supported()?;
-        let extra = extra.map(|(i, c)| (i, self.terms.nnf(c)));
+    /// Whether a consistency check with the classes `asserted` added needs the tableau over the whole
+    /// ABox, and not a satisfiability check for each individual.
+    fn needs_abox_tableau(&self, asserted: &[TermId]) -> bool {
         let linked = self.abox.iter().any(|a| {
             matches!(
                 a,
@@ -757,14 +754,22 @@ impl<A: ForIRI> KnowledgeBase<A> {
             )
         });
         // A nominal in the assertion ties its individual to the one it names.
-        let nominal_extra = extra.is_some_and(|(_, c)| self.terms.mentions_nominal(c));
-        if linked
+        linked
             || self.tracing()
             || self.has_nominal_expressions
-            || nominal_extra
+            || asserted.iter().any(|&c| self.terms.mentions_nominal(c))
             || !self.rules.usable().is_empty()
-        {
-            return self.is_consistent_tableau(extra);
+    }
+
+    /// [`Self::is_consistent`] with the class assertions `extra` added.
+    fn is_consistent_with(
+        &mut self,
+        extra: &[(IndividualId, TermId)],
+    ) -> Result<bool, Unsupported> {
+        self.check_rules_supported()?;
+        let extra: Vec<_> = extra.iter().map(|&(i, c)| (i, self.terms.nnf(c))).collect();
+        if self.needs_abox_tableau(&extra.iter().map(|&(_, c)| c).collect::<Vec<_>>()) {
+            return self.is_consistent_tableau(&extra);
         }
         let mut types: HashMap<IndividualId, Vec<TermId>> = HashMap::new();
         for a in self.abox.iter() {
@@ -772,7 +777,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 types.entry(*individual).or_default().push(*class);
             }
         }
-        if let Some((individual, class)) = extra {
+        for (individual, class) in extra {
             types.entry(individual).or_default().push(class);
         }
         let top = self.terms.top();
@@ -794,7 +799,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// The consistency check by the tableau, starting from every asserted individual.
     fn is_consistent_tableau(
         &mut self,
-        extra: Option<(IndividualId, TermId)>,
+        extra: &[(IndividualId, TermId)],
     ) -> Result<bool, Unsupported> {
         self.abox_tableau(extra).map(|(consistent, _)| consistent)
     }
@@ -802,10 +807,11 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// [`Self::is_consistent_tableau`], and the completed graph.
     fn abox_tableau(
         &mut self,
-        extra: Option<(IndividualId, TermId)>,
+        extra: &[(IndividualId, TermId)],
     ) -> Result<(bool, Option<Graph>), Unsupported> {
+        let _timer = crate::prof::time(crate::prof::Phase::AboxRun);
         self.ensure_prepared();
-        let ex = self.expressivity_for(extra.map(|(_, c)| c));
+        let ex = self.expressivity_for(extra.first().map(|&(_, c)| c));
         let p = self.prepared.as_mut().expect("ensured");
         let individuals = Individuals {
             count: self.individuals.keys.len(),
@@ -872,7 +878,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             return Ok(known);
         }
         let not_class = self.terms.not(class);
-        self.is_consistent_with(Some((individual, not_class)))
+        self.is_consistent_with(&[(individual, not_class)])
             .map(|consistent| !consistent)
     }
 
@@ -932,8 +938,12 @@ impl<A: ForIRI> KnowledgeBase<A> {
 
     /// The individuals (named and anonymous) that are instances of `class` (Pellet
     /// `KnowledgeBase.getInstances(c, false)`): every individual `i` with `i : class` entailed.
+    /// Where each test is a tableau run over the ABox, sets of candidates are tested at once.
     pub fn instances(&mut self, class: TermId) -> Result<Vec<IndividualId>, Unsupported> {
-        let all = (0..self.individual_count() as u32).map(IndividualId);
+        let all = self.individual_ids();
+        if self.partition_pays(class) {
+            return self.partition_instances(&all, class);
+        }
         self.filter_individuals(all, |kb, i| kb.is_instance_of(i, class))
     }
 
@@ -943,8 +953,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
         role: RoleExpr,
         from: IndividualId,
     ) -> Result<Vec<IndividualId>, Unsupported> {
-        let all = (0..self.individual_count() as u32).map(IndividualId);
-        self.filter_individuals(all, |kb, to| kb.has_property_value(role, from, to))
+        let all = self.individual_ids();
+        self.partition_property_values(role, from, &all)
     }
 
     /// The literals `v` with `role(from, v)` entailed for the data property `role` (Pellet
@@ -970,10 +980,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
 
     /// The individuals other than `a` entailed to be the same as it (Pellet `getSames`).
     pub fn same_individuals(&mut self, a: IndividualId) -> Result<Vec<IndividualId>, Unsupported> {
-        let others = (0..self.individual_count() as u32)
-            .map(IndividualId)
-            .filter(|&b| b != a);
-        self.filter_individuals(others, |kb, b| kb.is_same_individual(a, b))
+        let others = self.individuals_but(a);
+        self.partition_sames(a, &others)
     }
 
     /// The individuals entailed to be different from `a`.
@@ -981,10 +989,20 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         a: IndividualId,
     ) -> Result<Vec<IndividualId>, Unsupported> {
-        let others = (0..self.individual_count() as u32)
+        let others = self.individuals_but(a);
+        self.partition_differents(a, &others)
+    }
+
+    fn individual_ids(&self) -> Vec<IndividualId> {
+        (0..self.individual_count() as u32)
             .map(IndividualId)
-            .filter(|&b| b != a);
-        self.filter_individuals(others, |kb, b| kb.is_different_individual(a, b))
+            .collect()
+    }
+
+    fn individuals_but(&self, a: IndividualId) -> Vec<IndividualId> {
+        let mut all = self.individual_ids();
+        all.retain(|&b| b != a);
+        all
     }
 
     /// Individuals in registration order, named and anonymous.

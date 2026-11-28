@@ -74,7 +74,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     pub fn trace_inconsistent(&mut self) -> Result<Option<Trace>, Unsupported> {
         self.require_tracing()?;
         self.check_rules_supported()?;
-        let (consistent, graph) = self.abox_tableau(None)?;
+        let (consistent, graph) = self.abox_tableau(&[])?;
         let clash = graph
             .filter(|_| !consistent)
             .and_then(|g| g.clash().map(|c| c.ds.clone()));

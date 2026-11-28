@@ -24,9 +24,10 @@ pub enum Phase {
     Load,
     ClassifyAll,
     Output,
+    AboxRun,
 }
 
-const NAMES: [&str; 16] = [
+const NAMES: [&str; 17] = [
     "kb-prep (nnf, tbox_has_no_model)",
     "expressivity_for",
     "run_graph prepare (chains, complements)",
@@ -43,10 +44,11 @@ const NAMES: [&str; 16] = [
     "load ontology",
     "classify_with total",
     "output",
+    "abox tableau runs",
 ];
 
-static NANOS: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
-static COUNT: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
+static NANOS: [AtomicU64; 17] = [const { AtomicU64::new(0) }; 17];
+static COUNT: [AtomicU64; 17] = [const { AtomicU64::new(0) }; 17];
 
 fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
