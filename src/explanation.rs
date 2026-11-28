@@ -7,10 +7,11 @@
 //!
 //! Pellet can find a single justification two ways: the glass box traces axioms through the
 //! dependency sets of the tableau (`USE_TRACING`), and the black box (`BlackBoxExplanation`)
-//! treats the reasoner as an oracle for "is it entailed" and shrinks a set of axioms. Only the
-//! black box is ported here. It needs nothing from the tableau, so it explains whatever the
-//! reasoner can decide, at the price of many entailment tests (each loads the subset into a fresh
-//! knowledge base). The glass box waits for dependency sets to carry axioms (see
+//! treats the reasoner as a test of "is it entailed" and shrinks a set of axioms. The black box
+//! needs nothing from the tableau, so it explains whatever the reasoner can decide, at the price
+//! of many entailment tests (each loads the subset into a fresh knowledge base). Both are
+//! ported. With [`Options::glass_box`] (the default) a tracing run first names the axioms
+//! of the contradiction, and only those are shrunk (see
 //! `docs/architecture.md`, section 18). The black box here is Pellet's expand-then-contract with
 //! the contraction done by QuickXplain (divide and conquer), which needs fewer tests than a
 //! sliding window.
@@ -26,7 +27,7 @@
 //! [`Explanations::stopped`] set; stopped before the first, it is an [`Unsupported`] with an
 //! [`interruption`](Unsupported::interruption).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 
 use horned_owl::model::{
@@ -36,9 +37,11 @@ use horned_owl::model::{
 use horned_owl::ontology::set::SetOntology;
 use horned_owl::visitor::immutable::{Visit, Walk};
 
-use crate::kb::load::{coverage, load_with, Coverage};
+use crate::kb::load::{coverage, load_with, source_order, Coverage};
+use crate::kb::KnowledgeBase;
 use crate::options::{Interruption, Options};
 use crate::reasoner::Unsupported;
+use crate::terms::TermId;
 
 /// IRI of the class standing for the target in the test ontologies.
 const TARGET: &str = "urn:pellet-rs:explanation#target";
@@ -182,6 +185,34 @@ impl<A: ForIRI> Explainer<A> {
 
     /// Is the target entailed by the axioms at `indices`?
     fn entailed(&self, indices: &[usize]) -> Result<bool, Unsupported> {
+        let options = self.test_options()?;
+        let test = self.test_ontology(indices);
+        let mut kb = load_with(&test, options.operand_order).into_kb(options)?;
+        kb.control().check()?;
+        if !kb.is_consistent()? {
+            return Ok(true);
+        }
+        if !self.target_class {
+            return Ok(false);
+        }
+        let term = Self::target_term(&mut kb);
+        Ok(!kb.is_satisfiable(term)?)
+    }
+
+    /// The test ontology of the axioms at `indices`, with the definition of the target.
+    fn test_ontology(&self, indices: &[usize]) -> SetOntology<A> {
+        let mut test = SetOntology::default();
+        for &i in indices {
+            test.insert(self.axioms[i].clone());
+        }
+        for ac in &self.extra {
+            test.insert(ac.clone());
+        }
+        test
+    }
+
+    /// The options of one test: what is left of the clock, or an error if it has run out.
+    fn test_options(&self) -> Result<Options, Unsupported> {
         let mut options = self.options.clone();
         if let Some(deadline) = self.deadline {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -193,33 +224,69 @@ impl<A: ForIRI> Explainer<A> {
         if options.interrupt.is_cancelled() {
             return Err(Interruption::Cancelled.into());
         }
-        let mut test = SetOntology::default();
-        for &i in indices {
-            test.insert(self.axioms[i].clone());
-        }
-        for ac in &self.extra {
-            test.insert(ac.clone());
-        }
-        let mut kb = load_with(&test, options.operand_order).into_kb(options)?;
-        kb.control().check()?;
-        if !kb.is_consistent()? {
-            return Ok(true);
-        }
-        if !self.target_class {
-            return Ok(false);
-        }
+        Ok(options)
+    }
+
+    /// The class standing for the target in `kb`.
+    fn target_term(kb: &mut KnowledgeBase<A>) -> TermId {
         let target_iri = Build::<A>::new().iri(TARGET);
         let target = kb
             .classes()
             .find(|(_, iri)| **iri == target_iri)
             .map(|(id, _)| id)
             .expect("the target class is defined by an axiom of every test ontology");
-        let term = kb.terms.class(target);
-        Ok(!kb.is_satisfiable(term)?)
+        kb.terms.class(target)
+    }
+
+    /// The glass box: the axioms among `pool` that one tracing run names as the cause of the
+    /// contradiction. `Ok(None)` if the tracing run finds none (the target is not entailed) or
+    /// cannot say (a path it does not cover took part); then the black box decides. The set
+    /// entails the target, but it need not be minimal and the caller checks it.
+    fn traced(&self, pool: &[usize]) -> Result<Option<Vec<usize>>, Unsupported> {
+        let mut options = self.test_options()?;
+        options.tracing = true;
+        let test = self.test_ontology(pool);
+        let mut kb = load_with(&test, options.operand_order).into_kb(options)?;
+        kb.control().check()?;
+        let trace = match kb.trace_inconsistent()? {
+            Some(trace) => Some(trace),
+            None if self.target_class => {
+                let term = Self::target_term(&mut kb);
+                kb.trace_unsatisfiable(term)?
+            }
+            None => None,
+        };
+        let Some(trace) = trace.filter(|t| t.complete) else {
+            return Ok(None);
+        };
+        // The ids are positions in the sorted test ontology; those of the target's own
+        // definition are not axioms of the ontology.
+        let order = source_order(&test);
+        let by_axiom: HashMap<&AnnotatedComponent<A>, usize> =
+            pool.iter().map(|&i| (&self.axioms[i], i)).collect();
+        let mut found: Vec<usize> = trace
+            .axioms
+            .iter()
+            .filter_map(|&id| by_axiom.get(order[id as usize]).copied())
+            .collect();
+        found.sort_unstable();
+        Ok(Some(found))
     }
 
     /// One justification within `pool`, or `None` if `pool` does not entail the target.
     fn justification(&self, pool: &[usize]) -> Result<Option<Vec<usize>>, Unsupported> {
+        if self.options.glass_box {
+            if let Some(found) = self.traced(pool)? {
+                // The trace is a sufficient set (checked, as it is one test on a small set), so
+                // shrinking it is all that is left. Anything else goes to the black box.
+                if self.entailed(&found)? {
+                    let mut justification = Vec::new();
+                    self.contract(&mut Vec::new(), false, &found, &mut justification)?;
+                    justification.sort_unstable();
+                    return Ok(Some(justification));
+                }
+            }
+        }
         if !self.entailed(pool)? {
             return Ok(None);
         }

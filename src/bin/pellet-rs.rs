@@ -258,6 +258,10 @@ struct Input {
     /// only slower; a debugging switch)
     #[arg(long)]
     no_caches: bool,
+    /// `explain`: find justifications by the black box alone, without the tracing run that
+    /// names the axioms of the contradiction first (same justifications, more tests)
+    #[arg(long)]
+    black_box: bool,
     /// Place every class with both taxonomy searches, as Pellet does with USE_CD_CLASSIFICATION
     /// off (default: skip the searches told subsumers make unnecessary; a debugging switch)
     #[arg(long)]
@@ -371,6 +375,7 @@ impl Input {
     fn options(&self) -> Options {
         Options {
             caching: !self.no_caches,
+            glass_box: !self.black_box,
             cd_classification: !self.no_cd,
             operand_order: self.operand_order,
             timeout: self.timeout,

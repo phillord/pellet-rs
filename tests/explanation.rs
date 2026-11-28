@@ -218,3 +218,98 @@ fn an_entailment_that_does_not_hold_has_no_explanation() {
     let o = parse("SubClassOf(:A :B)");
     assert_eq!(explain(&o, &sub("A", "Z"), Options::default()), Ok(None));
 }
+
+fn black_box() -> Options {
+    Options {
+        glass_box: false,
+        ..Options::default()
+    }
+}
+
+/// A small pseudo-random ontology over classes A0..A4, roles r0, r1 and individuals a, b.
+fn random_ontology(seed: u64) -> String {
+    let mut state = seed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    let mut next = move |n: u64| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) % n
+    };
+    let ce = |next: &mut dyn FnMut(u64) -> u64, depth: u32| -> String {
+        fn go(next: &mut dyn FnMut(u64) -> u64, depth: u32) -> String {
+            let c = format!(":A{}", next(5));
+            if depth == 0 {
+                return c;
+            }
+            match next(9) {
+                0 => format!("ObjectComplementOf({c})"),
+                1 => format!(
+                    "ObjectSomeValuesFrom(:r{} {})",
+                    next(2),
+                    go(next, depth - 1)
+                ),
+                2 => format!("ObjectAllValuesFrom(:r{} {})", next(2), go(next, depth - 1)),
+                3 => format!("ObjectUnionOf({c} {})", go(next, depth - 1)),
+                4 => format!("ObjectIntersectionOf({c} {})", go(next, depth - 1)),
+                5 => format!("ObjectMaxCardinality(1 :r{})", next(2)),
+                _ => c,
+            }
+        }
+        go(next, depth)
+    };
+    let mut out = String::new();
+    for _ in 0..(4 + next(6)) {
+        let (l, r) = (ce(&mut next, 1), ce(&mut next, 2));
+        out += &match next(8) {
+            0 => format!("DisjointClasses(:A{} :A{})\n", next(5), next(5)),
+            1 => format!("SubObjectPropertyOf(:r{} :r{})\n", next(2), next(2)),
+            2 => format!("TransitiveObjectProperty(:r{})\n", next(2)),
+            3 => format!("ObjectPropertyDomain(:r{} :A{})\n", next(2), next(5)),
+            4 => format!("ClassAssertion({l} :{})\n", ["a", "b"][next(2) as usize]),
+            5 => format!("ObjectPropertyAssertion(:r{} :a :b)\n", next(2)),
+            _ => format!("SubClassOf({l} {r})\n"),
+        };
+    }
+    out
+}
+
+/// The glass box and the black box find the same justifications, and each is a justification.
+#[test]
+fn glass_box_and_black_box_agree() {
+    let mut explained = 0;
+    for seed in 0..120 {
+        let body = random_ontology(seed);
+        let o = parse(&body);
+        let mut targets = vec![Entailment::Inconsistent, sub("A0", "A1"), sub("A2", "A3")];
+        targets.push(Entailment::Unsatisfiable(class("A4")));
+        targets.push(Entailment::ClassAssertion {
+            individual: Individual::Named(Build::new().named_individual("http://example.org/t#a")),
+            class: class("A1"),
+        });
+        for target in &targets {
+            let limit = Duration::from_secs(10);
+            let run = |options: Options| {
+                let options = Options {
+                    timeout: Some(limit),
+                    ..options
+                };
+                explain_all(&o, target, None, options)
+            };
+            let (glass, black) = (run(Options::default()), run(black_box()));
+            let (Ok(glass), Ok(black)) = (glass, black) else {
+                continue; // declined or timed out
+            };
+            if glass.stopped.is_some() || black.stopped.is_some() {
+                continue;
+            }
+            let set = |e: &pellet::Explanations<RcStr>| {
+                e.justifications.iter().cloned().collect::<BTreeSet<_>>()
+            };
+            assert_eq!(set(&glass), set(&black), "{target:?} in\n{body}");
+            explained += glass.justifications.len();
+        }
+    }
+    assert!(explained > 50, "only {explained} justifications tested");
+}

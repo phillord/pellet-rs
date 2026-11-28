@@ -41,6 +41,11 @@ pub struct Options {
     /// behind it, and keeps the tableau (not the EL classifier) for every question; some paths
     /// stay untraced, see `docs/architecture.md`, section 18.
     pub tracing: bool,
+    /// Find explanations with the glass box where it can (on by default): one tracing run names
+    /// the axioms of a contradiction, which a few entailment tests then shrink to a justification
+    /// ([`crate::explain`]). Off, or where the trace is incomplete, every justification is found
+    /// by the black box alone (many tests of fresh subsets).
+    pub glass_box: bool,
     /// The order of the operands of `and` and `or`, so the order disjunctions are searched in. It
     /// changes times, never answers; a fixed order makes timings repeatable (TASK-201).
     pub operand_order: OperandOrder,
@@ -60,6 +65,7 @@ impl Default for Options {
             full_datatype_reasoning: true,
             cd_classification: true,
             tracing: false,
+            glass_box: true,
             operand_order: OperandOrder::default(),
             timeout: None,
             interrupt: Interrupt::default(),
@@ -75,6 +81,7 @@ impl fmt::Debug for Options {
             .field("full_datatype_reasoning", &self.full_datatype_reasoning)
             .field("cd_classification", &self.cd_classification)
             .field("tracing", &self.tracing)
+            .field("glass_box", &self.glass_box)
             .field("operand_order", &self.operand_order)
             .field("timeout", &self.timeout)
             .field("interrupt", &self.interrupt)
