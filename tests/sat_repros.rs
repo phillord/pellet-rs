@@ -796,3 +796,26 @@ fn a_non_simple_role_ontology_is_finished() {
     });
     assert!(rx.recv_timeout(std::time::Duration::from_secs(20)).is_ok());
 }
+
+/// TASK-242. `some(top, C3 and C0)` on the left of a disjointness is a universal over every
+/// node, so a cached model of `C1` (made first) must not be reused for C0's `r0` successor.
+/// TASK-235 had let existentials over the top role keep the caches on in every position.
+#[test]
+fn a_negative_existential_over_top_turns_the_caches_off() {
+    let mut kb = load_kb("top-gci-cache-c0.ofn");
+    let mut classes: Vec<_> = kb
+        .classes()
+        .map(|(id, iri)| (id, iri.to_string()))
+        .collect();
+    classes.sort_by(|a, b| b.1.cmp(&a.1));
+    // Test the later classes first, so C1's model is cached before C0 is tested.
+    let unsat: Vec<_> = classes
+        .iter()
+        .filter(|(id, _)| {
+            let t = kb.terms.class(*id);
+            !kb.is_satisfiable(t).unwrap()
+        })
+        .map(|(_, iri)| iri.rsplit('#').next().unwrap().to_string())
+        .collect();
+    assert_eq!(unsat, ["C0"]);
+}

@@ -143,6 +143,7 @@ pub fn class_term<A: ForIRI>(
         kb: std::mem::take(kb),
         warnings: Vec::new(),
         top_data_property: false,
+        positive: false,
         being_defined: HashSet::new(),
         pending_keys: Vec::new(),
         data_keys: Vec::new(),
@@ -165,6 +166,7 @@ pub fn load_with<A: ForIRI, O: Ontology<A>>(ontology: &O, order: OperandOrder) -
         kb,
         warnings: Vec::new(),
         top_data_property: false,
+        positive: false,
         being_defined: HashSet::new(),
         pending_keys: Vec::new(),
         data_keys: Vec::new(),
@@ -214,6 +216,9 @@ struct Loader<A: ForIRI> {
     warnings: Vec<LoadWarning>,
     /// The component being loaded used `owl:topDataProperty`.
     top_data_property: bool,
+    /// The class expression being translated is only in a positive position (the super-class of
+    /// a `SubClassOf`, not under a complement or a maximum cardinality).
+    positive: bool,
     /// The datatypes a `DatatypeDefinition` is being given, which others' definitions may use
     /// before they have one.
     being_defined: HashSet<DatatypeId>,
@@ -452,10 +457,14 @@ impl<A: ForIRI> Loader<A> {
                 self.kb.individual(&Individual::Named(i.clone()));
             }
             Component::SubClassOf(ax) => {
-                if let Some(ts) = self.terms(kind, [&ax.sub, &ax.sup]) {
+                let sub = self.terms(kind, [&ax.sub]);
+                self.positive = true;
+                let sup = self.terms(kind, [&ax.sup]);
+                self.positive = false;
+                if let (Some(sub), Some(sup)) = (sub, sup) {
                     self.kb.tbox.add(Axiom::SubClassOf {
-                        sub: ts[0],
-                        sup: ts[1],
+                        sub: sub[0],
+                        sup: sup[0],
                     });
                 }
             }
@@ -970,6 +979,14 @@ impl<A: ForIRI> Loader<A> {
         }
     }
 
+    /// Translate a class expression that is not in a positive position.
+    fn negative_expression(&mut self, ce: &ClassExpression<A>) -> Result<TermId, String> {
+        let was = std::mem::replace(&mut self.positive, false);
+        let t = self.class_expression(ce);
+        self.positive = was;
+        t
+    }
+
     /// Translate a class expression; `Err` names the unsupported construct.
     fn class_expression(&mut self, ce: &ClassExpression<A>) -> Result<TermId, String> {
         use ClassExpression::*;
@@ -989,7 +1006,7 @@ impl<A: ForIRI> Loader<A> {
                 self.kb.terms.or(ts)
             }
             ObjectComplementOf(c) => {
-                let t = self.class_expression(c)?;
+                let t = self.negative_expression(c)?;
                 self.kb.terms.not(t)
             }
             ObjectOneOf(inds) => {
@@ -997,9 +1014,15 @@ impl<A: ForIRI> Loader<A> {
                 self.kb.terms.or(ts)
             }
             ObjectSomeValuesFrom { ope, bce } => {
-                // An existential over the top role only adds a successor, which no cached model
-                // can contradict: it leaves the caches usable (TASK-235).
-                let (r, f) = (self.super_role_expr(ope), self.class_expression(bce)?);
+                // A positive existential over the top role only adds a successor, which no cached
+                // model can contradict: it leaves the caches usable (TASK-235). A negative one
+                // (a GCI's left side, a disjointness) is a universal over every node (TASK-242).
+                let r = if self.positive {
+                    self.super_role_expr(ope)
+                } else {
+                    self.role_expr(ope)
+                };
+                let f = self.class_expression(bce)?;
                 self.kb.terms.some(r, f)
             }
             ObjectAllValuesFrom { ope, bce } => {
@@ -1019,11 +1042,11 @@ impl<A: ForIRI> Loader<A> {
                 self.kb.terms.min(*n, r, f)
             }
             ObjectMaxCardinality { n, ope, bce } => {
-                let (r, f) = (self.role_expr(ope), self.class_expression(bce)?);
+                let (r, f) = (self.role_expr(ope), self.negative_expression(bce)?);
                 self.kb.terms.max(*n, r, f)
             }
             ObjectExactCardinality { n, ope, bce } => {
-                let (r, f) = (self.role_expr(ope), self.class_expression(bce)?);
+                let (r, f) = (self.role_expr(ope), self.negative_expression(bce)?);
                 self.exact(*n, r, f)
             }
             DataMinCardinality { n, dp, dr } if is_top_data(dp) => {
@@ -1613,6 +1636,16 @@ mod tests {
             },
         });
         assert!(!load(&o).kb.top_in_use);
+        // But not on the left of a SubClassOf: it is a universal there (TASK-242).
+        let mut o = Onto::default();
+        o.insert(SubClassOf {
+            sub: ClassExpression::ObjectSomeValuesFrom {
+                ope: top(),
+                bce: Box::new(cls(&b, "B")),
+            },
+            sup: cls(&b, "A"),
+        });
+        assert!(load(&o).kb.top_in_use);
     }
 
     #[test]
