@@ -770,6 +770,21 @@ fn where_pellet_is_wrong_inverse_of_top() {
     );
 }
 
+/// TASK-243 (top-088 of random `top` seed 1, 7 axioms, and its reduction). `C1` is `not(C1 and
+/// C3)`, so every node is a C1 (and no C3); `all(inv(top), some(inv(r0), C0))` makes every node
+/// have a C0 `r0`-predecessor, whose own C0 predecessor then has `some(r0, C0)`, which is
+/// `not(C1)`: inconsistent. Pellet misses the `all(inv(top), ...)` universal and says consistent;
+/// HermiT (on the variant with `top` for `inv(top)`, which it can read) agrees with us.
+#[test]
+fn where_pellet_is_wrong_universal_over_inverse_of_top() {
+    for file in [
+        "pellet-top-universal-misses-inconsistency-088.ofn",
+        "pellet-top-universal-misses-inconsistency-088-min.ofn",
+    ] {
+        assert!(!consistent(file), "{file}");
+    }
+}
+
 /// Random shoiq ontology 4512 of the tracing test (TASK-210), and its minimum: a node had an edge
 /// to its parent (inverse role, functional role, nominal) and the two queued each other for ever
 /// on a graph of 13 nodes. Pellet and HermiT: consistent, every class satisfiable.

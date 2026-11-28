@@ -1,0 +1,11 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t88min>
+Declaration(Class(:C0))
+Declaration(Class(:C1))
+Declaration(Class(:C3))
+Declaration(ObjectProperty(:r0))
+EquivalentClasses(:C1 ObjectComplementOf(ObjectIntersectionOf(:C1 :C3)))
+SubClassOf(ObjectSomeValuesFrom(:r0 :C0) ObjectComplementOf(:C1))
+SubClassOf(owl:Thing ObjectAllValuesFrom(ObjectInverseOf(owl:topObjectProperty) ObjectSomeValuesFrom(ObjectInverseOf(:r0) :C0)))
+)
