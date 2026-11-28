@@ -597,7 +597,14 @@ impl Terms {
         }
     }
 
+    /// `min(n, r, filler)`; with `n = 0` that is `Top`, as in `Expressivity`'s normal form. Kept as
+    /// a restriction it would be a qualified filler no node is ever typed with (so `max(3, r, min(0,
+    /// r', Top))` counted nothing and a tree grew for ever, TASK-245), and no choose rule is
+    /// on for it, since the expressivity counts it as `Top`.
     pub fn min(&mut self, n: u32, r: RoleExpr, filler: TermId) -> TermId {
+        if n == 0 {
+            return Self::TOP;
+        }
         self.intern(Term::Min(n, r, filler))
     }
 

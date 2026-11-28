@@ -865,12 +865,13 @@ fn where_pellet_is_wrong_reflexive_self_and_max_card() {
     assert!(unsat_classes("pellet-max-card-symmetric-unsat-shiq-214.ofn").is_empty());
 }
 
-/// TASK-241, open. After other classes were asked about, the unsatisfiability test of `C4`
-/// does not end (it does on a fresh KB, and Pellet and HermiT answer): the order of the
-/// disjuncts depends on the earlier queries, and some order never gets a node blocked
-/// (`exactly(3, inv(r0))` over a symmetric role). Remove the `ignore` when it is fixed.
+/// TASK-241, fixed in TASK-245. After other classes were asked about, the unsatisfiability test
+/// of `C4` did not end (it did on a fresh KB; Pellet and HermiT answer). The filler of
+/// `exactly(3, inv(r0), min(0, r0))` was kept as a restriction no node is typed with, while the
+/// expressivity counted it as `Top` (so no choose rule), and the max rule counted nothing. Which
+/// disjunct came first, and so whether it ended, depended on the term order the earlier queries
+/// left. `min(0, ..)` is now `Top` when the term is made.
 #[test]
-#[ignore = "open bug: non-termination after earlier queries (slow-shiq-053-after-other-classes.ofn)"]
 fn an_exact_cardinality_over_a_symmetric_role_ends_after_other_classes() {
     let file = "slow-shiq-053-after-other-classes.ofn";
     let (tx, rx) = std::sync::mpsc::channel();
