@@ -178,8 +178,9 @@ pub fn classify<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Result<Classified, ElEr
 /// decides, TASK-238): with transitive roles or role chains it can lose an entailment. Found:
 /// `r1 <= r0`, `r0 <= r1`, `r0 o r0 <= r1` and `A SubClassOf B`, `A = some(r1, C)` do not give
 /// `some(r1, A) SubClassOf A`; and a range on a composed role is not passed on to the other
-/// concepts that stand for the same successor. A classification keeps its answer; an
-/// explanation's "not entailed" has to be exact.
+/// concepts that stand for the same successor. Pellet's EL classifier misses the first as well
+/// (TASK-240, `docs/deviations.md`), so a classification keeps its answer; an explanation's
+/// "not entailed" has to be exact.
 fn check_complete(roles: &RoleBox) -> Result<(), NotEl> {
     if roles.has_complex_roles() {
         return Err(NotEl("transitive roles or role chains".into()));

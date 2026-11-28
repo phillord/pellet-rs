@@ -651,3 +651,28 @@ fn a_minimum_over_a_finite_range_is_counted_not_enumerated() {
         assert_eq!(consistent_within(file, limit), Some(expected), "{file}");
     }
 }
+
+/// TASK-240. `r1 <= r0`, `r0 <= r1` and `r0 o r0 <= r1` with `A3 = some(r1, A1)`, `A3 <= A4`
+/// and `X = some(r1, A3)` entail `X <= A3` (so `X <= A4`): an `r1` edge to an `r1` edge is an
+/// `r0` edge to an `r0` edge, hence an `r1` edge, to an `A1`. The tableau finds it. The EL
+/// saturation does not, and neither does Pellet's EL classifier (checked with the docker
+/// Pellet), so `classify` keeps Pellet's answer; the explainer therefore leaves such
+/// ontologies (roles with chains or transitivity) to the tableau (`check_complete`).
+#[test]
+fn el_saturation_misses_a_cycle_of_sub_roles_with_a_chain_as_pellet_does() {
+    let file = "el-cyclic-subroles-chain-missed.ofn";
+    assert!(el_subsumes(file, "A3", "A4"));
+    assert!(!el_subsumes(file, "X", "A3"));
+    assert!(!el_subsumes(file, "X", "A4"));
+    let mut kb = load_kb(file);
+    let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, name: &str| {
+        let id = kb
+            .classes()
+            .find(|(_, iri)| iri.to_string().ends_with(name))
+            .unwrap()
+            .0;
+        kb.terms.class(id)
+    };
+    let (x, a4) = (class(&mut kb, "#X"), class(&mut kb, "#A4"));
+    assert!(kb.is_subclass_of(x, a4).unwrap());
+}

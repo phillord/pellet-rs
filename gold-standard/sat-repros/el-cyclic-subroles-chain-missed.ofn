@@ -1,0 +1,11 @@
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:A1))Declaration(Class(:A3))Declaration(Class(:A4))Declaration(Class(:X))
+Declaration(ObjectProperty(:r0))Declaration(ObjectProperty(:r1))
+SubObjectPropertyOf(:r1 :r0)
+SubObjectPropertyOf(:r0 :r1)
+SubObjectPropertyOf(ObjectPropertyChain(:r0 :r0) :r1)
+EquivalentClasses(:A3 ObjectSomeValuesFrom(:r1 :A1))
+SubClassOf(:A3 :A4)
+EquivalentClasses(:X ObjectSomeValuesFrom(:r1 :A3))
+)
