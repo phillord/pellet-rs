@@ -529,6 +529,56 @@ mod tests {
         );
     }
 
+    /// root -> a{1,2} and root -> b{3} -> c{1}: `a` blocks `c` although it is not an ancestor.
+    fn sibling_blocker(t: &mut Terms) -> (Graph, [NodeId; 3]) {
+        let mut g = Graph::new();
+        let root = g.add_fresh_individual(t, None, DepSet::independent());
+        let mut child = |g: &mut Graph, parent, label: &[u32]| {
+            let n = g.add_fresh_individual(t, Some(parent), DepSet::independent());
+            let r = RoleExpr::Named(RoleId(0));
+            g.add_edge(&NoHierarchy, parent, r, n, DepSet::independent());
+            for &c in label {
+                let c = t.class(ClassId(c));
+                g.add_type(t, &NoHierarchy, n, c, DepSet::independent());
+            }
+            n
+        };
+        let a = child(&mut g, root, &[1, 2]);
+        let b = child(&mut g, root, &[3]);
+        let c = child(&mut g, b, &[1]);
+        (g, [a, b, c])
+    }
+
+    #[test]
+    fn a_blocked_node_is_expanded_again_when_its_blocker_is_merged_away() {
+        let mut t = Terms::new();
+        let (mut g, [a, b, c]) = sibling_blocker(&mut t);
+        assert!(Blocking::SUBSET.update(&mut g, c), "blocked by a");
+        let mark = g.mark();
+        assert!(g.set_same(a, b, DepSet::independent()));
+        assert!(
+            !Blocking::SUBSET.update(&mut g, c),
+            "a is merged into b, so it no longer blocks c"
+        );
+        g.restore(mark);
+        assert!(Blocking::SUBSET.update(&mut g, c), "undoing the merge");
+    }
+
+    #[test]
+    fn a_blocked_node_is_expanded_again_when_its_blocker_is_pruned() {
+        let mut t = Terms::new();
+        let (mut g, [a, _, c]) = sibling_blocker(&mut t);
+        assert!(Blocking::SUBSET.update(&mut g, c), "blocked by a");
+        let mark = g.mark();
+        g.prune(a, &DepSet::independent());
+        assert!(
+            !Blocking::SUBSET.update(&mut g, c),
+            "a is pruned, so it no longer blocks c"
+        );
+        g.restore(mark);
+        assert!(Blocking::SUBSET.update(&mut g, c), "undoing the prune");
+    }
+
     #[test]
     fn update_follows_the_label_and_restore_brings_back_the_flag() {
         let mut t = Terms::new();
