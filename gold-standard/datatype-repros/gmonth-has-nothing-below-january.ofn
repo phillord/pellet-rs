@@ -1,0 +1,10 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+Declaration(Class(:C0))
+# gMonth has twelve values, so nothing is below --01. Pellet takes the months to be dense and
+# unbounded and finds C0 satisfiable.
+SubClassOf(:C0 DataSomeValuesFrom(:p DatatypeRestriction(xsd:gMonth xsd:maxExclusive "--01"^^xsd:gMonth)))
+)

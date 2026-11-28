@@ -38,6 +38,12 @@ inverse functional roles, so that nodes are merged (by functional roles, maximum
 possible: the mode for looking for rules that go on with a node an earlier merge has pruned; files merge-NNN.
 With `dataf` (TASK-158) the `data` mode uses xsd:float and xsd:double ranges and literals instead of the
 numbers (NaN, INF, signed zeros, small values and facets over them); files dataf-NNN.
+With `datak` (TASK-234) the `data` mode uses the date kinds (date, gYear, gYearMonth, gMonthDay, gDay, gMonth),
+xsd:anyURI, xsd:duration, xsd:hexBinary and xsd:base64Binary: two of them per ontology, as named ranges, DataOneOf,
+min/max facets (date kinds, including zones) and the Boolean combinations; files datak-NNN. Pellet throws on a
+`date` range and has no binary types, and HermiT refuses what is outside the OWL 2 datatype map, so differences
+are expected (docs/deviations.md). Left out: the literal "--01Z"^^xsd:gMonth, which Pellet takes
+to be ill typed (docs/deviations.md).
 With `data` (TASK-70) the `func` mode also has the data properties d0 and d1 and individuals i0..i2:
 DataSomeValuesFrom, DataAllValuesFrom, DataHasValue and data cardinalities over data ranges (integers,
 decimals, bytes, facet restrictions, DataOneOf and the Boolean
@@ -61,16 +67,17 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "forced", "merge", "gci", "gcii", "chaindr"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci", "gcii", "chaindr"), mode
 merge = mode == "merge"
 nom = mode in ("shoiq", "merge")
 shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "forced", "merge", "gcii")
 forced = mode in ("forced", "merge")
 top = mode == "top"
-data = mode in ("data", "dataf")
+data = mode in ("data", "dataf", "datak")
+kinds = mode == "datak"
 floats = mode == "dataf"
-card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "forced", "merge", "gci")
-func = mode in ("func", "shiqf", "shoiq", "data", "dataf", "forced", "merge", "gci")
+card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci")
+func = mode in ("func", "shiqf", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci")
 sroiq = mode in ("sroiq", "chaindr")
 chaindr = mode == "chaindr"
 nroles = 3 if sroiq or forced else 2
@@ -198,7 +205,49 @@ def number_literal(decimal=False):
     return '"%d"^^xsd:integer' % rng.randrange(-2, 5)
 
 
+# TASK-234: kind -> (literals, bounds for min/max facets or None). Close values, so that adjacent
+# days and years, equal durations spelled differently, and zoned against unzoned all come up.
+KINDS = {
+    "gYear": (["2000", "2001", "2002", "1999", "0001", "-0001", "2000Z", "2001+14:00", "12345678901234567890"], True),
+    "date": (["2000-01-01", "2000-01-02", "2000-01-03", "2000-02-29", "2000-01-01Z", "2000-01-02-14:00"], True),
+    "gYearMonth": (["2000-01", "2000-02", "2001-01", "2000-12", "2000-01Z"], True),
+    "gMonthDay": (["--01-01", "--01-02", "--02-29", "--12-31", "--01-01Z"], True),
+    "gDay": (["---01", "---02", "---31", "---01Z"], True),
+    "gMonth": (["--01", "--02", "--12", "--01+01:00", "--02-14:00"], True),
+    "anyURI": (["http://x/a", "http://x/b", "http://x/a/b", "urn:x", "", "a%20b"], False),
+    "duration": (["P1Y", "P12M", "P1D", "PT24H", "P1M", "P30D", "PT0S", "-P1D", "P1Y1M", "PT1.5S"], False),
+    "hexBinary": (["0A", "0a", "FF", "", "0AFF", "00"], False),
+    "base64Binary": (["AA==", "AQI=", "/w==", "", "AAAA"], False),
+}
+kind_pair = []
+
+
+def kind_literal(kind):
+    return '"%s"^^xsd:%s' % (rng.choice(KINDS[kind][0]), kind)
+
+
+def kind_range(kind, depth):
+    k = rng.randrange(8 if depth else 5)
+    if k < 3:
+        return "xsd:" + kind
+    if k < 5 and KINDS[kind][1]:
+        facets = rng.sample(["xsd:minInclusive", "xsd:minExclusive", "xsd:maxInclusive", "xsd:maxExclusive"],
+                            rng.randrange(1, 3))
+        return "DatatypeRestriction(xsd:%s %s)" % (kind, " ".join(
+            "%s %s" % (f, kind_literal(kind)) for f in facets))
+    if k < 5:
+        return "DataOneOf(%s)" % " ".join(sorted(set(kind_literal(kind) for _ in range(rng.randrange(1, 4)))))
+    if k == 5:
+        return "DataComplementOf(%s)" % kind_range(rng.choice(kind_pair), depth - 1)
+    a, b = (kind_range(rng.choice(kind_pair), depth - 1) for _ in range(2))
+    if a == b:
+        return a
+    return "Data%sOf(%s %s)" % ("Intersection" if k == 6 else "Union", a, b)
+
+
 def dliteral():
+    if kinds:
+        return kind_literal(rng.choice(kind_pair)) if rng.randrange(8) else '"a"'
     if floats:
         return float_literal() if rng.randrange(6) else '"a"'
     k = rng.randrange(8)
@@ -210,6 +259,8 @@ def dliteral():
 
 
 def drange(depth):
+    if kinds:
+        return kind_range(rng.choice(kind_pair), depth)
     k = rng.randrange(9 if depth else 5)
     if floats and k in (0, 1, 2, 8):
         return rng.choice(FLOAT_TYPES)
@@ -287,6 +338,8 @@ def cls(depth):
 
 for n in range(count):
     axioms = []
+    if kinds:
+        kind_pair = rng.sample(sorted(KINDS), 2)
     for _ in range(rng.randrange(2, max_axioms)):
         k = rng.randrange(15 if shi else 12)
         if chaindr and rng.randrange(3) == 0:

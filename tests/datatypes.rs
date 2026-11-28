@@ -894,6 +894,14 @@ fn where_pellet_is_wrong() {
     // INF and `minExclusive -INF` includes -INF; it finds both classes satisfiable.
     assert!(repro_unsat("floating-exclusive-bound-at-infinity", "C0"));
     assert!(repro_unsat("floating-exclusive-bound-at-infinity", "C1"));
+    // gMonth has twelve values, so nothing is below `--01`; Pellet takes the months to be dense and
+    // finds C0 satisfiable (TASK-234).
+    assert!(repro_unsat("gmonth-has-nothing-below-january", "C0"));
+    // `--01Z` is a gMonth (month, then an optional zone). Pellet finds it ill typed, so the
+    // ontology inconsistent (TASK-234).
+    assert!(GoldStandardAdapter::default()
+        .is_consistent(&repro("gmonth-with-bare-z-is-ill-typed"))
+        .unwrap());
     // Every individual has the value -2 of d1, so a negative assertion of it is inconsistent;
     // Pellet says consistent.
     assert!(!GoldStandardAdapter::default()

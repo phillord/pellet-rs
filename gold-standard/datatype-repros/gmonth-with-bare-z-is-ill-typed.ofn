@@ -1,0 +1,10 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+Declaration(NamedIndividual(:i))
+# "--01Z" is a valid gMonth (month, then an optional time zone). Pellet takes it to be ill typed
+# and the ontology inconsistent (as a facet bound it throws); "--01+01:00" is fine there.
+DataPropertyAssertion(:p :i "--01Z"^^xsd:gMonth)
+)
