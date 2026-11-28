@@ -14,7 +14,7 @@
 //! `conformance/pellet_rs_known_failures.txt` fails the test, and so does a listed case that
 //! now passes (remove its line). `W3C_BLESS=1` rewrites that file from the current results,
 //! keeping existing reasons; do it only after judging each new failure.
-//! Run `cargo test --test w3c -- --nocapture` for the report.
+//! Run `cargo test --test w3c -- --nocapture` for the report; `W3C_ONLY=id,id` runs just those cases.
 
 mod common;
 
@@ -26,7 +26,7 @@ use std::time::Duration;
 use common::runner::{
     known_failures, regressions, report, run_all_limited, Case, CaseLimits, Status,
 };
-use common::{corpus_dir, env_u64};
+use common::{corpus_dir, env_u64, selected};
 use pellet::reasoner::GoldStandardAdapter;
 use serde_json::{json, Value};
 
@@ -47,7 +47,11 @@ fn has_profile(e: &Value, profile: &str) -> bool {
 }
 
 /// Why a test is out of scope, if it is.
-fn out_of_scope(status: &str, export: &str, profiles: &[&str]) -> Option<String> {
+fn out_of_scope(id: &str, status: &str, export: &str, profiles: &[&str]) -> Option<String> {
+    // `W3C_ONLY=id,id` runs just those cases (a look at one; the others are skipped).
+    if !selected("W3C_ONLY", id) {
+        return Some("not in W3C_ONLY".into());
+    }
     // `W3C_ALSO_STATUS=null,EXTRACREDIT` runs those statuses too, for a look (they are not
     // part of the gate; blessing from such a run would list their failures).
     let also = std::env::var("W3C_ALSO_STATUS").unwrap_or_default();
@@ -85,7 +89,7 @@ fn entry(row: &[&str]) -> Value {
         "status": status,
         "profiles": profiles,
         "expected": expected,
-        "skip": out_of_scope(status, export, &profiles),
+        "skip": out_of_scope(id, status, export, &profiles),
     })
 }
 

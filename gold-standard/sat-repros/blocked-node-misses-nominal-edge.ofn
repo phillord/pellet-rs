@@ -1,0 +1,16 @@
+Prefix(:=<http://example.org/blocked-nominal#>)
+# TASK-226 (W3C WebOnt-description-logic-909/-910, small form). The individual d has two
+# s-successors n1, n2 (different), each in N and so with 3 q-predecessors y, and every y is in
+# NM and so has an r edge to d, which allows only 5 r-predecessors: 6 distinct y are needed
+# (q is functional, so no y is shared between n1 and n2). Inconsistent; HermiT says so.
+# Pellet and pellet-rs used to say consistent: a y of n2 was blocked by a y of n1 before it made
+# its own edge to the nominal d, so d counted three y and not six.
+Ontology(<http://example.org/blocked-nominal>
+FunctionalObjectProperty(:q)
+ObjectPropertyDomain(:q :NM)
+ObjectPropertyRange(:s :N)
+SubClassOf(:N ObjectMinCardinality(3 ObjectInverseOf(:q)))
+SubClassOf(:NM ObjectHasValue(:r :d))
+ClassAssertion(ObjectMinCardinality(2 :s) :d)
+ClassAssertion(ObjectMaxCardinality(5 ObjectInverseOf(:r)) :d)
+)

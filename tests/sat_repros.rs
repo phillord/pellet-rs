@@ -563,3 +563,12 @@ fn cache_does_not_blame_a_concept_for_its_parents_universal() {
     assert!(unsat_classes_of(load_kb_lazy_from(file, 1)).is_empty());
     assert!(unsat_classes_of(load_kb_lazy_from(file, usize::MAX)).is_empty());
 }
+
+/// TASK-226 (WebOnt-description-logic-909/-910 in small form; HermiT: inconsistent, Pellet says
+/// consistent). A blockable node must not be blocked by one that has an edge to a nominal the
+/// blocked node has not made yet: the blocked node stands for a copy of its blocker, edges to
+/// nominals included, and the nominal counts them (`max(5, r-)` at `d`).
+#[test]
+fn a_node_is_not_blocked_by_one_with_an_edge_to_a_nominal_it_lacks() {
+    assert!(!consistent("blocked-node-misses-nominal-edge.ofn"));
+}

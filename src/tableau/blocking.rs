@@ -227,6 +227,7 @@ impl<'a> Blocking<'a> {
     fn blocks(&self, graph: &Graph, blocked: &Blocked, blocker: NodeId) -> bool {
         if !subset(graph, blocked.node, blocker)
             || !self.has_lazy_fillers_of(graph, blocked, blocker)
+            || !root_edges_covered(graph, blocked.node, blocker)
         {
             return false;
         }
@@ -294,6 +295,32 @@ impl<'a> Blocking<'a> {
         }
         incoming
     }
+}
+
+/// Whether every edge from `blocker` to a root (a nominal or named individual) other than its
+/// parent is also at `x`, with the same role. A blocked node stands for a copy of its blocker,
+/// edges to roots included; those edges count at the root (`max(n, r-)` there), so a node that
+/// has not yet made them must not be blocked by one that has.
+fn root_edges_covered(graph: &Graph, x: NodeId, blocker: NodeId) -> bool {
+    let b = graph.node(blocker);
+    let parent = b.parent();
+    let x = graph.node(x);
+    b.out_edges()
+        .iter()
+        .map(|&e| (graph.edge(e).to, graph.edge(e).role, true))
+        .chain(
+            b.in_edges()
+                .iter()
+                .map(|&e| (graph.edge(e).from, graph.edge(e).role, false)),
+        )
+        .filter(|&(other, _, _)| Some(other) != parent && graph.node(other).is_root())
+        .all(|(other, role, out)| {
+            let edges = if out { x.out_edges() } else { x.in_edges() };
+            edges.iter().any(|&e| {
+                let edge = graph.edge(e);
+                edge.role == role && (if out { edge.to } else { edge.from }) == other
+            })
+        })
 }
 
 /// Whether every concept of `x` is also at `blocker` (Pellet `Block1`).
