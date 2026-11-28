@@ -111,7 +111,7 @@ fn classify_kb<A: ForIRI, O: Ontology<A>>(
     let mut kb = load(ontology).into_kb(options)?;
     kb.control().check()?;
     let classified = if classifier::is_el(&kb) {
-        let classified = classifier::classify(&mut kb).map_err(|e| Unsupported::new(e.0))?;
+        let classified = classifier::classify(&mut kb)?;
         kb.control().check()?;
         classified
     } else {

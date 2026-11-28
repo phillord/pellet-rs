@@ -2,7 +2,7 @@
 //! tableau.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{Build, RcStr};
@@ -121,4 +121,63 @@ fn the_monitor_can_cancel_the_run() {
     let err = classify_with(&ontology(), options).unwrap_err();
     assert_eq!(err.interruption(), Some(Interruption::Cancelled));
     assert_eq!(monitor.reports.lock().unwrap().last().unwrap().tests, 3);
+}
+
+/// A chain of `n` classes in functional syntax, which an EL classifier saturates in time
+/// quadratic in `n`, so that the saturation dominates the run.
+fn el_chain(n: usize) -> SetOntology<RcStr> {
+    let axioms: String = (1..n)
+        .map(|i| format!("SubClassOf(:C{} :C{i})\n", i - 1))
+        .collect();
+    parse(&format!(
+        "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{axioms})\n"
+    ))
+}
+
+const CHAIN: usize = 4000;
+
+/// How long a full classification of the chain takes.
+fn uncapped(ontology: &SetOntology<RcStr>) -> Duration {
+    let start = Instant::now();
+    classify_with(ontology, Options::default()).unwrap();
+    start.elapsed()
+}
+
+#[test]
+fn a_timeout_stops_el_saturation_part_way() {
+    let ontology = el_chain(CHAIN);
+    let full = uncapped(&ontology);
+    let options = Options {
+        timeout: Some(full / 20),
+        ..Default::default()
+    };
+    let start = Instant::now();
+    let err = classify_with(&ontology, options).unwrap_err();
+    let stopped = start.elapsed();
+    assert_eq!(err.interruption(), Some(Interruption::TimedOut));
+    assert!(
+        stopped < full / 2,
+        "stopped after {stopped:?}, a full run takes {full:?}"
+    );
+}
+
+#[test]
+fn an_interrupt_from_another_thread_stops_el_saturation() {
+    let ontology = el_chain(CHAIN);
+    let full = uncapped(&ontology);
+    let options = Options::default();
+    let handle = options.interrupt.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(full / 20);
+        handle.cancel();
+    });
+    let start = Instant::now();
+    let err = classify_with(&ontology, options).unwrap_err();
+    let stopped = start.elapsed();
+    canceller.join().unwrap();
+    assert_eq!(err.interruption(), Some(Interruption::Cancelled));
+    assert!(
+        stopped < full / 2,
+        "stopped after {stopped:?}, a full run takes {full:?}"
+    );
 }

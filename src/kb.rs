@@ -137,7 +137,7 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// how fast it comes, and (as in Pellet) what [`Self::is_subclass_of`] says about a
     /// subsumption when the cached models decide it. On by default; off when the ontology has
     /// nominals, which the caches do not cover.
-    control: Control,
+    pub(crate) control: Control,
     classes: Interner<IRI<A>>,
     roles: Interner<IRI<A>>,
     individuals: Interner<Individual<A>>,

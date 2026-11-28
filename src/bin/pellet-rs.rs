@@ -8,13 +8,13 @@
 //!
 //! Exit codes: 0 success, 1 usage, file or parse error, 2 ontology neither classifier handles,
 //! 3 `classify` or `individuals` (except `--tsv`) on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
-//! `--timeout`, 5 `explain` of something the ontology does not entail.
+//! `--timeout` or Ctrl-C, 5 `explain` of something the ontology does not entail.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -30,8 +30,8 @@ use pellet::reasoner::Ontology;
 use pellet::syntax::{is_incomplete_parse, read_file, Syntax};
 use pellet::{
     axiom_report, classify_properties_with, classify_with, explain, explain_all, expressivity,
-    ClassHierarchy, Entailment, Justification, Options, PelletReasoner, Progress, ProgressMonitor,
-    Unsupported,
+    ClassHierarchy, Entailment, Interrupt, Justification, Options, PelletReasoner, Progress,
+    ProgressMonitor, Unsupported,
 };
 
 #[derive(Parser)]
@@ -261,6 +261,29 @@ struct Input {
     progress: bool,
 }
 
+/// The [`Interrupt`] that Ctrl-C triggers. The handler is installed on first use, which is after
+/// the file is loaded (loading cannot be stopped, so there Ctrl-C keeps its default effect); a
+/// second Ctrl-C ends the process at once.
+fn sigint_interrupt() -> Interrupt {
+    static HANDLE: OnceLock<Interrupt> = OnceLock::new();
+    HANDLE
+        .get_or_init(|| {
+            let interrupt = Interrupt::default();
+            let handle = interrupt.clone();
+            let installed = ctrlc::set_handler(move || {
+                if handle.is_cancelled() {
+                    std::process::exit(130);
+                }
+                handle.cancel();
+            });
+            if let Err(e) = installed {
+                eprintln!("pellet-rs: no Ctrl-C handler: {e}");
+            }
+            interrupt
+        })
+        .clone()
+}
+
 /// A `--timeout` value: a finite, non-negative number of seconds that fits a `Duration`.
 fn parse_timeout(text: &str) -> Result<Duration, String> {
     let seconds: f64 = text.parse().map_err(|e| format!("not a number: {e}"))?;
@@ -337,6 +360,7 @@ impl Input {
             caching: !self.no_caches,
             cd_classification: !self.no_cd,
             timeout: self.timeout,
+            interrupt: sigint_interrupt(),
             monitor: self
                 .progress
                 .then(|| Arc::new(PrintProgress) as Arc<dyn ProgressMonitor>),

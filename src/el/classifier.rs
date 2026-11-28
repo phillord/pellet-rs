@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::concept::ConceptId;
 use super::hierarchy;
-use super::saturation::{saturate, Saturation};
+use super::saturation::{saturate, ElError, Saturation};
 use crate::expressivity::{self, NotEl};
 use crate::kb::abox::{Assertion, Identities};
 use crate::kb::rbox::RoleAxiom;
@@ -125,7 +125,7 @@ pub fn is_el<A: ForIRI>(kb: &KnowledgeBase<A>) -> bool {
 }
 
 /// Classify the named classes of `kb`, which must be an EL ontology.
-pub fn classify<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Result<Classified, NotEl> {
+pub fn classify<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Result<Classified, ElError> {
     let roles = kb.prepare_roles();
     expressivity::el_expressivity(kb, &roles)?;
     check_top_role(kb)?;
@@ -138,7 +138,7 @@ pub fn classify<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Result<Classified, NotE
     } else {
         Cow::Owned(abox_axioms(kb))
     };
-    let sat = saturate(&mut kb.terms, &axioms, &roles, classes)?;
+    let sat = saturate(&mut kb.terms, &axioms, &roles, classes, &kb.control)?;
     let individuals: Vec<_> = kb.individuals().map(|(i, _)| i).collect();
     let inconsistent = sat.is_unsatisfiable(sat.top)
         || individuals

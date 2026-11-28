@@ -438,3 +438,36 @@ fn a_declined_ontology_lists_every_unsupported_axiom() {
         stdout(&o)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn ctrl_c_stops_a_running_saturation_with_exit_4() {
+    use std::time::{Duration, Instant};
+    let n = 8000;
+    let axioms: String = (1..n)
+        .map(|i| format!("SubClassOf(:C{} :C{i})\n", i - 1))
+        .collect();
+    let file = fixture(
+        "chain.ofn",
+        &format!("Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{axioms})\n"),
+    );
+    let child = Command::new(env!("CARGO_BIN_EXE_pellet-rs"))
+        .arg("classify")
+        .arg(&file)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Long enough for the file to load and the saturation to start, far short of its end.
+    std::thread::sleep(Duration::from_millis(1500));
+    let start = Instant::now();
+    let status = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(4), "{}", stderr(&output));
+    assert!(stderr(&output).contains("cancelled"), "{}", stderr(&output));
+    assert!(start.elapsed() < Duration::from_secs(3));
+}

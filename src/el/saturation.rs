@@ -48,10 +48,45 @@ use super::conjunctions::Conjunctions;
 use super::role_chains::RoleChainCache;
 use super::role_restrictions::RoleRestrictionCache;
 use crate::kb::rbox::RoleBox;
+use crate::options::{Control, Interruption};
+use crate::reasoner::Unsupported;
 use crate::tbox::{Axiom, Axioms};
 use crate::terms::{ClassId, RoleExpr, Term, TermId, Terms};
 
 pub use crate::expressivity::NotEl;
+
+/// Why saturation stopped without a result.
+#[derive(Debug)]
+pub enum ElError {
+    /// The ontology is not EL.
+    NotEl(NotEl),
+    /// The run was stopped by the timeout, the interrupt or the monitor.
+    Interrupted(Interruption),
+}
+
+impl From<NotEl> for ElError {
+    fn from(e: NotEl) -> Self {
+        ElError::NotEl(e)
+    }
+}
+
+impl From<Interruption> for ElError {
+    fn from(e: Interruption) -> Self {
+        ElError::Interrupted(e)
+    }
+}
+
+impl From<ElError> for Unsupported {
+    fn from(e: ElError) -> Self {
+        match e {
+            ElError::NotEl(e) => Unsupported::new(e.0),
+            ElError::Interrupted(why) => why.into(),
+        }
+    }
+}
+
+/// Queue pops between looks at the [`Control`], minus one (a mask).
+const CHECK_EVERY_MASK: u64 = 1023;
 
 /// The result of saturating: every concept with all its super classes.
 #[derive(Debug)]
@@ -76,13 +111,15 @@ pub fn saturate(
     tbox: &Axioms,
     roles: &RoleBox,
     classes: impl IntoIterator<Item = ClassId>,
-) -> Result<Saturation, NotEl> {
+    control: &Control,
+) -> Result<Saturation, ElError> {
     let restrictions = RoleRestrictionCache::new(terms, roles);
     let complex = roles.has_complex_roles();
     let mut concepts = Concepts::new();
     let top = concepts.intern(terms.top());
     let bottom = concepts.intern(terms.bottom());
     let mut c = Classifier {
+        control,
         terms,
         roles,
         restrictions,
@@ -101,7 +138,7 @@ pub fn saturate(
     c.create_concepts(tbox, classes)?;
     drop(t);
     let _t = crate::prof::time(crate::prof::Phase::ElQueue);
-    c.process_queue();
+    c.process_queue()?;
     Ok(Saturation {
         concepts: c.concepts,
         top,
@@ -110,6 +147,7 @@ pub fn saturate(
 }
 
 struct Classifier<'a> {
+    control: &'a Control,
     terms: &'a mut Terms,
     roles: &'a RoleBox,
     restrictions: RoleRestrictionCache,
@@ -273,11 +311,18 @@ impl Classifier<'_> {
 
     // ---- Completion rules ----
 
-    fn process_queue(&mut self) {
+    /// Run the rules until nothing is queued, looking at the control every few pops.
+    fn process_queue(&mut self) -> Result<(), Interruption> {
+        let mut pops = 0u64;
         while let Some((sub, sup)) = self.queue.pop_front() {
             crate::prof::count(&crate::prof::EL_PAIRS, 1);
             self.add_super_class(sub, sup);
+            pops += 1;
+            if pops & CHECK_EVERY_MASK == 0 {
+                self.control.check()?;
+            }
         }
+        Ok(())
     }
 
     /// Record `sup` as a super class of `sub`, and queue it if new.
@@ -492,7 +537,12 @@ mod tests {
             &kb.tbox,
             &roles,
             classes.iter().map(|(c, _)| *c),
-        )?;
+            &Control::default(),
+        )
+        .map_err(|e| match e {
+            ElError::NotEl(not_el) => not_el,
+            ElError::Interrupted(why) => panic!("nothing interrupts this run: {why}"),
+        })?;
         let mut concept = |c: ClassId| {
             let t = kb.terms.class(c);
             sat.concepts.find(t).unwrap()
@@ -596,7 +646,14 @@ mod tests {
         let roles = kb.prepare_roles();
         let classes: Vec<_> = kb.classes().map(|(c, _)| c).collect();
         let start = std::time::Instant::now();
-        let sat = saturate(&mut kb.terms, &kb.tbox, &roles, classes.iter().copied()).unwrap();
+        let sat = saturate(
+            &mut kb.terms,
+            &kb.tbox,
+            &roles,
+            classes.iter().copied(),
+            &Control::default(),
+        )
+        .unwrap();
         assert!(start.elapsed().as_secs() < 20, "took {:?}", start.elapsed());
         let named: Vec<_> = kb.classes().map(|(c, iri)| (c, iri.to_string())).collect();
         let [first, last] = [0, n - 1].map(|i| {
