@@ -1,20 +1,17 @@
 //! Checks that every entry in `corpus/manifest.json` exists and loads with horned-owl (an incomplete RDF parse still counts as loaded; the reasoner refuses it).
 //!
 //! The data under `corpus/data/` is derived: run `corpus/build_manifest.py` first
-//! (see `corpus/README.md`). The test is skipped, with a message, if it is missing.
+//! (see `corpus/README.md`). The test fails, saying where it looked, if it is missing.
 //! Set `CORPUS_FULL=1` to also load the large ontology-corpus entries.
 
 mod common;
 
-use common::{corpus_dir, format_of, load_checked, read_manifest, resolve};
+use common::{format_of, load_checked, read_manifest, require_corpus, resolve};
 
 #[test]
 fn manifest_entries_load() {
     let manifest = read_manifest();
-    if !corpus_dir().join("data").exists() {
-        eprintln!("skipping: corpus/data missing; run corpus/build_manifest.py");
-        return;
-    }
+    require_corpus(&manifest);
     let full = std::env::var("CORPUS_FULL").is_ok();
     let mut failures = Vec::new();
     let (mut loaded, mut skipped) = (0, 0);

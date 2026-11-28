@@ -40,14 +40,93 @@ pub fn read_manifest() -> Value {
     serde_json::from_slice(&std::fs::read(corpus_dir().join("manifest.json")).unwrap()).unwrap()
 }
 
+/// `rel` (relative to the crate) as it is in this checkout, else in a sibling `main` worktree.
+/// Derived data is gitignored, so a feature worktree (`pellet-rs/feature/<name>`) has none of its own;
+/// the nearest ancestor with a `main/<rel>` is the main worktree of the same bare-style repo.
+fn in_this_or_main_worktree(rel: &str) -> PathBuf {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let own = here.join(rel);
+    if own.exists() {
+        return own;
+    }
+    here.ancestors()
+        .map(|a| a.join("main").join(rel))
+        .find(|p| p.exists())
+        .unwrap_or(own)
+}
+
+/// The derived corpus data (`corpus/data`): `PELLET_CORPUS_DATA`, else this checkout's, else main's.
+pub fn corpus_data_dir() -> PathBuf {
+    std::env::var_os("PELLET_CORPUS_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| in_this_or_main_worktree("corpus/data"))
+}
+
+/// The W3C conformance data directory (`conformance/data`): this checkout's, else main's.
+pub fn conformance_data_dir() -> PathBuf {
+    in_this_or_main_worktree("conformance/data")
+}
+
+/// The whelk-rs fixtures: `WHELK_RS_FIXTURES`, else the manifest default relative to `corpus/`,
+/// else `whelk-rs/master` beside the nearest ancestor that has one (a feature worktree is deeper).
+fn whelk_fixtures_dir(default: &str) -> PathBuf {
+    if let Some(v) = std::env::var_os("WHELK_RS_FIXTURES") {
+        return PathBuf::from(v);
+    }
+    let own = corpus_dir().join(default);
+    if own.exists() {
+        return own;
+    }
+    let tail = "whelk-rs/master/src/data/inference-tests";
+    corpus_dir()
+        .ancestors()
+        .map(|a| a.join(tail))
+        .find(|p| p.exists())
+        .unwrap_or(own)
+}
+
 /// Resolve a manifest path against its named root (`env` override, else `default`).
 pub fn resolve(manifest: &Value, root: &str, path: &str) -> PathBuf {
     let r = &manifest["roots"][root];
-    let base = r["env"]
-        .as_str()
-        .and_then(|v| std::env::var(v).ok())
-        .unwrap_or_else(|| r["default"].as_str().unwrap().to_string());
-    corpus_dir().join(base).join(path)
+    let default = r["default"].as_str().unwrap();
+    match root {
+        "data" => corpus_data_dir().join(path),
+        "whelk" => whelk_fixtures_dir(default).join(path),
+        _ => {
+            let base = r["env"]
+                .as_str()
+                .and_then(|v| std::env::var(v).ok())
+                .unwrap_or_else(|| default.to_string());
+            corpus_dir().join(base).join(path)
+        }
+    }
+}
+
+/// The corpus data and whelk fixtures, which the corpus tests need. Panics with the places looked
+/// at and the way to supply them, rather than letting a test pass or half-fail without them.
+pub fn require_corpus(manifest: &Value) -> PathBuf {
+    let data = corpus_data_dir();
+    assert!(
+        data.exists(),
+        "corpus data missing at {}: run corpus/build_manifest.py in the main worktree, or set PELLET_CORPUS_DATA",
+        data.display()
+    );
+    let whelk = resolve(manifest, "whelk", "");
+    assert!(
+        whelk.exists(),
+        "whelk-rs fixtures missing at {}: set WHELK_RS_FIXTURES to whelk-rs/master/src/data/inference-tests",
+        whelk.display()
+    );
+    data
+}
+
+/// For the opt-in full runs: `None` (after saying why) unless `var` is set; then the data is required.
+pub fn opt_in_corpus(var: &str, manifest: &Value) -> Option<PathBuf> {
+    if std::env::var(var).is_err() {
+        eprintln!("skipping: set {var}=1 to run (needs the corpus data)");
+        return None;
+    }
+    Some(require_corpus(manifest))
 }
 
 /// Companion files (expected results) are in the format their extension suggests.
@@ -90,7 +169,7 @@ pub fn load_with_imports(path: &Path) -> Result<Ontology, String> {
 
 /// As [`load_with_imports`], but an incomplete RDF parse is reported in the result, not refused.
 pub fn load_with_imports_checked(path: &Path) -> Result<Read, String> {
-    let catalog = corpus_dir().join("data/imports/catalog.xml");
+    let catalog = corpus_data_dir().join("imports/catalog.xml");
     pellet::imports::load_with_imports_lenient(path, &catalog)
         .map_err(|e| format!("{e} (run corpus/fetch_imports.py)"))
 }

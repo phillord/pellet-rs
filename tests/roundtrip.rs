@@ -29,7 +29,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use common::runner::known_failures;
-use common::{corpus_dir, env_u64, format_of, read_manifest, resolve, selected};
+use common::{corpus_dir, env_u64, format_of, opt_in_corpus, read_manifest, resolve, selected};
 use horned_owl::io::{ofn, owx, rdf, ParserConfiguration, RDFParserConfiguration};
 use horned_owl::model::{AnnotatedComponent, RcAnnotatedComponent, RcStr};
 use horned_owl::ontology::component_mapped::ComponentMappedOntology;
@@ -328,14 +328,13 @@ fn summarise(rows: &[Row], wall: f64) -> String {
 
 #[test]
 fn roundtrip_over_corpus() {
-    if std::env::var("ROUNDTRIP_FULL").is_err() || !corpus_dir().join("data").exists() {
-        eprintln!("skipping: set ROUNDTRIP_FULL=1 (and build corpus/data)");
+    let manifest = read_manifest();
+    if opt_in_corpus("ROUNDTRIP_FULL", &manifest).is_none() {
         return;
     }
     let max_bytes = env_u64("ROUNDTRIP_MAX_MB", 100) << 20;
     let secs = env_u64("ROUNDTRIP_CLASSIFY_SECS", 30);
     let known = known_failures(&corpus_dir().join("roundtrip_known.txt"));
-    let manifest = read_manifest();
     let dir = PathBuf::from(
         std::env::var("ROUNDTRIP_REPORT_DIR").unwrap_or_else(|_| "target/roundtrip".into()),
     );

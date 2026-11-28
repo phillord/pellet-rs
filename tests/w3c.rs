@@ -26,12 +26,12 @@ use std::time::Duration;
 use common::runner::{
     known_failures, regressions, report, run_all_limited, Case, CaseLimits, Status,
 };
-use common::{corpus_dir, env_u64, selected};
+use common::{conformance_data_dir, corpus_dir, env_u64, selected};
 use pellet::reasoner::GoldStandardAdapter;
 use serde_json::{json, Value};
 
 fn export_dir() -> PathBuf {
-    corpus_dir().join("../conformance/data/export")
+    conformance_data_dir().join("export")
 }
 
 fn known_path() -> PathBuf {
@@ -102,7 +102,7 @@ fn read_entries(tsv: &Path) -> (Arc<Value>, Vec<Value>) {
         .map(|l| entry(&l.split('\t').collect::<Vec<_>>()))
         .collect();
     entries.sort_by_key(|e| (!has_profile(e, "EL"), e["id"].as_str().unwrap().to_string()));
-    let manifest = json!({ "roots": { "w3c": { "default": "../conformance/data/export" } } });
+    let manifest = json!({ "roots": { "w3c": { "default": export_dir() } } });
     (Arc::new(manifest), entries)
 }
 
@@ -149,10 +149,11 @@ fn assert_no_regressions(group: &str, cases: &[Case]) {
 #[test]
 fn w3c_gate_el_then_dl() {
     let tsv = export_dir().join("manifest.tsv");
-    if !tsv.exists() {
-        eprintln!("skipping: conformance data missing; run conformance/fetch.sh and export.sh");
-        return;
-    }
+    assert!(
+        tsv.exists(),
+        "conformance data missing at {}: run conformance/fetch.sh and export.sh in the main worktree",
+        tsv.display()
+    );
     let (manifest, entries) = read_entries(&tsv);
     let known = known_failures(&known_path());
     let limit = time_limit();

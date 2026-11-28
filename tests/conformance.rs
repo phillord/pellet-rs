@@ -15,16 +15,13 @@ use common::runner::{
     known_failures, regressions, report, run_all, run_all_limited, Case, CaseLimits, Status,
     SLOW_CASES,
 };
-use common::{corpus_dir, env_u64, read_manifest, selected};
+use common::{corpus_dir, env_u64, read_manifest, require_corpus, selected};
 use pellet::reasoner::{GoldStandardAdapter, NullReasoner};
 
 #[test]
 fn runs_end_to_end_with_null_reasoner() {
-    if !corpus_dir().join("data").exists() {
-        eprintln!("skipping: corpus/data missing; run corpus/build_manifest.py");
-        return;
-    }
     let manifest = read_manifest();
+    require_corpus(&manifest);
     let entries = manifest["entries"].as_array().unwrap().clone();
     let known = known_failures(&corpus_dir().join("known_failures.txt"));
     let cases = run_all(
@@ -84,11 +81,8 @@ fn select(entries: Vec<Value>) -> (Vec<Value>, Vec<Case>) {
 /// that fails and is not in `known_failures.txt`, or a listed one that passes, fails the test.
 #[test]
 fn pellet_rs_over_the_el_corpus() {
-    if !corpus_dir().join("data").exists() {
-        eprintln!("skipping: corpus/data missing; run corpus/build_manifest.py");
-        return;
-    }
     let manifest = read_manifest();
+    require_corpus(&manifest);
     let entries = manifest["entries"].as_array().unwrap().clone();
     let known = known_failures(&corpus_dir().join("known_failures.txt"));
     let (entries, skipped) = select(entries);

@@ -19,7 +19,7 @@ use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use super::conclusion::{checks, Check};
-use super::{corpus_dir, format_of, load, load_with_imports, resolve};
+use super::{corpus_data_dir, corpus_dir, format_of, load, load_with_imports, resolve};
 use pellet::reasoner::{Classification, Ontology, Reasoner, Unsupported};
 use pellet::syntax::is_incomplete_parse;
 use serde_json::Value;
@@ -117,8 +117,8 @@ pub fn load_entry_file(
 
 /// The gold standard's Pellet result for corpus ontology `id`, if its TSV exists.
 pub fn gold_standard_result(id: &str) -> Result<Option<Classification>, String> {
-    let path: PathBuf = corpus_dir()
-        .join("data/gold-standard")
+    let path: PathBuf = corpus_data_dir()
+        .join("gold-standard")
         .join(format!("{id}.tsv"));
     match std::fs::read_to_string(&path) {
         Ok(t) => Classification::from_tsv(&t)

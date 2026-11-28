@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 use common::runner::{
     declared_skip, gold_standard_result, known_failures, load_entry_file, CaseLimits, SLOW_CASES,
 };
-use common::{corpus_dir, env_u64, read_manifest, resolve, selected};
+use common::{corpus_dir, env_u64, opt_in_corpus, read_manifest, resolve, selected};
 use pellet::reasoner::{GoldStandardAdapter, Reasoner};
 use pellet::syntax::is_incomplete_parse;
 use serde_json::Value;
@@ -283,8 +283,8 @@ fn skip_reason(entry: &Value, id: &str) -> Option<String> {
 
 #[test]
 fn pellet_rs_over_bioportal_with_time_limits() {
-    if std::env::var("BIOPORTAL_FULL").is_err() || !corpus_dir().join("data").exists() {
-        eprintln!("skipping: set BIOPORTAL_FULL=1 (and build corpus/data)");
+    let manifest = read_manifest();
+    if opt_in_corpus("BIOPORTAL_FULL", &manifest).is_none() {
         return;
     }
     let default = Duration::from_secs(env_u64("BIOPORTAL_TIMEOUT_SECS", 60));
@@ -294,7 +294,6 @@ fn pellet_rs_over_bioportal_with_time_limits() {
         overrides: SLOW_CASES,
     };
     let known = known_failures(&corpus_dir().join("known_failures.txt"));
-    let manifest = read_manifest();
     let started = Instant::now();
     let mut rows: Vec<Row> = Vec::new();
     for e in manifest["entries"].as_array().unwrap() {
