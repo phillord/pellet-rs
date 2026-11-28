@@ -23,7 +23,7 @@ use super::abox::Assertion;
 use super::rbox::RoleAxiom;
 use super::{KnowledgeBase, TOP_OBJECT_PROPERTY};
 use crate::datatypes::{DataExpr, RDF_PLAIN_LITERAL, XSD_STRING};
-use crate::options::Options;
+use crate::options::{Interruption, Options, Ticker};
 use crate::reasoner::Unsupported;
 use crate::rules::{explain_not_usable, Arg, Atom, Rule};
 use crate::tbox::Axiom;
@@ -139,15 +139,7 @@ pub fn class_term<A: ForIRI>(
     kb: &mut KnowledgeBase<A>,
     class: &ClassExpression<A>,
 ) -> Result<TermId, String> {
-    let mut loader = Loader {
-        kb: std::mem::take(kb),
-        warnings: Vec::new(),
-        top_data_property: false,
-        positive: false,
-        being_defined: HashSet::new(),
-        pending_keys: Vec::new(),
-        data_keys: Vec::new(),
-    };
+    let mut loader = Loader::new(std::mem::take(kb));
     let term = loader.class_expression(class);
     *kb = loader.kb;
     term
@@ -160,34 +152,56 @@ pub fn load<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Loaded<A> {
 
 /// [`load`] with the operands of `and` and `or` in `order`.
 pub fn load_with<A: ForIRI, O: Ontology<A>>(ontology: &O, order: OperandOrder) -> Loaded<A> {
-    let mut kb = KnowledgeBase::new();
-    kb.terms.set_operand_order(order);
-    let mut loader = Loader {
-        kb,
-        warnings: Vec::new(),
-        top_data_property: false,
-        positive: false,
-        being_defined: HashSet::new(),
-        pending_keys: Vec::new(),
-        data_keys: Vec::new(),
+    let options = Options {
+        operand_order: order,
+        ..Options::default()
     };
+    load_controlled(ontology, options).expect("the default options never interrupt")
+}
+
+/// The knowledge base of `ontology` set up with `options`, which also stop the loading (the
+/// timeout, the interrupt, the monitor), or [`Unsupported`] if the loader left anything out.
+/// The clock of the timeout starts here, so it includes the loading.
+pub fn load_kb<A: ForIRI, O: Ontology<A>>(
+    ontology: &O,
+    options: &Options,
+) -> Result<KnowledgeBase<A>, Unsupported> {
+    let loaded = load_controlled(ontology, options.clone())?;
+    if let Some(w) = loaded.warnings.first() {
+        return Err(Unsupported::new(format!("{:?}: {}", w.kind, w.message)));
+    }
+    Ok(loaded.kb)
+}
+
+/// [`load_with`] using `options`, which are those of the new knowledge base too.
+fn load_controlled<A: ForIRI, O: Ontology<A>>(
+    ontology: &O,
+    options: Options,
+) -> Result<Loaded<A>, Interruption> {
+    let mut kb = KnowledgeBase::new();
+    kb.terms.set_operand_order(options.operand_order);
+    kb.set_options(options);
+    let mut loader = Loader::new(kb);
     // An ontology is a set, so its iteration order is hash order and differs from run to run.
     // Term ids are handed out in order of first appearance and some results (role chain prefix
     // reuse) depend on them, so load in a fixed order.
     let components = source_order(ontology);
+    loader.kb.control().check()?;
     loader.define_datatypes(&components);
     for (source, ac) in components.into_iter().enumerate() {
+        loader.ticker.tick(loader.kb.control())?;
         loader.component(source as u32, ac);
     }
     for (source, key) in std::mem::take(&mut loader.data_keys) {
+        loader.kb.control().check()?;
         let before = loader.kb.axiom_counts();
         loader.expand_data_key(&key);
         loader.kb.record_origins(before, source);
     }
-    Loaded {
+    Ok(Loaded {
         kb: loader.kb,
         warnings: loader.warnings,
-    }
+    })
 }
 
 /// The components of `ontology` in the order [`load`] reads them. A tracing run names the
@@ -226,6 +240,8 @@ struct Loader<A: ForIRI> {
     /// until the assertions are all loaded.
     pending_keys: Vec<Key>,
     data_keys: Vec<(u32, Key)>,
+    /// Paces the looks at the control while loading.
+    ticker: Ticker,
 }
 
 /// The most literal combinations a key over data properties is expanded for.
@@ -276,6 +292,19 @@ impl Key {
 }
 
 impl<A: ForIRI> Loader<A> {
+    fn new(kb: KnowledgeBase<A>) -> Self {
+        Loader {
+            kb,
+            warnings: Vec::new(),
+            top_data_property: false,
+            positive: false,
+            being_defined: HashSet::new(),
+            pending_keys: Vec::new(),
+            data_keys: Vec::new(),
+            ticker: Ticker::default(),
+        }
+    }
+
     fn warn(&mut self, kind: ComponentKind, message: impl Into<String>) {
         self.warnings.push(LoadWarning {
             kind,

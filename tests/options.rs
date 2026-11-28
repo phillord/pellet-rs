@@ -181,3 +181,142 @@ fn an_interrupt_from_another_thread_stops_el_saturation() {
         "stopped after {stopped:?}, a full run takes {full:?}"
     );
 }
+
+/// Many classes with a few axioms each: every phase of the EL classifier (loading, setting up,
+/// saturating, building the taxonomy) goes round its loop more than a thousand times.
+fn el_wide(n: usize) -> SetOntology<RcStr> {
+    let axioms: String = (0..n)
+        .map(|i| {
+            format!("SubClassOf(:C{i} :Base) SubClassOf(:C{i} ObjectSomeValuesFrom(:r :Base))\n")
+        })
+        .collect();
+    parse(&format!(
+        "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{axioms})\n"
+    ))
+}
+
+/// Logs the progress of each look at the monitor, and cancels at the `cancel_at`th look.
+#[derive(Default)]
+struct Looks {
+    /// The last progress reported, and the progress at each look (cancelled or not).
+    last: Mutex<Progress>,
+    looks: Mutex<Vec<Progress>>,
+    reports: Mutex<Vec<Progress>>,
+    cancel_at: Option<usize>,
+}
+
+impl ProgressMonitor for Looks {
+    fn progress(&self, p: &Progress) {
+        *self.last.lock().unwrap() = *p;
+        self.reports.lock().unwrap().push(*p);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        let mut looks = self.looks.lock().unwrap();
+        looks.push(*self.last.lock().unwrap());
+        self.cancel_at == Some(looks.len())
+    }
+}
+
+/// The phases of the EL classifier, told apart by what has been reported when it looks.
+#[derive(Clone, Copy, Debug)]
+enum Phase {
+    Loading,
+    Setup,
+    Saturation,
+    Hierarchy,
+}
+
+impl Phase {
+    fn of(p: &Progress) -> Phase {
+        if p.classes_total > 0 {
+            Phase::Hierarchy
+        } else if p.el_pairs > 0 {
+            Phase::Saturation
+        } else if p.el_concepts > 0 {
+            Phase::Setup
+        } else {
+            Phase::Loading
+        }
+    }
+}
+
+fn run_with(ontology: &SetOntology<RcStr>, monitor: &Arc<Looks>) -> Result<(), Interruption> {
+    let options = Options {
+        monitor: Some(monitor.clone()),
+        ..Default::default()
+    };
+    classify_with(ontology, options)
+        .map(|_| ())
+        .map_err(|e| e.interruption().expect("only interruptions fail here"))
+}
+
+#[test]
+fn el_progress_reaches_the_monitor() {
+    let ontology = el_wide(3000);
+    let monitor = Arc::new(Looks::default());
+    run_with(&ontology, &monitor).unwrap();
+    let reports = monitor.reports.lock().unwrap();
+    let last = reports.last().unwrap();
+    assert!(last.el_pairs >= 3000, "{last:?}");
+    assert!(last.el_concepts >= 3000, "{last:?}");
+    assert!(reports.iter().any(|p| p.el_pairs == 0 && p.el_concepts > 0));
+    assert!(reports.windows(2).all(|w| w[0].el_pairs <= w[1].el_pairs));
+    assert!(reports
+        .windows(2)
+        .all(|w| w[0].el_concepts <= w[1].el_concepts));
+    // the taxonomy is built last, and says how many classes it places
+    assert_eq!(last.classes_total, 3001);
+    assert!(last.classes_done > 0);
+}
+
+#[test]
+fn an_expired_timeout_stops_the_loading_before_any_work() {
+    let ontology = el_wide(3000);
+    let monitor = Arc::new(Looks::default());
+    let options = Options {
+        timeout: Some(Duration::ZERO),
+        monitor: Some(monitor.clone()),
+        ..Default::default()
+    };
+    let err = classify_with(&ontology, options).unwrap_err();
+    assert_eq!(err.interruption(), Some(Interruption::TimedOut));
+    assert!(monitor.reports.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_monitor_can_cancel_each_phase_of_the_el_classifier() {
+    let ontology = el_wide(3000);
+    let baseline = Arc::new(Looks::default());
+    run_with(&ontology, &baseline).unwrap();
+    let looks: Vec<Phase> = baseline
+        .looks
+        .lock()
+        .unwrap()
+        .iter()
+        .map(Phase::of)
+        .collect();
+    for phase in ["Loading", "Setup", "Saturation", "Hierarchy"] {
+        // the last look in the phase is part way through it, with work after it
+        let at = looks
+            .iter()
+            .rposition(|p| format!("{p:?}") == phase)
+            .unwrap_or_else(|| panic!("no look during {phase}: {looks:?}"))
+            + 1;
+        let monitor = Arc::new(Looks {
+            cancel_at: Some(at),
+            ..Default::default()
+        });
+        assert_eq!(run_with(&ontology, &monitor), Err(Interruption::Cancelled));
+        assert_eq!(monitor.looks.lock().unwrap().len(), at, "{phase}");
+    }
+}
+
+#[test]
+fn a_triggered_interrupt_stops_the_loading() {
+    // the handle is triggered before the run, so the first look is in the loading
+    let options = Options::default();
+    options.interrupt.cancel();
+    let err = classify_with(&el_wide(3000), options).unwrap_err();
+    assert_eq!(err.interruption(), Some(Interruption::Cancelled));
+}

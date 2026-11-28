@@ -39,7 +39,7 @@ use horned_owl::visitor::immutable::{Visit, Walk};
 
 use crate::el::classifier::{self as el, Goal};
 use crate::el::saturation::ElError;
-use crate::kb::load::{coverage, load_with, source_order, Coverage};
+use crate::kb::load::{coverage, load_kb, source_order, Coverage};
 use crate::kb::trace::Trace;
 use crate::kb::KnowledgeBase;
 use crate::options::{Interruption, Options};
@@ -244,7 +244,7 @@ impl<A: ForIRI> Explainer<A> {
         }
         let options = self.test_options()?;
         let test = self.test_ontology(indices);
-        let mut kb = load_with(&test, options.operand_order).into_kb(options)?;
+        let mut kb = load_kb(&test, &options)?;
         kb.control().check()?;
         if !kb.is_consistent()? {
             return Ok(true);
@@ -317,7 +317,7 @@ impl<A: ForIRI> Explainer<A> {
         let mut options = self.test_options()?;
         options.tracing = true;
         let test = self.test_ontology(pool);
-        let mut kb = load_with(&test, options.operand_order).into_kb(options)?;
+        let mut kb = load_kb(&test, &options)?;
         kb.control().check()?;
         let trace = match kb.trace_inconsistent()? {
             Some(trace) => Some(trace),
@@ -361,7 +361,7 @@ impl<A: ForIRI> Explainer<A> {
         let target = &self.el;
         let options = self.test_options()?;
         let test = self.test_ontology_with(pool, &target.extra);
-        let mut kb = load_with(&test, options.operand_order).into_kb(options)?;
+        let mut kb = load_kb(&test, &options)?;
         kb.control().check()?;
         let goal = if target.inconsistent {
             Goal::Inconsistent

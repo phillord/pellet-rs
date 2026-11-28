@@ -24,7 +24,7 @@ use crate::el::classifier::{self, Classified, Types};
 use crate::explanation::{explain, explain_all, Entailment, Explanations, Justification};
 use crate::expressivity::{self, Expressivity};
 use crate::kb::abox::Identities;
-use crate::kb::load::{class_term, coverage, load, load_with, Coverage, LoadWarning, Loaded};
+use crate::kb::load::{class_term, coverage, load, load_kb, Coverage, LoadWarning, Loaded};
 use crate::kb::KnowledgeBase;
 use crate::options::Options;
 use crate::properties::PropertyHierarchy;
@@ -109,7 +109,7 @@ fn classify_kb<A: ForIRI, O: Ontology<A>>(
     ontology: &O,
     options: Options,
 ) -> Result<(KnowledgeBase<A>, ClassHierarchy<A>), Unsupported> {
-    let mut kb = load_with(ontology, options.operand_order).into_kb(options)?;
+    let mut kb = load_kb(ontology, &options)?;
     kb.control().check()?;
     let classified = if classifier::is_el(&kb) {
         let classified = classifier::classify(&mut kb)?;

@@ -285,7 +285,8 @@ struct Input {
 }
 
 /// The [`Interrupt`] that Ctrl-C triggers. The handler is installed on first use, which is after
-/// the file is loaded (loading cannot be stopped, so there Ctrl-C keeps its default effect); a
+/// the file is parsed (parsing cannot be stopped, so there Ctrl-C keeps its default effect;
+/// loading it into the knowledge base can, as can everything after); a
 /// second Ctrl-C ends the process at once.
 fn sigint_interrupt() -> Interrupt {
     static HANDLE: OnceLock<Interrupt> = OnceLock::new();
@@ -345,8 +346,15 @@ struct PrintProgress;
 impl ProgressMonitor for PrintProgress {
     fn progress(&self, p: &Progress) {
         eprintln!(
-            "pellet-rs: {} of {} classes, {} tests, {} expansions, {} backtracks",
-            p.classes_done, p.classes_total, p.tests, p.expansions, p.backtracks
+            "pellet-rs: {} of {} classes, {} tests, {} expansions, {} backtracks, \
+             {} EL pairs, {} EL concepts",
+            p.classes_done,
+            p.classes_total,
+            p.tests,
+            p.expansions,
+            p.backtracks,
+            p.el_pairs,
+            p.el_concepts
         );
     }
 }

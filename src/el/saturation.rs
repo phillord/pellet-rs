@@ -49,7 +49,7 @@ use super::role_chains::RoleChainCache;
 use super::role_restrictions::RoleRestrictionCache;
 use super::trace::{Edge, Tracer};
 use crate::kb::rbox::RoleBox;
-use crate::options::{Control, Interruption};
+use crate::options::{Control, Interruption, Ticker};
 use crate::reasoner::Unsupported;
 use crate::tableau::depset::DepSet;
 use crate::tbox::{Axiom, Axioms};
@@ -87,7 +87,7 @@ impl From<ElError> for Unsupported {
     }
 }
 
-/// Queue pops between looks at the [`Control`], minus one (a mask).
+/// Queue pops between looks at the [`Control`] (and reports to its monitor), minus one (a mask).
 const CHECK_EVERY_MASK: u64 = 1023;
 
 /// The result of saturating: every concept with all its super classes.
@@ -169,8 +169,10 @@ fn run(
         wholes: Vec::new(),
         scratch: Vec::new(),
         trace,
+        ticker: Ticker::default(),
     };
     let t = crate::prof::time(crate::prof::Phase::ElSetup);
+    c.control.check()?;
     c.create_concepts(tbox, classes)?;
     drop(t);
     let _t = crate::prof::time(crate::prof::Phase::ElQueue);
@@ -208,6 +210,8 @@ struct Classifier<'a> {
     scratch: Vec<ConceptId>,
     /// The axioms behind each fact, when tracing.
     trace: Option<Tracer>,
+    /// Paces the looks at the control while setting up.
+    ticker: Ticker,
 }
 
 /// A fact that holds by the shape of the concepts alone.
@@ -218,20 +222,31 @@ fn structural(_: &Tracer) -> DepSet {
 impl Classifier<'_> {
     // ---- Setting up concepts and the initial queue ----
 
+    /// Count a step of the setup; every so many, tell the monitor the concepts made so far and
+    /// look at the control.
+    fn tick(&mut self) -> Result<(), Interruption> {
+        if self.ticker.due() {
+            self.control.el_progress(0, self.concepts.len())?;
+        }
+        Ok(())
+    }
+
     fn create_concepts(
         &mut self,
         tbox: &Axioms,
         classes: impl IntoIterator<Item = ClassId>,
-    ) -> Result<(), NotEl> {
+    ) -> Result<(), ElError> {
         // Top and Bottom already exist; give them their own rules.
         self.add_to_queue(self.bottom, self.top, structural);
         self.concepts.add_super_class(self.top, self.top);
         self.concepts.add_super_class(self.bottom, self.bottom);
         for class in classes {
+            self.tick()?;
             let t = self.terms.class(class);
             self.create_concept(t)?;
         }
         for (i, axiom) in tbox.iter().enumerate() {
+            self.tick()?;
             if let Some(t) = &mut self.trace {
                 t.load_axiom(i);
             }
@@ -251,9 +266,10 @@ impl Classifier<'_> {
             .map(|(_, t)| t)
             .collect();
         for t in restricted {
+            self.tick()?;
             self.create_concept(t)?;
         }
-        self.add_reflexive_edges();
+        self.add_reflexive_edges()?;
         Ok(())
     }
 
@@ -261,15 +277,17 @@ impl Classifier<'_> {
     /// the edge `c -r-> c`: the existentials over `c`, the domain of `r` and the role chains
     /// through `r` then apply as to any edge. Pellet's Java classifier only puts the range on
     /// Top (see above) and so misses these (TASK-156; the tableau and HermiT find them).
-    fn add_reflexive_edges(&mut self) {
+    fn add_reflexive_edges(&mut self) -> Result<(), Interruption> {
         let reflexive = self.roles.entailed_reflexive_roles();
         let concepts: Vec<_> = self.concepts.ids().filter(|&c| c != self.bottom).collect();
         for &r in reflexive {
             for &c in &concepts {
+                self.tick()?;
                 let why = self.tw(Tracer::role_axioms);
                 self.add_successor(c, RoleExpr::Named(r), c, why);
             }
         }
+        Ok(())
     }
 
     fn process_axiom(&mut self, axiom: &Axiom) -> Result<(), NotEl> {
@@ -377,7 +395,7 @@ impl Classifier<'_> {
             self.add_super_class(sub, sup);
             pops += 1;
             if pops & CHECK_EVERY_MASK == 0 {
-                self.control.check()?;
+                self.control.el_progress(pops, self.concepts.len())?;
             }
         }
         Ok(())

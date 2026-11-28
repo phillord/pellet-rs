@@ -171,10 +171,8 @@ pub fn classify<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Result<Classified, ElEr
     }
     let _t = crate::prof::time(crate::prof::Phase::ElHierarchy);
     let types = types(kb, &sat);
-    Ok(Classified::Taxonomy(
-        hierarchy::build(&kb.terms, &sat),
-        types,
-    ))
+    let taxonomy = hierarchy::build(&kb.terms, &sat, &kb.control)?;
+    Ok(Classified::Taxonomy(taxonomy, types))
 }
 
 /// Refuse what the saturation can miss, which an explanation must not (the tableau then

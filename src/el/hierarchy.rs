@@ -10,18 +10,25 @@ use std::collections::BTreeSet;
 
 use super::concept::ConceptId;
 use super::saturation::Saturation;
+use crate::options::{Control, Interruption, Ticker};
 use crate::taxonomy::{NodeId, Taxonomy};
 use crate::terms::{TermId, Terms};
 
-/// Build the taxonomy of the named classes of `sat`.
-pub fn build(terms: &Terms, sat: &Saturation) -> Taxonomy<TermId> {
+/// Build the taxonomy of the named classes of `sat`, looking at `control` as it goes.
+pub fn build(
+    terms: &Terms,
+    sat: &Saturation,
+    control: &Control,
+) -> Result<Taxonomy<TermId>, Interruption> {
     let mut builder = Builder {
         terms,
         sat,
         taxonomy: Taxonomy::new(terms.top(), terms.bottom()),
+        control,
+        ticker: Ticker::default(),
     };
-    builder.run();
-    builder.taxonomy
+    builder.run()?;
+    Ok(builder.taxonomy)
 }
 
 /// A class being placed: its named super classes, apart from itself, split
@@ -38,10 +45,15 @@ struct Builder<'a> {
     terms: &'a Terms,
     sat: &'a Saturation,
     taxonomy: Taxonomy<TermId>,
+    control: &'a Control,
+    ticker: Ticker,
 }
 
 impl Builder<'_> {
-    fn run(&mut self) {
+    fn run(&mut self) -> Result<(), Interruption> {
+        let concepts = &self.sat.concepts;
+        let named = concepts.ids().filter(|&c| self.is_named(concepts.term(c)));
+        self.control.classes_to_place(named.count());
         let (top, bottom) = (self.terms.top(), self.terms.bottom());
         for sup in self.sat.concepts.super_classes(self.sat.top) {
             let t = self.sat.concepts.term(sup);
@@ -50,6 +62,7 @@ impl Builder<'_> {
             }
         }
         for c in self.sat.concepts.ids() {
+            self.tick()?;
             let t = self.sat.concepts.term(c);
             if !self.is_named(t) || self.taxonomy.contains(&t) {
                 continue;
@@ -57,9 +70,18 @@ impl Builder<'_> {
             if self.sat.is_unsatisfiable(c) {
                 self.taxonomy.add_equivalent(&bottom, t);
             } else {
-                self.classify(c);
+                self.classify(c)?;
             }
         }
+        Ok(())
+    }
+
+    /// Count a step; every so many, tell the monitor and look at the control.
+    fn tick(&mut self) -> Result<(), Interruption> {
+        if self.ticker.due() {
+            self.control.report_check()?;
+        }
+        Ok(())
     }
 
     fn is_named(&self, t: TermId) -> bool {
@@ -70,7 +92,7 @@ impl Builder<'_> {
     ///
     /// A depth-first walk with an explicit stack: a subclass chain may be
     /// far deeper than the thread stack allows recursion.
-    fn classify(&mut self, c: ConceptId) {
+    fn classify(&mut self, c: ConceptId) -> Result<(), Interruption> {
         let mut stack = vec![self.frame(c)];
         while let Some(top) = stack.last_mut() {
             let unplaced = top.supers[top.next..]
@@ -78,13 +100,16 @@ impl Builder<'_> {
                 .position(|&s| !self.taxonomy.contains(&self.sat.concepts.term(s)));
             let Some(offset) = unplaced else {
                 let frame = stack.pop().expect("a frame was last");
+                self.tick()?;
                 self.place(frame);
+                self.control.class_placed();
                 continue;
             };
             top.next += offset + 1;
             let sup = top.supers[top.next - 1];
             stack.push(self.frame(sup));
         }
+        Ok(())
     }
 
     fn frame(&self, c: ConceptId) -> Frame {
@@ -250,7 +275,7 @@ mod tests {
                 bottom,
                 trace: None,
             };
-            let tax = build(&terms, &sat);
+            let tax = build(&terms, &sat, &Control::default()).unwrap();
             let first = terms.class(ClassId(0));
             tax.supers(&first, true).len()
         });

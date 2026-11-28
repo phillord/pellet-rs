@@ -140,6 +140,9 @@ pub struct Progress {
     /// Named classes placed in the taxonomy, and how many there are to place (0 until known).
     pub classes_done: u64,
     pub classes_total: u64,
+    /// EL saturation: (sub, super) pairs processed, and concepts created so far.
+    pub el_pairs: u64,
+    pub el_concepts: u64,
 }
 
 /// Watches a run (Pellet `ProgressMonitor`). Called from the thread that runs the reasoner,
@@ -175,6 +178,8 @@ struct Counters {
     backtracks: AtomicU64,
     classes_done: AtomicU64,
     classes_total: AtomicU64,
+    el_pairs: AtomicU64,
+    el_concepts: AtomicU64,
 }
 
 impl Counters {
@@ -191,6 +196,8 @@ impl Counters {
             backtracks: self.backtracks.load(Ordering::Relaxed),
             classes_done: self.classes_done.load(Ordering::Relaxed),
             classes_total: self.classes_total.load(Ordering::Relaxed),
+            el_pairs: self.el_pairs.load(Ordering::Relaxed),
+            el_concepts: self.el_concepts.load(Ordering::Relaxed),
         }
     }
 
@@ -201,6 +208,8 @@ impl Counters {
             &self.backtracks,
             &self.classes_done,
             &self.classes_total,
+            &self.el_pairs,
+            &self.el_concepts,
         ] {
             c.store(0, Ordering::Relaxed);
         }
@@ -275,6 +284,12 @@ impl Control {
         }
     }
 
+    /// Tell the monitor how far the run has got, then [`Self::check`].
+    pub fn report_check(&self) -> Result<(), Interruption> {
+        self.report();
+        self.check()
+    }
+
     fn report(&self) {
         if let Some(m) = &self.options.monitor {
             m.progress(&self.progress.get());
@@ -311,5 +326,42 @@ impl Control {
 
     pub fn class_placed(&self) {
         Counters::bump(&self.progress.classes_done);
+    }
+
+    /// The EL saturation has processed `pairs` and created `concepts`: tell the monitor, then
+    /// [`Self::check`].
+    pub fn el_progress(&self, pairs: u64, concepts: usize) -> Result<(), Interruption> {
+        self.progress.el_pairs.store(pairs, Ordering::Relaxed);
+        self.progress
+            .el_concepts
+            .store(concepts as u64, Ordering::Relaxed);
+        self.report_check()
+    }
+}
+
+/// Counts the steps of a loop, so that it looks at the [`Control`] only every
+/// [`Ticker::EVERY`] steps (one increment and a mask otherwise).
+#[derive(Debug, Default)]
+pub struct Ticker(u32);
+
+impl Ticker {
+    /// Steps between looks at the control.
+    pub const EVERY: u32 = 1024;
+
+    /// Count a step: true every [`Self::EVERY`] steps, when the loop should look.
+    #[inline]
+    pub fn due(&mut self) -> bool {
+        self.0 = self.0.wrapping_add(1);
+        self.0 & (Self::EVERY - 1) == 0
+    }
+
+    /// Count a step and, if one is due, [`Control::check`].
+    #[inline]
+    pub fn tick(&mut self, control: &Control) -> Result<(), Interruption> {
+        if self.due() {
+            control.check()
+        } else {
+            Ok(())
+        }
     }
 }
