@@ -14,7 +14,7 @@ use horned_owl::ontology::set::SetOntology;
 
 use crate::api;
 use crate::el::classifier;
-use crate::kb::load::load;
+use crate::kb::load::load_with;
 use crate::kb::KnowledgeBase;
 use crate::options::{Interruption, Options};
 use crate::tbox::Axiom;
@@ -321,7 +321,7 @@ struct PremiseCache {
 
 /// Load `ontology` for the tableau, refusing it if the loader left anything out.
 fn tableau_kb(ontology: &Ontology, options: &Options) -> Result<KnowledgeBase<RcStr>, Unsupported> {
-    load(ontology).into_kb(options.clone())
+    load_with(ontology, options.operand_order).into_kb(options.clone())
 }
 
 /// The term of the class named `iri`; a class the ontology does not mention is a fresh name.

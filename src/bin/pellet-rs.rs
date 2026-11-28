@@ -29,6 +29,7 @@ use pellet::imports::load_with_imports;
 use pellet::kb::load::LoadWarning;
 use pellet::reasoner::Ontology;
 use pellet::syntax::{is_incomplete_parse, read_file, Syntax};
+use pellet::OperandOrder;
 use pellet::{
     axiom_report, classify_properties_with, classify_with, explain, explain_all, expressivity,
     ClassHierarchy, Entailment, Interrupt, Justification, Options, PelletReasoner, Progress,
@@ -264,6 +265,10 @@ struct Input {
     /// Stop after this many seconds (exit code 4)
     #[arg(long, value_name = "SECONDS", value_parser = parse_timeout)]
     timeout: Option<Duration>,
+    /// Order of the operands of and/or, so of the disjunctions searched: desc (default) or asc
+    /// (term id). Answers are the same, times can differ widely; a debugging and timing switch
+    #[arg(long, value_name = "ORDER", default_value = "desc")]
+    operand_order: OperandOrder,
     /// Print the progress of the tableau to standard error
     #[arg(long)]
     progress: bool,
@@ -367,6 +372,7 @@ impl Input {
         Options {
             caching: !self.no_caches,
             cd_classification: !self.no_cd,
+            operand_order: self.operand_order,
             timeout: self.timeout,
             interrupt: sigint_interrupt(),
             monitor: self

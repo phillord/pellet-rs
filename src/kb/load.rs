@@ -27,7 +27,7 @@ use crate::options::Options;
 use crate::reasoner::Unsupported;
 use crate::rules::{explain_not_usable, Arg, Atom, Rule};
 use crate::tbox::Axiom;
-use crate::terms::{DatatypeId, Facet, IndividualId, Literal, RoleExpr, TermId};
+use crate::terms::{DatatypeId, Facet, IndividualId, Literal, OperandOrder, RoleExpr, TermId};
 
 const RDFS_LITERAL: &str = "http://www.w3.org/2000/01/rdf-schema#Literal";
 const TOP_DATA_PROPERTY: &str = "http://www.w3.org/2002/07/owl#topDataProperty";
@@ -154,8 +154,15 @@ pub fn class_term<A: ForIRI>(
 
 /// Load `ontology` into a fresh knowledge base.
 pub fn load<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Loaded<A> {
+    load_with(ontology, OperandOrder::default())
+}
+
+/// [`load`] with the operands of `and` and `or` in `order`.
+pub fn load_with<A: ForIRI, O: Ontology<A>>(ontology: &O, order: OperandOrder) -> Loaded<A> {
+    let mut kb = KnowledgeBase::new();
+    kb.terms.set_operand_order(order);
     let mut loader = Loader {
-        kb: KnowledgeBase::new(),
+        kb,
         warnings: Vec::new(),
         top_data_property: false,
         being_defined: HashSet::new(),
@@ -455,7 +462,7 @@ impl<A: ForIRI> Loader<A> {
             Component::EquivalentClasses(ces) => {
                 if let Some(mut ts) = self.terms(kind, &ces.0) {
                     // `PelletVisitor`: the operands sorted (by `Terms::sort_operands`), the first against each other.
-                    crate::terms::Terms::sort_operands(&mut ts);
+                    self.kb.terms.sort_operands(&mut ts);
                     ts.dedup();
                     for &other in ts.iter().skip(1) {
                         self.kb.tbox.add(Axiom::EquivalentClasses(ts[0], other));
@@ -855,7 +862,7 @@ impl<A: ForIRI> Loader<A> {
     }
 
     fn add_disjoint(&mut self, mut ts: Vec<TermId>) {
-        crate::terms::Terms::sort_operands(&mut ts);
+        self.kb.terms.sort_operands(&mut ts);
         if ts.len() >= 2 {
             self.kb.tbox.add(Axiom::DisjointClasses(ts));
         }

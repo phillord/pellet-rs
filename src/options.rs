@@ -13,6 +13,7 @@
 //! A run that is stopped ends with an [`Unsupported`](crate::Unsupported) whose
 //! [`interruption`](crate::Unsupported::interruption) says why; nothing partial is returned.
 
+use crate::terms::OperandOrder;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -40,6 +41,9 @@ pub struct Options {
     /// behind it, and keeps the tableau (not the EL classifier) for every question; some paths
     /// stay untraced, see `docs/architecture.md`, section 18.
     pub tracing: bool,
+    /// The order of the operands of `and` and `or`, so the order disjunctions are searched in. It
+    /// changes times, never answers; a fixed order makes timings repeatable (TASK-201).
+    pub operand_order: OperandOrder,
     /// Give up after this long. The clock starts when a call such as [`crate::classify_with`]
     /// starts, and covers the whole call.
     pub timeout: Option<Duration>,
@@ -56,6 +60,7 @@ impl Default for Options {
             full_datatype_reasoning: true,
             cd_classification: true,
             tracing: false,
+            operand_order: OperandOrder::default(),
             timeout: None,
             interrupt: Interrupt::default(),
             monitor: None,
@@ -70,6 +75,7 @@ impl fmt::Debug for Options {
             .field("full_datatype_reasoning", &self.full_datatype_reasoning)
             .field("cd_classification", &self.cd_classification)
             .field("tracing", &self.tracing)
+            .field("operand_order", &self.operand_order)
             .field("timeout", &self.timeout)
             .field("interrupt", &self.interrupt)
             .field("monitor", &self.monitor.as_ref().map(|_| "..."))

@@ -49,6 +49,52 @@ class NightTests(unittest.TestCase):
         now = {"w3c: extra": {"pass": 9, "fail": 0, "known": 0, "unexpected": 0, "skip": 4}}
         self.assertEqual(len(night.check_metrics(now, prev)[0][2]), 1)
 
+    def test_java_line_and_table(self):
+        line = "bench/GO\tok\t100\t200\t12300\t12600\t15\n"
+        self.assertEqual(night.parse_java_line("noise\n" + line), ("ok", "jvm_total_s=12.60 classify_s=12.30"))
+        self.assertEqual(night.parse_java_line("bench/GO\ttimeout\t-\t-\t-\t-\t900\n"), ("timeout", ""))
+        self.assertEqual(night.parse_java_line("")[0][:5], "error")
+        rows = [dict(job="bench/GO [asc]", tool="pellet-rs", status="ok", wall_s="25.2", checksum="a", note=""),
+                dict(job="bench/GO", tool="pellet-java", status="ok", wall_s="15", checksum="-",
+                     note="jvm_total_s=12.60 classify_s=12.30")]
+        table = night.java_table(rows)
+        self.assertIn("| bench/GO [asc] | ok 25.2 | ok 12.60 (classify 12.30) | 2.00 |", table)
+        self.assertEqual(night.java_table(rows[:1]), [])
+
+    def test_operand_orders(self):
+        self.assertEqual(night.with_order("bench/GO", "asc"), "bench/GO [asc]")
+        self.assertEqual(night.base_job("bench/GO [asc]"), "bench/GO")
+        r = lambda job, cs: dict(job=job, tool="pellet-rs", status="ok", checksum=cs)
+        self.assertEqual(night.order_disagreements([r("bench/GO [desc]", "a"), r("bench/GO [asc]", "a")]), [])
+        self.assertEqual(night.order_disagreements([r("bench/GO [desc]", "a"), r("bench/GO [asc]", "b")]),
+                         [("bench/GO", {"bench/GO [desc]": "a", "bench/GO [asc]": "b"})])
+
+    def test_bench_job_order_and_java(self):
+        entries = {"bench/GO": {"id": "bench/GO", "path": "bench-corpus/GO.ofn"}}
+        j = night.bench_job(entries, set(), "bench/GO", "pellet-rs", "bench", 60, order="asc")
+        self.assertEqual(j.name, "bench/GO [asc]")
+        if not j.skip:
+            self.assertEqual(j.argv[-2:], ["--operand-order", "asc"])
+        self.assertEqual(night.bench_job(entries, set(), "bench/GO", "pellet-rs", "bench", 60).name, "bench/GO")
+        jj = night.bench_job(entries, set(), "bench/GO", "pellet-java", "bench", 900)
+        self.assertEqual((jj.tool, jj.argv[-1], jj.env["TIMEOUT"]), ("pellet-java", "bench/GO", "840"))
+
+    def test_history_summary(self):
+        import history_summary as hs
+        row = lambda d, w, cs="a", st="ok": dict(date=d, rev="r", tool="pellet-rs", job="bench/GO", status=st,
+                                                  wall_s=str(w), checksum=cs)
+        flags = lambda rows: hs.summarise(rows)[0]["flags"]
+        base = [row("d1", 100), row("d2", 102), row("d3", 98)]
+        self.assertEqual(flags(base + [row("d4", 101)]), [])
+        self.assertEqual(flags(base + [row("d4", 160)]), ["SLOWER"])
+        self.assertEqual(flags(base + [row("d4", 50)]), ["FASTER"])
+        self.assertEqual(flags(base + [row("d4", 101, "b")]), ["CHANGED"])
+        self.assertEqual(flags(base + [row("d4", 900, "-", "timeout")]), ["FAILING"])
+        self.assertEqual(flags([row("d1", 3), row("d2", 4), row("d3", 8)]), [])  # under the 5 s floor
+        self.assertEqual(hs.sparkline([1, 1]), "▁▁")
+        self.assertEqual(hs.sparkline([0, 10]), "▁█")
+        self.assertEqual(hs.summarise([row("d1", 5, st="skipped")]), [])
+
     def test_overnight_plan(self):
         class A: pass
         a = A()

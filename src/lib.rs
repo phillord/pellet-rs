@@ -33,3 +33,4 @@ pub use explanation::{explain, explain_all, Entailment, Explanations, Justificat
 pub use options::{Interrupt, Interruption, Options, Progress, ProgressMonitor};
 pub use properties::{PropertyHierarchy, PropertyTaxonomy};
 pub use reasoner::Unsupported;
+pub use terms::OperandOrder;

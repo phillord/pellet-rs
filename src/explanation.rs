@@ -36,7 +36,7 @@ use horned_owl::model::{
 use horned_owl::ontology::set::SetOntology;
 use horned_owl::visitor::immutable::{Visit, Walk};
 
-use crate::kb::load::{coverage, load, Coverage};
+use crate::kb::load::{coverage, load_with, Coverage};
 use crate::options::{Interruption, Options};
 use crate::reasoner::Unsupported;
 
@@ -200,7 +200,7 @@ impl<A: ForIRI> Explainer<A> {
         for ac in &self.extra {
             test.insert(ac.clone());
         }
-        let mut kb = load(&test).into_kb(options)?;
+        let mut kb = load_with(&test, options.operand_order).into_kb(options)?;
         kb.control().check()?;
         if !kb.is_consistent()? {
             return Ok(true);

@@ -24,7 +24,7 @@ a lock so two runs never overlap; only then (with --build) does it build, capped
   queue.txt, queue-done.tsv      one-off requests (see docs/nightly.md)
 Exit status: 0 done (or machine busy), 1 a checksum changed or a stage job failed, 2 usage/setup.
 """
-import argparse, datetime, fcntl, hashlib, json, os, re, shlex, signal, socket, subprocess, sys, time
+import argparse, datetime, fcntl, hashlib, json, os, re, shlex, shutil, signal, socket, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_bench as rb  # noqa: E402  (command lines, manifests, data location)
@@ -33,6 +33,8 @@ ROOT = rb.ROOT
 HEADER = ["date", "profile", "rev", "stage", "job", "tool", "status", "wall_s", "user_s",
           "max_rss_mb", "checksum", "change", "note"]
 BENCH_IDS = ["bench/GO", "bench/EFO", "bench/GALEN", "bench/NCIT", "corpus/FTC", "corpus/TCO"]
+JAVA = "pellet-java"  # Java Pellet in docker (gold-standard/time_pellet.sh): a timing column, no gold standard needed
+JAVA_SCRIPT = os.path.join(ROOT, "gold-standard/time_pellet.sh")
 BIG_MEM_GB = {"bench/GO": 10}  # Standing instruction 7: 10G for GO, 6G otherwise
 DEFAULT_MEM_GB = 6
 
@@ -121,8 +123,32 @@ def manifest_entries():
     return entries
 
 
-def bench_job(entries, with_imports, entry_id, tool, stage, timeout, mem_gb=None, extra=(), prof=True, note=""):
-    """A classify job for one manifest id, built from run_bench's command lines."""
+def with_order(entry_id, order):
+    """The job name for `entry_id` classified with a fixed operand order: `bench/GO [asc]`."""
+    return f"{entry_id} [{order}]" if order else entry_id
+
+
+def base_job(name):
+    """The manifest id of a job name made by `with_order`."""
+    return name.split(" [", 1)[0]
+
+
+def java_job(entries, entry_id, stage, timeout, note=""):
+    """Java Pellet's timing of one manifest id (gold-standard/time_pellet.sh, docker, capped by MEM/TIMEOUT)."""
+    e = entries.get(entry_id)
+    skip = (f"no manifest entry {entry_id}" if e is None else "no docker" if not shutil.which("docker")
+            else f"no data {e['path']}" if not os.path.exists(os.path.join(rb.DATA, e["path"])) else None)
+    # The JVM runs in the container (its own memory cap); the scope only holds the docker client.
+    return Job(entry_id, JAVA, stage, [JAVA_SCRIPT, entry_id], {"TIMEOUT": str(max(timeout - 60, 60))}, 1,
+               timeout, note=note, skip=skip)
+
+
+def bench_job(entries, with_imports, entry_id, tool, stage, timeout, mem_gb=None, extra=(), prof=True, note="",
+              order=None):
+    """A classify job for one manifest id, built from run_bench's command lines. `order` ("desc" or "asc")
+    fixes pellet-rs's operand order (--operand-order; TASK-201)."""
+    if tool == JAVA:
+        return java_job(entries, entry_id, stage, timeout, note)
     e = entries.get(entry_id)
     if e is None:
         return Job(entry_id, tool, stage, [], skip=f"no manifest entry {entry_id}", note=note)
@@ -139,11 +165,14 @@ def bench_job(entries, with_imports, entry_id, tool, stage, timeout, mem_gb=None
     env = {}
     if tool == "pellet-rs":
         argv += list(extra)
+        if order:
+            argv += ["--operand-order", order]
         env["PELLET_PROF"] = "1" if prof else ""
         if name in with_imports:
             argv += ["--catalog", os.path.join(rb.DATA, "imports/catalog.xml")]
     mem = mem_gb or BIG_MEM_GB.get(entry_id, DEFAULT_MEM_GB)
-    return Job(entry_id, tool, stage, argv, env, mem, timeout, hash_stdout=tool == "pellet-rs",
+    return Job(with_order(entry_id, order if tool == "pellet-rs" else None), tool, stage, argv, env, mem, timeout,
+               hash_stdout=tool == "pellet-rs",
                note=note, skip=skip)
 
 
@@ -162,8 +191,9 @@ def queue_jobs(args, entries, with_imports):
 
 def nightly_stages(args, entries, with_imports):
     ids = args.ids or BENCH_IDS
-    jobs = [bench_job(entries, with_imports, i, t, "bench", args.job_timeout, args.mem, prof=not args.no_prof)
-            for t in args.tools for i in ids]
+    jobs = [bench_job(entries, with_imports, i, t, "bench", args.job_timeout, args.mem, prof=not args.no_prof,
+                      order=o)
+            for t in args.tools for i in ids for o in (args.orders if t == "pellet-rs" else [None])]
     return [("queue", args.budgets.get("queue", 60), queue_jobs(args, entries, with_imports)),
             ("bench", args.budgets.get("bench", 240), jobs)]
 
@@ -260,6 +290,53 @@ def run_job(job, timeout, rundir, systemd=True):
         rss_mb = ru.ru_maxrss / 1024
     return dict(status=status, wall=wall, user=ru.ru_utime, rss=rss_mb, checksum=checksum,
                 out=out_path, err=err_path)
+
+
+# ---------------------------------------------------------------- Java Pellet timing, operand orders
+
+def parse_java_line(text):
+    """Status and timings from the last line of gold-standard/time_pellet.sh:
+    `id status load_ms consistency_ms classify_ms total_ms docker_wall_s` -> (status, note)."""
+    lines = [l.split("\t") for l in text.splitlines() if l.count("\t") >= 6]
+    if not lines:
+        return "error(no result line)", ""
+    f = lines[-1]
+    if f[1] != "ok":
+        return f[1], ""
+    return "ok", f"jvm_total_s={int(f[5]) / 1000:.2f} classify_s={int(f[4]) / 1000:.2f}"
+
+
+JAVA_NOTE = re.compile(r"jvm_total_s=([\d.]+) classify_s=([\d.]+)")
+
+
+def java_table(rows):
+    """The comparison of pellet-rs's wall time with Java Pellet's, per job run with both:
+    table lines, or [] if there is no Java row."""
+    java = {r["job"]: r for r in rows if r["tool"] == JAVA}
+    out = []
+    for r in rows:
+        j = java.get(base_job(r["job"])) if r["tool"] == "pellet-rs" else None
+        if j is None:
+            continue
+        m = JAVA_NOTE.search(j["note"])
+        rs = float(r["wall_s"]) if r["status"] == "ok" else None
+        jv = float(m.group(1)) if m and j["status"] == "ok" else None
+        ratio = f"{rs / jv:.2f}" if rs is not None and jv else "-"
+        out.append(f"| {r['job']} | {r['status']} {r['wall_s']} | {j['status']} "
+                   f"{m.group(1) + ' (classify ' + m.group(2) + ')' if m else '-'} | {ratio} |")
+    if not out:
+        return []
+    return ["| job | pellet-rs wall s | Java Pellet JVM total s | pellet-rs / Java |", "|---|---|---|---|"] + out
+
+
+def order_disagreements(rows):
+    """Jobs whose answer checksums differ between operand orders (the order may change times, never
+    answers): [(manifest id, {name: checksum})]."""
+    by_id = {}
+    for r in rows:
+        if r["tool"] == "pellet-rs" and r["status"] == "ok" and r["checksum"] != "-":
+            by_id.setdefault(base_job(r["job"]), {})[r["job"]] = r["checksum"]
+    return [(i, cs) for i, cs in by_id.items() if len(set(cs.values())) > 1]
 
 
 # ---------------------------------------------------------------- history and report
@@ -409,9 +486,14 @@ def write_report(path, meta, stages, rows, log, checks):
     for r in rows:
         out.append(f"| {r['stage']} | {r['job']} | {r['tool']} | {r['status']} | {r['wall_s']} | {r['user_s']} | "
                    f"{r['max_rss_mb']} | {r['checksum']} | {r['change']} | {r['note']} |")
+    jt = java_table(rows)
+    if jt:
+        out += ["", "## Java Pellet timing", "", *jt]
     flagged = [r for r in rows if any(f in r["change"] for f in ("CHANGED", "slower"))]
     out += ["", "## Changes since the last run", ""]
     out += [f"- **{r['change']}**: {r['tool']} {r['job']}" for r in flagged] or ["- none"]
+    for i, cs in order_disagreements(rows):
+        out.append(f"- **ORDER DISAGREEMENT** {i}: " + ", ".join(f"{n} {c}" for n, c in cs.items()))
     out += ["", "## Result counts against baselines and the previous run", ""]
     if checks:
         out += ["| stage: set | counts | baseline | verdict |", "|---|---|---|---|"]
@@ -504,6 +586,9 @@ def execute(args):
                            max_rss_mb=f"{res['rss']:.0f}", checksum=res["checksum"],
                            change=compare(history, (job.tool, job.name), res))
                 row["note"] = f"{job.note} {os.path.relpath(res['err'], args.dir)}".strip()
+                if job.tool == JAVA and res["status"] == "ok":
+                    row["status"], jnote = parse_java_line(open(res["out"]).read())
+                    row["note"] = f"{row['note']} {jnote}".strip()
                 if "CHANGED" in row["change"] or (job.tool in ("cargo", "shell") and res["status"] != "ok" and job.gate):
                     bad = True
                 if job.tool in ("cargo", "shell"):
@@ -524,6 +609,7 @@ def execute(args):
         ran_lines = {l for l, r in done_lines if r["status"] != "skipped"}
         keep = [l for l in open(args.queue).read().splitlines() if l not in ran_lines]
         open(args.queue, "w").write("".join(l + "\n" for l in keep))
+    bad = bad or bool(order_disagreements(rows))
     meta["used_min"] = (time.time() - t_start) / 60
     checks = check_metrics(found, previous)
     bad = bad or any(reg for _, _, reg, _ in checks)
@@ -551,7 +637,10 @@ def main():
     r.add_argument("--profile", choices=PROFILES, default="nightly")
     r.add_argument("--deadline-min", type=float, default=None, help="global deadline (default 300 nightly, 360 overnight)")
     r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 or conformance=30,w3c=10,roundtrip=15,bioportal=15,w3c-extra=25")
-    r.add_argument("--tools", default="pellet-rs", help="comma list of pellet-rs,hermit-rs,rustdl")
+    r.add_argument("--tools", default="pellet-rs", help="comma list of pellet-rs,hermit-rs,rustdl,pellet-java "
+                   "(Java Pellet in docker: a timing column in the report, no gold standard needed)")
+    r.add_argument("--orders", default="", help="comma list of fixed operand orders (desc,asc) for pellet-rs: one "
+                   "job per order, named `ID [order]`; answers must agree across orders (TASK-201)")
     r.add_argument("--ids", nargs="*", help="manifest ids instead of the default large set (e.g. corpus/FAO)")
     r.add_argument("--job-timeout", type=int, default=900, help="per bench job, seconds")
     r.add_argument("--mem", type=int, default=None, help="MemoryMax GB for every bench job")
@@ -588,7 +677,10 @@ def main():
         return 0
     args.queue = args.queue or queue
     args.tools = [t for t in args.tools.split(",") if t]
-    if any(t not in rb.BINS for t in args.tools):
+    args.orders = [o for o in args.orders.split(",") if o] or [None]
+    if any(o not in (None, "desc", "asc") for o in args.orders):
+        sys.exit(f"unknown operand order in {args.orders}")
+    if any(t not in rb.BINS and t != JAVA for t in args.tools):
         sys.exit(f"unknown tool in {args.tools}")
     args.budgets = parse_budgets(args.budget)
     if args.deadline_min is None:

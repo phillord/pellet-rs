@@ -136,5 +136,25 @@ streams are searched): libtest's `test result`, `conformance [...]`, `bioportal 
 
 The `xsd:string` literal normalisation in the roundtrip comparison (TASK-202 looked: it needs a walk over
 annotated axioms in `tests/roundtrip.rs`, not a small change; the two known entries stay listed).
-Timing several fixed operand orders (needs a pellet-rs option to fix the order), the Java side
-(Pellet JVM for comparison), and a history plot.
+A graphical history plot (`bench/history_summary.py` prints sparklines).
+
+## Extras (TASK-201)
+
+- **History summary.** `bench/history_summary.py [--all] [--last N] [--ratio R] [--min-delta S] [--tool T]`
+  reads `history.tsv` and prints, per tool and job, a sparkline and the wall times of the last N ok runs,
+  flagged `SLOWER`/`FASTER` (last run against the median of the earlier ones, same 1.25x and 5 s test as the
+  report's `slower`), `CHANGED` (checksum) and `FAILING` (last run not ok after an ok one). Exit status 1 for
+  SLOWER, CHANGED or FAILING, so cron can mail it.
+- **Java Pellet timing column.** `--tools pellet-rs,pellet-java` adds, per id, a `pellet-java` job:
+  `gold-standard/time_pellet.sh ID` runs Pellet (PelletTsv, docker, capped by `MEM`/`XMX`/`TIMEOUT`, see
+  `gold-standard/lib.sh`) and prints load, consistency, classify and total milliseconds inside the JVM.
+  It needs no gold standard (GO, EFO, GALEN, NCIT have none) and keeps no output. The history row holds
+  the docker wall time and `jvm_total_s`/`classify_s` in its note; the report has a "Java Pellet timing"
+  table with pellet-rs wall / JVM total (the JVM figure leaves out the JVM start and the TSV writing).
+  The job is a docker client under the systemd scope; the JVM is capped by docker, not the scope.
+- **Fixed operand orders.** `pellet-rs --operand-order desc|asc` (`Options::operand_order`, loader
+  `load_with`) fixes the order of and/or operands, so the order disjunctions are searched in (TASK-175,
+  TASK-183, TASK-192); answers never change, times can. `night.py run --orders desc,asc` runs each
+  pellet-rs bench job once per order, named `bench/GO [asc]`, each with its own history. A checksum that
+  differs between orders of one ontology is an `ORDER DISAGREEMENT` in the report and makes the exit
+  status 1. The queue takes it too: `bench/GO extra="--operand-order asc"`.

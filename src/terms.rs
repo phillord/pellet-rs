@@ -133,9 +133,34 @@ pub enum Term {
 /// The largest `n` for which the guess rule guesses for an unqualified `max(n, r, Top)`.
 pub const UNQUALIFIED_GUESS_LIMIT: u32 = 32;
 
+/// The order of the operands of an `and` or `or`, which is the order a disjunction is searched in
+/// (Pellet uses the ATerm hash order; TASK-175, TASK-201). The answers do not depend on it, the
+/// time can: the order is a search heuristic, kept fixed for repeatable timings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OperandOrder {
+    /// Newest term id first (the default; fast on `slow-card-454`).
+    #[default]
+    Descending,
+    /// Oldest term id first.
+    Ascending,
+}
+
+impl std::str::FromStr for OperandOrder {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "desc" | "descending" => Ok(Self::Descending),
+            "asc" | "ascending" => Ok(Self::Ascending),
+            _ => Err(format!("unknown operand order {s:?} (desc or asc)")),
+        }
+    }
+}
+
 /// Arena of hash-consed terms.
 #[derive(Debug)]
 pub struct Terms {
+    operand_order: OperandOrder,
     terms: Vec<Term>,
     index: HashMap<Term, TermId>,
     /// The negation normal form of the complement of a compound term, once asked for, both ways.
@@ -192,6 +217,7 @@ impl Terms {
 
     pub fn new() -> Self {
         let mut t = Terms {
+            operand_order: OperandOrder::default(),
             terms: Vec::new(),
             index: HashMap::default(),
             complements: HashMap::default(),
@@ -264,11 +290,20 @@ impl Terms {
         id
     }
 
-    /// Sort `terms` into the order of the operands of an `and` or `or`: newest term id first (a
-    /// deterministic order that does not depend on names; TASK-175). Equal terms stay (and are
-    /// adjacent): the caller decides what a repeated operand means.
-    pub fn sort_operands(terms: &mut [TermId]) {
-        terms.sort_unstable_by_key(|&t| std::cmp::Reverse(t));
+    /// Use `order` for the operands of every `and`/`or` interned from now on. Set it on a fresh
+    /// arena: terms interned under another order keep theirs, so `and(a, b)` could exist twice.
+    pub fn set_operand_order(&mut self, order: OperandOrder) {
+        self.operand_order = order;
+    }
+
+    /// Sort `terms` into the order of the operands of an `and` or `or`: newest term id first by
+    /// default (a deterministic order that does not depend on names; TASK-175). Equal terms stay
+    /// (and are adjacent): the caller decides what a repeated operand means.
+    pub fn sort_operands(&self, terms: &mut [TermId]) {
+        match self.operand_order {
+            OperandOrder::Descending => terms.sort_unstable_by_key(|&t| std::cmp::Reverse(t)),
+            OperandOrder::Ascending => terms.sort_unstable(),
+        }
     }
 
     pub fn top(&self) -> TermId {
@@ -498,7 +533,7 @@ impl Terms {
     /// `Bottom`) if the arena has it; never interns.
     pub fn find_and(&self, operands: &[TermId]) -> Option<TermId> {
         let mut flat = operands.to_vec();
-        Self::sort_operands(&mut flat);
+        self.sort_operands(&mut flat);
         flat.dedup();
         self.index.get(&Term::And(flat.into_boxed_slice())).copied()
     }
@@ -530,7 +565,7 @@ impl Terms {
         if flat.contains(&zero) {
             return zero;
         }
-        Self::sort_operands(&mut flat);
+        self.sort_operands(&mut flat);
         flat.dedup();
         let clash = flat
             .iter()
@@ -717,6 +752,19 @@ mod tests {
         assert_eq!(t.len(), n + 1);
         assert_ne!(s1, t.all(R, a));
         assert_ne!(s1, t.some(R.inverse(), a));
+    }
+
+    #[test]
+    fn operand_order_is_a_setting() {
+        let (mut t, a, b, c) = setup();
+        let mut ops = [a, c, b];
+        t.sort_operands(&mut ops);
+        assert_eq!(ops, [c, b, a]);
+        t.set_operand_order(OperandOrder::Ascending);
+        t.sort_operands(&mut ops);
+        assert_eq!(ops, [a, b, c]);
+        assert_eq!("asc".parse(), Ok(OperandOrder::Ascending));
+        assert!("sideways".parse::<OperandOrder>().is_err());
     }
 
     #[test]
