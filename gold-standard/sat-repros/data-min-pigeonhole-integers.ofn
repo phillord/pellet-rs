@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/pigeonhole#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+# TASK-224. 53 different values in the integers 1..52 are needed: satisfiable up to 52, not 53.
+# Pellet, HermiT and pellet-rs agree. pellet-rs used to enumerate assignments and never finished.
+Ontology(<http://example.org/pigeonhole>
+DataPropertyRange(:d DatatypeRestriction(xsd:integer xsd:minInclusive "1"^^xsd:integer xsd:maxInclusive "52"^^xsd:integer))
+SubClassOf(:C DataMinCardinality(53 :d))
+ClassAssertion(:C :i)
+)

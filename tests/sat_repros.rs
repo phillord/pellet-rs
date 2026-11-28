@@ -620,3 +620,17 @@ fn a_chain_closure_that_only_grows_longer_is_declined_not_out_of_memory() {
         .is_consistent()
         .is_err());
 }
+
+/// TASK-224. `min 53` over the integers 1..52 (or 53 values over 52 strings) made the datatype
+/// reasoner enumerate assignments and never finish; it now counts. Pellet and HermiT agree.
+#[test]
+fn a_minimum_over_a_finite_range_is_counted_not_enumerated() {
+    let limit = std::time::Duration::from_secs(30);
+    for (file, expected) in [
+        ("data-min-pigeonhole-integers.ofn", false),
+        ("data-min-pigeonhole-integers-fits.ofn", true),
+        ("data-min-pigeonhole-enumeration.ofn", false),
+    ] {
+        assert_eq!(consistent_within(file, limit), Some(expected), "{file}");
+    }
+}

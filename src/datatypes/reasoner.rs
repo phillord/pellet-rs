@@ -7,7 +7,7 @@
 //! ([`DatatypeReasoner::normalize`]); an infinite range always has a value to spare, so only
 //! finite ranges and constants constrain anything. A variable whose range is larger
 //! than the number of nodes it must differ from is dropped; a one-value range makes
-//! a constant; what is left is searched exhaustively.
+//! a constant; what is left is matched (when all must differ) or searched.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -688,7 +688,7 @@ impl DatatypeReasoner {
         }
 
         // What is left are finite ranges, tied together by inequalities. Each connected group
-        // is searched exhaustively.
+        // is matched or searched.
         let mut remaining = vars;
         while let Some(&first) = remaining.iter().next() {
             let mut group = vec![first];
@@ -702,12 +702,7 @@ impl DatatypeReasoner {
                 }
                 next += 1;
             }
-            let domains: Vec<Vec<Value>> = group
-                .iter()
-                .map(|&i| normalized[i].values().collect())
-                .collect();
-            let mut assigned: Vec<Option<&Value>> = vec![None; group.len()];
-            if !assign(0, &group, &domains, &ne, &values, &mut assigned) {
+            if !assignable(&group, &normalized, &ne, &values) {
                 return Ok(false);
             }
         }
@@ -742,36 +737,120 @@ fn remove_inequalities(ne: &mut [BTreeSet<usize>], x: usize) {
     }
 }
 
-/// Backtracking search for values for `group[k..]`, differing from their neighbours that are
-/// constants or assigned already. `ne` only holds neighbours that are variables of the same
-/// group or constants.
-fn assign<'a>(
-    k: usize,
+/// Whether the variables of one connected `group` can take values from their finite ranges
+/// that differ from those of their neighbours, which are variables of the group or constants.
+///
+/// Values are numbered and each domain loses the values of its constant neighbours. When
+/// every pair of variables must differ (the usual case: `min n` over a finite range) this is
+/// a bipartite matching, solved exactly by augmenting paths, so `min 53` over 52 values is
+/// refused at once. Otherwise a greedy clique of the group is matched, which is necessary,
+/// and the rest is searched with the smallest domain first and forward checking.
+fn assignable(
     group: &[usize],
-    domains: &'a [Vec<Value>],
+    normalized: &[Range],
     ne: &[BTreeSet<usize>],
     consts: &[Option<Value>],
-    assigned: &mut Vec<Option<&'a Value>>,
 ) -> bool {
-    if k == group.len() {
-        return true;
-    }
-    'values: for v in &domains[k] {
-        for &j in &ne[group[k]] {
-            let other = match consts[j].as_ref() {
-                Some(c) => Some(c),
-                None => group.iter().position(|&g| g == j).and_then(|p| assigned[p]),
-            };
-            if other == Some(v) {
-                continue 'values;
+    let mut numbers: HashMap<Value, usize> = HashMap::new();
+    let mut domains: Vec<BTreeSet<usize>> = Vec::with_capacity(group.len());
+    for &i in group {
+        let forbidden: Vec<&Value> = ne[i].iter().filter_map(|&j| consts[j].as_ref()).collect();
+        let mut domain = BTreeSet::new();
+        for v in normalized[i].values() {
+            if !forbidden.contains(&&v) {
+                let next = numbers.len();
+                domain.insert(*numbers.entry(v).or_insert(next));
             }
         }
-        assigned[k] = Some(v);
-        if assign(k + 1, group, domains, ne, consts, assigned) {
+        if domain.is_empty() {
+            return false;
+        }
+        domains.push(domain);
+    }
+    let position: HashMap<usize, usize> = group.iter().enumerate().map(|(p, &i)| (i, p)).collect();
+    let adjacent: Vec<Vec<usize>> = group
+        .iter()
+        .map(|&i| {
+            ne[i]
+                .iter()
+                .filter_map(|j| position.get(j).copied())
+                .collect()
+        })
+        .collect();
+    let clique = greedy_clique(&adjacent);
+    if !matchable(&clique, &domains) {
+        return false;
+    }
+    clique.len() == group.len() || search(&adjacent, domains, &mut vec![false; group.len()])
+}
+
+/// A set of pairwise adjacent vertices, grown from the vertex of highest degree.
+fn greedy_clique(adjacent: &[Vec<usize>]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..adjacent.len()).collect();
+    order.sort_by_key(|&v| std::cmp::Reverse(adjacent[v].len()));
+    let mut clique: Vec<usize> = Vec::new();
+    for v in order {
+        if clique.iter().all(|c| adjacent[v].contains(c)) {
+            clique.push(v);
+        }
+    }
+    clique
+}
+
+/// Whether each of `vertices` can be given its own value from its domain (Hall's condition,
+/// by Kuhn's augmenting paths).
+fn matchable(vertices: &[usize], domains: &[BTreeSet<usize>]) -> bool {
+    fn augment(
+        v: usize,
+        domains: &[BTreeSet<usize>],
+        owner: &mut HashMap<usize, usize>,
+        seen: &mut BTreeSet<usize>,
+    ) -> bool {
+        for &value in &domains[v] {
+            if !seen.insert(value) {
+                continue;
+            }
+            let free = match owner.get(&value) {
+                None => true,
+                Some(&other) => augment(other, domains, owner, seen),
+            };
+            if free {
+                owner.insert(value, v);
+                return true;
+            }
+        }
+        false
+    }
+    let mut owner = HashMap::new();
+    vertices
+        .iter()
+        .all(|&v| augment(v, domains, &mut owner, &mut BTreeSet::new()))
+}
+
+/// Backtracking over the vertices not `done`: take the one with the fewest values left, try
+/// each, and take the value from its neighbours' domains.
+fn search(adjacent: &[Vec<usize>], domains: Vec<BTreeSet<usize>>, done: &mut Vec<bool>) -> bool {
+    let Some(v) = (0..domains.len())
+        .filter(|&v| !done[v])
+        .min_by_key(|&v| domains[v].len())
+    else {
+        return true;
+    };
+    done[v] = true;
+    for &value in &domains[v] {
+        let mut next = domains.clone();
+        let fits = adjacent[v].iter().all(|&w| {
+            done[w] || {
+                next[w].remove(&value);
+                !next[w].is_empty()
+            }
+        });
+        if fits && search(adjacent, next, done) {
+            done[v] = false;
             return true;
         }
-        assigned[k] = None;
     }
+    done[v] = false;
     false
 }
 

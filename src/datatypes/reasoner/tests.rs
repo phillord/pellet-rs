@@ -506,3 +506,80 @@ fn numeric_variables_and_inequalities() {
     let any = || var(&[]);
     assert!(nodes(&[any(), any(), any()], &[(0, 1), (1, 2), (0, 2)]));
 }
+
+/// All pairs of `0..n`.
+fn clique(n: usize) -> Vec<(usize, usize)> {
+    (0..n)
+        .flat_map(|a| (a + 1..n).map(move |b| (a, b)))
+        .collect()
+}
+
+#[test]
+fn pigeonhole_is_counted_not_enumerated() {
+    // Integers 1..52: 52 variables can differ, 53 cannot (TASK-224). A search that does not
+    // end fails the test instead of hanging it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let f = fixture();
+        let range = between(
+            &f,
+            "integer",
+            &[("minInclusive", "1"), ("maxInclusive", "52")],
+        );
+        let node = || DataNode {
+            value: None,
+            types: vec![range.clone()],
+        };
+        let sat = |n: usize, neqs: &[(usize, usize)]| {
+            let nodes: Vec<DataNode> = (0..n).map(|_| node()).collect();
+            f.r.is_satisfiable_nodes(&nodes, neqs).unwrap()
+        };
+        let mut answers = vec![sat(52, &clique(52)), sat(53, &clique(53))];
+        // Not a clique: a path of 100 variables needs only two values, but 53 of them also
+        // pairwise differ.
+        let path: Vec<_> = (0..99).map(|i| (i, i + 1)).collect();
+        answers.push(sat(100, &path));
+        let mut mixed = clique(53);
+        mixed.extend((53..80).map(|i| (i, i - 1)));
+        answers.push(sat(80, &mixed));
+        let _ = tx.send(answers);
+    });
+    let answers = rx
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("pigeonhole search did not end");
+    assert_eq!(answers, [true, false, true, false]);
+}
+
+#[test]
+fn constants_take_values_from_the_group() {
+    let f = fixture();
+    let range = between(
+        &f,
+        "integer",
+        &[("minInclusive", "1"), ("maxInclusive", "3")],
+    );
+    let int = |n: i32| {
+        let v =
+            f.r.value(&lit(&f.r, &n.to_string(), &format!("{XSD}integer")))
+                .unwrap();
+        DataNode {
+            value: Some(v),
+            types: vec![range.clone()],
+        }
+    };
+    let var = || DataNode {
+        value: None,
+        types: vec![range.clone()],
+    };
+    // Three variables and the constant 1: only two values are left for three.
+    let nodes = [var(), var(), var(), int(1)];
+    let mut neqs = clique(3);
+    neqs.extend([(0, 3), (1, 3), (2, 3)]);
+    assert!(!f.r.is_satisfiable_nodes(&nodes, &neqs).unwrap());
+    // Two variables fit.
+    let nodes = [var(), var(), int(1)];
+    assert!(f
+        .r
+        .is_satisfiable_nodes(&nodes, &[(0, 1), (0, 2), (1, 2)])
+        .unwrap());
+}
