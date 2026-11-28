@@ -210,6 +210,18 @@ impl Terms {
         self.terms.len()
     }
 
+    /// The distinct literals of the `value(literal)` terms: the literals the ontology mentions
+    /// in data assertions, `DataHasValue` and `DataOneOf`.
+    pub fn data_literals(&self) -> Vec<Literal> {
+        self.terms
+            .iter()
+            .filter_map(|t| match t {
+                Term::DataValue(l) => Some(l.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Whether some existential restriction is over the named role `r`.
     pub fn has_some_over(&self, r: RoleId) -> bool {
         self.terms

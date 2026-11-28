@@ -13,12 +13,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use horned_owl::model::{
-    AnnotatedComponent, Build, ClassExpression, ComponentKind, ForIRI, Individual, Kinded,
-    ObjectPropertyExpression, IRI,
+    AnnotatedComponent, Build, ClassExpression, ComponentKind, DataProperty, ForIRI, Individual,
+    Kinded, Literal as OwlLiteral, ObjectPropertyExpression, IRI,
 };
 use horned_owl::model::{MutableOntology, Ontology};
 use horned_owl::ontology::set::SetOntology;
 
+use crate::datatypes::{RDF_PLAIN_LITERAL, XSD_STRING};
 use crate::el::classifier::{self, Classified, Types};
 use crate::explanation::{explain, explain_all, Entailment, Explanations, Justification};
 use crate::expressivity::{self, Expressivity};
@@ -30,7 +31,7 @@ use crate::properties::PropertyHierarchy;
 use crate::reasoner::{Classification, Unsupported, OWL_NOTHING, OWL_THING};
 use crate::taxonomy::realise::realise;
 use crate::taxonomy::{cd, printer, NodeId, Taxonomy};
-use crate::terms::{IndividualId, RoleExpr, TermId};
+use crate::terms::{IndividualId, Literal, RoleExpr, TermId};
 
 /// The expressivity of `ontology` (Pellet's `KnowledgeBase.getExpressivity`), and the axioms
 /// the loader left out, which the flags do not cover.
@@ -61,7 +62,7 @@ pub fn axiom_report<A: ForIRI, O: Ontology<A>>(ontology: &O) -> AxiomReport {
         let kind = ac.component.kind();
         match coverage(kind) {
             Coverage::Ignored(why) => report.ignored.entry(kind).or_insert((0, why)).0 += 1,
-            Coverage::Loaded | Coverage::Deferred(_) => {
+            Coverage::Loaded => {
                 *report.loaded.entry(kind).or_default() += 1;
             }
         }
@@ -760,8 +761,8 @@ impl<A: ForIRI> PelletReasoner<A> {
 
     /// The named individuals `v` with `property(individual, v)` entailed (Pellet
     /// `getObjectPropertyValues`): sub-properties, inverses, chains and transitivity count.
-    /// `None` if the ontology has no such individual or object property. Data property values
-    /// wait for data assertions (TASK-70): the ontology is declined if it has any.
+    /// `None` if the ontology has no such individual or object property. For data properties see
+    /// [`PelletReasoner::data_property_values`].
     pub fn property_values(
         &mut self,
         individual: &IRI<A>,
@@ -773,6 +774,30 @@ impl<A: ForIRI> PelletReasoner<A> {
             return Ok(None);
         };
         Ok(Some(hierarchy.named(kb.property_values(role, i)?)))
+    }
+
+    /// The literals `v` with `property(individual, v)` entailed for the data property (Pellet
+    /// `getDataPropertyValues`): sub-properties and class axioms such as `DataHasValue` count, not
+    /// only assertions. Only literals the ontology mentions are listed. `None` if the ontology has
+    /// no such individual or data property.
+    pub fn data_property_values(
+        &mut self,
+        individual: &IRI<A>,
+        property: &DataProperty<A>,
+    ) -> Result<Option<BTreeSet<OwlLiteral<A>>>, Unsupported> {
+        let Abox { hierarchy, kb } = self.abox()?;
+        let (Some(&i), Some(role)) = (
+            hierarchy.individuals.get(individual),
+            kb.role_named(property.0.as_ref())
+                .filter(|&r| kb.is_data_role(r)),
+        ) else {
+            return Ok(None);
+        };
+        let values = kb.data_property_values(RoleExpr::Named(role), i)?;
+        let build = Build::<A>::new();
+        Ok(Some(
+            values.iter().map(|l| owl_literal(kb, &build, l)).collect(),
+        ))
     }
 
     /// Is `property(individual, value)` entailed for named individuals? `None` if the ontology
@@ -796,7 +821,7 @@ impl<A: ForIRI> PelletReasoner<A> {
 
     /// What Pellet's individual queries answer, as the gold standard TSV of
     /// `gold-standard/AboxTsv.java` (direct types, direct instances of each class, same and
-    /// different individuals, object property values; named individuals only), for diffing
+    /// different individuals, object and data property values; named individuals only), for diffing
     /// with Pellet's. Just `consistent<TAB>false` if inconsistent. A tableau run for each pair of
     /// individuals and property, so for small ontologies.
     pub fn individuals_tsv(&mut self) -> Result<String, Unsupported> {
@@ -810,11 +835,30 @@ impl<A: ForIRI> PelletReasoner<A> {
             .filter(|&(r, _)| !kb.is_data_role(r))
             .map(|(r, iri)| (RoleExpr::Named(r), iri.clone()))
             .collect();
-        let (mut dtype, mut dinst, mut same, mut diff, mut value) =
-            (vec![], vec![], vec![], vec![], vec![]);
+        let data_roles: Vec<_> = kb
+            .roles()
+            .filter(|&(r, _)| kb.is_data_role(r))
+            .map(|(r, iri)| (RoleExpr::Named(r), iri.clone()))
+            .collect();
+        let (mut dtype, mut dinst, mut same, mut diff, mut value, mut dvalue) =
+            (vec![], vec![], vec![], vec![], vec![], vec![]);
         for &(i, &id) in &ids {
             for t in hierarchy.types(i, true).unwrap_or_default() {
                 dtype.push(format!("dtype\t{i}\t{t}"));
+            }
+            for (role, p) in &data_roles {
+                for l in kb.data_property_values(*role, id)? {
+                    // Language tag, else datatype (`xsd:string` for a plain literal too, `number`
+                    // for the numeric ones: Pellet names `-1` as an integer or a decimal by
+                    // what the range of the node was, and they are one value).
+                    let kind = match (l.lang.is_empty(), kb.datatypes.iri(l.datatype)) {
+                        (false, _) => format!("@{}", l.lang),
+                        (true, Some(RDF_PLAIN_LITERAL) | None) => XSD_STRING.to_string(),
+                        (true, Some(d)) if is_numeric(d) => "number".to_string(),
+                        (true, Some(d)) => d.to_string(),
+                    };
+                    dvalue.push(format!("dvalue\t{i}\t{p}\t{}\t{kind}", l.lexical));
+                }
             }
             for &(j, &other) in &ids {
                 if id != other && kb.is_same_individual(id, other)? {
@@ -836,7 +880,7 @@ impl<A: ForIRI> PelletReasoner<A> {
             }
         }
         let mut out = String::from("consistent\ttrue\n");
-        for mut lines in [dtype, dinst, same, diff, value] {
+        for mut lines in [dtype, dinst, same, diff, value, dvalue] {
             lines.sort();
             for line in lines {
                 out.push_str(&line);
@@ -844,6 +888,54 @@ impl<A: ForIRI> PelletReasoner<A> {
             }
         }
         Ok(out)
+    }
+}
+
+/// Is `iri` `xsd:decimal` or a datatype derived from it (`xsd:integer`, `xsd:byte`, ...)?
+fn is_numeric(iri: &str) -> bool {
+    const NUMERIC: [&str; 14] = [
+        "decimal",
+        "integer",
+        "long",
+        "int",
+        "short",
+        "byte",
+        "nonNegativeInteger",
+        "positiveInteger",
+        "nonPositiveInteger",
+        "negativeInteger",
+        "unsignedLong",
+        "unsignedInt",
+        "unsignedShort",
+        "unsignedByte",
+    ];
+    iri.strip_prefix("http://www.w3.org/2001/XMLSchema#")
+        .is_some_and(|local| NUMERIC.contains(&local))
+}
+
+/// A literal of the knowledge base as a horned-owl literal (the inverse of the loader's).
+fn owl_literal<A: ForIRI>(kb: &KnowledgeBase<A>, build: &Build<A>, l: &Literal) -> OwlLiteral<A> {
+    let datatype = kb.datatypes.iri(l.datatype).unwrap_or(XSD_STRING);
+    let literal = l.lexical.to_string();
+    if datatype == XSD_STRING {
+        OwlLiteral::Simple { literal }
+    } else if datatype == RDF_PLAIN_LITERAL {
+        if l.lang.is_empty() {
+            OwlLiteral::Datatype {
+                literal: format!("{literal}@"),
+                datatype_iri: build.iri(datatype),
+            }
+        } else {
+            OwlLiteral::Language {
+                literal,
+                lang: l.lang.to_string(),
+            }
+        }
+    } else {
+        OwlLiteral::Datatype {
+            literal,
+            datatype_iri: build.iri(datatype),
+        }
     }
 }
 

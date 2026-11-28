@@ -24,7 +24,7 @@ use crate::taxonomy::Bool;
 use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
 use crate::tbox::{Axiom, Axioms};
-use crate::terms::{ClassId, IndividualId, RoleExpr, RoleId, TermId, Terms};
+use crate::terms::{ClassId, IndividualId, Literal, RoleExpr, RoleId, TermId, Terms};
 use abox::{Assertion, Assertions};
 use rbox::{LazyDomain, RoleAxiom, RoleAxioms, RoleBox};
 
@@ -945,6 +945,27 @@ impl<A: ForIRI> KnowledgeBase<A> {
     ) -> Result<Vec<IndividualId>, Unsupported> {
         let all = (0..self.individual_count() as u32).map(IndividualId);
         self.filter_individuals(all, |kb, to| kb.has_property_value(role, from, to))
+    }
+
+    /// The literals `v` with `role(from, v)` entailed for the data property `role` (Pellet
+    /// `getDataPropertyValues`): the values the ontology mentions, each checked as
+    /// `from : DataHasValue(role, v)`, so sub-properties and class axioms count as well as
+    /// assertions. A value no literal of the ontology spells (one a range forces, say) is not
+    /// listed, as Pellet lists only the literal nodes of its completed ABox.
+    pub fn data_property_values(
+        &mut self,
+        role: RoleExpr,
+        from: IndividualId,
+    ) -> Result<Vec<Literal>, Unsupported> {
+        let mut found = Vec::new();
+        for literal in self.terms.data_literals() {
+            self.control.check()?;
+            let has = self.terms.data_has_value(role, literal.clone());
+            if self.is_instance_of(from, has)? {
+                found.push(literal);
+            }
+        }
+        Ok(found)
     }
 
     /// The individuals other than `a` entailed to be the same as it (Pellet `getSames`).

@@ -171,6 +171,25 @@ fn individuals_answers_queries_about_individuals() {
         "false\n"
     );
     assert!(ask(&["--tsv"]).starts_with("consistent\ttrue\ndtype\t"));
+    // A data property value, as a functional syntax literal.
+    let data = fixture(
+        "datavalue.ofn",
+        "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
+         DataPropertyAssertion(:p :a \"5\"^^<http://www.w3.org/2001/XMLSchema#integer>)\n)\n",
+    );
+    let o = run(
+        &[
+            "individuals",
+            "--data-values",
+            &format!("{t}a"),
+            &format!("{t}p"),
+        ],
+        &data,
+    );
+    assert_eq!(
+        stdout(&o),
+        "\"5\"^^<http://www.w3.org/2001/XMLSchema#integer>\n"
+    );
     // An individual the ontology lacks is an error, not an empty answer.
     let o = run(&["individuals", "--types", &format!("{t}nobody")], &file);
     assert_eq!(o.status.code(), Some(1));

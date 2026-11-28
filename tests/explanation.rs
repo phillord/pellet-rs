@@ -213,15 +213,8 @@ fn component_kinds_are_not_lost() {
     ));
 }
 
-// No component kind is deferred any more (`Coverage::Deferred`, which made a result incomplete,
-// is unused), so every explanation is complete.
 #[test]
-fn nothing_is_left_out_of_an_explanation() {
+fn an_entailment_that_does_not_hold_has_no_explanation() {
     let o = parse("SubClassOf(:A :B)");
     assert_eq!(explain(&o, &sub("A", "Z"), Options::default()), Ok(None));
-    assert!(
-        !explain_all(&o, &sub("A", "B"), None, Options::default())
-            .unwrap()
-            .incomplete
-    );
 }

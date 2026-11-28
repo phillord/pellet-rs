@@ -4,7 +4,9 @@
 use std::collections::BTreeSet;
 
 use horned_owl::io::{ofn, ParserConfiguration};
-use horned_owl::model::{Build, ClassExpression, ObjectPropertyExpression, RcStr, IRI};
+use horned_owl::model::{
+    Build, ClassExpression, DataProperty, Literal, ObjectPropertyExpression, RcStr, IRI,
+};
 use pellet::reasoner::OWL_THING as THING;
 use pellet::{Options, PelletReasoner};
 
@@ -262,4 +264,55 @@ fn queries_respect_the_timeout() {
         r.is_same_individual(&iri("alice"), &iri("carol")).unwrap(),
         Some(true)
     );
+}
+
+fn integer(lexical: &str) -> Literal<RcStr> {
+    Literal::Datatype {
+        literal: lexical.into(),
+        datatype_iri: Build::<RcStr>::new().iri("http://www.w3.org/2001/XMLSchema#integer"),
+    }
+}
+
+fn simple(lexical: &str) -> Literal<RcStr> {
+    Literal::Simple {
+        literal: lexical.into(),
+    }
+}
+
+/// Data property values (Pellet `getDataPropertyValues`): asserted ones, those of sub-properties,
+/// and those a class axiom forces; not a value the ontology mentions that does not hold.
+#[test]
+fn data_property_values_are_asserted_and_entailed() {
+    let mut r = reasoner(
+        "Declaration(Class(:C)) Declaration(DataProperty(:p)) Declaration(DataProperty(:q)) \
+         SubDataPropertyOf(:q :p) \
+         DataPropertyAssertion(:q :a \"5\"^^<http://www.w3.org/2001/XMLSchema#integer>) \
+         DataPropertyAssertion(:p :a \"x\") DataPropertyAssertion(:p :b \"y\"@en) \
+         ClassAssertion(:C :b) \
+         SubClassOf(:C DataHasValue(:p \"7\"^^<http://www.w3.org/2001/XMLSchema#integer>))",
+    );
+    let p: DataProperty<RcStr> = Build::<RcStr>::new().data_property(iri("p").to_string());
+    let values = |r: &mut PelletReasoner<RcStr>, who: &str| r.data_property_values(&iri(who), &p);
+    assert_eq!(
+        values(&mut r, "a").unwrap(),
+        Some([simple("x"), integer("5")].into_iter().collect())
+    );
+    assert_eq!(
+        values(&mut r, "b").unwrap(),
+        Some(
+            [
+                Literal::Language {
+                    literal: "y".into(),
+                    lang: "en".into()
+                },
+                integer("7")
+            ]
+            .into_iter()
+            .collect()
+        )
+    );
+    // No such individual or data property.
+    assert_eq!(values(&mut r, "nobody").unwrap(), None);
+    let missing = Build::<RcStr>::new().data_property(iri("missing").to_string());
+    assert_eq!(r.data_property_values(&iri("a"), &missing).unwrap(), None);
 }

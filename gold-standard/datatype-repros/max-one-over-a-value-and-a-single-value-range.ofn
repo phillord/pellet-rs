@@ -1,0 +1,7 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:C))
+Declaration(DataProperty(:d))
+SubClassOf(:C ObjectIntersectionOf(DataSomeValuesFrom(:d DatatypeRestriction(xsd:integer xsd:minInclusive "5"^^xsd:integer xsd:maxInclusive "5"^^xsd:integer)) DataSomeValuesFrom(:d DataOneOf("6"^^xsd:integer)) DataMaxCardinality(1 :d)))
+)

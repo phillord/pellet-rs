@@ -39,8 +39,6 @@ pub enum Coverage {
     Loaded,
     /// No logical content; skipped without a warning.
     Ignored(&'static str),
-    /// Has logical content that is not loaded yet; skipped with a warning.
-    Deferred(&'static str),
 }
 
 /// The coverage matrix: the loader's treatment of every component kind.
@@ -93,7 +91,7 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         // A declaration carries no logical content. Pellet's isEL accepts a declared datatype,
         // and a declared data property only sets its `datatype` flag, which sends Pellet to the
         // tableau; that gives the same answers as EL saturation when no data restriction or
-        // data axiom occurs. Those axioms stay deferred below, so the gate still declines them.
+        // data axiom occurs. The gate still declines those axioms.
         DeclareDatatype => Ignored("a declared datatype has no logical content"),
         DeclareDataProperty
         | SubDataPropertyOf
@@ -642,7 +640,6 @@ impl<A: ForIRI> Loader<A> {
             // Given before all the other components (`define_datatypes`).
             Component::DatatypeDefinition(_) => {}
             _ => match coverage(kind) {
-                Coverage::Deferred(why) => self.warn(kind, format!("not loaded: {why}")),
                 Coverage::Ignored(_) => {}
                 Coverage::Loaded => unreachable!("{kind:?} is marked Loaded but has no arm"),
             },

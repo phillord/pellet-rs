@@ -17,9 +17,15 @@ import com.clarkparsia.pellet.owlapiv3.PelletReasonerFactory;
  *   same   TAB a TAB b                         a and b the same, a != b, both orders
  *   diff   TAB a TAB b                         a and b different, both orders
  *   value  TAB individual TAB property TAB v   every named object property of the signature
+ *   dvalue TAB individual TAB property TAB lexical TAB @lang, `number` or datatype IRI   every data property of the signature
  * Only named individuals, classes and properties are printed. Imports are followed (LocalImports).
  */
 public class AboxTsv {
+    // xsd:decimal and what derives from it: one value space, printed as `number` (see pellet-rs `individuals_tsv`).
+    static final Set<String> NUMERIC = new HashSet<>(Arrays.asList("decimal", "integer", "long", "int", "short", "byte",
+        "nonNegativeInteger", "positiveInteger", "nonPositiveInteger", "negativeInteger", "unsignedLong", "unsignedInt",
+        "unsignedShort", "unsignedByte"));
+
     static void add(List<String> lines, String section, Collection<? extends OWLObject> related, String... head) {
         for (OWLObject x : related) {
             String name = x instanceof OWLEntity ? ((OWLEntity) x).getIRI().toString() : null;
@@ -41,7 +47,7 @@ public class AboxTsv {
             classes.add(df.getOWLThing());
             classes.remove(df.getOWLNothing());
             List<String> dtype = new ArrayList<>(), dinst = new ArrayList<>(), same = new ArrayList<>(),
-                diff = new ArrayList<>(), value = new ArrayList<>();
+                diff = new ArrayList<>(), value = new ArrayList<>(), dvalue = new ArrayList<>();
             for (OWLNamedIndividual i : o.getIndividualsInSignature(true)) {
                 String n = i.getIRI().toString();
                 add(dtype, "dtype", r.getTypes(i, true).getFlattened(), n);
@@ -51,10 +57,19 @@ public class AboxTsv {
                 add(diff, "diff", r.getDifferentIndividuals(i).getFlattened(), n);
                 for (OWLObjectProperty p : o.getObjectPropertiesInSignature(true))
                     add(value, "value", r.getObjectPropertyValues(i, p).getFlattened(), n, p.getIRI().toString());
+                for (OWLDataProperty p : o.getDataPropertiesInSignature(true))
+                    for (OWLLiteral l : r.getDataPropertyValues(i, p)) {
+                        // Language tag, else datatype (xsd:string for a plain literal too), as pellet-rs prints.
+                        String kind = l.hasLang() ? "@" + l.getLang().toLowerCase()
+                            : l.getDatatype().isRDFPlainLiteral() ? "http://www.w3.org/2001/XMLSchema#string"
+                            : NUMERIC.contains(l.getDatatype().getIRI().toString().replace("http://www.w3.org/2001/XMLSchema#", "")) ? "number"
+                            : l.getDatatype().getIRI().toString();
+                        dvalue.add("dvalue\t" + n + "\t" + p.getIRI() + "\t" + l.getLiteral() + "\t" + kind);
+                    }
             }
             for (OWLClass c : classes)
                 add(dinst, "dinst", r.getInstances(c, true).getFlattened(), c.getIRI().toString());
-            for (List<String> l : Arrays.asList(dtype, dinst, same, diff, value)) {
+            for (List<String> l : Arrays.asList(dtype, dinst, same, diff, value, dvalue)) {
                 Collections.sort(l);
                 for (String s : l) out.print(s + "\n");
             }

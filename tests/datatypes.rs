@@ -899,6 +899,21 @@ fn where_pellet_is_wrong() {
     assert!(!GoldStandardAdapter::default()
         .is_consistent(&repro("negative-assertion-after-one-of"))
         .unwrap());
+    // Pellet finds C2 satisfiable although four of the axioms alone make it unsatisfiable (Pellet
+    // agrees on those four): a `C2` has no `d0` value, so it is in `C4`, which has two
+    // `r1`-successors in `C0`, and then it has a `byte` value of `d0` (TASK-168).
+    assert!(repro_unsat(
+        "unsat-missed-with-data-max-zero-and-qualified-minimum",
+        "C2"
+    ));
+    // Values 5 and 6 of `d` and at most one value: Pellet merges the literal whose range has the
+    // single value 5 into the other and finds C satisfiable (HermiT: unsatisfiable). With
+    // `DataOneOf` for both it finds C unsatisfiable (TASK-168, `Literal.checkClash`).
+    assert!(repro_unsat(
+        "max-one-over-a-value-and-a-single-value-range",
+        "C"
+    ));
+    assert!(repro_unsat("max-one-over-two-single-value-ranges", "C"));
     // gYear, gYearMonth and date are discrete (TASK-165). Pellet takes every date and time kind to
     // be dense and finds C0, C2, C3, C4 and C7 satisfiable (C5 and C6 are controls that both
     // find satisfiable): nothing is strictly between the years 2000 and 2001 or the months 2000-12

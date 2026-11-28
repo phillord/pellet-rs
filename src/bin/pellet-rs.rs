@@ -19,8 +19,9 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use horned_owl::io::ofn;
+use horned_owl::io::ofn::writer::AsFunctional;
 use horned_owl::model::{
-    AnnotatedComponent, Build, ClassExpression, ComponentKind, Individual,
+    AnnotatedComponent, Build, ClassExpression, ComponentKind, Individual, Literal,
     ObjectPropertyExpression, RcStr, IRI,
 };
 use horned_owl::ontology::component_mapped::ComponentMappedOntology;
@@ -117,6 +118,9 @@ struct Query {
     /// The individuals related to the first (an IRI) by the object property (an IRI)
     #[arg(long, num_args = 2, value_names = ["INDIVIDUAL", "PROPERTY"])]
     values: Option<Vec<String>>,
+    /// The literals related to the first (an IRI) by the data property (an IRI)
+    #[arg(long, num_args = 2, value_names = ["INDIVIDUAL", "PROPERTY"])]
+    data_values: Option<Vec<String>>,
     /// Is `PROPERTY(INDIVIDUAL, VALUE)` entailed?
     #[arg(long, num_args = 3, value_names = ["INDIVIDUAL", "PROPERTY", "VALUE"])]
     has_value: Option<Vec<String>>,
@@ -191,6 +195,7 @@ fn render(justification: &Justification<RcStr>) -> Result<String, Failure> {
 enum Answer {
     Flag(bool),
     Names(BTreeSet<IRI<RcStr>>),
+    Literals(BTreeSet<Literal<RcStr>>),
     Text(String),
 }
 
@@ -217,6 +222,9 @@ impl Query {
             names(r.types(&iri(i), direct)?)
         } else if let Some([i, p]) = self.values.as_deref() {
             names(r.property_values(&iri(i), &property(p))?)
+        } else if let Some([i, p]) = self.data_values.as_deref() {
+            r.data_property_values(&iri(i), &build.data_property(p.as_str()))?
+                .map(Answer::Literals)
         } else if let Some([i, p, v]) = self.has_value.as_deref() {
             flag(r.has_property_value(&iri(i), &property(p), &iri(v))?)
         } else if let Some(i) = &self.same_as {
@@ -437,11 +445,6 @@ fn run(cli: Cli) -> Result<(), Failure> {
                 if let Some(why) = e.stopped {
                     eprintln!("pellet-rs: search {why}; there may be more justifications");
                 }
-                if e.incomplete {
-                    eprintln!(
-                        "pellet-rs: axioms not loaded yet were left out; there may be more justifications"
-                    );
-                }
                 e.justifications
             } else {
                 explain(&ontology, &entailment, input.options())
@@ -477,6 +480,9 @@ fn run(cli: Cli) -> Result<(), Failure> {
                 Some(Answer::Flag(b)) => println!("{b}"),
                 Some(Answer::Text(text)) => print!("{text}"),
                 Some(Answer::Names(names)) => names.iter().for_each(|n| println!("{n}")),
+                Some(Answer::Literals(ls)) => {
+                    ls.iter().for_each(|l| println!("{}", l.as_functional()))
+                }
                 None => {
                     return Err(Failure(
                         1,

@@ -26,7 +26,7 @@ sed -i 's|^FILE\t/t/|FILE\t|' pellet.out
 for f in $files; do
   printf 'FILE\t%s\n' "$f"
   rc=0
-  timeout 60 "$HERE/../target/release/pellet-rs" $RUST_COMMAND "$DIR/$f" 2>/dev/null || rc=$?
+  timeout 60 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 "$HERE/../target/release/pellet-rs" $RUST_COMMAND "$DIR/$f" 2>/dev/null || rc=$?
   case $rc in
     0) ;;
     2) echo unsupported ;;

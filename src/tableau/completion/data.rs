@@ -13,7 +13,8 @@
 //! Not ported: a variable literal whose ranges leave a single value is merged into the literal
 //! of that value in Pellet (`Literal.checkClash`); here it stays a variable, which the
 //! checks above see the same way (two such literals that must differ are found unsatisfiable by
-//! the reasoner).
+//! the reasoner). Pellet's merge misses an unsatisfiability there, so it is not copied
+//! (docs/deviations.md, TASK-168).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;

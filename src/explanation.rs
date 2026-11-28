@@ -72,10 +72,6 @@ pub struct Explanations<A: ForIRI> {
     pub justifications: Vec<Justification<A>>,
     /// Why the search stopped early, if it did. Then there may be more justifications.
     pub stopped: Option<Interruption>,
-    /// The ontology has axioms the reasoner cannot load yet (see
-    /// [`Coverage::Deferred`]). They were left out of the search, so there may be more
-    /// justifications, namely those that use them.
-    pub incomplete: bool,
 }
 
 /// One justification of `entailment` in `ontology`, or `None` if it is not entailed.
@@ -87,7 +83,6 @@ pub fn explain<A: ForIRI, O: Ontology<A>>(
     let explainer = Explainer::new(ontology, entailment, options)?;
     let all: Vec<usize> = (0..explainer.axioms.len()).collect();
     let found = explainer.justification(&all)?;
-    explainer.check_not_missed(found.is_some())?;
     Ok(found.map(|j| explainer.to_set(&j)))
 }
 
@@ -106,11 +101,9 @@ pub fn explain_all<A: ForIRI, O: Ontology<A>>(
         Err(e) if !found.is_empty() && e.interruption().is_some() => e.interruption(),
         Err(e) => return Err(e),
     };
-    explainer.check_not_missed(!found.is_empty())?;
     Ok(Explanations {
         justifications: found.iter().map(|j| explainer.to_set(j)).collect(),
         stopped,
-        incomplete: explainer.deferred.is_some(),
     })
 }
 
@@ -127,8 +120,6 @@ struct Explainer<A: ForIRI> {
     target_class: bool,
     options: Options,
     deadline: Option<Instant>,
-    /// Why the first axiom the loader would skip (not loaded yet) is not among `axioms`.
-    deferred: Option<String>,
 }
 
 impl<A: ForIRI> Explainer<A> {
@@ -137,21 +128,9 @@ impl<A: ForIRI> Explainer<A> {
         entailment: &Entailment<A>,
         options: Options,
     ) -> Result<Self, Unsupported> {
-        // An axiom the loader skips cannot take part in a test, so it stays out of the pool
-        // rather than making every explanation unsupported.
-        let mut deferred = None;
         let mut axioms: Vec<_> = ontology
             .iter()
             .filter(|ac| is_logical(ac.component.kind()))
-            .filter(|ac| match coverage(ac.component.kind()) {
-                Coverage::Deferred(why) => {
-                    deferred.get_or_insert_with(|| {
-                        format!("{:?}: not loaded: {why}", ac.component.kind())
-                    });
-                    false
-                }
-                _ => true,
-            })
             .cloned()
             .collect();
         axioms.sort();
@@ -194,16 +173,7 @@ impl<A: ForIRI> Explainer<A> {
             target_class,
             options,
             deadline,
-            deferred,
         })
-    }
-
-    /// Fail if nothing was found but axioms were left out: the entailment may need them.
-    fn check_not_missed(&self, found: bool) -> Result<(), Unsupported> {
-        match (&self.deferred, found) {
-            (Some(why), false) => Err(Unsupported::new(why.clone())),
-            _ => Ok(()),
-        }
     }
 
     fn to_set(&self, indices: &[usize]) -> Justification<A> {
@@ -387,7 +357,7 @@ fn is_logical(kind: ComponentKind) -> bool {
             | DeclareAnnotationProperty
             | DeclareNamedIndividual
             | DeclareDatatype
-    ) && matches!(coverage(kind), Coverage::Loaded | Coverage::Deferred(_))
+    ) && coverage(kind) == Coverage::Loaded
 }
 
 fn equivalent<A: ForIRI>(a: ClassExpression<A>, b: ClassExpression<A>) -> AnnotatedComponent<A> {
