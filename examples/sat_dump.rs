@@ -59,4 +59,7 @@ fn main() {
             }
         }
     }
+    if pellet::prof::is_on() {
+        eprint!("{}", pellet::prof::report());
+    }
 }

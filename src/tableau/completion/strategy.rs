@@ -236,6 +236,7 @@ impl<'a> Completion<'a> {
     /// Open a branch, built from its number and the graph state before it, and try its first
     /// alternative. True if the graph is clash-free afterwards.
     pub fn open_branch(&mut self, build: impl FnOnce(u32, Mark) -> Branch) -> bool {
+        crate::prof::count(&crate::prof::OR_BRANCHES, 1);
         let number = self.branches.len() as u32 + 1;
         let pending = self.queue.clone();
         self.branches
@@ -707,6 +708,7 @@ impl<'a> Completion<'a> {
     /// `SROIQStrategy.backtrack`). False if the clash depends on no branch, so it is final.
     fn backtrack(&mut self) -> bool {
         loop {
+            crate::prof::count(&crate::prof::BACKTRACKS, 1);
             let target = self
                 .graph
                 .clash()

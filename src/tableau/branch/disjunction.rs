@@ -91,6 +91,7 @@ impl Completion<'_> {
             else {
                 unreachable!("not a disjunction branch")
             };
+            crate::prof::count(&crate::prof::OR_TRIED, 1);
             let (number, k) = (branch.number, branch.try_next);
             let (disjuncts, failed) = (disjuncts.clone(), branch.failed.clone());
             let last = k == disjuncts.len() - 1;
@@ -123,6 +124,7 @@ impl Completion<'_> {
             });
             let Some(clash_ds) = clash_ds else { return };
             let (branch, stats) = self.branch_with_stats(index);
+            crate::prof::count(&crate::prof::OR_FAILED, 1);
             branch.count_failure(stats);
             if !last && clash_ds.contains(number) {
                 // This alternative alone caused the clash.

@@ -88,6 +88,13 @@ pub fn report() -> String {
         BOTTOM_LEAVES.load(Relaxed)
     );
     out += &format!(
+        "disjunction branches {}, alternatives tried {}, failed {}; backtracks {}\n",
+        OR_BRANCHES.load(Relaxed),
+        OR_TRIED.load(Relaxed),
+        OR_FAILED.load(Relaxed),
+        BACKTRACKS.load(Relaxed)
+    );
+    out += &format!(
         "el: pairs {}, inherited tries {} new {}, edges {}\n",
         EL_PAIRS.load(Relaxed),
         EL_INHERIT_TRIES.load(Relaxed),
@@ -125,6 +132,13 @@ pub static EL_INHERIT_TRIES: AtomicU64 = AtomicU64::new(0);
 pub static EL_INHERIT_NEW: AtomicU64 = AtomicU64::new(0);
 pub static EL_EDGE_NEW: AtomicU64 = AtomicU64::new(0);
 pub static BOTTOM_LEAVES: AtomicU64 = AtomicU64::new(0);
+
+/// Counters for disjunction search (TASK-192): branches opened, alternatives tried, alternatives that clashed,
+/// and backtracks.
+pub static OR_BRANCHES: AtomicU64 = AtomicU64::new(0);
+pub static OR_TRIED: AtomicU64 = AtomicU64::new(0);
+pub static OR_FAILED: AtomicU64 = AtomicU64::new(0);
+pub static BACKTRACKS: AtomicU64 = AtomicU64::new(0);
 
 /// Count one event (a relaxed add; the counters are only read when `PELLET_PROF` is set).
 pub fn count(counter: &AtomicU64, n: u64) {
