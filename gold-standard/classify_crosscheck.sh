@@ -17,7 +17,7 @@ TSV_CLASS=${TSV_CLASS:-PelletTsv}
 RUST_COMMAND=${RUST_COMMAND:-classify --format tsv ${NO_CD:+--no-cd}}
 cd "$DIR"
 PATTERN=${PATTERN:-*.ofn}   # e.g. PATTERN='*.owl'
-files=$(ls $PATTERN | sort)
+files=$(ls $PATTERN | LC_ALL=C sort)   # C order, as the container's `ls | sort`
 pj_docker 0 "NO_CD=${NO_CD:-}; 
   mkdir -p /tmp/cls && $(pj_javac_cmd /tmp/cls PelletTsv PropertyTsv AboxTsv TsvBatch) || exit 1
   java -Xmx2g -Dtsv.main=$TSV_CLASS \${NO_CD:+-Dpellet.noCD=true} -cp '/tmp/cls:$LIB/*' TsvBatch \$(ls /t/$PATTERN | sort)" -v "$HERE":/h -v "$DIR":/t >pellet.out 2>pellet.err

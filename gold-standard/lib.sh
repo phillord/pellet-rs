@@ -7,6 +7,7 @@
 #   pj_javac_cmd CLASSDIR SOURCE...            the javac command line, for use inside pj_docker
 #   pj_compile CLASS...                        compile LocalImports and the CLASSes into $CLS (needs HERE, CLS)
 #   pj_run_class NAME SECS CLASS PATH TSV      java CLASS on /d/PATH (needs DATA, CLS), stdout to TSV.part, stderr to TSV.err
+#   corpus_data_dir                            corpus/data: $PELLET_CORPUS_DATA, else this checkout's, else the main worktree's (needs HERE)
 #   avail_mb                                   MemAvailable in MB
 #   fail_detail ERRFILE                        first exception/error line of a Java stderr capture
 #   record_failure CONTAINER FAILFILE ID STATUS SECONDS RC DETAIL
@@ -42,6 +43,13 @@ pj_compile() { pj_docker 0 "$(pj_javac_cmd /cls "$@")" -v "$HERE":/h -v "$CLS":/
 pj_run_class() {
   pj_docker "$2" "java -Xmx$XMX ${JAVA_OPTS:-} -Dimports.catalog=/d/imports/catalog.xml -cp '/cls:$LIB/*' $3 '/d/$4'" \
     --name "$1" -v "$DATA":/d:ro -v "$CLS":/cls >"$5.part" 2>"$5.err"
+}
+
+corpus_data_dir() {
+  if [ -n "${PELLET_CORPUS_DATA:-}" ]; then readlink -f "$PELLET_CORPUS_DATA"; return; fi
+  _d=$HERE/..
+  while [ "$_d" != / ] && [ ! -e "$_d/corpus/data" ] && [ ! -e "$_d/main/corpus/data" ]; do _d=$(dirname "$(readlink -f "$_d")"); done
+  if [ -e "$_d/corpus/data" ]; then readlink -f "$_d/corpus/data"; else readlink -f "$_d/main/corpus/data"; fi
 }
 
 avail_mb() { awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo; }
