@@ -11,7 +11,12 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     if !c.chooses() || !c.graph().node(x).can_apply(Bucket::Max) {
         return;
     }
-    for mc in c.graph().node(x).label().bucket(Bucket::Max).to_vec() {
+    // The bucket can grow under the loop: the alternative `not C` of a `max(n, r, C)` can itself
+    // be a `max(0, s, D)`, and it needs choosing too (the max rule would otherwise count the
+    // neighbours that happen to have `D`; blocking cannot see what is undecided, TASK-244).
+    let mut i = 0;
+    while let Some(&mc) = c.graph().node(x).label().bucket(Bucket::Max).get(i) {
+        i += 1;
         apply_one(c, x, mc);
         if c.is_closed() || !c.graph().node(x).is_live() {
             return;

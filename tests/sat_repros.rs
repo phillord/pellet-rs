@@ -883,11 +883,12 @@ fn an_exact_cardinality_over_a_symmetric_role_ends_after_other_classes() {
     );
 }
 
-/// TASK-241, open. Reflexive `r1` with `r0` and `r2` both its inverse and a maximum and an exact
-/// number restriction (valid OWL 2 DL): the tree grows for ever, three unblocked nodes a level.
-/// HermiT: consistent, nothing unsatisfiable. Pellet throws a ConcurrentModificationException.
+/// TASK-241, fixed in TASK-244. Reflexive `r1` with `r0` and `r2` both its inverse and a maximum
+/// and an exact number restriction (valid OWL 2 DL): the tree grew for ever, three unblocked
+/// nodes a level, because the choose rule never saw the `max(0, r2, not A3)` it added itself, so
+/// no node was decided `A3` or not and Block3 could not tell the parent had what the blocker
+/// needs. HermiT: consistent, nothing unsatisfiable. Pellet throws a ConcurrentModificationException.
 #[test]
-#[ignore = "open bug: non-termination (slow-reflexive-inverse-max-exact.ofn)"]
 fn a_reflexive_role_with_an_inverse_max_and_exact_cardinality_ends() {
     let file = "slow-reflexive-inverse-max-exact.ofn";
     let (tx, rx) = std::sync::mpsc::channel();
