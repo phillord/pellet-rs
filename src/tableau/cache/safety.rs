@@ -224,7 +224,7 @@ fn model_is_safe(
     if roles.is_functional(role) && has_r_neighbor_edge(roles, node, role) {
         return false;
     }
-    node.types.keys().all(|&c| match terms.get(c) {
+    node.types.keys().all(|c| match terms.get(c) {
         Term::All(s, filler) => all_values_is_safe(roles, graph, parent, role, *s, *filler),
         Term::AllChain(chain, filler) => {
             all_values_is_safe(roles, graph, parent, role, chain[0], *filler)

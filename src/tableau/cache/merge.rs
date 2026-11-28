@@ -103,15 +103,15 @@ pub fn is_mergable(env: Env<'_>, node1: &CachedNode, node2: &CachedNode) -> Bool
     let first = usize::from(m1.types.len() >= m2.types.len());
     let (small, large) = (models[first], models[1 - first]);
     let mut unknown = false;
-    for (c, ds1) in &small.types {
-        let Some(ds2) = env
+    for (c, independent1) in small.types.iter() {
+        let Some(independent2) = env
             .terms
-            .find_complement(*c)
-            .and_then(|not_c| large.types.get(&not_c))
+            .find_complement(c)
+            .and_then(|not_c| large.types.get(not_c))
         else {
             continue;
         };
-        if independent && ds1.is_independent() && ds2.is_independent() {
+        if independent && independent1 && independent2 {
             return Bool::False;
         }
         unknown = true;
@@ -123,7 +123,7 @@ pub fn is_mergable(env: Env<'_>, node1: &CachedNode, node2: &CachedNode) -> Bool
 
     for (root, other) in [(m1, m2), (m2, m1)] {
         for c in root.types.keys() {
-            let clash = match env.terms.get(*c) {
+            let clash = match env.terms.get(c) {
                 Term::All(r, _) => all_values_clash(env, *r, other),
                 Term::AllChain(chain, _) => all_values_clash(env, chain[0], other),
                 Term::Max(max, r, _) => max_clash(env, *max, *r, root, other),
@@ -171,7 +171,7 @@ fn lazy_domain_clash(roles: &RoleBox, root: &Model, other: &Model) -> bool {
             other
                 .types
                 .keys()
-                .any(|&c| !roles.lazy_domains(role, c).is_empty())
+                .any(|c| !roles.lazy_domains(role, c).is_empty())
         })
 }
 
@@ -218,9 +218,9 @@ fn is_type(
 ) -> Bool {
     if let Some(m) = node.model().filter(|_| node.is_complete()) {
         if env.unfolder.is_primitive(env.terms, c) {
-            match m.types.get(&c) {
+            match m.types.get(c) {
                 None => return Bool::False,
-                Some(ds) if ds.is_independent() && m.independent => return Bool::True,
+                Some(true) if m.independent => return Bool::True,
                 Some(_) => {}
             }
         }

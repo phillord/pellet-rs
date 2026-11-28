@@ -67,11 +67,51 @@ pub struct CachedEdge {
     pub ds: DepSet,
 }
 
+/// The types of a cached node: its concepts, sorted, each with whether it holds without
+/// depending on a branch (the merge test asks nothing more of a dependency set). A sorted slice
+/// is much smaller than a hash map holding a dependency set per type. (Interning equal slices
+/// across models saved nothing on the small ontologies measured, TASK-190.)
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TypeSet(Box<[(TermId, bool)]>);
+
+impl TypeSet {
+    /// The set of these types, in any order and without repeats.
+    pub fn new(mut types: Vec<(TermId, bool)>) -> Self {
+        types.sort_unstable_by_key(|&(c, _)| c);
+        TypeSet(types.into())
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether `c` is a type and, if so, whether it is independent of every branch.
+    pub fn get(&self, c: TermId) -> Option<bool> {
+        self.0
+            .binary_search_by_key(&c, |&(t, _)| t)
+            .ok()
+            .map(|i| self.0[i].1)
+    }
+
+    /// The types with whether each is independent, in increasing order.
+    pub fn iter(&self) -> impl Iterator<Item = (TermId, bool)> + '_ {
+        self.0.iter().copied()
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = TermId> + '_ {
+        self.0.iter().map(|&(c, _)| c)
+    }
+}
+
 /// The pseudo-model of a satisfiable concept (Pellet `CachedConceptNode`): the root of the
 /// completion graph that showed it satisfiable.
 #[derive(Clone, Debug)]
 pub struct Model {
-    pub types: HashMap<TermId, DepSet>,
+    pub types: TypeSet,
     pub out_edges: Vec<CachedEdge>,
     pub in_edges: Vec<CachedEdge>,
     /// Cached without any dependency on a non-deterministic branch of a merge (always, until
@@ -143,12 +183,13 @@ impl CachedNode {
                 .collect()
         };
         let model = Model {
-            types: node
-                .label()
-                .types()
-                .filter(|&c| !matches!(terms.get(c), Term::Or(_)))
-                .map(|c| (c, node.dependency(c)))
-                .collect(),
+            types: TypeSet::new(
+                node.label()
+                    .types()
+                    .filter(|&c| !matches!(terms.get(c), Term::Or(_)))
+                    .map(|c| (c, node.dependency(c).is_independent()))
+                    .collect(),
+            ),
             out_edges: copy(node.out_edges(), true),
             in_edges: copy(node.in_edges(), false),
             independent,

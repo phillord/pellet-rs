@@ -13,7 +13,12 @@ const S: RoleExpr = RoleExpr::Named(RoleId(1));
 
 fn model(types: &[(TermId, DepSet)], out: &[RoleExpr]) -> CachedNode {
     CachedNode::Model(Model {
-        types: types.iter().cloned().collect(),
+        types: TypeSet::new(
+            types
+                .iter()
+                .map(|(c, ds)| (*c, ds.is_independent()))
+                .collect(),
+        ),
         out_edges: out
             .iter()
             .enumerate()
