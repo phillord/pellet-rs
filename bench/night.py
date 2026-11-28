@@ -8,20 +8,23 @@
 Profiles (what to run; the machinery is shared):
   nightly    the queue first, then the large-ontology bench set (GO, EFO, GALEN, NCIT, TCO, FTC) for
              each tool in --tools, via bench/run_bench.py's command lines.
-  overnight  TASK-77: stage 1 (W3C conformance test), roundtrip (tests/roundtrip.rs: write and re-read
-             every corpus ontology in ofn/owx/rdf, compare axioms and classification), stage 2 (BioPortal test).
+  overnight  TASK-77/202: conformance (tests/conformance.rs: EL corpus, wg, whelk), stage 1 (W3C test),
+             roundtrip (tests/roundtrip.rs: write and re-read every corpus ontology in ofn/owx/rdf, compare
+             axioms and classification), stage 2 (BioPortal test); optionally --w3c-extra (null-status and
+             EXTRACREDIT W3C cases, not a gate) and --with-big (the nightly profile's large ontologies).
+             Result counts are compared with BASELINES and with the previous run, and regressions flagged.
 
 Every job runs alone, under `systemd-run --user --scope -p MemoryMax=NG -p MemorySwapMax=0`, with a
 timeout of min(job timeout, what is left of its stage budget, what is left of the global deadline).
 The run first checks free memory and load and exits 0 ("busy") if the machine is in use, and takes
-a lock so two runs never overlap. Outputs go under --dir (default ~/.local/state/pellet-nightly):
+a lock so two runs never overlap; only then (with --build) does it build, capped like everything else. Outputs go under --dir (default ~/.local/state/pellet-nightly):
   reports/<stamp>-<profile>.md   the dated report
   history.tsv                    one row per job per run (wall, peak RSS, checksum, change flags)
   runs/<stamp>-<profile>/        stdout/stderr per job (PELLET_PROF=1 phase timers are in *.err)
   queue.txt, queue-done.tsv      one-off requests (see docs/nightly.md)
 Exit status: 0 done (or machine busy), 1 a checksum changed or a stage job failed, 2 usage/setup.
 """
-import argparse, datetime, fcntl, hashlib, os, shlex, signal, socket, subprocess, sys, time
+import argparse, datetime, fcntl, hashlib, json, os, re, shlex, signal, socket, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_bench as rb  # noqa: E402  (command lines, manifests, data location)
@@ -36,10 +39,11 @@ DEFAULT_MEM_GB = 6
 
 class Job:
     def __init__(self, name, tool, stage, argv, env=None, mem_gb=DEFAULT_MEM_GB, timeout=900,
-                 hash_stdout=False, note="", cwd=ROOT, skip=None):
+                 hash_stdout=False, note="", cwd=ROOT, skip=None, gate=True):
         self.name, self.tool, self.stage, self.argv = name, tool, stage, argv
         self.env, self.mem_gb, self.timeout = env or {}, mem_gb, timeout
         self.hash_stdout, self.note, self.cwd, self.skip = hash_stdout, note, cwd, skip
+        self.gate = gate  # False: a failure is reported but does not make the run exit 1
 
 
 # ---------------------------------------------------------------- machine state
@@ -67,6 +71,19 @@ def wait_for_backup(minutes):
     while subprocess.run(["pgrep", "-f", os.path.expanduser("~/bin/local/backup")],
                          capture_output=True).returncode == 0 and time.time() < end:
         time.sleep(30)
+
+
+def build(args):
+    """Build the release binary and the test binaries, capped, after the busy check (so a run never
+    trips on its own compile load) and inside the global deadline. False if a build failed."""
+    for argv in (["cargo", "build", "--release", "--bin", "pellet-rs"], ["cargo", "test", "--release", "--no-run"]):
+        print("[build]", shlex.join(argv), flush=True)
+        argv = ["timeout", str(args.build_timeout), "systemd-run", "--user", "--scope", "--quiet",
+                "-p", "MemoryMax=8G", "-p", "MemorySwapMax=0", "--"] + argv
+        if subprocess.run(argv, cwd=ROOT).returncode != 0:
+            print("build failed or timed out: exiting", file=sys.stderr)
+            return False
+    return True
 
 
 def git_rev():
@@ -97,7 +114,6 @@ def read_queue(path):
 # ---------------------------------------------------------------- job construction
 
 def manifest_entries():
-    import json
     entries = {}
     for manifest, _ in rb.SETS.values():
         for e in json.load(open(os.path.join(ROOT, manifest)))["entries"]:
@@ -152,23 +168,40 @@ def nightly_stages(args, entries, with_imports):
             ("bench", args.budgets.get("bench", 240), jobs)]
 
 
+def cargo_job(stage, test, env, mem_gb, timeout, filters=(), gate=True, note=""):
+    argv = ["cargo", "test", "--release", "--test", test, *filters, "--", "--nocapture"]
+    return Job(stage, "cargo", stage, argv, env, mem_gb, timeout, note=note, gate=gate)
+
+
 def overnight_stages(args, entries, with_imports):
-    def cargo(test, env):
-        return ["cargo", "test", "--release", "--test", test, "--", "--nocapture"], env
-    w3c, w3c_env = cargo("w3c", {"W3C_TIMEOUT_SECS": str(args.w3c_timeout)})
-    bio, bio_env = cargo("bioportal", {"BIOPORTAL_FULL": "1",
-                                       "BIOPORTAL_TIMEOUT_SECS": str(args.bioportal_timeout),
-                                       "BIOPORTAL_REPORT_DIR": os.path.join(args.rundir, "bioportal")})
-    rt, rt_env = cargo("roundtrip", {"ROUNDTRIP_FULL": "1",
-                                     "ROUNDTRIP_CLASSIFY_SECS": str(args.roundtrip_timeout),
-                                     "ROUNDTRIP_REPORT_DIR": os.path.join(args.rundir, "roundtrip")})
+    wb = args.budgets.get
+    secs = lambda stage, default: int(wb(stage, default) * 60)  # the stage budget is the job limit
+    rt = cargo_job("roundtrip", "roundtrip",
+                   {"ROUNDTRIP_FULL": "1", "ROUNDTRIP_CLASSIFY_SECS": str(args.roundtrip_timeout),
+                    "ROUNDTRIP_REPORT_DIR": os.path.join(args.rundir, "roundtrip")}, 8, secs("roundtrip", 15))
     rt_cmd = args.roundtrip_cmd or os.environ.get("NIGHTLY_ROUNDTRIP_CMD", "")
     if rt_cmd:  # an override replaces tests/roundtrip.rs
-        rt, rt_env = ["bash", "-c", rt_cmd], {}
-    big = 86400  # the stage budget is the limit
-    return [("w3c", args.budgets.get("w3c", 60), [Job("w3c", "cargo", "w3c", w3c, w3c_env, 8, big)]),
-            ("roundtrip", args.budgets.get("roundtrip", 60), [Job("roundtrip", "cargo", "roundtrip", rt, rt_env, 8, big)]),
-            ("bioportal", args.budgets.get("bioportal", 240), [Job("bioportal", "cargo", "bioportal", bio, bio_env, 10, big)])]
+        rt = Job("roundtrip", "cargo", "roundtrip", ["bash", "-c", rt_cmd], {}, 8, secs("roundtrip", 15))
+    stages = [
+        ("conformance", wb("conformance", 15), [cargo_job(
+            "conformance", "conformance", {"CONFORMANCE_TIMEOUT_SECS": str(args.conformance_timeout)}, 8,
+            secs("conformance", 15), filters=["pellet_rs_over_the_el_corpus"])]),
+        ("w3c", wb("w3c", 10), [cargo_job("w3c", "w3c", {"W3C_TIMEOUT_SECS": str(args.w3c_timeout)}, 8,
+                                          secs("w3c", 10))]),
+        ("roundtrip", wb("roundtrip", 15), [rt]),
+        ("bioportal", wb("bioportal", 15), [cargo_job(
+            "bioportal", "bioportal",
+            {"BIOPORTAL_FULL": "1", "BIOPORTAL_TIMEOUT_SECS": str(args.bioportal_timeout),
+             "BIOPORTAL_REPORT_DIR": os.path.join(args.rundir, "bioportal")}, 10, secs("bioportal", 15))]),
+    ]
+    if args.w3c_extra:  # TASK-222: the combined run once hit 1500 s, so a case cap, a stage cap, and no gate
+        stages.append(("w3c-extra", wb("w3c-extra", 25), [cargo_job(
+            "w3c-extra", "w3c", {"W3C_ALSO_STATUS": "null,EXTRACREDIT",
+                                 "W3C_TIMEOUT_SECS": str(args.w3c_extra_timeout)}, 8,
+            secs("w3c-extra", 25), gate=False, note="not a gate")]))
+    if args.with_big:
+        stages += nightly_stages(args, entries, with_imports)[1:]  # the large set; the queue is nightly's
+    return stages
 
 
 PROFILES = {"nightly": nightly_stages, "overnight": overnight_stages}
@@ -270,20 +303,100 @@ SUMMARY_MARKERS = ("test result", "conformance [", "bioportal stage 2", "agree "
                    "Fail\t", "UnexpectedPass\t", "DISAGREE", "FAILED")
 
 
-def tail_summary(paths, n=12):
-    """The summary lines of a cargo test stage: libtest's `test result:` and the runners' own summaries
-    (printed to stderr with --nocapture, so every path is searched), else the last lines."""
+def read_lines(paths):
     lines = []
     for path in paths:
         try:
             lines += [l.rstrip() for l in open(path, errors="replace") if l.strip()]
         except OSError:
             pass
+    return lines
+
+
+def tail_summary(lines, n=14):
+    """The summary lines of a cargo test stage: libtest's `test result:` and the runners' own summaries
+    (printed to stderr with --nocapture, so the caller passes every stream), else the last lines."""
     key = [l for l in lines if l.lstrip().startswith(SUMMARY_MARKERS)]
     return (key or lines)[-n:]
 
 
-def write_report(path, meta, stages, rows, log):
+# ---------------------------------------------------------------- result counts and baselines
+
+# Summary lines of the test runners -> named counts. Each field is "good" (must not drop), "bad" (must
+# not rise) or "info" (a change is reported but is not a regression).
+METRIC_LINES = [
+    (re.compile(r"conformance \[(?P<label>.+?)\]: \d+ cases: (\d+) pass, (\d+) fail, (\d+) known fail, "
+                r"(\d+) unexpected pass, (\d+) skip"),
+     [("pass", "good"), ("fail", "bad"), ("known", "info"), ("unexpected", "bad"), ("skip", "info")]),
+    (re.compile(r"(?P<label>)agree (\d+) \| known disagreement (\d+) \| DISAGREE (\d+) \| timeout (\d+)"),
+     [("agree", "good"), ("known", "info"), ("disagree", "bad"), ("timeout", "bad")]),
+    (re.compile(r"roundtrip: \d+ documents: same (?P<label>)(\d+) \| known (\d+) \| DIFFER (\d+) \| FAILED (\d+)"),
+     [("same", "good"), ("known", "info"), ("differ", "bad"), ("failed", "bad")]),
+]
+KINDS = {name: kind for _, fields in METRIC_LINES for name, kind in fields}
+# Expected counts (TASK-202, 2026-11-28); a key is "<stage>: <label>". Update them when a task changes them
+# on purpose. The extra stage has none: it is compared with the previous run only.
+BASELINES = {
+    "conformance: pellet-rs": {"pass": 172, "fail": 0, "known": 5, "skip": 54},
+    "w3c: w3c EL (pellet-rs)": {"pass": 66, "fail": 0, "skip": 17},
+    "w3c: w3c other DL (pellet-rs)": {"pass": 199, "fail": 0, "skip": 195},
+    "bioportal: ": {"agree": 126, "known": 5, "disagree": 0, "timeout": 0},
+}
+
+
+def parse_metrics(stage, lines):
+    """{"<stage>: <label>": {field: count}} from a stage's summary lines."""
+    found = {}
+    for line in lines:
+        for rx, fields in METRIC_LINES:
+            m = rx.search(line)
+            if m:
+                skip = rx.groupindex["label"]
+                nums = [int(g) for i, g in enumerate(m.groups(), 1) if i != skip]
+                found[f"{stage}: {m.group('label')}"] = dict(zip((n for n, _ in fields), nums))
+    return found
+
+
+def judge(found, expected):
+    """Differences of `found` from `expected` (same field names): (regressions, other changes) as texts."""
+    reg, other = [], []
+    for field, want in expected.items():
+        got = found.get(field)
+        if got == want:
+            continue
+        text = f"{field} {want} -> {got}"
+        worse = got is None or (KINDS[field] == "good" and got < want) or (KINDS[field] == "bad" and got > want)
+        (reg if worse else other).append(text)
+    return reg, other
+
+
+def check_metrics(found, previous):
+    """Per key: (counts, regressions, notes) against BASELINES and the previous run."""
+    out = []
+    for key, counts in found.items():
+        reg, notes = [], []
+        for what, expected in (("baseline", BASELINES.get(key)), ("previous", previous.get(key))):
+            if expected:
+                r, o = judge(counts, expected)
+                reg += [f"{t} vs {what}" for t in r]
+                notes += [f"{t} vs {what}" for t in o]
+        # failures and disagreements in a gated set are never fine (the extra stage has no baseline: it is
+        # only compared with the previous run)
+        if key in BASELINES or key.startswith("roundtrip"):
+            reg += [f"{f} = {v}" for f, v in counts.items()
+                    if KINDS[f] == "bad" and v and not any(t.startswith(f + " ") for t in reg)]
+        out.append((key, counts, reg, notes))
+    return out
+
+
+def read_metrics(path):
+    try:
+        return json.load(open(path))
+    except (OSError, ValueError):
+        return {}
+
+
+def write_report(path, meta, stages, rows, log, checks):
     out = [f"# Night run {meta['stamp']} ({meta['profile']})", "",
            f"- rev {meta['rev']} on {meta['host']}; global deadline {meta['deadline_min']} min; "
            f"used {meta['used_min']:.1f} min",
@@ -299,6 +412,19 @@ def write_report(path, meta, stages, rows, log):
     flagged = [r for r in rows if any(f in r["change"] for f in ("CHANGED", "slower"))]
     out += ["", "## Changes since the last run", ""]
     out += [f"- **{r['change']}**: {r['tool']} {r['job']}" for r in flagged] or ["- none"]
+    out += ["", "## Result counts against baselines and the previous run", ""]
+    if checks:
+        out += ["| stage: set | counts | baseline | verdict |", "|---|---|---|---|"]
+        for key, counts, reg, notes in checks:
+            base = BASELINES.get(key)
+            out.append(f"| {key.rstrip(': ')} | {' '.join(f'{k} {v}' for k, v in counts.items())} | "
+                       f"{' '.join(f'{k} {v}' for k, v in base.items()) if base else '-'} | "
+                       f"{'**REGRESSION** ' + '; '.join(reg) if reg else 'ok'}"
+                       f"{(' (' + '; '.join(notes) + ')') if notes else ''} |")
+        regs = [f"- **REGRESSION** {key.rstrip(': ')}: {t}" for key, _, reg, _ in checks for t in reg]
+        out += ["", *regs] if regs else ["", "- no regressions"]
+    else:
+        out.append("- no result lines parsed")
     out += ["", "## Output of stage jobs", ""]
     for line in log:
         out.append(line)
@@ -331,7 +457,7 @@ def execute(args):
 
     if args.wait_backup:
         wait_for_backup(args.wait_backup)
-    reason = busy_reason(args.min_free_gb, args.max_load)
+    reason = busy_reason(args.min_free_gb, args.max_load)  # before building: compiling is itself a load
     if reason:
         print(f"machine busy ({reason}): exiting without running")
         append_history(os.path.join(args.dir, "history.tsv"), [dict(
@@ -341,16 +467,23 @@ def execute(args):
         print("systemd-run --user --scope does not work here", file=sys.stderr)
         return 2
     os.makedirs(args.rundir, exist_ok=True)
+    start_state = f"{mem_available_gb():.1f} GB available, load {os.getloadavg()[0]:.2f}"
+    t_start = time.time()
+    if args.build:
+        if not build(args):
+            return 2
+        stages = PROFILES[args.profile](args, entries, with_imports)  # skip reasons depend on the new binary
 
     history_path = os.path.join(args.dir, "history.tsv")
     history, rev = read_history(history_path), git_rev()
-    t_start = time.time()
+    metrics_path = os.path.join(args.dir, "metrics.json")
+    previous, found = read_metrics(metrics_path), {}
     deadline = t_start + args.deadline_min * 60
     rows, stage_rows, log, done_lines, bad = [], [], [], [], False
     meta = dict(stamp=stamp, profile=args.profile, rev=rev, host=socket.gethostname(),
                 deadline_min=args.deadline_min, rundir=args.rundir,
-                start_state=f"{mem_available_gb():.1f} GB available, load {os.getloadavg()[0]:.2f}",
-                caps="MemoryMax per job (6G, GO 10G, stage tests 8-10G), MemorySwapMax=0")
+                start_state=start_state,
+                caps="MemoryMax per job (6G, GO 10G, stage tests 8-10G, build 8G), MemorySwapMax=0")
     for name, budget, jobs in stages:
         stage_end = min(time.time() + budget * 60, deadline)
         used0, ran, note = time.time(), 0, ""
@@ -371,11 +504,13 @@ def execute(args):
                            max_rss_mb=f"{res['rss']:.0f}", checksum=res["checksum"],
                            change=compare(history, (job.tool, job.name), res))
                 row["note"] = f"{job.note} {os.path.relpath(res['err'], args.dir)}".strip()
-                if "CHANGED" in row["change"] or (job.tool in ("cargo", "shell") and res["status"] != "ok"):
+                if "CHANGED" in row["change"] or (job.tool in ("cargo", "shell") and res["status"] != "ok" and job.gate):
                     bad = True
                 if job.tool in ("cargo", "shell"):
+                    lines = read_lines([res["out"], res["err"]])
+                    found.update(parse_metrics(name, lines))
                     log += [f"### {name} ({res['status']}, {res['wall'] / 60:.1f} min)", "```"] \
-                        + tail_summary([res["out"], res["err"]]) + ["```", ""]
+                        + tail_summary(lines) + ["```", ""]
                 if getattr(job, "queue_line", None):
                     done_lines.append((job.queue_line, row))
             rows.append(row)
@@ -390,8 +525,11 @@ def execute(args):
         keep = [l for l in open(args.queue).read().splitlines() if l not in ran_lines]
         open(args.queue, "w").write("".join(l + "\n" for l in keep))
     meta["used_min"] = (time.time() - t_start) / 60
+    checks = check_metrics(found, previous)
+    bad = bad or any(reg for _, _, reg, _ in checks)
+    json.dump({**previous, **{k: c for k, c, reg, _ in checks if not reg}}, open(metrics_path, "w"), indent=1)
     report = os.path.join(args.dir, "reports", f"{stamp}-{args.profile}.md")
-    write_report(report, meta, stage_rows, rows, log)
+    write_report(report, meta, stage_rows, rows, log, checks)
     print(f"report: {report}")
     return 1 if bad else 0
 
@@ -412,7 +550,7 @@ def main():
     r = sub.choices["run"]
     r.add_argument("--profile", choices=PROFILES, default="nightly")
     r.add_argument("--deadline-min", type=float, default=None, help="global deadline (default 300 nightly, 360 overnight)")
-    r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 or w3c=60,roundtrip=60,bioportal=240")
+    r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 or conformance=30,w3c=10,roundtrip=15,bioportal=15,w3c-extra=25")
     r.add_argument("--tools", default="pellet-rs", help="comma list of pellet-rs,hermit-rs,rustdl")
     r.add_argument("--ids", nargs="*", help="manifest ids instead of the default large set (e.g. corpus/FAO)")
     r.add_argument("--job-timeout", type=int, default=900, help="per bench job, seconds")
@@ -424,7 +562,13 @@ def main():
     r.add_argument("--min-job-s", type=float, default=30, help="do not start a job with less time left")
     r.add_argument("--roundtrip-cmd", default="", help="replace the roundtrip stage's command (default: tests/roundtrip.rs)")
     r.add_argument("--roundtrip-timeout", type=int, default=60, help="per classification in the roundtrip stage, seconds")
-    r.add_argument("--w3c-timeout", type=int, default=10)
+    r.add_argument("--w3c-timeout", type=int, default=10, help="per W3C case, seconds")
+    r.add_argument("--conformance-timeout", type=int, default=60, help="per conformance case, seconds")
+    r.add_argument("--w3c-extra", action="store_true", help="overnight: also the W3C null-status/EXTRACREDIT cases (not a gate)")
+    r.add_argument("--w3c-extra-timeout", type=int, default=10, help="per case of --w3c-extra, seconds")
+    r.add_argument("--with-big", action="store_true", help="overnight: also the large-ontology bench stage (budget `bench`)")
+    r.add_argument("--build", action="store_true", help="build the release binary and test binaries after the busy check")
+    r.add_argument("--build-timeout", type=int, default=2400, help="per build command, seconds")
     r.add_argument("--bioportal-timeout", type=int, default=60)
     r.add_argument("--queue", default=None)
     r.add_argument("--no-queue-consume", dest="queue_consume", action="store_false")

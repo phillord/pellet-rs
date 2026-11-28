@@ -4,18 +4,33 @@ One entry point for everything too big to run in the daytime (GO, EFO, GALEN, NC
 6 hour conformance run of TASK-77. Daytime tasks time and profile on small ontologies and put
 anything bigger in the queue below.
 
-- `bench/nightly.sh [options]` builds the release binary and runs `bench/night.py run`.
+- `bench/nightly.sh [options]` runs `bench/night.py run --wait-backup 60 --build [options]`. The busy
+  check (memory, load) comes first; only then are the release binary and the test binaries built
+  (`--build`, under the same `systemd-run` cap, `--build-timeout` per command), so the run never
+  trips on its own compile load.
 - `bench/night.py` is the shared machinery; `--profile` picks what is run:
   - `nightly` (default): the queue, then GO, EFO, GALEN, NCIT, FTC, TCO for each of `--tools`
     (`pellet-rs`, optionally `hermit-rs,rustdl`), using `bench/run_bench.py`'s command lines.
-  - `overnight` (TASK-77): `w3c` (`cargo test --release --test w3c`, 60 min budget), `roundtrip`
-    (`ROUNDTRIP_FULL=1 cargo test --release --test roundtrip`, 60 min), `bioportal`
-    (`BIOPORTAL_FULL=1 cargo test --release --test bioportal`, 240 min). Deadline 360 min.
-    `bench/nightly.sh --profile overnight` is the whole TASK-77 command; the Pellet gold standard
-    (`corpus/data/gold-standard`, `conformance/data`) is read from the cache, never regenerated.
-    `--budget w3c=..,roundtrip=..,bioportal=..` and `--deadline-min` change the limits (reported in
-    the report's Stages table); `--w3c-timeout`, `--bioportal-timeout`, `--roundtrip-timeout` are
-    per-case limits in seconds.
+  - `overnight` (TASK-77, TASK-202), stages and default budgets (minutes; measured: conformance 1.5 min,
+    w3c 13 s, roundtrip 2 min, bioportal 1 min uncapped, w3c-extra 75 s with a 10 s case cap):
+    `conformance` (`cargo test --release --test conformance pellet_rs_over_the_el_corpus`: EL corpus, wg,
+    whelk; 15), `w3c` (10), `roundtrip` (`ROUNDTRIP_FULL=1`; 15), `bioportal` (`BIOPORTAL_FULL=1`, no size
+    cap; 15). Two optional stages:
+    `--w3c-extra` adds `w3c-extra` (25): the W3C test with `W3C_ALSO_STATUS=null,EXTRACREDIT`, a case cap of
+    `--w3c-extra-timeout` (10 s), the stage budget as the process cap, and NOT a gate (a failure is reported
+    but does not set exit status 1; TASK-222 is about why the combined run hit 1500 s). Its counts are
+    compared with the previous run only.
+    `--with-big` appends the `nightly` profile's large set (GO, EFO, GALEN, NCIT, FTC, TCO; stage `bench`,
+    240; per job `--job-timeout` 900 s, 10G for GO and 6G otherwise, `--mem` overrides). Without
+    `--ids`, that is the whole set; `--ids corpus/FAO` runs a small one. The queue belongs to the
+    `nightly` profile and is not run by `overnight`.
+    The default budgets add up to 320 of the 360 min deadline (`--deadline-min`). Everything is a flag:
+    `--budget conformance=..,w3c=..,roundtrip=..,bioportal=..,w3c-extra=..,bench=..`,
+    `--w3c-timeout`, `--conformance-timeout`, `--roundtrip-timeout`, `--bioportal-timeout`,
+    `--w3c-extra-timeout` (per case, seconds), `--job-timeout`.
+    The whole night, one command: `bench/nightly.sh --profile overnight --w3c-extra --with-big`.
+    The Pellet gold standard (`corpus/data/gold-standard`, `conformance/data`) is read from the cache,
+    never regenerated. `--dry-run` prints the plan without building or running anything.
 - A new profile is a function in `night.py` returning `(stage, default_budget_min, [Job, ...])`;
   budgets, deadline, caps, busy check, history, report and queue come with it.
 
@@ -41,6 +56,25 @@ State is in `$NIGHTLY_DIR` (default `~/.local/state/pellet-nightly`, outside git
 pellet-rs, it holds the phase timers; `--no-prof` turns it off), `queue.txt`, `queue-done.tsv`.
 The corpus data is read from `corpus/data` of the checkout (gitignored; in a worktree set
 `PELLET_DATA`); a missing binary or input makes that job `skipped` with the reason.
+
+## Baselines and regressions (TASK-202)
+
+Each stage's summary lines are parsed into counts (`parse_metrics`) and checked (`check_metrics`) against
+`BASELINES` in `night.py` and against the previous run (`metrics.json` in the state directory, updated
+only for sets without a regression, so a regression keeps being flagged until fixed):
+
+| set | baseline (2026-11-28) |
+|---|---|
+| conformance (pellet-rs) | 172 pass / 0 fail / 5 known / 54 skip |
+| W3C EL | 66 pass / 0 fail / 17 skip |
+| W3C other DL | 199 pass / 0 fail / 195 skip |
+| BioPortal stage 2 (no cap) | agree 126 / known 5 / disagree 0 / timeout 0 |
+
+The extra stage has no baseline; its failures are not regressions, only a change from the previous run is. A regression is fewer passes (agree, same) or more failures (fail, disagree, timeout, unexpected pass,
+DIFFER, FAILED) than either reference, or any non-zero failure count at all; other changes (known, skip,
+more passes) are listed as notes, since they mean the baseline should be updated. The report's "Result
+counts" section has the table and the exit status is 1 on a regression. Edit `BASELINES` when a task
+changes the numbers on purpose.
 
 ## Asking for a one-off check from a task
 
@@ -76,7 +110,7 @@ Persistent=false
 WantedBy=timers.target
 ```
 
-Not installed yet. TASK-77: `bench/nightly.sh --profile overnight`.
+Not installed yet (TASK-200). The whole night: `bench/nightly.sh --profile overnight --w3c-extra --with-big`.
 
 ## What "roundtrip" means (TASK-77, decided without asking)
 
@@ -90,7 +124,7 @@ night job) and compares the hierarchies, so a writer or parser change cannot cha
 results. Imports are not followed (both sides see the same document). `corpus/roundtrip_known.txt`
 lists the understood differences (all horned-owl reader/writer behaviour: `xsd:string` literals come
 back simple, `_:` kept on anonymous individual names in OFN, RDF/XML writer losses); anything else
-fails, as does a listed document that now round-trips. It takes about two minutes, so the 60 minute
+fails, as does a listed document that now round-trips. It takes about two minutes, so the 15 minute
 budget is generous; the output is `roundtrip.tsv` and `roundtrip-summary.txt` in
 `runs/<stamp>-overnight/roundtrip/`.
 
@@ -100,5 +134,7 @@ streams are searched): libtest's `test result`, `conformance [...]`, `bioportal 
 
 ## Not done
 
+The `xsd:string` literal normalisation in the roundtrip comparison (TASK-202 looked: it needs a walk over
+annotated axioms in `tests/roundtrip.rs`, not a small change; the two known entries stay listed).
 Timing several fixed operand orders (needs a pellet-rs option to fix the order), the Java side
 (Pellet JVM for comparison), and a history plot.

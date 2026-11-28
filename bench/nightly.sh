@@ -6,6 +6,5 @@ set -euo pipefail
 . "$HOME/.cargo/env"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-cargo build --release --bin pellet-rs --quiet  # the bench binary is the one at this revision
-cargo test --release --no-run --quiet 2>/dev/null  # compile the test binaries now, not inside a stage budget
-exec python3 bench/night.py run --wait-backup 60 "$@"
+# night.py checks the load first and then builds (--build): compiling here would trip its own busy check.
+exec python3 bench/night.py run --wait-backup 60 --build "$@"
