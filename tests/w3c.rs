@@ -48,7 +48,10 @@ fn has_profile(e: &Value, profile: &str) -> bool {
 
 /// Why a test is out of scope, if it is.
 fn out_of_scope(status: &str, export: &str, profiles: &[&str]) -> Option<String> {
-    if !matches!(status, "APPROVED" | "PROPOSED") {
+    // `W3C_ALSO_STATUS=null,EXTRACREDIT` runs those statuses too, for a look (they are not
+    // part of the gate; blessing from such a run would list their failures).
+    let also = std::env::var("W3C_ALSO_STATUS").unwrap_or_default();
+    if !matches!(status, "APPROVED" | "PROPOSED") && !also.split(',').any(|s| s == status) {
         return Some(format!("status {status}"));
     }
     if !profiles.contains(&"DL") {

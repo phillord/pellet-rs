@@ -35,11 +35,13 @@
 //! trivially; the runner counts it as entailed. Anything else (individual assertions other than
 //! class assertions, data properties, ...) is reported as not checkable, and the case is a
 //! counted skip.
+use std::collections::{BTreeMap, BTreeSet};
+
 use horned_owl::model::{
     AnnotatedComponent, Build, ClassExpression, Component, Individual, Kinded, MutableOntology,
     ObjectPropertyExpression, RcStr, SubObjectPropertyExpression,
 };
-use pellet::reasoner::{Classification, Ontology, Reasoner, Unsupported, OWL_THING};
+use pellet::reasoner::{Classification, Ontology, Reasoner, Unsupported, OWL_NOTHING, OWL_THING};
 
 type Ce = ClassExpression<RcStr>;
 type Ope = ObjectPropertyExpression<RcStr>;
@@ -64,6 +66,9 @@ pub enum Check {
     Different(String, String),
     /// `property(individual, value)`, the property not inverted.
     PropertyValue(String, String, String),
+    /// Some individual is in the class: an existential pattern of anonymous individuals that no
+    /// named individual points at (the premise with the class made empty is inconsistent).
+    Exists(Ce),
 }
 
 fn thing() -> Ce {
@@ -100,6 +105,7 @@ fn named(ce: &Ce) -> Option<&str> {
 /// no logical content, which every ontology entails.
 pub fn checks(o: &Ontology) -> Result<Vec<Check>, String> {
     let mut out = Vec::new();
+    let mut anon = AnonPattern::default();
     for ac in o.iter() {
         match &ac.component {
             Component::SubClassOf(s) => out.push(Check::Sub(s.sub.clone(), s.sup.clone())),
@@ -175,10 +181,25 @@ pub fn checks(o: &Ontology) -> Result<Vec<Check>, String> {
             }
             Component::ClassAssertion(a) => match &a.i {
                 Individual::Named(i) => out.push(Check::Type(i.0.to_string(), a.ce.clone())),
-                Individual::Anonymous(_) => {
-                    return Err("conclusion asserts a class of an anonymous individual".into())
-                }
+                Individual::Anonymous(b) => anon.add_class(&b.0, a.ce.clone()),
             },
+            Component::DataPropertyRange(r) => out.push(Check::Sub(
+                thing(),
+                ClassExpression::DataAllValuesFrom {
+                    dp: r.dp.clone(),
+                    dr: r.dr.clone(),
+                },
+            )),
+            Component::DataPropertyAssertion(a) => {
+                let has = ClassExpression::DataHasValue {
+                    dp: a.dp.clone(),
+                    l: a.to.clone(),
+                };
+                match &a.from {
+                    Individual::Named(i) => out.push(Check::Type(i.0.to_string(), has)),
+                    Individual::Anonymous(b) => anon.add_class(&b.0, has),
+                }
+            }
             Component::SameIndividual(s) => {
                 for (a, b) in named_pairs(&s.0)? {
                     out.push(Check::Same(a, b));
@@ -191,9 +212,9 @@ pub fn checks(o: &Ontology) -> Result<Vec<Check>, String> {
             }
             Component::ObjectPropertyAssertion(a) => {
                 let (Individual::Named(from), Individual::Named(to)) = (&a.from, &a.to) else {
-                    return Err(
-                        "conclusion has a property assertion on an anonymous individual".into(),
-                    );
+                    anon.edges
+                        .push((a.ope.clone(), a.from.clone(), a.to.clone()));
+                    continue;
                 };
                 let (from, to) = (from.0.to_string(), to.0.to_string());
                 out.push(match &a.ope {
@@ -218,7 +239,101 @@ pub fn checks(o: &Ontology) -> Result<Vec<Check>, String> {
             other => return Err(format!("conclusion has a {:?} axiom", other.kind())),
         }
     }
+    out.extend(anon.checks()?);
     Ok(out)
+}
+
+/// The assertions of a conclusion that involve anonymous individuals. Each is existential, so
+/// they are read as class expressions: an anonymous individual is the conjunction of its class
+/// assertions and of `some` (or `value`, for a named target) over the edges leaving it. That is
+/// exact when the anonymous individuals form a forest hanging off named individuals or off
+/// roots of their own; a cycle or an individual with two incoming edges is declined.
+#[derive(Default)]
+struct AnonPattern {
+    classes: BTreeMap<String, Vec<Ce>>,
+    /// Property assertions with an anonymous end, as written.
+    edges: Vec<(Ope, Individual<RcStr>, Individual<RcStr>)>,
+    /// Edges leaving each anonymous individual, the property not inverted.
+    out_edges: BTreeMap<String, Vec<(Ope, Individual<RcStr>)>>,
+    seen: BTreeSet<String>,
+}
+
+const CYCLE: &str = "conclusion: a cycle of anonymous individuals";
+
+impl AnonPattern {
+    fn add_class(&mut self, b: &str, ce: Ce) {
+        self.classes.entry(b.to_string()).or_default().push(ce);
+    }
+
+    fn checks(mut self) -> Result<Vec<Check>, String> {
+        let mut incoming: BTreeMap<String, usize> = BTreeMap::new();
+        let mut from_named = Vec::new();
+        for (ope, from, to) in std::mem::take(&mut self.edges) {
+            let (ope, from, to) = match ope {
+                Ope::InverseObjectProperty(p) => (Ope::ObjectProperty(p), to, from),
+                o => (o, from, to),
+            };
+            if let Individual::Anonymous(t) = &to {
+                *incoming.entry(t.0.to_string()).or_default() += 1;
+            }
+            match from {
+                Individual::Anonymous(f) => self
+                    .out_edges
+                    .entry(f.0.to_string())
+                    .or_default()
+                    .push((ope, to)),
+                Individual::Named(n) => from_named.push((n.0.to_string(), ope, to)),
+            }
+        }
+        if incoming.values().any(|&n| n > 1) {
+            return Err("conclusion: an anonymous individual with two incoming edges".into());
+        }
+        let mut checks = Vec::new();
+        for (n, ope, to) in from_named {
+            checks.push(Check::Type(n, self.restriction(&ope, &to)?));
+        }
+        let all: BTreeSet<String> = self
+            .classes
+            .keys()
+            .chain(self.out_edges.keys())
+            .chain(incoming.keys())
+            .cloned()
+            .collect();
+        for b in all.iter().filter(|b| !incoming.contains_key(*b)) {
+            checks.push(Check::Exists(self.anon_class(b)?));
+        }
+        if all.iter().any(|b| !self.seen.contains(b)) {
+            return Err(CYCLE.into());
+        }
+        Ok(checks)
+    }
+
+    /// `ope value to` for a named target, else `ope some (the class of the anonymous target)`.
+    fn restriction(&mut self, ope: &Ope, to: &Individual<RcStr>) -> Result<Ce, String> {
+        Ok(match to {
+            Individual::Named(_) => ClassExpression::ObjectHasValue {
+                ope: ope.clone(),
+                i: to.clone(),
+            },
+            Individual::Anonymous(b) => some(ope, &self.anon_class(&b.0)?),
+        })
+    }
+
+    /// The class an anonymous individual in a conclusion stands for.
+    fn anon_class(&mut self, b: &str) -> Result<Ce, String> {
+        if !self.seen.insert(b.to_string()) {
+            return Err(CYCLE.into());
+        }
+        let mut parts: Vec<Ce> = self.classes.get(b).cloned().unwrap_or_default();
+        for (ope, to) in self.out_edges.get(b).cloned().unwrap_or_default() {
+            parts.push(self.restriction(&ope, &to)?);
+        }
+        Ok(match parts.len() {
+            0 => thing(),
+            1 => parts.remove(0),
+            _ => ClassExpression::ObjectIntersectionOf(parts),
+        })
+    }
 }
 
 /// Each pair of the named individuals `inds` (an anonymous one is refused: it is existential in
@@ -263,6 +378,7 @@ impl Check {
             Check::Same(a, b) => format!("SameIndividual({a} {b})"),
             Check::Different(a, b) => format!("DifferentIndividuals({a} {b})"),
             Check::PropertyValue(p, a, b) => format!("ObjectPropertyAssertion({p} {a} {b})"),
+            Check::Exists(c) => format!("some individual is in {c:?}"),
         }
     }
 
@@ -320,6 +436,14 @@ impl Check {
                 ext.sub_role(&t, r);
                 ext.sub_role(&t, s);
                 Probe::Unsat(ext.define(&some(&t, &thing())))
+            }
+            Check::Exists(c) => {
+                // Some individual is in `c` unless the premise stays consistent with `c` empty.
+                let x = ext.define(c);
+                let nothing = ClassExpression::Class(ext.build.class(OWL_NOTHING));
+                let x = ClassExpression::Class(ext.build.class(x));
+                ext.sub(x, nothing);
+                return reasoner.is_consistent(&ext.ontology).map(|ok| !ok);
             }
             Check::Same(..) | Check::Different(..) | Check::PropertyValue(..) => unreachable!(),
             Check::RoleSub(chain, sup) => {

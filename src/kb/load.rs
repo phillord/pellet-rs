@@ -17,7 +17,7 @@ use horned_owl::model::{
     Ontology, PropertyExpression, SubObjectPropertyExpression, IRI,
 };
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::abox::Assertion;
 use super::rbox::RoleAxiom;
@@ -146,6 +146,8 @@ pub fn class_term<A: ForIRI>(
         warnings: Vec::new(),
         top_data_property: false,
         being_defined: HashSet::new(),
+        pending_keys: Vec::new(),
+        data_keys: Vec::new(),
     };
     let term = loader.class_expression(class);
     *kb = loader.kb;
@@ -159,6 +161,8 @@ pub fn load<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Loaded<A> {
         warnings: Vec::new(),
         top_data_property: false,
         being_defined: HashSet::new(),
+        pending_keys: Vec::new(),
+        data_keys: Vec::new(),
     };
     // An ontology is a set, so its iteration order is hash order and differs from run to run.
     // Term ids are handed out in order of first appearance and some results (role chain prefix
@@ -167,6 +171,11 @@ pub fn load<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Loaded<A> {
     loader.define_datatypes(&components);
     for (source, ac) in components.into_iter().enumerate() {
         loader.component(source as u32, ac);
+    }
+    for (source, key) in std::mem::take(&mut loader.data_keys) {
+        let before = loader.kb.axiom_counts();
+        loader.expand_data_key(&key);
+        loader.kb.record_origins(before, source);
     }
     Loaded {
         kb: loader.kb,
@@ -203,6 +212,57 @@ struct Loader<A: ForIRI> {
     /// The datatypes a `DatatypeDefinition` is being given, which others' definitions may use
     /// before they have one.
     being_defined: HashSet<DatatypeId>,
+    /// Keys over data properties, for the component being loaded, then with its source index
+    /// until the assertions are all loaded.
+    pending_keys: Vec<Key>,
+    data_keys: Vec<(u32, Key)>,
+}
+
+/// The most literal combinations a key over data properties is expanded for.
+const MAX_KEY_COMBINATIONS: usize = 10_000;
+
+/// A `HasKey` axiom.
+struct Key {
+    class: TermId,
+    object_roles: Vec<RoleExpr>,
+    data_roles: Vec<RoleExpr>,
+}
+
+impl Key {
+    /// The rule `C(x), C(y), r(x, z), r(y, z), .. -> sameAs(x, y)`, with, for each class in
+    /// `has` (`some(dp, literal)`), that class of both `x` and `y`.
+    fn rule(&self, has: &[TermId]) -> Rule {
+        let (x, y) = (Arg::Var(0), Arg::Var(1));
+        let mut body = Vec::new();
+        for (i, &role) in self.object_roles.iter().enumerate() {
+            let z = Arg::Var(2 + i);
+            body.push(Atom::Role {
+                role,
+                from: x,
+                to: z,
+            });
+            body.push(Atom::Role {
+                role,
+                from: y,
+                to: z,
+            });
+        }
+        for class in std::iter::once(&self.class).chain(has) {
+            body.push(Atom::Class {
+                class: *class,
+                arg: x,
+            });
+            body.push(Atom::Class {
+                class: *class,
+                arg: y,
+            });
+        }
+        Rule {
+            body,
+            head: vec![Atom::Same(x, y)],
+            vars: 2 + self.object_roles.len(),
+        }
+    }
 }
 
 impl<A: ForIRI> Loader<A> {
@@ -274,6 +334,8 @@ impl<A: ForIRI> Loader<A> {
         let before = self.kb.axiom_counts();
         self.load_component(ac);
         self.kb.record_origins(before, source);
+        let keys = self.pending_keys.drain(..).map(|k| (source, k));
+        self.data_keys.extend(keys);
         // It relates every individual to every literal, which no finite set of edges does.
         if std::mem::take(&mut self.top_data_property) {
             self.warn(ac.component.kind(), "owl:topDataProperty is not supported");
@@ -608,42 +670,98 @@ impl<A: ForIRI> Loader<A> {
 
     /// `HasKey(C p1 .. pn)` as Pellet's `KnowledgeBase.addKey` makes it: the DL-safe rule
     /// `C(x), C(y), p1(x, z1), p1(y, z1), .. -> sameAs(x, y)`, so keys apply to named
-    /// individuals only. A data property in the key needs data atoms, so the rule is declined.
+    /// individuals only. The rule engine has no data atoms, so a data property in the key is
+    /// put off until every assertion is loaded ([`Self::expand_data_key`]).
     fn has_key(&mut self, ce: &ClassExpression<A>, properties: &[PropertyExpression<A>]) {
-        let rule = self.class_expression(ce).and_then(|class| {
-            let (x, y) = (Arg::Var(0), Arg::Var(1));
-            let mut body = Vec::new();
-            for (i, property) in properties.iter().enumerate() {
-                let z = Arg::Var(2 + i);
-                match property {
-                    PropertyExpression::ObjectPropertyExpression(ope) => {
-                        let role = self.role_expr(ope);
-                        body.push(Atom::Role {
-                            role,
-                            from: x,
-                            to: z,
-                        });
-                        body.push(Atom::Role {
-                            role,
-                            from: y,
-                            to: z,
-                        });
-                    }
-                    PropertyExpression::DataProperty(_) => {
-                        return Err("a data property in a key needs data atoms in rules".into())
-                    }
-                    PropertyExpression::AnnotationProperty(_) => {}
+        let class = match self.class_expression(ce) {
+            Ok(class) => class,
+            Err(why) => return self.add_rule(Err(why)),
+        };
+        let mut key = Key {
+            class,
+            object_roles: Vec::new(),
+            data_roles: Vec::new(),
+        };
+        for property in properties {
+            match property {
+                PropertyExpression::ObjectPropertyExpression(ope) => {
+                    key.object_roles.push(self.role_expr(ope))
                 }
+                PropertyExpression::DataProperty(dp) => key.data_roles.push(self.data_property(dp)),
+                PropertyExpression::AnnotationProperty(_) => {}
             }
-            body.push(Atom::Class { class, arg: x });
-            body.push(Atom::Class { class, arg: y });
-            Ok(Rule {
-                body,
-                head: vec![Atom::Same(x, y)],
-                vars: 2 + properties.len(),
+        }
+        if key.data_roles.is_empty() {
+            self.add_rule(Ok(key.rule(&[])));
+        } else {
+            self.pending_keys.push(key);
+        }
+    }
+
+    /// The rules of a key with data properties, once the assertions are loaded: the key rule
+    /// for each combination of literals that two individuals have in common. The literal is
+    /// matched as a term, so `"1"^^xsd:int` and `"1"^^xsd:integer` are different values here,
+    /// and a value inferred rather than asserted is never one (Pellet's rules see the same
+    /// literals only when the data atoms match them in its Rete network).
+    fn expand_data_key(&mut self, key: &Key) {
+        // The values several named individuals have for each data property.
+        let shared: Vec<Vec<TermId>> = key
+            .data_roles
+            .iter()
+            .map(|&role| {
+                let mut holders: HashMap<TermId, HashSet<IndividualId>> = HashMap::new();
+                for a in self.kb.abox.iter() {
+                    if let Assertion::Data {
+                        role: r,
+                        from,
+                        value,
+                    } = a
+                    {
+                        if *r == role {
+                            holders.entry(*value).or_default().insert(*from);
+                        }
+                    }
+                }
+                let mut values: Vec<TermId> = holders
+                    .into_iter()
+                    .filter(|(_, from)| from.len() > 1)
+                    .map(|(v, _)| v)
+                    .collect();
+                values.sort();
+                values
             })
-        });
-        self.add_rule(rule);
+            .collect();
+        let combinations: usize = shared.iter().map(Vec::len).product();
+        if combinations > MAX_KEY_COMBINATIONS {
+            return self.decline_rule(format!(
+                "a key over data properties with {combinations} shared value combinations (more than {MAX_KEY_COMBINATIONS})"
+            ));
+        }
+        let mut chosen: Vec<Vec<TermId>> = vec![Vec::new()];
+        for values in &shared {
+            chosen = chosen
+                .into_iter()
+                .flat_map(|c| {
+                    values.iter().map(move |&v| {
+                        let mut c = c.clone();
+                        c.push(v);
+                        c
+                    })
+                })
+                .collect();
+        }
+        for values in chosen
+            .into_iter()
+            .filter(|c| c.len() == key.data_roles.len())
+        {
+            let has: Vec<TermId> = key
+                .data_roles
+                .iter()
+                .zip(values)
+                .map(|(&role, v)| self.kb.terms.some(role, v))
+                .collect();
+            self.add_rule(Ok(key.rule(&has)));
+        }
     }
 
     fn add_rule(&mut self, rule: Result<Rule, String>) {

@@ -1,0 +1,13 @@
+Prefix(:=<http://example.org/swrl#>)
+Ontology(<http://example.org/swrl>
+HasKey(:A (:r) (:d :e))
+ClassAssertion(:A :a)
+ClassAssertion(:A :b)
+ObjectPropertyAssertion(:r :a :k)
+ObjectPropertyAssertion(:r :b :k)
+DataPropertyAssertion(:d :a "x")
+DataPropertyAssertion(:d :b "x")
+DataPropertyAssertion(:e :a "1")
+DataPropertyAssertion(:e :b "1")
+DifferentIndividuals(:a :b)
+)
