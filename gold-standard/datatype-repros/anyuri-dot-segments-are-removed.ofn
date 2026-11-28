@@ -1,0 +1,14 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+Declaration(Class(:C0))
+# Pellet reads an anyURI through java.net.URI.normalize(), which removes dot segments, so
+# "http://x/a/./b" and "http://x/a/b" are one value there. In XSD the value of an anyURI is the
+# string (no URI normalisation), so these are two values.
+# C0 has the first and allows anything but the second: unsatisfiable in Pellet, satisfiable here.
+SubClassOf(:C0 DataHasValue(:p "http://x/a/./b"^^xsd:anyURI))
+DataPropertyRange(:p DataComplementOf(DataOneOf("http://x/a/b"^^xsd:anyURI)))
+)

@@ -899,6 +899,29 @@ fn where_pellet_is_wrong() {
     assert!(!GoldStandardAdapter::default()
         .is_consistent(&repro("negative-assertion-after-one-of"))
         .unwrap());
+    // gYear, gYearMonth and date are discrete (TASK-165). Pellet takes every date and time kind to
+    // be dense and finds C0, C2, C3, C4 and C7 satisfiable (C5 and C6 are controls that both
+    // find satisfiable): nothing is strictly between the years 2000 and 2001 or the months 2000-12
+    // and 2001-01, a range of the two years 2000 and 2001 has four values (two without a zone, and the
+    // zoned 2000-14:00 and 2001+14:00 that are surely not before 2000 and not after 2001), nothing
+    // is between the zoned years 2000-14:00 and 2001+14:00, and years are big integers.
+    for c in ["C0", "C2", "C3", "C4", "C7"] {
+        assert!(
+            repro_unsat("discrete-dates-and-years-are-dense-in-pellet", c),
+            "{c}"
+        );
+    }
+    for c in ["C5", "C6"] {
+        assert!(
+            !repro_unsat("discrete-dates-and-years-are-dense-in-pellet", c),
+            "{c}"
+        );
+    }
+    // An anyURI is its string, not `java.net.URI.normalize()` of it: Pellet removes the dot
+    // segment, "http://x/a/./b" is "http://x/a/b" there, and finds C0 unsatisfiable.
+    assert!(!repro_unsat("anyuri-dot-segments-are-removed", "C0"));
+    // Pellet throws UnsupportedOperationException for the date range at all.
+    assert!(repro_unsat("date-range-between-adjacent-days-throws", "C0"));
 }
 
 /// `gold-standard/datatype-repros`: facets Pellet throws on (`UnsupportedOperationException`).
@@ -1026,6 +1049,224 @@ fn defined_datatypes_are_the_ranges_they_name() {
     ));
     assert!(declined(
         "DatatypeDefinition(xsd:integer xsd:string) SubClassOf(:A DataSomeValuesFrom(:p xsd:integer))"
+    ));
+}
+
+/// Whether a range has exactly `n` values, by `DataMinCardinality`: `n` is met and one more is not.
+fn has_exactly(range: &str, n: usize) -> bool {
+    let at_least = |n: usize| format!("SubClassOf(:A DataMinCardinality({n} :p {range}))");
+    !unsat(&at_least(n), "A") && unsat(&at_least(n + 1), "A")
+}
+
+#[test]
+fn the_discrete_date_kinds_have_countable_ranges() {
+    let year = |y: &str| format!("\"{y}\"^^xsd:gYear");
+    let range = |lo: &str, hi: &str, inc: bool| {
+        let (min, max) = if inc {
+            ("minInclusive", "maxInclusive")
+        } else {
+            ("minExclusive", "maxExclusive")
+        };
+        format!(
+            "DatatypeRestriction(xsd:gYear xsd:{min} {} xsd:{max} {})",
+            year(lo),
+            year(hi)
+        )
+    };
+    // Adjacent years have nothing between them, but a year does; no zone, and the zoned ones.
+    assert!(unsat(&some(&range("2000", "2001", false)), "A"));
+    assert!(!unsat(&some(&range("2000", "2002", false)), "A"));
+    assert!(has_exactly(&range("2000", "2001", true), 4));
+    // The zoned years at the ends of the windows, 2000-14:00 and 2001+14:00, and nothing else.
+    assert!(has_exactly(&range("2000-14:00", "2001+14:00", true), 2));
+    // Months: the two, and the last of the zoned window of --03 and the first of that of --04.
+    assert!(has_exactly(
+        "DatatypeRestriction(xsd:gMonth xsd:minInclusive \"--03\"^^xsd:gMonth xsd:maxInclusive \"--04\"^^xsd:gMonth)",
+        4
+    ));
+    assert!(has_exactly(
+        "DatatypeRestriction(xsd:gDay xsd:minInclusive \"---01\"^^xsd:gDay xsd:maxInclusive \"---02\"^^xsd:gDay)",
+        2
+    ));
+    // Dates: days, and the minutes of a zoned date.
+    let days = |lo: &str, hi: &str| {
+        format!(
+            "DatatypeRestriction(xsd:date xsd:minInclusive \"{lo}\"^^xsd:date xsd:maxInclusive \"{hi}\"^^xsd:date)"
+        )
+    };
+    // A bound without a zone cuts the zoned dates fourteen hours inside it, so only a range of
+    // less than 28 hours has no zoned date.
+    assert!(has_exactly(&days("2000-02-28", "2000-02-29"), 2));
+    assert!(has_exactly(&days("2000-02-29", "2000-03-01"), 2));
+    let excl = |lo: &str, hi: &str| {
+        format!(
+            "DatatypeRestriction(xsd:date xsd:minExclusive \"{lo}\"^^xsd:date xsd:maxExclusive \"{hi}\"^^xsd:date)"
+        )
+    };
+    // The 29th of February is a day, in a leap year only.
+    assert!(!unsat(&some(&excl("2000-02-28", "2000-03-01")), "A"));
+    assert!(unsat(&some(&excl("2001-02-28", "2001-03-01")), "A"));
+    assert!(has_exactly(&days("2000-01-01Z", "2000-01-01-00:05"), 6));
+    // Times of day and moments are dense.
+    assert!(!unsat(
+        "SubClassOf(:A DataMinCardinality(100 :p DatatypeRestriction(xsd:dateTime xsd:minInclusive \"2000-01-01T00:00:00\"^^xsd:dateTime xsd:maxInclusive \"2000-01-01T00:00:01\"^^xsd:dateTime)))",
+        "A"
+    ));
+    assert!(!unsat(
+        "SubClassOf(:A DataMinCardinality(100 :p DatatypeRestriction(xsd:time xsd:minInclusive \"00:00:00\"^^xsd:time xsd:maxInclusive \"00:00:01\"^^xsd:time)))",
+        "A"
+    ));
+    // Years of any length.
+    let big = "123456789012345678901234567890";
+    assert!(!unsat(
+        &some(&range(big, "123456789012345678901234567892", false)),
+        "A"
+    ));
+    assert!(unsat(
+        &some(&range(big, "123456789012345678901234567891", false)),
+        "A"
+    ));
+    assert!(!unsat(
+        &format!("SubClassOf(:A DataHasValue(:p \"-{big}\"^^xsd:gYear))"),
+        "A"
+    ));
+}
+
+#[test]
+fn defined_datatypes_over_the_new_types() {
+    let defined = |def: &str, n: usize| {
+        let at_least = |n: usize| format!("{def} SubClassOf(:A DataMinCardinality({n} :p :d))");
+        !unsat(&at_least(n), "A") && unsat(&at_least(n + 1), "A")
+    };
+    // A restriction of the discrete kinds, and a union with a complement.
+    assert!(defined(
+        "DatatypeDefinition(:d DatatypeRestriction(xsd:gYear xsd:minInclusive \"2000\"^^xsd:gYear xsd:maxInclusive \"2001\"^^xsd:gYear))",
+        4
+    ));
+    assert!(defined(
+        "DatatypeDefinition(:e DatatypeRestriction(xsd:date xsd:minInclusive \"2000-01-01\"^^xsd:date xsd:maxInclusive \"2000-01-02\"^^xsd:date)) \
+         DatatypeDefinition(:d DataIntersectionOf(:e DataComplementOf(DataOneOf(\"2000-01-01\"^^xsd:date))))",
+        1
+    ));
+    // Strings, URIs and binary by length; floats by their ordered values.
+    assert!(defined(
+        "DatatypeDefinition(:d DatatypeRestriction(xsd:hexBinary xsd:maxLength \"0\"^^xsd:integer))",
+        1
+    ));
+    assert!(defined(
+        "DatatypeDefinition(:d DatatypeRestriction(xsd:string xsd:length \"0\"^^xsd:integer))",
+        1
+    ));
+    assert!(defined(
+        "DatatypeDefinition(:d DatatypeRestriction(xsd:anyURI xsd:maxLength \"0\"^^xsd:integer))",
+        1
+    ));
+    assert!(defined(
+        "DatatypeDefinition(:d DatatypeRestriction(xsd:float xsd:minInclusive \"1.0\"^^xsd:float xsd:maxInclusive \"1.0000001\"^^xsd:float))",
+        2
+    ));
+    assert!(defined(
+        "DatatypeDefinition(:d DataOneOf(\"P1Y\"^^xsd:duration \"P12M\"^^xsd:duration \"P1M\"^^xsd:duration))",
+        2
+    ));
+    // Nested, and combined across the types: different primitives are empty.
+    assert!(defined(
+        "DatatypeDefinition(:e DataUnionOf(xsd:boolean DatatypeRestriction(xsd:gYear xsd:minInclusive \"2000\"^^xsd:gYear xsd:maxInclusive \"2000\"^^xsd:gYear))) \
+         DatatypeDefinition(:d DataIntersectionOf(:e DataComplementOf(DataOneOf(\"true\"^^xsd:boolean))))",
+        2
+    ));
+    assert!(unsat(
+        "DatatypeDefinition(:d DataIntersectionOf(xsd:gYear xsd:date)) SubClassOf(:A DataSomeValuesFrom(:p :d))",
+        "A"
+    ));
+    // As a range, and with a literal that is outside.
+    let def = "DatatypeDefinition(:d DatatypeRestriction(xsd:gMonth xsd:minInclusive \"--03\"^^xsd:gMonth xsd:maxInclusive \"--04\"^^xsd:gMonth))";
+    assert!(unsat(
+        &format!(
+            "{def} DataPropertyRange(:p :d) SubClassOf(:A DataHasValue(:p \"--05\"^^xsd:gMonth))"
+        ),
+        "A"
+    ));
+    assert!(!unsat(
+        &format!(
+            "{def} DataPropertyRange(:p :d) SubClassOf(:A DataHasValue(:p \"--04\"^^xsd:gMonth))"
+        ),
+        "A"
+    ));
+    assert!(declined(&format!(
+        "{def} SubClassOf(:A DataHasValue(:p \"--13\"^^xsd:gMonth))"
+    )));
+}
+
+#[test]
+fn the_new_types_with_cardinalities_and_functional_properties() {
+    let gm = |m: &str| format!("\"--{m}\"^^xsd:gMonth");
+    // Three months out of the range of two.
+    assert!(unsat(
+        &format!(
+            "SubClassOf(:A DataMinCardinality(3 :p DataOneOf({} {} {}))) DataPropertyRange(:p DataOneOf({} {}))",
+            gm("01"), gm("02"), gm("03"), gm("01"), gm("02")
+        ),
+        "A"
+    ));
+    // An exact cardinality and some-values from each of two ranges that cannot be met by one.
+    let dates = |lo: &str, hi: &str| {
+        format!(
+            "DatatypeRestriction(xsd:date xsd:minInclusive \"{lo}\"^^xsd:date xsd:maxInclusive \"{hi}\"^^xsd:date)"
+        )
+    };
+    let (d1, d2) = (
+        dates("2000-01-01", "2000-01-02"),
+        dates("2000-01-02", "2000-01-03"),
+    );
+    let body = |max: usize| {
+        format!(
+            "SubClassOf(:A ObjectIntersectionOf(DataSomeValuesFrom(:p {d1}) DataSomeValuesFrom(:p {d2}) DataMaxCardinality({max} :p)))"
+        )
+    };
+    // 2000-01-02 is in both, so one value is enough for the two.
+    assert!(!unsat(&body(1), "A"));
+    let (d1, d3) = (
+        dates("2000-01-01", "2000-01-01"),
+        dates("2000-01-03", "2000-01-03"),
+    );
+    assert!(unsat(
+        &format!("SubClassOf(:A ObjectIntersectionOf(DataSomeValuesFrom(:p {d1}) DataSomeValuesFrom(:p {d3}) DataMaxCardinality(1 :p)))"),
+        "A"
+    ));
+    assert!(!unsat(
+        &format!("SubClassOf(:A ObjectIntersectionOf(DataSomeValuesFrom(:p {d1}) DataSomeValuesFrom(:p {d3}) DataMaxCardinality(2 :p)))"),
+        "A"
+    ));
+    // Functional: the same instant in two zones is one value, a zoned and an unzoned date are two.
+    let functional = "FunctionalDataProperty(:p)";
+    let has = |a: &str, b: &str| {
+        format!(
+            "{functional} SubClassOf(:A ObjectIntersectionOf(DataHasValue(:p \"{a}\"^^xsd:date) DataHasValue(:p \"{b}\"^^xsd:date)))"
+        )
+    };
+    assert!(!unsat(&has("2000-01-02+14:00", "2000-01-01-10:00"), "A"));
+    assert!(unsat(&has("2000-01-01", "2000-01-01Z"), "A"));
+    assert!(unsat(&has("2000-01-01", "2000-01-02"), "A"));
+    // Individuals: two different values need two, and the data range has two.
+    let body = "FunctionalDataProperty(:p) DataPropertyAssertion(:p :i \"2000\"^^xsd:gYear) DataPropertyAssertion(:p :i \"2001\"^^xsd:gYear)";
+    assert!(!consistent(body));
+    assert!(consistent(
+        "DataPropertyAssertion(:p :i \"2000\"^^xsd:gYear) DataPropertyAssertion(:p :i \"2001\"^^xsd:gYear) \
+         ClassAssertion(DataMaxCardinality(2 :p) :i)"
+    ));
+    assert!(!consistent(
+        "DataPropertyAssertion(:p :i \"2000\"^^xsd:gYear) DataPropertyAssertion(:p :i \"2001\"^^xsd:gYear) \
+         ClassAssertion(DataMaxCardinality(1 :p) :i)"
+    ));
+    // A range of the new types and a value restriction of another: nothing in common.
+    assert!(unsat(
+        "SubClassOf(:A DataHasValue(:p \"2000\"^^xsd:gYear)) DataPropertyRange(:p xsd:gYearMonth)",
+        "A"
+    ));
+    // The hexBinary values and the string "00" are different, and each has two letters of text.
+    assert!(!consistent(
+        "FunctionalDataProperty(:p) DataPropertyAssertion(:p :i \"00\"^^xsd:hexBinary) DataPropertyAssertion(:p :i \"00\"^^xsd:string)"
     ));
 }
 

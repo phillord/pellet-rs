@@ -1,0 +1,26 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+Declaration(Class(:C0))
+Declaration(Class(:C2))
+Declaration(Class(:C3))
+Declaration(Class(:C4))
+Declaration(Class(:C5))
+Declaration(Class(:C6))
+Declaration(Class(:C7))
+# gYear and gYearMonth are discrete: nothing is strictly between 2000 and 2001. Pellet takes the points to be dense.
+SubClassOf(:C0 DataSomeValuesFrom(:p DatatypeRestriction(xsd:gYear xsd:minExclusive "2000"^^xsd:gYear xsd:maxExclusive "2001"^^xsd:gYear)))
+SubClassOf(:C2 DataSomeValuesFrom(:p DatatypeRestriction(xsd:gYearMonth xsd:minExclusive "2000-12"^^xsd:gYearMonth xsd:maxExclusive "2001-01"^^xsd:gYearMonth)))
+# Two years without a zone and the two zoned years at the ends of their windows: four values.
+SubClassOf(:C3 DataMinCardinality(5 :p DatatypeRestriction(xsd:gYear xsd:minInclusive "2000"^^xsd:gYear xsd:maxInclusive "2001"^^xsd:gYear)))
+# Zoned years: 2000-14:00 is the last of the year 2000 and 2001+14:00 the first of 2001.
+SubClassOf(:C4 DataSomeValuesFrom(:p DatatypeRestriction(xsd:gYear xsd:minExclusive "2000-14:00"^^xsd:gYear xsd:maxExclusive "2001+14:00"^^xsd:gYear)))
+# Controls: 2001 is between; a dateTime has fractions of a second.
+SubClassOf(:C5 DataSomeValuesFrom(:p DatatypeRestriction(xsd:gYear xsd:minExclusive "2000"^^xsd:gYear xsd:maxExclusive "2002"^^xsd:gYear)))
+SubClassOf(:C6 DataSomeValuesFrom(:p DatatypeRestriction(xsd:dateTime xsd:minExclusive "2000-01-01T00:00:00Z"^^xsd:dateTime xsd:maxExclusive "2000-01-01T00:00:01Z"^^xsd:dateTime)))
+# A year this big is beyond 15 digits.
+SubClassOf(:C7 DataSomeValuesFrom(:p DatatypeRestriction(xsd:gYear xsd:minExclusive "12345678901234567890"^^xsd:gYear xsd:maxExclusive "12345678901234567891"^^xsd:gYear)))
+)

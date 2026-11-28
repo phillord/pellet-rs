@@ -1,0 +1,10 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+Declaration(Class(:C0))
+# Two adjacent days: nothing is strictly between them. Pellet throws UnsupportedOperationException.
+SubClassOf(:C0 DataSomeValuesFrom(:p DatatypeRestriction(xsd:date xsd:minExclusive "2000-01-01"^^xsd:date xsd:maxExclusive "2000-01-02"^^xsd:date)))
+)
