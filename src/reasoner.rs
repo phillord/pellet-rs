@@ -4,8 +4,10 @@
 //! [`Classification`] mirrors the TSV printed by `gold-standard/PelletTsv.java`, so an
 //! gold standard result and a pellet-rs result compare with `==`.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use horned_owl::model::{Build, Individual, RcStr};
 use horned_owl::ontology::set::SetOntology;
@@ -279,10 +281,42 @@ impl Reasoner for NullReasoner {
 /// consistency and subsumption queries use the EL classifier where it accepts the ontology and
 /// otherwise the DL tableau ([`KnowledgeBase`]), which is [`Unsupported`] for what it has no
 /// rules for (datatype ranges, ...) or for any axiom the loader skipped.
-#[derive(Debug, Default)]
+///
+/// The last premise asked about is kept (per thread, as its knowledge base holds `Rc`s, so
+/// the adapter stays `Send`), so that the many probes of one premise load it once.
+#[derive(Debug)]
 pub struct GoldStandardAdapter {
     /// Used for the classification and for the tableau fallback.
     pub options: Options,
+    /// Names this adapter's entry in [`PREMISE`].
+    id: u64,
+}
+
+impl Default for GoldStandardAdapter {
+    fn default() -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        GoldStandardAdapter {
+            options: Options::default(),
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+}
+
+thread_local! {
+    /// The premise last asked about on this thread, and the id of the adapter that asked.
+    static PREMISE: RefCell<Option<(u64, PremiseCache)>> = const { RefCell::new(None) };
+}
+
+/// What [`GoldStandardAdapter`] keeps for one premise: the loaded knowledge base (or why it
+/// could not be loaded) and, once an EL ontology has been classified, its classification.
+#[derive(Debug)]
+struct PremiseCache {
+    /// [`fingerprint`] of the premise (not a clone of it: that would share its `Rc`s).
+    ontology: u64,
+    /// `Debug` of the options the knowledge base was loaded with (`Options` has no `Eq`).
+    options: String,
+    kb: Result<KnowledgeBase<RcStr>, Unsupported>,
+    classification: Option<Result<Classification, Unsupported>>,
 }
 
 /// Load `ontology` for the tableau, refusing it if the loader left anything out.
@@ -307,28 +341,92 @@ fn individual_id(kb: &mut KnowledgeBase<RcStr>, iri: &str) -> IndividualId {
     kb.individual(&Individual::Named(Build::new_rc().named_individual(iri)))
 }
 
+/// A 64-bit hash of the axioms of `ontology`, independent of their order, to tell one premise
+/// from another.
+fn fingerprint(ontology: &Ontology) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    let hasher = BuildHasherDefault::<DefaultHasher>::default();
+    ontology
+        .iter()
+        .map(|c| hasher.hash_one(c))
+        .fold(0u64, |acc, h| acc.wrapping_add(h))
+}
+
 impl GoldStandardAdapter {
+    /// Run `f` on the cache for `ontology`, loading it if the last premise on this thread was
+    /// another one (or the options changed). The clock of the knowledge base is restarted
+    /// for the query.
+    fn with_premise<R>(&self, ontology: &Ontology, f: impl FnOnce(&mut PremiseCache) -> R) -> R {
+        let options = format!("{:?}", self.options);
+        let print = fingerprint(ontology);
+        PREMISE.with_borrow_mut(|slot| {
+            let fresh = slot.as_ref().is_none_or(|(id, c)| {
+                *id != self.id || c.options != options || c.ontology != print
+            });
+            if fresh {
+                *slot = Some((
+                    self.id,
+                    PremiseCache {
+                        ontology: print,
+                        options,
+                        kb: tableau_kb(ontology, &self.options),
+                        classification: None,
+                    },
+                ));
+            }
+            let (_, cache) = slot.as_mut().expect("just filled");
+            if let Ok(kb) = &cache.kb {
+                kb.restart_clock();
+            }
+            f(cache)
+        })
+    }
+
+    /// Run `f` on the knowledge base of `ontology`, from the cache.
+    fn with_kb<R>(
+        &self,
+        ontology: &Ontology,
+        f: impl FnOnce(&mut KnowledgeBase<RcStr>) -> Result<R, Unsupported>,
+    ) -> Result<R, Unsupported> {
+        self.with_premise(ontology, |c| f(c.kb.as_mut().map_err(|e| e.clone())?))
+    }
+
     /// The EL answer if the EL classifier accepts the ontology, else the tableau's. If both
     /// decline the error is the tableau's. A run that was stopped (timeout, interrupt) is not
     /// a decline: its error is returned, not retried.
     fn answer<T>(
-        &mut self,
+        &self,
         ontology: &Ontology,
         el: impl FnOnce(&Classification) -> T,
         tableau: impl FnOnce(&mut KnowledgeBase<RcStr>) -> Result<T, Unsupported>,
     ) -> Result<T, Unsupported> {
-        // Classifying a DL ontology costs far more than the one test a query needs.
-        let mut kb = tableau_kb(ontology, &self.options);
-        if let Ok(kb) = kb.as_mut() {
-            if !classifier::is_el(kb) {
-                return tableau(kb);
+        self.with_premise(ontology, |cache| {
+            // Classifying a DL ontology costs far more than the one test a query needs.
+            if let Ok(kb) = cache.kb.as_mut() {
+                if !classifier::is_el(kb) {
+                    return tableau(kb);
+                }
             }
-        }
-        match self.classify(ontology) {
-            Ok(c) => Ok(el(&c)),
-            Err(e) if e.interruption().is_some() => Err(e),
-            Err(_) => tableau(&mut kb?),
-        }
+            let classification = cache.classification.get_or_insert_with(|| {
+                api::classify_with(ontology, self.options.clone())
+                    .and_then(|c| c.to_classification())
+            });
+            match classification {
+                Ok(c) => Ok(el(c)),
+                Err(e) if e.interruption().is_some() => Err(e.clone()),
+                Err(_) => tableau(cache.kb.as_mut().map_err(|e| e.clone())?),
+            }
+        })
+    }
+}
+
+impl Drop for GoldStandardAdapter {
+    fn drop(&mut self) {
+        PREMISE.with_borrow_mut(|slot| {
+            if slot.as_ref().is_some_and(|(id, _)| *id == self.id) {
+                *slot = None;
+            }
+        });
     }
 }
 
@@ -385,9 +483,10 @@ impl Reasoner for GoldStandardAdapter {
         a: &str,
         b: &str,
     ) -> Result<bool, Unsupported> {
-        let mut kb = tableau_kb(ontology, &self.options)?;
-        let (a, b) = (individual_id(&mut kb, a), individual_id(&mut kb, b));
-        kb.is_same_individual(a, b)
+        self.with_kb(ontology, |kb| {
+            let (a, b) = (individual_id(kb, a), individual_id(kb, b));
+            kb.is_same_individual(a, b)
+        })
     }
 
     fn is_different_individual(
@@ -396,9 +495,10 @@ impl Reasoner for GoldStandardAdapter {
         a: &str,
         b: &str,
     ) -> Result<bool, Unsupported> {
-        let mut kb = tableau_kb(ontology, &self.options)?;
-        let (a, b) = (individual_id(&mut kb, a), individual_id(&mut kb, b));
-        kb.is_different_individual(a, b)
+        self.with_kb(ontology, |kb| {
+            let (a, b) = (individual_id(kb, a), individual_id(kb, b));
+            kb.is_different_individual(a, b)
+        })
     }
 
     fn has_object_property_value(
@@ -408,13 +508,11 @@ impl Reasoner for GoldStandardAdapter {
         property: &str,
         value: &str,
     ) -> Result<bool, Unsupported> {
-        let mut kb = tableau_kb(ontology, &self.options)?;
-        let role = RoleExpr::Named(kb.role(&Build::new_rc().iri(property)));
-        let (a, b) = (
-            individual_id(&mut kb, individual),
-            individual_id(&mut kb, value),
-        );
-        kb.has_property_value(role, a, b)
+        self.with_kb(ontology, |kb| {
+            let role = RoleExpr::Named(kb.role(&Build::new_rc().iri(property)));
+            let (a, b) = (individual_id(kb, individual), individual_id(kb, value));
+            kb.has_property_value(role, a, b)
+        })
     }
 
     fn is_unsatisfiable(&mut self, ontology: &Ontology, class: &str) -> Result<bool, Unsupported> {
@@ -539,6 +637,29 @@ mod tests {
     }
 
     #[test]
+    fn probes_of_one_premise_share_a_knowledge_base_and_premises_do_not_mix() {
+        let a =
+            parse_ofn("SubClassOf(:A ObjectUnionOf(:B :C)) SubClassOf(:B :D) SubClassOf(:C :D)");
+        let b = parse_ofn("SubClassOf(:A ObjectUnionOf(:B :C)) SubClassOf(:B :D)");
+        let el = parse_ofn("SubClassOf(:A :B) SubClassOf(:B :C)");
+        let iri = |x: &str| format!("http://example.org/t#{x}");
+        let mut r = GoldStandardAdapter::default();
+        // One answer per premise, whichever way the probes interleave.
+        for _ in 0..2 {
+            assert_eq!(r.is_subclass_of(&a, &iri("A"), &iri("D")), Ok(true));
+            assert_eq!(r.is_subclass_of(&b, &iri("A"), &iri("D")), Ok(false));
+            assert_eq!(r.is_subclass_of(&a, &iri("A"), &iri("D")), Ok(true));
+            assert_eq!(r.is_subclass_of(&a, &iri("D"), &iri("A")), Ok(false));
+            assert_eq!(r.is_subclass_of(&el, &iri("A"), &iri("C")), Ok(true));
+            assert_eq!(r.is_subclass_of(&el, &iri("C"), &iri("A")), Ok(false));
+        }
+        // Another adapter on the same thread does not read this one's cache.
+        let mut other = GoldStandardAdapter::default();
+        assert_eq!(other.is_subclass_of(&b, &iri("A"), &iri("D")), Ok(false));
+        assert_eq!(r.is_subclass_of(&a, &iri("A"), &iri("D")), Ok(true));
+    }
+
+    #[test]
     fn a_stopped_run_is_not_retried_by_the_tableau() {
         let o = parse_ofn("SubClassOf(:A ObjectUnionOf(:B :C))");
         let mut r = GoldStandardAdapter {
@@ -546,6 +667,7 @@ mod tests {
                 timeout: Some(std::time::Duration::ZERO),
                 ..Options::default()
             },
+            ..GoldStandardAdapter::default()
         };
         let err = r.is_consistent(&o).unwrap_err();
         assert_eq!(err.interruption(), Some(Interruption::TimedOut));

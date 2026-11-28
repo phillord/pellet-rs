@@ -221,6 +221,12 @@ impl<A: ForIRI> KnowledgeBase<A> {
         self.control = Control::new(options);
     }
 
+    /// Start the clock of [`Options::timeout`] and zero the counters for a new query, keeping
+    /// what is prepared (unlike [`Self::set_options`]).
+    pub fn restart_clock(&self) {
+        self.control.start();
+    }
+
     /// How many axioms of each list there are: tbox, rbox, abox, usable rules.
     pub(crate) fn axiom_counts(&self) -> [usize; 4] {
         [
