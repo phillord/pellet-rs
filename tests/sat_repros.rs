@@ -700,3 +700,17 @@ fn el_saturation_misses_a_cycle_of_sub_roles_with_a_chain_as_pellet_does() {
     let (x, a4) = (class(&mut kb, "#X"), class(&mut kb, "#A4"));
     assert!(kb.is_subclass_of(x, a4).unwrap());
 }
+
+/// TASK-235 (top-055, 176, 244 of random `top` seed 1, 7 axioms). The inverse of the top role is
+/// the top role, so `some(inv(top), C)` holds everywhere once any `C` exists. Pellet misses `B
+/// subClassOf A` for `A = some(inv(top), B)` and the unsatisfiability of `X subClassOf not(B)`
+/// when `some(inv(top), not(B)) subClassOf B`; HermiT agrees with the answers here.
+#[test]
+fn where_pellet_is_wrong_inverse_of_top() {
+    let (_, subs) = el_classification("pellet-top-inverse-existential-misses-subsumption.ofn");
+    assert!(subs.contains(&("B".to_string(), "A".to_string())));
+    assert_eq!(
+        unsat_classes("pellet-top-inverse-existential-misses-unsat.ofn"),
+        ["X"]
+    );
+}

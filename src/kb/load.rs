@@ -959,8 +959,8 @@ impl<A: ForIRI> Loader<A> {
         self.super_role_expr(ope)
     }
 
-    /// The role of an expression that is no use of `owl:topObjectProperty`: the super-property
-    /// of a sub-property axiom.
+    /// The role of an expression that is not counted as a use of `owl:topObjectProperty`: the
+    /// super-property of a sub-property axiom, or an existential restriction.
     fn super_role_expr(&mut self, ope: &ObjectPropertyExpression<A>) -> RoleExpr {
         match ope {
             ObjectPropertyExpression::ObjectProperty(p) => RoleExpr::Named(self.kb.role(&p.0)),
@@ -997,7 +997,9 @@ impl<A: ForIRI> Loader<A> {
                 self.kb.terms.or(ts)
             }
             ObjectSomeValuesFrom { ope, bce } => {
-                let (r, f) = (self.role_expr(ope), self.class_expression(bce)?);
+                // An existential over the top role only adds a successor, which no cached model
+                // can contradict: it leaves the caches usable (TASK-235).
+                let (r, f) = (self.super_role_expr(ope), self.class_expression(bce)?);
                 self.kb.terms.some(r, f)
             }
             ObjectAllValuesFrom { ope, bce } => {
@@ -1601,6 +1603,16 @@ mod tests {
             },
         });
         assert!(load(&o).kb.top_in_use);
+        // An existential over it only adds a successor: the caches stay usable (TASK-235).
+        let mut o = Onto::default();
+        o.insert(SubClassOf {
+            sub: cls(&b, "A"),
+            sup: ClassExpression::ObjectSomeValuesFrom {
+                ope: top(),
+                bce: Box::new(cls(&b, "B")),
+            },
+        });
+        assert!(!load(&o).kb.top_in_use);
     }
 
     #[test]

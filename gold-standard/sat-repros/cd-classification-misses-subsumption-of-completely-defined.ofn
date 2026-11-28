@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:A))
+Declaration(Class(:B))
+Declaration(ObjectProperty(:r))
+SubClassOf(:A ObjectSomeValuesFrom(ObjectInverseOf(:r) :A))
+ObjectPropertyRange(ObjectInverseOf(:r) ObjectAllValuesFrom(:r :B))
+)
