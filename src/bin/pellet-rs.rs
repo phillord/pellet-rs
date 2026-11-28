@@ -1,13 +1,13 @@
 //! Command line front end, after Pellet's `pellet` script (`cli/`).
 //!
-//! `pellet-rs classify FILE` prints the class hierarchy, `pellet-rs properties FILE` the property hierarchies, `pellet-rs consistency FILE`
+//! `pellet-rs classify FILE` prints the class hierarchy, `pellet-rs realize FILE` the same with each class's direct instances, `pellet-rs properties FILE` the property hierarchies, `pellet-rs consistency FILE`
 //! says whether the ontology has a model, `pellet-rs individuals FILE --instances CLASS` (or `--types`, `--values`, `--same-as`, ...)
 //! asks about individuals, `pellet-rs expressivity FILE` prints its DL name,
 //! `pellet-rs explain FILE --subclass A B` prints a minimal set of axioms that entail it. EL ontologies
 //! are classified with the EL classifier, the rest with the tableau (no datatypes yet); what neither handles is declined, not answered.
 //!
 //! Exit codes: 0 success, 1 usage, file or parse error, 2 ontology neither classifier handles,
-//! 3 `classify` or `individuals` (except `--tsv`) on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
+//! 3 `classify`, `realize` or `individuals` (except `--tsv`) on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
 //! `--timeout` or Ctrl-C, 5 `explain` of something the ontology does not entail.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,6 +55,12 @@ enum Command {
         /// Output format: Pellet's class tree, or the gold standard TSV for diffing with Pellet
         #[arg(long, value_enum, default_value_t = Output::Tree)]
         format: Output,
+    },
+    /// Classify and realise an ontology: print its class hierarchy with the direct instances of
+    /// each class (exit code 3 if it is inconsistent, as Pellet's `realize`)
+    Realize {
+        #[command(flatten)]
+        input: Input,
     },
     /// Print the property hierarchies, inverses, domains and ranges as the gold standard TSV
     /// (`gold-standard/PropertyTsv.java`) for diffing with Pellet's
@@ -432,6 +438,13 @@ fn run(cli: Cli) -> Result<(), Failure> {
             drop(_t);
             if pellet::prof::is_on() {
                 eprint!("{}", pellet::prof::report());
+            }
+        }
+        Command::Realize { input } => {
+            let hierarchy = input.classify()?;
+            match hierarchy.to_realized_tree() {
+                Some(tree) => print!("{tree}"),
+                None => return Err(input.inconsistent_failure()),
             }
         }
         Command::Properties { input } => {

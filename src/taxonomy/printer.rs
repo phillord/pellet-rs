@@ -22,8 +22,18 @@ pub fn tree_with<T: Clone + Eq + Hash + Ord>(
     taxonomy: &Taxonomy<T>,
     name: impl Fn(&T) -> String,
 ) -> String {
+    tree_annotated(taxonomy, name, |_| String::new())
+}
+
+/// [`tree_with`] where `annotate` gives text appended to each node's line (Pellet's
+/// `ClassTreePrinter` appends ` - (instances)` after `realize`). The bottom node is not annotated.
+pub fn tree_annotated<T: Clone + Eq + Hash + Ord>(
+    taxonomy: &Taxonomy<T>,
+    name: impl Fn(&T) -> String,
+    annotate: impl Fn(&T) -> String,
+) -> String {
     let mut out = String::from("\n");
-    tree_nodes(taxonomy, &name, taxonomy.top(), &mut out);
+    tree_nodes(taxonomy, &name, &annotate, taxonomy.top(), &mut out);
     let bottom = taxonomy.node(taxonomy.bottom());
     if bottom.equivalents().len() > 1 {
         print_line(&mut out, " ", &sorted_names(bottom.equivalents(), &name));
@@ -48,6 +58,7 @@ fn print_line(out: &mut String, indent: &str, names: &[String]) {
 fn tree_nodes<T: Clone + Eq + Hash + Ord>(
     taxonomy: &Taxonomy<T>,
     name: &impl Fn(&T) -> String,
+    annotate: &impl Fn(&T) -> String,
     top: super::NodeId,
     out: &mut String,
 ) {
@@ -58,7 +69,9 @@ fn tree_nodes<T: Clone + Eq + Hash + Ord>(
         }
         let node = taxonomy.node(id);
         let indent = " ".repeat(1 + 3 * depth);
-        print_line(out, &indent, &sorted_names(node.equivalents(), name));
+        let mut line = sorted_names(node.equivalents(), name).join(" = ");
+        line.push_str(&annotate(node.name()));
+        writeln!(out, "{indent}{line}").unwrap();
         // Children ordered by their sorted element names, as Pellet does.
         let mut by_names: Vec<(Vec<String>, super::NodeId)> = taxonomy
             .subs(node.name(), true)

@@ -491,18 +491,22 @@ impl<A: ForIRI> PropertyHierarchy<A> {
     /// ontology and each related one. The sections are `sup`, `dsup` (strict and direct super
     /// properties), `sub`, `dsub`, `eq`, `inv`, `dom`, `ddom` (domain classes), `rng` and `drng`,
     /// prefixed `op` for object properties and `dp` for data properties (which have no `inv` or
-    /// range), each sorted. Just `consistent TAB false` if the ontology is inconsistent.
+    /// range), each sorted. If the ontology is inconsistent (`consistent TAB false`), the domain and
+    /// range sections are replaced by a line `exception TAB property TAB InconsistentOntologyException`
+    /// for each property, as Pellet's OWL API throws for those queries and answers the rest.
     pub fn to_tsv(&self, consistent: bool) -> String {
-        if !consistent {
-            return "consistent\tfalse\n".to_string();
-        }
-        let mut out = String::from("consistent\ttrue\n");
+        let mut out = format!("consistent\t{consistent}\n");
         let kinds = [
             ("op", &self.objects, &OBJECT_SECTIONS[..]),
             ("dp", &self.data, &DATA_SECTIONS[..]),
         ];
         for (prefix, taxonomy, sections) in kinds {
             for &(name, section) in sections {
+                // Pellet's OWL API still answers the hierarchy queries of an inconsistent
+                // ontology but throws for domains and ranges (see the `exception` lines below).
+                if !consistent && matches!(section, Domain { .. } | Range { .. }) {
+                    continue;
+                }
                 let mut lines: Vec<String> = taxonomy
                     .properties()
                     .flat_map(|p| {
@@ -515,6 +519,15 @@ impl<A: ForIRI> PropertyHierarchy<A> {
                 lines.sort();
                 out.extend(lines);
             }
+        }
+        if !consistent {
+            let mut lines: Vec<String> = [&self.objects, &self.data]
+                .into_iter()
+                .flat_map(|t| t.properties())
+                .map(|p| format!("exception\t{p}\tInconsistentOntologyException\n"))
+                .collect();
+            lines.sort();
+            out.extend(lines);
         }
         out
     }

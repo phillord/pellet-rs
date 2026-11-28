@@ -426,6 +426,27 @@ impl<A: ForIRI> ClassHierarchy<A> {
         Some(printer::tree_with(t, |x| self.names[x].to_string()))
     }
 
+    /// [`to_tree`](Self::to_tree) with each class's direct instances after it, ` - (a, b)`, as
+    /// Pellet's `realize` prints it (named individuals only, sorted; Pellet's order is a hash
+    /// order, and it counts anonymous individuals, which are not realised here).
+    pub fn to_realized_tree(&self) -> Option<String> {
+        let t = self.taxonomy.as_ref()?;
+        let annotate = |class: &TermId| {
+            let direct = self.instances(&self.names[class], true).unwrap_or_default();
+            if direct.is_empty() {
+                String::new()
+            } else {
+                let names: Vec<_> = direct.iter().map(|i| i.to_string()).collect();
+                format!(" - ({})", names.join(", "))
+            }
+        };
+        Some(printer::tree_annotated(
+            t,
+            |x| self.names[x].to_string(),
+            annotate,
+        ))
+    }
+
     /// Every class but `except`.
     fn others(&self, except: Option<&IRI<A>>) -> BTreeSet<IRI<A>> {
         self.terms

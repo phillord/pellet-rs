@@ -7,8 +7,11 @@
 //! - OWL API: `precomputeInferences` of classes and types, `isSatisfiable`, every class and individual query
 //!   throw `InconsistentOntologyException`; only the object property hierarchy still answers.
 //!
-//! pellet-rs: the command line errors (exit 3) where Pellet's does; the gold standard TSVs print only
-//! `consistent false`. The library API does not error but entails everything (docs/deviations.md).
+//! - `PropertyTsv` (TASK-214): the same, and the property queries other than domains and ranges (super, sub,
+//!   equivalent, inverse; object and data) answer as for a consistent ontology; domains and ranges throw.
+//!
+//! pellet-rs: the command line errors (exit 3) where Pellet's does (`realize` too); the class and individual
+//! gold standard TSVs print only `consistent false`, `properties` also the hierarchies and an `exception` line per property. The library API does not error but entails everything (docs/deviations.md).
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -18,13 +21,14 @@ use horned_owl::model::{Build, RcStr};
 use horned_owl::ontology::set::SetOntology;
 use pellet::classify;
 
-const INCONSISTENT: [&str; 6] = [
+const INCONSISTENT: [&str; 7] = [
     "tbox-top-bottom",
     "tbox-top-bottom-abox",
     "abox-disjoint",
     "abox-disjoint-nominal",
     "abox-irreflexive",
     "unsat-and-inconsistent",
+    "props-inconsistent",
 ];
 const CONTROL: &str = "control-consistent-unsat";
 const A: &str = "http://example.org/inc#A";
@@ -57,6 +61,7 @@ fn the_command_line_errors_where_pellet_does() {
     for name in INCONSISTENT {
         for args in [
             vec!["classify"],
+            vec!["realize"],
             vec!["individuals", "--instances", A],
             vec!["individuals", "--types", A_IND],
             vec!["individuals", "--same-as", A_IND],
@@ -83,7 +88,6 @@ fn the_tsv_forms_and_consistency_report_the_verdict() {
         );
         for args in [
             vec!["classify", "--format", "tsv"],
-            vec!["properties"],
             vec!["individuals", "--tsv"],
         ] {
             let o = run(&args, name);
@@ -91,6 +95,58 @@ fn the_tsv_forms_and_consistency_report_the_verdict() {
             assert_eq!(out(&o), "consistent\tfalse\n", "{name} {args:?}");
         }
     }
+}
+
+#[test]
+fn properties_answer_what_pellet_answers_on_an_inconsistent_ontology() {
+    // Pellet's OWL API (PropertyTsv, checked in TASK-214): hierarchies, equivalents and inverses are
+    // answered, domains and ranges throw InconsistentOntologyException.
+    let consistent = out(&run(&["properties"], "control-props-consistent"));
+    let o = run(&["properties"], "props-inconsistent");
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let got = out(&o);
+    let (header, rest) = got.split_once('\n').unwrap();
+    assert_eq!(header, "consistent\tfalse");
+    let hierarchy: String = consistent
+        .lines()
+        .skip(1)
+        .filter(|l| !l.contains("dom\t") && !l.contains("rng\t"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let exceptions: Vec<&str> = rest
+        .lines()
+        .filter(|l| l.starts_with("exception"))
+        .collect();
+    assert_eq!(
+        rest.strip_suffix(
+            &exceptions
+                .iter()
+                .map(|l| format!("{l}\n"))
+                .collect::<String>()
+        ),
+        Some(hierarchy.as_str())
+    );
+    let names: Vec<_> = exceptions
+        .iter()
+        .map(|l| l.split('\t').nth(1).unwrap())
+        .collect();
+    assert_eq!(names.len(), 6);
+    assert!(exceptions
+        .iter()
+        .all(|l| l.ends_with("\tInconsistentOntologyException")));
+}
+
+#[test]
+fn realize_prints_the_tree_with_direct_instances() {
+    let o = run(&["realize"], CONTROL);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let tree = out(&o);
+    assert!(tree.contains("#A - (http://example.org/inc#a)\n"), "{tree}");
+    assert!(tree.contains("#B\n"), "{tree}");
+    assert!(
+        tree.contains("= http://www.w3.org/2002/07/owl#Nothing"),
+        "{tree}"
+    );
 }
 
 #[test]

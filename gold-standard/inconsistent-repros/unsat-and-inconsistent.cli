@@ -2,11 +2,17 @@ consistency	rc=0
   out: Consistent: No
   out: Reason: Individual http://example.org/inc#a is forced to belong to class http://example.org/inc#A and its complement
 classify	rc=1
+  err: ERROR: Ontology is inconsistent, run "pellet explain" to get the reason
 realize	rc=1
+  err: ERROR: Ontology is inconsistent, run "pellet explain" to get the reason
 unsat	rc=1
+  err: ERROR: Ontology is inconsistent, run "pellet explain" to get the reason
 explain	rc=0
   out: Axiom: Thing subClassOf Nothing
   out: 
   out: Explanation(s): 
   out: 1)   a type C
   out:      a type A
+  err: [main] INFO com.clarkparsia.owlapi.explanation.HSTExplanationGenerator - Get 1 explanation(s) for: owl:Thing
+  err: [main] INFO com.clarkparsia.owlapi.explanation.HSTExplanationGenerator - MUPS 1: [ClassAssertion(<http://example.org/inc#C> <http://example.org/inc#a>), ClassAssertion(<http://example.org/inc#A> <http://example.org/inc#a>), DisjointClasses(<http://example.org/inc#A> <http://example.org/inc#C>)]
+  err: [main] INFO com.clarkparsia.owlapi.explanation.HSTExplanationGenerator - Computed 1 explanations

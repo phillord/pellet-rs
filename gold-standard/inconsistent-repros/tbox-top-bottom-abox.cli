@@ -2,11 +2,17 @@ consistency	rc=0
   out: Consistent: No
   out: Reason: Individual http://example.org/inc#a is forced to belong to class _TOP_ and its complement
 classify	rc=1
+  err: ERROR: Ontology is inconsistent, run "pellet explain" to get the reason
 realize	rc=1
+  err: ERROR: Ontology is inconsistent, run "pellet explain" to get the reason
 unsat	rc=1
+  err: ERROR: Ontology is inconsistent, run "pellet explain" to get the reason
 explain	rc=0
   out: Axiom: Thing subClassOf Nothing
   out: 
   out: Explanation(s): 
   out: 1)   Thing subClassOf Nothing
   out: 
+  err: [main] INFO com.clarkparsia.owlapi.explanation.HSTExplanationGenerator - Get 1 explanation(s) for: owl:Thing
+  err: [main] INFO com.clarkparsia.owlapi.explanation.HSTExplanationGenerator - MUPS 1: [SubClassOf(owl:Thing owl:Nothing)]
+  err: [main] INFO com.clarkparsia.owlapi.explanation.HSTExplanationGenerator - Computed 1 explanations

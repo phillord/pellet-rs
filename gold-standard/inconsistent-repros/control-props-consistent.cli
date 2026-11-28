@@ -1,0 +1,33 @@
+consistency	rc=0
+  out: Consistent: Yes
+classify	rc=0
+  out: 
+  out:  owl:Thing
+  out:     inc:B
+  out:        inc:A
+  out:     inc:C
+  err: Classifying 5 elements
+  err: Classifying:  20% complete in 00:00Classifying:  40% complete in 00:00Classifying:  60% complete in 00:00Classifying:  80% complete in 00:00Classifying:  100% complete in 00:00
+  err: Classifying finished in 00:00
+realize	rc=0
+  out: 
+  out:  owl:Thing
+  out:     inc:B
+  out:        inc:A - (inc:a)
+  out:     inc:C
+  err: Classifying 5 elements
+  err: Classifying:  20% complete in 00:00Classifying:  40% complete in 00:00Classifying:  60% complete in 00:00Classifying:  80% complete in 00:00Classifying:  100% complete in 00:00
+  err: Classifying finished in 00:00
+  err: Realizing 5 elements
+  err: Realizing:  20% complete in 00:00Realizing:  40% complete in 00:00Realizing:  60% complete in 00:00Realizing:  80% complete in 00:00Realizing:  100% complete in 00:00
+unsat	rc=0
+  out: 
+  out: Found no unsatisfiable concepts.
+  err: Finding unsatisfiable 3 elements
+  err: Finding unsatisfiable:  33% complete in 00:00Finding unsatisfiable:  66% complete in 00:00Finding unsatisfiable:  100% complete in 00:00
+  err: Finding unsatisfiable finished in 00:00
+explain	rc=0
+  out: Axiom: Thing subClassOf Nothing
+  out: 
+  out: Explanation: AXIOM IS NOT ENTAILED!
+  err: [main] INFO com.clarkparsia.owlapi.explanation.HSTExplanationGenerator - Get 1 explanation(s) for: owl:Thing

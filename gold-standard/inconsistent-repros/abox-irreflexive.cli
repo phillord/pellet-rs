@@ -2,11 +2,17 @@ consistency	rc=0
   out: Consistent: No
   out: Reason: Irreflexive property r
 classify	rc=1
+  err: ERROR: Ontology is inconsistent, run "pellet explain" to get the reason
 realize	rc=1
+  err: ERROR: Ontology is inconsistent, run "pellet explain" to get the reason
 unsat	rc=1
+  err: ERROR: Ontology is inconsistent, run "pellet explain" to get the reason
 explain	rc=0
   out: Axiom: Thing subClassOf Nothing
   out: 
   out: Explanation(s): 
   out: 1)   a r a
   out:      Irreflexive r
+  err: [main] INFO com.clarkparsia.owlapi.explanation.HSTExplanationGenerator - Get 1 explanation(s) for: owl:Thing
+  err: [main] INFO com.clarkparsia.owlapi.explanation.HSTExplanationGenerator - MUPS 1: [ObjectPropertyAssertion(<http://example.org/inc#r> <http://example.org/inc#a> <http://example.org/inc#a>), IrreflexiveObjectProperty(<http://example.org/inc#r>)]
+  err: [main] INFO com.clarkparsia.owlapi.explanation.HSTExplanationGenerator - Computed 1 explanations

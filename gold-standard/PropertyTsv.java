@@ -12,7 +12,8 @@ import com.clarkparsia.pellet.owlapiv3.PelletReasonerFactory;
  * `section TAB property TAB related` for every property of the ontology's signature (the
  * built-in top and bottom properties only if the ontology mentions them) and every named
  * related property or class:
- *   consistent TAB true|false     (if false nothing else is printed)
+ *   consistent TAB true|false     (the sections follow either way: Pellet's OWL API still answers property queries of
+ *                                 an inconsistent ontology, TASK-214; a query that throws is `exception TAB property TAB simple class name`)
  *   opsup, opdsup, opsub, opdsub  strict and direct super and sub object properties
  *   opeq                          equivalent object properties, not the property itself
  *   opinv                         named inverses
@@ -60,13 +61,14 @@ public class PropertyTsv {
         PrintStream out = new PrintStream(System.out, false, "UTF-8");
         boolean ok = r.isConsistent();
         out.print("consistent\t" + ok + "\n");
-        if (ok) {
+        {
             String[] names = {"opsup", "opdsup", "opsub", "opdsub", "opeq", "opinv", "opdom", "opddom", "oprng", "opdrng",
-                              "dpsup", "dpdsup", "dpsub", "dpdsub", "dpeq", "dpdom", "dpddom"};
+                              "dpsup", "dpdsup", "dpsub", "dpdsub", "dpeq", "dpdom", "dpddom", "exception"};
             Map<String, List<String>> sections = new LinkedHashMap<>();
             for (String n : names) sections.put(n, new ArrayList<String>());
             for (OWLObjectProperty p : o.getObjectPropertiesInSignature(true)) {
                 String n = name(p);
+                try {
                 add(sections, "opsup", n, ops(r.getSuperObjectProperties(p, false).getFlattened()));
                 add(sections, "opdsup", n, ops(r.getSuperObjectProperties(p, true).getFlattened()));
                 add(sections, "opsub", n, ops(r.getSubObjectProperties(p, false).getFlattened()));
@@ -77,9 +79,13 @@ public class PropertyTsv {
                 add(sections, "opddom", n, classes(r.getObjectPropertyDomains(p, true).getFlattened()));
                 add(sections, "oprng", n, classes(r.getObjectPropertyRanges(p, false).getFlattened()));
                 add(sections, "opdrng", n, classes(r.getObjectPropertyRanges(p, true).getFlattened()));
+                } catch (Throwable t) {
+                    add(sections, "exception", n, Collections.singleton(t.getClass().getSimpleName()));
+                }
             }
             for (OWLDataProperty p : o.getDataPropertiesInSignature(true)) {
                 String n = p.getIRI().toString();
+                try {
                 add(sections, "dpsup", n, dps(r.getSuperDataProperties(p, false).getFlattened()));
                 add(sections, "dpdsup", n, dps(r.getSuperDataProperties(p, true).getFlattened()));
                 add(sections, "dpsub", n, dps(r.getSubDataProperties(p, false).getFlattened()));
@@ -87,6 +93,9 @@ public class PropertyTsv {
                 add(sections, "dpeq", n, without(n, dps(r.getEquivalentDataProperties(p).getEntities())));
                 add(sections, "dpdom", n, classes(r.getDataPropertyDomains(p, false).getFlattened()));
                 add(sections, "dpddom", n, classes(r.getDataPropertyDomains(p, true).getFlattened()));
+                } catch (Throwable t) {
+                    add(sections, "exception", n, Collections.singleton(t.getClass().getSimpleName()));
+                }
             }
             for (List<String> l : sections.values()) {
                 Collections.sort(l);

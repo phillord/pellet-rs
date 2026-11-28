@@ -174,5 +174,12 @@ fn tsv_has_one_line_per_relation() {
     assert!(tsv.starts_with("consistent\ttrue\n"));
     assert!(tsv.contains(&format!("opdsup\t{NS}r\t{NS}s\n")));
     assert!(tsv.contains(&format!("opddom\t{NS}r\t{NS}A\n")));
-    assert_eq!(h.to_tsv(false), "consistent\tfalse\n");
+    // Inconsistent: hierarchies stay, domains and ranges become `exception` lines (TASK-214).
+    let tsv = h.to_tsv(false);
+    assert!(tsv.starts_with("consistent\tfalse\n"));
+    assert!(tsv.contains(&format!("opdsup\t{NS}r\t{NS}s\n")));
+    assert!(!tsv.contains("dom\t"));
+    assert!(tsv.contains(&format!(
+        "exception\t{NS}r\tInconsistentOntologyException\n"
+    )));
 }
