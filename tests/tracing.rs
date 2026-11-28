@@ -11,7 +11,7 @@
 //!   is missing. It is not minimality (the set is the first justification found).
 //!
 //! A trace that is not `complete` (an untraced path took part) is counted but not checked.
-//! `TRACING_RANDOM=n` runs `n` ontologies per mode instead of the default (500; 15000 per mode passes, TASK-195/198).
+//! `TRACING_RANDOM=n` runs `n` ontologies per mode instead of the default (500; 15000 per mode passes, TASK-195/198; with `TRACING_LIST` the skipped ontologies are printed, the two shoiq ones of TASK-195 were one requeue loop, fixed in TASK-210).
 
 use std::collections::BTreeSet;
 
@@ -21,7 +21,8 @@ use horned_owl::ontology::set::SetOntology;
 use pellet::kb::load::{load, source_order};
 use pellet::kb::trace::Trace;
 use pellet::kb::KnowledgeBase;
-use pellet::Options;
+use pellet::reasoner::Unsupported;
+use pellet::{Interruption, Options};
 
 type Ontology = SetOntology<RcStr>;
 
@@ -239,6 +240,36 @@ fn sub_ontology(ontology: &Ontology, trace: &Trace) -> Ontology {
     sub
 }
 
+/// Why a check of one ontology ended.
+#[derive(Debug)]
+enum Failure {
+    /// The `LIMIT` ran out before the tableau had an answer: the ontology is skipped.
+    TimedOut,
+    /// Something differs, or the reasoner declined the ontology.
+    Wrong(String),
+}
+
+impl From<String> for Failure {
+    fn from(why: String) -> Self {
+        Failure::Wrong(why)
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(why: &str) -> Self {
+        Failure::Wrong(why.into())
+    }
+}
+
+impl From<Unsupported> for Failure {
+    fn from(why: Unsupported) -> Self {
+        match why.interruption() {
+            Some(Interruption::TimedOut) => Failure::TimedOut,
+            _ => Failure::Wrong(why.to_string()),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Stats {
     ontologies: usize,
@@ -259,7 +290,7 @@ fn class_term(kb: &mut KnowledgeBase<RcStr>, name: &str) -> pellet::terms::TermI
 /// differently from its tableau with inverse roles and the port copies them (repro
 /// `gold-standard/sat-repros/cache-subsumption-differs-shiq.ofn`, same answers from Pellet), so
 /// only the modes without inverse roles are compared.
-fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(), String> {
+fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(), Failure> {
     let ontology = parse(text);
     let (mut plain, mut traced) = (kb_without_caches(&ontology), kb(&ontology, true));
     let mut cached = kb(&ontology, false);
@@ -275,9 +306,12 @@ fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(
         stats.skipped += 1;
         return Ok(());
     };
-    let mut check = |trace: Option<Trace>, what: &str, holds: &dyn Fn(&Ontology) -> bool| {
+    let mut check = |trace: Option<Trace>,
+                     what: &str,
+                     holds: &dyn Fn(&Ontology) -> bool|
+     -> Result<(), Failure> {
         let Some(trace) = trace else {
-            return Err(format!("{what}: holds but the tracing run found no clash"));
+            return Err(format!("{what}: holds but the tracing run found no clash").into());
         };
         stats.traces += 1;
         stats.sizes += trace.axioms.len();
@@ -299,34 +333,33 @@ fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(
                     "{what}: axioms {:?} do not entail it by themselves:\n{}",
                     trace.axioms,
                     named.join("\n")
-                ))
+                )
+                .into())
             }
         }
     };
-    if consistent != traced.is_consistent().map_err(|e| e.to_string())? {
+    if consistent != traced.is_consistent()? {
         return Err("consistency differs under tracing".into());
     }
-    if caches_agree && consistent != cached.is_consistent().map_err(|e| e.to_string())? {
+    if caches_agree && consistent != cached.is_consistent()? {
         return Err("consistency differs with the caches on".into());
     }
     if !consistent {
-        let trace = traced.trace_inconsistent().map_err(|e| e.to_string())?;
+        let trace = traced.trace_inconsistent()?;
         check(trace, "inconsistency", &|sub| {
             !kb_without_caches(sub).is_consistent().unwrap_or(true)
         })?;
     }
     for (i, name) in names.iter().enumerate() {
-        let sat = plain.is_satisfiable(pt[i]).map_err(|e| e.to_string())?;
-        if sat != traced.is_satisfiable(tt[i]).map_err(|e| e.to_string())? {
-            return Err(format!("{name}: satisfiability differs under tracing"));
+        let sat = plain.is_satisfiable(pt[i])?;
+        if sat != traced.is_satisfiable(tt[i])? {
+            return Err(format!("{name}: satisfiability differs under tracing").into());
         }
-        if caches_agree && sat != cached.is_satisfiable(ct[i]).map_err(|e| e.to_string())? {
-            return Err(format!("{name}: satisfiability differs with the caches on"));
+        if caches_agree && sat != cached.is_satisfiable(ct[i])? {
+            return Err(format!("{name}: satisfiability differs with the caches on").into());
         }
         if !sat {
-            let trace = traced
-                .trace_unsatisfiable(tt[i])
-                .map_err(|e| e.to_string())?;
+            let trace = traced.trace_unsatisfiable(tt[i])?;
             let name = name.clone();
             check(trace, &format!("{name} unsatisfiable"), &|sub| {
                 let mut k = kb_without_caches(sub);
@@ -340,27 +373,16 @@ fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(
             if i == j {
                 continue;
             }
-            let sub = plain
-                .is_subclass_of(pt[i], pt[j])
-                .map_err(|e| e.to_string())?;
-            let sub_traced = traced
-                .is_subclass_of(tt[i], tt[j])
-                .map_err(|e| e.to_string())?;
+            let sub = plain.is_subclass_of(pt[i], pt[j])?;
+            let sub_traced = traced.is_subclass_of(tt[i], tt[j])?;
             if sub != sub_traced {
-                return Err(format!("{name} below {other} differs under tracing"));
+                return Err(format!("{name} below {other} differs under tracing").into());
             }
-            if caches_agree
-                && sub
-                    != cached
-                        .is_subclass_of(ct[i], ct[j])
-                        .map_err(|e| e.to_string())?
-            {
-                return Err(format!("{name} below {other} differs with the caches on"));
+            if caches_agree && sub != cached.is_subclass_of(ct[i], ct[j])? {
+                return Err(format!("{name} below {other} differs with the caches on").into());
             }
             if sub {
-                let trace = traced
-                    .trace_subclass(tt[i], tt[j])
-                    .map_err(|e| e.to_string())?;
+                let trace = traced.trace_subclass(tt[i], tt[j])?;
                 let (a, b) = (name.clone(), other.clone());
                 check(trace, &format!("{name} below {other}"), &|s| {
                     let mut k = kb_without_caches(s);
@@ -388,11 +410,17 @@ fn run(mode: Mode, seed: u64, count: u64, axioms: u64) -> Stats {
                 eprintln!("{text}");
             }
         }
-        if let Err(why) = check_ontology(&text, mode == Mode::Alc, &mut stats) {
-            if why.contains("timed out") {
-                stats.skipped += 1;
-                continue;
-            }
+        if let Err(failure) = check_ontology(&text, mode == Mode::Alc, &mut stats) {
+            let why = match failure {
+                Failure::Wrong(why) => why,
+                Failure::TimedOut => {
+                    stats.skipped += 1;
+                    if std::env::var_os("TRACING_LIST").is_some() {
+                        eprintln!("SLOW {mode:?} {n}\n{text}");
+                    }
+                    continue;
+                }
+            };
             if std::env::var_os("TRACING_LIST").is_some() {
                 eprintln!("FAIL {mode:?} {n}: {why}\n{text}");
             }

@@ -651,6 +651,9 @@ impl<'a> Completion<'a> {
             }
         }
         self.queue.pop_front();
+        // Not the parent: an edge to it that is stored from `x` (an inverse role, merged nodes)
+        // would queue it again and it would queue `x`, for ever (`sat-repros/slow-shoiq-4512*`).
+        let parent = self.graph.node(x).parent();
         let successors: Vec<NodeId> = self
             .graph
             .node(x)
@@ -658,7 +661,10 @@ impl<'a> Completion<'a> {
             .iter()
             .map(|&e| self.graph.edge(e).to)
             .filter(|&y| {
-                y != x && self.graph.node(y).is_individual() && !self.graph.node(y).is_root()
+                y != x
+                    && Some(y) != parent
+                    && self.graph.node(y).is_individual()
+                    && !self.graph.node(y).is_root()
             })
             .collect();
         self.queue.extend(successors);

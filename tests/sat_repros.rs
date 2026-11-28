@@ -714,3 +714,30 @@ fn where_pellet_is_wrong_inverse_of_top() {
         ["X"]
     );
 }
+
+/// Random shoiq ontology 4512 of the tracing test (TASK-210), and its minimum: a node had an edge
+/// to its parent (inverse role, functional role, nominal) and the two queued each other for ever
+/// on a graph of 13 nodes. Pellet and HermiT: consistent, every class satisfiable.
+#[test]
+fn a_node_and_its_parent_do_not_requeue_each_other() {
+    for file in ["slow-shoiq-4512-min.ofn", "slow-shoiq-4512.ofn"] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send((consistent(file), unsat_classes(file)));
+        });
+        let answer = rx.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(answer, Ok((true, Vec::<String>::new())), "{file}");
+    }
+}
+
+/// Random shoiq ontology 5023 of the tracing test (TASK-210) hit the same loop and grew until the
+/// memory cap. It is not OWL 2 DL (a non-simple role in a cardinality: HermiT refuses it, Pellet
+/// overflows its stack), so only the end of the run is checked.
+#[test]
+fn a_non_simple_role_ontology_is_finished() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(consistent("slow-shoiq-5023.ofn"));
+    });
+    assert!(rx.recv_timeout(std::time::Duration::from_secs(20)).is_ok());
+}

@@ -14,7 +14,7 @@ import com.clarkparsia.pellet.owlapiv3.PelletReasonerFactory;
  * No imports are followed.
  */
 public class SatBatch {
-    static final long TIMEOUT_MS = 30000;
+    static final long TIMEOUT_MS = System.getenv("SAT_TIMEOUT_MS") != null ? Long.parseLong(System.getenv("SAT_TIMEOUT_MS")) : 30000;
 
     static void check(String path, StringBuilder out) {
         try {
