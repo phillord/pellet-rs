@@ -265,7 +265,7 @@ impl Gen {
             y = self.rule_arg();
         }
         let r = format!(":r{}", self.rng.below(ROLES));
-        // A SameIndividual atom in a body is declined (as Pellet ignores the rule).
+        // A SameIndividual atom in a body makes the rule ignored (as Pellet ignores it): head only.
         match self.rng.below(5) {
             0 | 1 => format!("ClassAtom({} {x})", self.expr(1)),
             2 | 3 => format!("ObjectPropertyAtom({r} {x} {y})"),

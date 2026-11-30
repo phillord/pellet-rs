@@ -2,7 +2,7 @@
 """Random ontologies with DL-safe SWRL rules, for cross-checking the rules against Pellet (TASK-33).
 
 usage: random_swrl.py OUTDIR [COUNT] [SEED] [MODE]
-MODE is `plain` (default), `nominal`, `multihead` (rules with two head atoms) or `abox` (no differentFrom in a body, for the
+MODE is `plain` (default), `nominal`, `ignored` (some rules have a sameAs atom in the body or a head variable not in the body: Pellet ignores such a rule, as do we, TASK-205), `multihead` (rules with two head atoms) or `abox` (no differentFrom in a body, for the
 individual and classification cross-checks `abox_crosscheck.sh` and `classify_crosscheck.sh`: Pellet matches such an atom against
 asserted differences only, so it misses what the rule entails, `swrl-repros/pellet-differentfrom-unasserted-consistent.ofn`; the
 consistency cross-check is not affected). Writes OUTDIR/swrl-NNN.ofn (`nominal-NNN`, `multihead-NNN`, `abox-NNN` for the others): classes C0..C4, simple roles r0, r1, a transitive role t, individuals i0..i3,
@@ -67,6 +67,8 @@ def body_atom(vars_):
         return f"ClassAtom({rng.choice(CLASSES)} {iarg(vars_)})"
     if r < 0.55:
         return f"ClassAtom({cls(1)} {iarg(vars_)})"
+    if mode == "ignored" and rng.random() < 0.15:
+        return "SameIndividualAtom(%s %s)" % pair(vars_, constants=False)
     if r < 0.9 or mode == "abox":
         return "ObjectPropertyAtom(%s %s %s)" % ((rng.choice(ROLES),) + pair(vars_))
     # Pellet ignores an individual argument of differentFrom in a body (any asserted difference
@@ -95,6 +97,8 @@ def rule():
     # the body is not all known, so only MODE multihead has them.
     heads = [0, 1, 1, 1, 2] if mode == "multihead" else [0, 1, 1, 1]
     head = [head_atom(sorted(used)) for _ in range(rng.choice(heads))]
+    if mode == "ignored" and rng.random() < 0.2:
+        head.append(f"ClassAtom({rng.choice(CLASSES)} Variable(:{rng.choice(sorted(set(VARS) - used) or VARS)}))")
     return f"DLSafeRule(Body({' '.join(body)}) Head({' '.join(head)}))"
 
 

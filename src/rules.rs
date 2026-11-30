@@ -7,9 +7,12 @@
 //! them lives in the tableau (`tableau::completion::rule::swrl`); this module only holds what
 //! the loader produced.
 //!
-//! Atoms Pellet supports and this port does not yet are declined, not ignored: the rule is
-//! recorded in [`Rules::unsupported`] with the reason and the knowledge base refuses every
-//! reasoning task that would have needed it (see section 22 of `docs/architecture.md`).
+//! A rule Pellet itself cannot use (`UsableRuleFilter`: a `SameIndividual` atom in the body, a
+//! head variable not in the body) is ignored with a warning, as Pellet does: it is recorded in
+//! [`Rules::ignored`] and the knowledge base stays answerable. Atoms Pellet supports and this
+//! port does not yet are declined, not ignored: the rule is recorded in [`Rules::unsupported`]
+//! with the reason and the knowledge base refuses every reasoning task that would have needed
+//! it (see section 22 of `docs/architecture.md`).
 
 use crate::terms::{IndividualId, RoleExpr, TermId};
 
@@ -67,6 +70,7 @@ pub struct Rule {
 pub struct Rules {
     usable: Vec<Rule>,
     unsupported: Vec<String>,
+    ignored: Vec<String>,
 }
 
 impl Rules {
@@ -79,6 +83,11 @@ impl Rules {
         self.unsupported.push(reason);
     }
 
+    /// Record a rule Pellet ignores too, and why.
+    pub fn add_ignored(&mut self, reason: String) {
+        self.ignored.push(reason);
+    }
+
     /// The rules the engine applies.
     pub fn usable(&self) -> &[Rule] {
         &self.usable
@@ -89,25 +98,28 @@ impl Rules {
         &self.unsupported
     }
 
-    /// Whether the knowledge base has no rule at all, usable or not.
+    /// Why each rule Pellet ignores was (the answers are the same as Pellet's by construction).
+    pub fn ignored(&self) -> &[String] {
+        &self.ignored
+    }
+
+    /// Whether the knowledge base has no rule at all, usable or declined (not counting the
+    /// ignored ones, which Pellet does not keep either).
     pub fn is_empty(&self) -> bool {
         self.usable.is_empty() && self.unsupported.is_empty()
     }
 }
 
 /// Pellet's `UsableRuleFilter.explainNotUsable` for the atoms this model has: why `rule`
-/// cannot be used, or `None`. Pellet ignores such a rule with a log warning; the port declines.
+/// cannot be used, or `None`. Pellet ignores such a rule with a log warning, and so does the port.
 pub fn explain_not_usable(rule: &Rule) -> Option<String> {
     if rule.body.iter().any(|a| matches!(a, Atom::Same(..))) {
-        return Some(
-            "a SameIndividual atom in a rule body is not supported (Pellet ignores the rule)"
-                .into(),
-        );
+        return Some("a SameIndividual atom in a rule body (Pellet ignores such a rule)".into());
     }
     let in_body = |v: usize| rule.body.iter().any(|a| a.vars().any(|w| w == v));
     if rule.head.iter().any(|a| !a.vars().all(in_body)) {
         return Some(
-            "a head atom has a variable that is not in the body (the rule is not DL-safe)".into(),
+            "a head atom has a variable that is not in the body, so the rule is not DL-safe (Pellet ignores such a rule)".into(),
         );
     }
     None

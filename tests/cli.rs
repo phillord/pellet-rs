@@ -438,9 +438,9 @@ fn axioms_reports_loaded_ignored_and_unsupported() {
 fn a_declined_ontology_lists_every_unsupported_axiom() {
     let text = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
                 ClassAssertion(:A :a)\n\
-                DLSafeRule(Body(ClassAtom(:A Variable(:x)) SameIndividualAtom(Variable(:x) Variable(:y))) \
+                DLSafeRule(Body(ClassAtom(:A Variable(:x)) DataPropertyAtom(:d Variable(:x) Variable(:v))) \
                 Head(ClassAtom(:B Variable(:x))))\n\
-                DLSafeRule(Body(ClassAtom(:A Variable(:x)) SameIndividualAtom(Variable(:x) Variable(:y))) \
+                DLSafeRule(Body(ClassAtom(:A Variable(:x)) DataPropertyAtom(:d Variable(:x) Variable(:v))) \
                 Head(ClassAtom(:C Variable(:x)))))\n";
     let file = fixture("rules.ofn", text);
     let o = run(&["classify"], &file);
@@ -456,6 +456,25 @@ fn a_declined_ontology_lists_every_unsupported_axiom() {
         "{}",
         stdout(&o)
     );
+}
+
+#[test]
+fn a_rule_pellet_ignores_is_a_warning_not_a_decline() {
+    let text = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
+                ClassAssertion(:A :a) SubClassOf(:A :B)\n\
+                DLSafeRule(Body(ClassAtom(:A Variable(:x)) SameIndividualAtom(Variable(:x) Variable(:y))) \
+                Head(ClassAtom(:C Variable(:x)))))\n";
+    let file = fixture("ignored-rule.ofn", text);
+    let o = run(&["classify"], &file);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("warning: Rule: rule ignored: a SameIndividual atom"),
+        "{}",
+        stderr(&o)
+    );
+    let o = run(&["axioms"], &file);
+    assert!(stdout(&o).contains("warning\tRule\t"), "{}", stdout(&o));
+    assert!(!stdout(&o).contains("unsupported"), "{}", stdout(&o));
 }
 
 #[cfg(unix)]

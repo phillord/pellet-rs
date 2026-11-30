@@ -810,7 +810,7 @@ impl<A: ForIRI> Loader<A> {
         match rule {
             Ok(rule) => match explain_not_usable(&rule) {
                 None => self.kb.rules.add(rule),
-                Some(why) => self.decline_rule(why),
+                Some(why) => self.kb.rules.add_ignored(why),
             },
             Err(why) => self.decline_rule(why),
         }

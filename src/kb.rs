@@ -9,10 +9,11 @@ use std::collections::{BTreeSet, HashMap};
 use std::hash::Hash;
 use std::sync::Arc;
 
-use horned_owl::model::{ForIRI, Individual, IRI};
+use horned_owl::model::{ComponentKind, ForIRI, Individual, IRI};
 
 use crate::datatypes::DatatypeReasoner;
 use crate::expressivity::{self, Expressivity};
+use crate::kb::load::LoadWarning;
 use crate::options::{Control, Options};
 use crate::reasoner::Unsupported;
 use crate::rules::Rules;
@@ -659,8 +660,21 @@ impl<A: ForIRI> KnowledgeBase<A> {
         }
     }
 
-    /// `Err` if a rule was declined at load time: an answer would ignore it (Pellet ignores a
-    /// rule it cannot use; the port says so instead).
+    /// The rules Pellet ignores too (a `SameIndividual` atom in the body, a head variable not in
+    /// the body), as warnings. The knowledge base answers without them, as Pellet does.
+    pub fn ignored_rule_warnings(&self) -> Vec<LoadWarning> {
+        self.rules
+            .ignored()
+            .iter()
+            .map(|why| LoadWarning {
+                kind: ComponentKind::Rule,
+                message: format!("rule ignored: {why}"),
+            })
+            .collect()
+    }
+
+    /// `Err` if a rule was declined at load time (an atom Pellet supports and the port does not):
+    /// an answer would ignore it.
     fn check_rules_supported(&self) -> Result<(), Unsupported> {
         match self.rules.unsupported().first() {
             Some(why) => Err(Unsupported::new(format!("SWRL rule declined: {why}"))),

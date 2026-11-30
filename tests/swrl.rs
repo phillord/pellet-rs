@@ -102,17 +102,54 @@ fn rules_do_not_affect_a_class_without_nominals() {
 
 #[test]
 fn a_declined_rule_is_reported_not_ignored() {
+    // A data atom is something Pellet uses and the port does not: the ontology is declined.
     let o = parse_body(
         "ClassAssertion(:A :a) \
-         DLSafeRule(Body(ClassAtom(:A Variable(:x)) SameIndividualAtom(Variable(:x) Variable(:y))) \
+         DLSafeRule(Body(ClassAtom(:A Variable(:x)) DataPropertyAtom(:d Variable(:x) Variable(:v))) \
          Head(ClassAtom(:B Variable(:x))))",
     );
     let loaded = pellet::kb::load::load(&o);
     assert_eq!(loaded.warnings.len(), 1);
-    assert!(loaded.warnings[0].message.contains("SameIndividual"));
+    assert!(loaded.warnings[0].message.contains("data property atoms"));
     let mut kb = loaded.kb;
     let err = kb.is_consistent().unwrap_err();
     assert!(err.0.contains("SWRL rule declined"), "{err}");
+}
+
+#[test]
+fn a_rule_pellet_ignores_is_a_warning_and_the_ontology_stays_answerable() {
+    // Pellet's `UsableRuleFilter` rejects a `sameAs` body atom and a head variable that is not
+    // in the body; it warns and ignores that rule only, and so do we.
+    for (rule, why) in [
+        (
+            "Body(ClassAtom(:A Variable(:x)) SameIndividualAtom(Variable(:x) Variable(:y))) \
+             Head(ClassAtom(:B Variable(:x)))",
+            "SameIndividual",
+        ),
+        (
+            "Body(ClassAtom(:A Variable(:x))) Head(ClassAtom(:B Variable(:y)))",
+            "not in the body",
+        ),
+    ] {
+        let o = parse_body(&format!(
+            "ClassAssertion(:A :a) DisjointClasses(:B :D) ClassAssertion(:D :a) \
+             DLSafeRule({rule}) \
+             DLSafeRule(Body(ClassAtom(:A Variable(:x))) Head(ClassAtom(:E Variable(:x))))"
+        ));
+        let loaded = pellet::kb::load::load(&o);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        let warnings = loaded.kb.ignored_rule_warnings();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message.contains(why), "{warnings:?}");
+        // The ignored rule is not used (no clash with `D`); the other one is.
+        let mut kb = loaded.kb;
+        assert_eq!(kb.is_consistent(), Ok(true));
+        assert_eq!(kb.rules.usable().len(), 1);
+        // Through the public API, the warning is on the result.
+        let hierarchy = pellet::api::classify(&o).unwrap();
+        assert_eq!(hierarchy.warnings().len(), 1);
+        assert!(hierarchy.warnings()[0].message.starts_with("rule ignored"));
+    }
 }
 
 #[test]

@@ -50,12 +50,16 @@ pub struct AxiomReport {
     /// What the loader could not translate (or part of it), one per occurrence. Any of
     /// these makes [`classify`] decline the ontology.
     pub unsupported: Vec<LoadWarning>,
+    /// Rules ignored as Pellet ignores them; they do not stop an answer.
+    pub warnings: Vec<LoadWarning>,
 }
 
 /// Which components of `ontology` are loaded, ignored or unsupported ([`AxiomReport`]).
 pub fn axiom_report<A: ForIRI, O: Ontology<A>>(ontology: &O) -> AxiomReport {
+    let Loaded { kb, warnings } = load(ontology);
     let mut report = AxiomReport {
-        unsupported: load(ontology).warnings,
+        unsupported: warnings,
+        warnings: kb.ignored_rule_warnings(),
         ..Default::default()
     };
     for ac in ontology.iter() {
@@ -157,6 +161,7 @@ fn classify_kb<A: ForIRI, O: Ontology<A>>(
         names,
         thing,
         nothing,
+        warnings: kb.ignored_rule_warnings(),
     };
     Ok((kb, hierarchy))
 }
@@ -182,9 +187,16 @@ pub struct ClassHierarchy<A: ForIRI> {
     identities: Identities,
     thing: IRI<A>,
     nothing: IRI<A>,
+    warnings: Vec<LoadWarning>,
 }
 
 impl<A: ForIRI> ClassHierarchy<A> {
+    /// What the reasoner ignored on purpose, as Pellet does (a rule it cannot use). The answers
+    /// are Pellet's: they do not depend on what was ignored.
+    pub fn warnings(&self) -> &[LoadWarning] {
+        &self.warnings
+    }
+
     /// Does the ontology have a model?
     pub fn is_consistent(&self) -> bool {
         self.taxonomy.is_some()
@@ -623,6 +635,12 @@ impl<A: ForIRI> PelletReasoner<A> {
             Refresh::Reclassified
         });
         Ok(self.hierarchy.as_ref().expect("set just above or kept"))
+    }
+
+    /// What was ignored on purpose in the current ontology, as Pellet ignores it
+    /// ([`ClassHierarchy::warnings`]); classifies first if out of date.
+    pub fn warnings(&mut self) -> Result<&[LoadWarning], Unsupported> {
+        Ok(self.hierarchy()?.warnings())
     }
 
     /// Does the ontology have a model?

@@ -340,6 +340,13 @@ fn print_unsupported(unsupported: &[LoadWarning]) {
     }
 }
 
+/// Each warning (something ignored on purpose, as Pellet does) on standard error.
+fn print_warnings(warnings: &[LoadWarning]) {
+    for w in warnings {
+        eprintln!("pellet-rs: warning: {}: {}", kind_name(w.kind), w.message);
+    }
+}
+
 /// Prints each report to standard error (`--progress`).
 struct PrintProgress;
 
@@ -421,13 +428,15 @@ impl Input {
         let ontology = self.load()?;
         drop(t);
         let _t = pellet::prof::time(pellet::prof::Phase::ClassifyAll);
-        classify_with(&ontology, self.options()).map_err(|e| {
+        let hierarchy = classify_with(&ontology, self.options()).map_err(|e| {
             if e.interruption().is_none() {
                 // the error names the first thing declined; say all of it
                 print_unsupported(&axiom_report(&ontology).unsupported);
             }
             self.failure(e)
-        })
+        })?;
+        print_warnings(hierarchy.warnings());
+        Ok(hierarchy)
     }
 }
 
@@ -458,6 +467,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::Properties { input } => {
             let (classes, properties) = classify_properties_with(&input.load()?, input.options())
                 .map_err(|e| input.failure(e))?;
+            print_warnings(classes.warnings());
             print!("{}", properties.to_tsv(classes.is_consistent()));
         }
         Command::Consistency { input } => {
@@ -502,8 +512,11 @@ fn run(cli: Cli) -> Result<(), Failure> {
             let mut reasoner = PelletReasoner::with_options(input.load()?, input.options());
             // Pellet throws InconsistentOntologyException for every individual query; `--tsv` records the
             // `consistent false` line like the other gold standard TSVs.
-            if !query.tsv && !reasoner.is_consistent().map_err(|e| input.failure(e))? {
-                return Err(input.inconsistent_failure());
+            if !query.tsv {
+                if !reasoner.is_consistent().map_err(|e| input.failure(e))? {
+                    return Err(input.inconsistent_failure());
+                }
+                print_warnings(reasoner.warnings().map_err(|e| input.failure(e))?);
             }
             let answer = query
                 .run(&mut reasoner, direct)
@@ -530,6 +543,9 @@ fn run(cli: Cli) -> Result<(), Failure> {
             }
             for (kind, (n, why)) in &report.ignored {
                 println!("ignored\t{}\t{n}\t{why}", kind_name(*kind));
+            }
+            for w in &report.warnings {
+                println!("warning\t{}\t{}", kind_name(w.kind), w.message);
             }
             for ((kind, message), n) in group(&report.unsupported) {
                 println!("unsupported\t{}\t{n}\t{message}", kind_name(kind));
