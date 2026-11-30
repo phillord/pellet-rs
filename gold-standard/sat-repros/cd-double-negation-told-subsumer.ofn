@@ -1,0 +1,7 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:C1))
+Declaration(Class(:C4))
+SubClassOf(:C1 ObjectComplementOf(ObjectComplementOf(:C4)))
+)

@@ -980,3 +980,17 @@ fn where_pellet_is_wrong_in_classification_with_reflexive_roles() {
         "pellet-reflexive-self-functional-forced-003.ofn"
     ));
 }
+
+/// TASK-154 (card-170, shiqf-106 of the TASK-71 random runs). `C1 subClassOf not(not(C4))` entails
+/// `C1 subClassOf C4`. Pellet's `makeNot` does not remove the double negation, so with `useCD`
+/// its told information for the completely defined `C1` has no subsumer and `C1` goes under Top
+/// with no top search (with `useCD` off Pellet finds it). Here the term arena removes the double
+/// negation on load, so `C4` is a told subsumer. Kept on purpose: a deviation, more complete.
+#[test]
+fn a_double_negation_is_a_told_subsumer() {
+    assert!(el_subsumes(
+        "cd-double-negation-told-subsumer.ofn",
+        "C1",
+        "C4"
+    ));
+}
