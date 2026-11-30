@@ -130,3 +130,71 @@ fn rules_apply_to_concepts_when_the_ontology_has_nominals() {
         Ok(true)
     );
 }
+
+#[test]
+fn differentfrom_in_a_body_matches_unasserted_differences() {
+    // Pellet matches `differentFrom` in a body against asserted differences only, so the second
+    // rule never fires there and it misses that every individual has `r1 i3`. Here either two
+    // individuals differ (no `C1`, so every individual is `C2` and gets `r0 i3`) or all are one
+    // (and `r1(i3, i1)` is `r1(i0, i3)`): entailed. Pellet is wrong (docs/deviations.md).
+    let text = std::fs::read_to_string(
+        dir("swrl-repros").join("pellet-differentfrom-unasserted-consistent.ofn"),
+    )
+    .unwrap();
+    let o = parse(&text);
+    let ns = "http://example.org/rs#";
+    let mut r = GoldStandardAdapter::default();
+    assert_eq!(r.is_consistent(&o), Ok(true));
+    for i in ["i0", "i1", "i2", "i3"] {
+        assert_eq!(
+            r.has_object_property_value(
+                &o,
+                &format!("{ns}{i}"),
+                &format!("{ns}r1"),
+                &format!("{ns}i3")
+            ),
+            Ok(true),
+            "r1({i}, i3)"
+        );
+    }
+}
+
+#[test]
+fn a_body_atom_over_a_defined_class_does_not_derive_the_head_from_nothing() {
+    // `i0` is `C0 or C1`, `C1` is `C2`, and the rule makes any `C0` a `C1` when something is a `C2`.
+    // The model with `i0` a `C0`, not a `C1`, satisfies it (nothing is a `C2`), so `i0` is not
+    // entailed to be a `C1`. Pellet says it is (docs/deviations.md).
+    let text = std::fs::read_to_string(
+        dir("swrl-repros").join("pellet-defined-class-atom-consistent.ofn"),
+    )
+    .unwrap();
+    let o = parse(&text);
+    let ns = "http://example.org/rs#";
+    let mut r = GoldStandardAdapter::default();
+    assert_eq!(r.is_consistent(&o), Ok(true));
+    for c in ["C1", "C2"] {
+        assert_eq!(
+            r.is_instance_of(&o, &format!("{ns}i0"), &format!("{ns}{c}")),
+            Ok(false),
+            "{c}"
+        );
+    }
+}
+
+#[test]
+fn a_rule_with_a_constant_in_its_body_makes_individuals_different() {
+    // `C0(i1) -> false` makes `i1` not a `C0`, and `i0` is, so they differ. Pellet misses it with the
+    // rule, though it finds it from `C0(i0)` and `not C0(i1)` asserted (docs/deviations.md).
+    let text = std::fs::read_to_string(
+        dir("swrl-repros").join("pellet-body-constant-class-atom-consistent.ofn"),
+    )
+    .unwrap();
+    let o = parse(&text);
+    let ns = "http://example.org/rs#";
+    let mut r = GoldStandardAdapter::default();
+    assert_eq!(r.is_consistent(&o), Ok(true));
+    assert_eq!(
+        r.is_different_individual(&o, &format!("{ns}i0"), &format!("{ns}i1")),
+        Ok(true)
+    );
+}

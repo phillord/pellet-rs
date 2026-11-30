@@ -2,8 +2,10 @@
 """Random ontologies with DL-safe SWRL rules, for cross-checking the rules against Pellet (TASK-33).
 
 usage: random_swrl.py OUTDIR [COUNT] [SEED] [MODE]
-MODE is `plain` (default), `nominal` or `multihead` (rules with two head atoms). Writes OUTDIR/swrl-NNN.ofn (`nominal-NNN` with MODE
-nominal): classes C0..C4, simple roles r0, r1, a transitive role t, individuals i0..i3,
+MODE is `plain` (default), `nominal`, `multihead` (rules with two head atoms) or `abox` (no differentFrom in a body, for the
+individual and classification cross-checks `abox_crosscheck.sh` and `classify_crosscheck.sh`: Pellet matches such an atom against
+asserted differences only, so it misses what the rule entails, `swrl-repros/pellet-differentfrom-unasserted-consistent.ofn`; the
+consistency cross-check is not affected). Writes OUTDIR/swrl-NNN.ofn (`nominal-NNN`, `multihead-NNN`, `abox-NNN` for the others): classes C0..C4, simple roles r0, r1, a transitive role t, individuals i0..i3,
 a few TBox, role and ABox axioms (including defined classes, so that some class atoms are not
 primitive) and one to three rules. Rule atoms are named or complex class atoms, role atoms
 over r0, r1 and t (never inverted: Pellet drops those), differentFrom in bodies and sameAs,
@@ -55,7 +57,7 @@ def pair(vars_, constants=True):
     generator never repeats one; the repros are in `swrl-repros/`."""
     while True:
         a, b = iarg(vars_), iarg(vars_)
-        if a != b and (constants or "Variable" in a + b):
+        if a != b and (constants or ("Variable" in a and "Variable" in b)):
             return a, b
 
 
@@ -65,7 +67,7 @@ def body_atom(vars_):
         return f"ClassAtom({rng.choice(CLASSES)} {iarg(vars_)})"
     if r < 0.55:
         return f"ClassAtom({cls(1)} {iarg(vars_)})"
-    if r < 0.9:
+    if r < 0.9 or mode == "abox":
         return "ObjectPropertyAtom(%s %s %s)" % ((rng.choice(ROLES),) + pair(vars_))
     # Pellet ignores an individual argument of differentFrom in a body (any asserted difference
     # matches), so a body atom has variables only.

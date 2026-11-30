@@ -1,0 +1,7 @@
+Prefix(:=<http://example.org/rs#>)
+Ontology(<http://example.org/rs>
+Declaration(NamedIndividual(:i0))
+Declaration(NamedIndividual(:i1))
+ClassAssertion(:C0 :i0)
+DLSafeRule(Body(ClassAtom(:C0 :i1)) Head())
+)

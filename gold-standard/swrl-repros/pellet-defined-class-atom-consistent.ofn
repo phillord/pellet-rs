@@ -1,0 +1,7 @@
+Prefix(:=<http://example.org/rs#>)
+Ontology(<http://example.org/rs>
+Declaration(NamedIndividual(:i0))
+EquivalentClasses(:C1 :C2)
+ClassAssertion(ObjectUnionOf(:C0 :C1) :i0)
+DLSafeRule(Body(ClassAtom(:C2 Variable(:y)) ClassAtom(:C0 Variable(:x))) Head(ClassAtom(:C1 Variable(:x))))
+)

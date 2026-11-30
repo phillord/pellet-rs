@@ -1,0 +1,6 @@
+Prefix(:=<http://example.org/rs#>)
+Ontology(<http://example.org/rs>
+ObjectPropertyAssertion(:t :i0 :i1)
+ObjectPropertyAssertion(:t :i0 :i0)
+DLSafeRule(Body(ObjectPropertyAtom(:t Variable(:z) Variable(:y))) Head(SameIndividualAtom(Variable(:z) Variable(:y))))
+)
