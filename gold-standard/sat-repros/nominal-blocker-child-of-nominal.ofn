@@ -1,0 +1,19 @@
+Prefix(:=<http://example.org/t#>)
+# TASK-151: the 4-axiom core of nominal-hermit-rs-differs.ofn, with i0 asserted a C0. Inconsistent.
+# C0 is exactly the r0-successors of i0 and exactly what has an r1-successor in C3; r1 is inverse
+# functional, so a C3 element is i0 itself; so i0 is a C3 and needs two r0-successors, each a C0
+# whose r1-successor in C3 is i0 again, so each is i0. Pellet-rs used to block a node below the
+# first C3 element (a child of i0, with an edge from i0) by it, and the node never got its
+# edge from i0.
+Ontology(<http://example.org/t>
+Declaration(NamedIndividual(:i0))
+Declaration(ObjectProperty(:r0))
+Declaration(ObjectProperty(:r1))
+EquivalentClasses(:C0 ObjectSomeValuesFrom(ObjectInverseOf(:r0) ObjectOneOf(:i0)))
+EquivalentClasses(:C0 ObjectMinCardinality(1 :r1 :C3))
+InverseFunctionalObjectProperty(:r1)
+SubObjectPropertyOf(:r0 :r1)
+SubClassOf(:C3 :C0)
+SubClassOf(:C3 ObjectMinCardinality(2 :r0))
+ClassAssertion(:C0 :i0)
+)

@@ -298,13 +298,16 @@ impl<'a> Blocking<'a> {
 }
 
 /// Whether every edge from `blocker` to a root (a nominal or named individual) other than its
-/// parent is also at `x`, with the same role. A blocked node stands for a copy of its blocker,
+/// parent is also at `x`, with the same role. (When the blocker's parent is a root that is not
+/// the parent of `x`, the edge to it counts too: `x` is a copy of the blocker, so it needs the
+/// same edge to that root, which its own parent does not give.) A blocked node stands for a copy of its blocker,
 /// edges to roots included; those edges count at the root (`max(n, r-)` there), so a node that
 /// has not yet made them must not be blocked by one that has.
 fn root_edges_covered(graph: &Graph, x: NodeId, blocker: NodeId) -> bool {
     let b = graph.node(blocker);
     let parent = b.parent();
     let x = graph.node(x);
+    let shared_parent = parent.filter(|_| x.parent() == parent);
     b.out_edges()
         .iter()
         .map(|&e| (graph.edge(e).to, graph.edge(e).role, true))
@@ -313,7 +316,7 @@ fn root_edges_covered(graph: &Graph, x: NodeId, blocker: NodeId) -> bool {
                 .iter()
                 .map(|&e| (graph.edge(e).from, graph.edge(e).role, false)),
         )
-        .filter(|&(other, _, _)| Some(other) != parent && graph.node(other).is_root())
+        .filter(|&(other, _, _)| Some(other) != shared_parent && graph.node(other).is_root())
         .all(|(other, role, out)| {
             let edges = if out { x.out_edges() } else { x.in_edges() };
             edges.iter().any(|&e| {
@@ -513,10 +516,12 @@ mod tests {
             }
             n
         };
-        // root -> a{1,2} (a sibling subtree) and root -> b -> c{1}: c is blocked by a, which is
-        // not its ancestor; d{1,2,3} under b has no blocker.
-        child(&mut g, &mut t, root, &[1, 2]);
-        let b = child(&mut g, &mut t, root, &[3]);
+        // root -> top -> a{1,2} (a sibling subtree) and top -> b -> c{1}: c is blocked by a, which
+        // is not its ancestor (top, not the root, is a's parent: the edge from a root has to be
+        // copied too); d{1,2,3} under b has no blocker.
+        let top = child(&mut g, &mut t, root, &[]);
+        child(&mut g, &mut t, top, &[1, 2]);
+        let b = child(&mut g, &mut t, top, &[3]);
         let c = child(&mut g, &mut t, b, &[1]);
         assert!(
             Blocking::SUBSET.is_blocked(&g, c),
@@ -529,7 +534,7 @@ mod tests {
         );
     }
 
-    /// root -> a{1,2} and root -> b{3} -> c{1}: `a` blocks `c` although it is not an ancestor.
+    /// root -> top -> a{1,2} and top -> b{3} -> c{1}: `a` blocks `c` although it is not an ancestor.
     fn sibling_blocker(t: &mut Terms) -> (Graph, [NodeId; 3]) {
         let mut g = Graph::new();
         let root = g.add_fresh_individual(t, None, DepSet::independent());
@@ -543,8 +548,9 @@ mod tests {
             }
             n
         };
-        let a = child(&mut g, root, &[1, 2]);
-        let b = child(&mut g, root, &[3]);
+        let top = child(&mut g, root, &[]);
+        let a = child(&mut g, top, &[1, 2]);
+        let b = child(&mut g, top, &[3]);
         let c = child(&mut g, b, &[1]);
         (g, [a, b, c])
     }

@@ -669,6 +669,15 @@ fn a_node_is_not_blocked_by_one_with_an_edge_to_a_nominal_it_lacks() {
     assert!(!consistent("blocked-node-misses-nominal-edge.ofn"));
 }
 
+/// TASK-151 (`nominal-hermit-rs-differs.ofn`: inconsistent by hand proof, HermiT says so, Pellet
+/// fails; pellet-rs said consistent). A blocker that is a child of a nominal has an edge from it
+/// that the blocked node, with another parent, has not made: it must not block.
+#[test]
+fn a_child_of_a_nominal_does_not_block_a_node_lacking_its_edge() {
+    assert!(!consistent("nominal-hermit-rs-differs.ofn"));
+    assert!(!consistent("nominal-blocker-child-of-nominal.ofn"));
+}
+
 /// TASK-228 (WebOnt-description-logic-910 with small counts n/m/k: d has n p-predecessors, each
 /// has m q-predecessors that have an r edge to d, and d has k r-predecessors; consistent exactly
 /// when n x m = k). The guess rule used to be off without a qualified number restriction, so a

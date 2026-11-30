@@ -1,4 +1,14 @@
 Prefix(:=<http://example.org/t#>)
+# TASK-151: INCONSISTENT (hermit-rs is right; pellet-rs used to say consistent, Pellet fails with null).
+# Hand proof. A r0-successor-less x is in C4 (the antecedent of the last-but-one GCI holds
+# vacuously) and C4 needs three r0-successors, so every element has one. For z in C3: z is in
+# the antecedent (r1 is inverse functional, so z is the only r1-predecessor of its r0-successors),
+# hence in C4, hence in C0; so z has an r1-successor z' in C3, and as z' is in C0 too, i0 r0 z'
+# and so i0 r1 z'; inverse functionality gives z = i0. So C3 is {i0} or empty. Empty: C0 is
+# empty, i0 has no r0-successor, contradiction. {i0}: i0 is in C4 and has three r0-successors u,
+# each in C0 (i0 r0 u) so u has an r1-successor in C3 = {i0}: u r1 i0 and i0 r1 i0 give u = i0.
+# Three distinct successors are needed. Cause: a node z'' below z' was blocked by z' before it
+# made its edge from i0 (z' has one from its parent i0 that the root_edges_covered check skipped).
 Ontology(<http://example.org/t283>
 Declaration(Class(:C0))
 Declaration(Class(:C1))
