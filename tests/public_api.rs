@@ -256,16 +256,11 @@ fn a_long_chain_classifies() {
 }
 
 /// Pellet's `RoleChainCache.createSuperRoleFor` reuses an existing super role as the stand-in for a
-/// chain prefix, which is unsound here: `a o b <= c` and `c2 <= c` make the cache believe
-/// `c2 o d <= e`, so `A <= D` is derived although the axioms do not entail it. Pellet 2.4 gives
-/// the same answer (checked with gold-standard/run.sh, TASK-100), so pellet-rs keeps it. If this test
-/// fails, pellet-rs has started to differ from Pellet; check against the gold standard before changing it.
-///
-/// The answer depends on whether the chain for `c` is processed before the one for `e`, that is
-/// on role ids, which follow the order axioms are loaded. The loader sorts axioms, so the order
-/// is fixed; the declaration of `c` makes it the first role interned (TASK-108).
+/// chain prefix, which is unsound: `a o b <= c` and `c2 <= c` make its cache believe `c2 o d <= e`,
+/// so Pellet derives `A <= D` although the axioms do not entail it (TASK-100). pellet-rs uses a
+/// stand-in per distinct prefix and does not derive it (TASK-257; the tableau and HermiT agree).
 #[test]
-fn role_chain_prefix_reuse_matches_pellet_unsound_answer() {
+fn role_chain_prefix_reuse_is_not_overgeneral() {
     let h = classify(&parse::<RcStr>(
         "Declaration(ObjectProperty(:c)) \
          SubObjectPropertyOf(ObjectPropertyChain(:a :b) :c) \
@@ -276,7 +271,7 @@ fn role_chain_prefix_reuse_matches_pellet_unsound_answer() {
          EquivalentClasses(:D ObjectSomeValuesFrom(:e :C))",
     ))
     .unwrap();
-    assert!(h.is_subclass_of(&iri("A"), &iri("D")));
+    assert!(!h.is_subclass_of(&iri("A"), &iri("D")));
 }
 
 #[test]

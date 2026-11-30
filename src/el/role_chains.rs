@@ -20,6 +20,9 @@ pub struct RoleChainCache {
     /// First id handed out to anonymous roles.
     first_anon: u32,
     anon_count: u32,
+    /// The anonymous role standing for each chain prefix `r1 o r2`, so chains with the same
+    /// prefix share it.
+    prefixes: HashMap<(RoleExpr, RoleExpr), RoleExpr>,
     inclusions: HashMap<(RoleExpr, RoleExpr), BTreeSet<RoleExpr>>,
 }
 
@@ -29,6 +32,7 @@ impl RoleChainCache {
         let mut cache = RoleChainCache {
             first_anon,
             anon_count: 0,
+            prefixes: HashMap::default(),
             inclusions: HashMap::default(),
         };
         for id in 0..first_anon {
@@ -77,20 +81,21 @@ impl RoleChainCache {
         self.add(roles, acc, last, sup);
     }
 
-    /// A role standing for `r1 o r2`: one already entailed by it (the
-    /// smallest, to be deterministic), else a fresh anonymous role.
+    /// A role standing for exactly `r1 o r2`: an anonymous one, shared by every chain with this
+    /// prefix.
     ///
-    /// Reusing an entailed role is what Pellet does (`createSuperRoleFor`) and is not sound in
-    /// general: with `a o b <= c`, `a o b o d <= e` and `c2 <= c`, the cache records
-    /// `c2 o d <= e`, which the axioms do not entail. Pellet gives the same answer (TASK-100),
-    /// so the behaviour is kept; see `prefix_reuse_overgeneralises_like_pellet`.
+    /// Pellet (`createSuperRoleFor`) reuses any role already entailed by `r1 o r2` instead. That
+    /// is unsound: with `a o b <= c` and `a o b o d <= e` any `c` edge composed with `d` gives
+    /// `e`, although only an `a o b` path does (TASK-257).
     fn super_role_for(&mut self, r1: RoleExpr, r2: RoleExpr) -> RoleExpr {
-        if let Some(&r) = self.inclusions.get(&(r1, r2)).and_then(BTreeSet::first) {
+        if let Some(&r) = self.prefixes.get(&(r1, r2)) {
             return r;
         }
         let id = self.first_anon + self.anon_count;
         self.anon_count += 1;
-        RoleExpr::Named(RoleId(id))
+        let r = RoleExpr::Named(RoleId(id));
+        self.prefixes.insert((r1, r2), r);
+        r
     }
 
     /// Record `sub1 o sub2 <= sup` for all sub-roles of `r1` and `r2`.
@@ -189,8 +194,8 @@ mod tests {
     }
 
     #[test]
-    fn shared_prefix_reuses_the_super_role() {
-        // a o b <= c and a o b o d <= e: the second chain reuses c for a o b.
+    fn shared_prefix_shares_an_anonymous_role() {
+        // a o b <= c and a o b o d <= e: the second chain gets its own stand-in for a o b.
         let c = cache(
             5,
             vec![
@@ -198,16 +203,17 @@ mod tests {
                 chain(vec![n(0), n(1), n(3)], n(4)),
             ],
         );
-        // Only the inverse chains need a fresh role (d- o b- has no entry).
-        assert_eq!(c.anon_count(), 1);
-        assert_eq!(supers(&c, n(0), n(1)), [n(2)]);
-        assert_eq!(supers(&c, n(2), n(3)), [n(4)]);
+        // One for a o b, one for the inverse chain d- o b- o a-.
+        assert_eq!(c.anon_count(), 2);
+        let x = n(5);
+        assert_eq!(supers(&c, n(0), n(1)), [n(2), x]);
+        assert_eq!(supers(&c, x, n(3)), [n(4)]);
+        assert!(supers(&c, n(2), n(3)).is_empty());
     }
 
     #[test]
-    fn prefix_reuse_overgeneralises_like_pellet() {
-        // a o b <= c, a o b o d <= e, c2 <= c: the stand-in for a o b is c, whose sub-role c2
-        // then composes with d into e. Not entailed, but Pellet's cache does the same.
+    fn prefix_stand_in_does_not_overgeneralise() {
+        // a o b <= c, a o b o d <= e, c2 <= c: c2 o d <= e is not entailed (Pellet derives it).
         let c = cache(
             6,
             vec![
@@ -219,7 +225,24 @@ mod tests {
                 },
             ],
         );
-        assert_eq!(supers(&c, n(5), n(3)), [n(4)]);
+        assert!(supers(&c, n(5), n(3)).is_empty());
+        assert!(supers(&c, n(2), n(3)).is_empty());
+    }
+
+    #[test]
+    fn chains_with_different_tails_keep_their_own_prefix_roles() {
+        // a o b o d <= e and a o b o f <= g share the stand-in for a o b.
+        let c = cache(
+            7,
+            vec![
+                chain(vec![n(0), n(1), n(2)], n(3)),
+                chain(vec![n(0), n(1), n(4)], n(5)),
+            ],
+        );
+        let x = supers(&c, n(0), n(1))[0];
+        assert!(c.is_anon(x));
+        assert_eq!(supers(&c, x, n(2)), [n(3)]);
+        assert_eq!(supers(&c, x, n(4)), [n(5)]);
     }
 
     #[test]

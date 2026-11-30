@@ -11,7 +11,9 @@ and ranges that src/kb/chain_implied.rs gives to the ends of chains); the files 
 `pellet-rs classify` uses the tableau (files inv-NNN). With MODE `top` (TASK-113) owl:topObjectProperty
 is a fourth role, in restrictions, domains, ranges, sub-roles and chains (files top-NNN); Pellet's EL
 classifier is wrong on these (docs/deviations.md), so compare the EL classifier with the tableau
-(examples/tableau_classify.rs) instead. Compare with classify_crosscheck.sh (Pellet's
+(examples/tableau_classify.rs) instead. With MODE `chain3` (TASK-257) roles r0..r4, many chains of
+two to four roles that share a two-role prefix (r0 o r1 <= c, r0 o r1 o r2 <= s, r0 o r1 o r3 <= t) and more sub-roles, to
+exercise RoleChainCache's prefix stand-ins (files chain3-NNN; Pellet over-generalises on these). Compare with classify_crosscheck.sh (Pellet's
 classification against `pellet-rs classify`), or with examples/tableau_classify.rs.
 """
 import os
@@ -23,12 +25,15 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 100
 seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "el"
-assert mode in ("el", "inv", "top"), mode
+assert mode in ("el", "inv", "top", "chain3"), mode
 inv = mode == "inv"
 rng = random.Random(seed)
 os.makedirs(out, exist_ok=True)
 CLASSES = [":C%d" % i for i in range(5)]
 ROLES = [":r%d" % i for i in range(3)]
+if mode == "chain3":
+    ROLES += [":r3", ":r4"]
+    PREFIXES = [[rng.choice(ROLES), rng.choice(ROLES)] for _ in range(2)]
 if mode == "top":
     ROLES.append("<http://www.w3.org/2002/07/owl#topObjectProperty>")
 
@@ -49,6 +54,12 @@ def drole():
 
 def axiom():
     k = rng.random()
+    if mode == "chain3" and k < 0.45:
+        if rng.random() < 0.25:
+            return "SubObjectPropertyOf(%s %s)" % (rng.choice(ROLES), rng.choice(ROLES))
+        tail = [rng.choice(ROLES) for _ in range(rng.choice([0, 1, 1, 2]))]
+        return "SubObjectPropertyOf(ObjectPropertyChain(%s) %s)" % (
+            " ".join(rng.choice(PREFIXES) + tail), rng.choice(ROLES))
     if inv and k < 0.3:
         k = 0.55 + 0.14 * rng.random()  # a sub-role or a chain
     if k < 0.35:
@@ -74,6 +85,15 @@ for n in range(count):
     lines = ["Prefix(:=<http://example.org/t#>)", "Ontology(<http://example.org/t>"]
     lines += ["Declaration(Class(%s))" % c for c in CLASSES]
     lines += ["Declaration(ObjectProperty(%s))" % r for r in ROLES if r.startswith(":")]
+    if mode == "chain3" and rng.random() < 0.6:
+        # The shape that over-generalises: p o q <= c, p o q o t <= e, c2 <= c, and a path c2, t.
+        p, q, t, c, c2, e = (rng.choice(ROLES) for _ in range(6))
+        lines += ["SubObjectPropertyOf(ObjectPropertyChain(%s %s) %s)" % (p, q, c),
+                  "SubObjectPropertyOf(ObjectPropertyChain(%s %s %s) %s)" % (p, q, t, e),
+                  "SubObjectPropertyOf(%s %s)" % (c2, c),
+                  "SubClassOf(:C0 ObjectSomeValuesFrom(%s :C1))" % c2,
+                  "SubClassOf(:C1 ObjectSomeValuesFrom(%s :C2))" % t,
+                  "EquivalentClasses(:C3 ObjectSomeValuesFrom(%s :C2))" % e]
     lines += [axiom() for _ in range(rng.randint(3, max_axioms))]
     lines.append(")")
     with open(os.path.join(out, "%s-%03d.ofn" % (mode, n)), "w") as f:

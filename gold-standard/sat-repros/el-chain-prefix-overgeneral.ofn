@@ -1,0 +1,10 @@
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t>
+Declaration(ObjectProperty(:c))
+SubObjectPropertyOf(ObjectPropertyChain(:a :b) :c)
+SubObjectPropertyOf(ObjectPropertyChain(:a :b :d) :e)
+SubObjectPropertyOf(:c2 :c)
+SubClassOf(:A ObjectSomeValuesFrom(:c2 :B))
+SubClassOf(:B ObjectSomeValuesFrom(:d :C))
+EquivalentClasses(:D ObjectSomeValuesFrom(:e :C))
+)
