@@ -11,7 +11,7 @@ and ranges that src/kb/chain_implied.rs gives to the ends of chains); the files 
 `pellet-rs classify` uses the tableau (files inv-NNN). With MODE `top` (TASK-113) owl:topObjectProperty
 is a fourth role, in restrictions, domains, ranges, sub-roles and chains (files top-NNN); Pellet's EL
 classifier is wrong on these (docs/deviations.md), so compare the EL classifier with the tableau
-(examples/tableau_classify.rs) instead. With MODE `chain3` (TASK-257) roles r0..r4, many chains of
+(examples/tableau_classify.rs) instead: gold-standard/tableau_crosscheck.sh el top SEED COUNT does it. With MODE `chain3` (TASK-257) roles r0..r4, many chains of
 two to four roles that share a two-role prefix (r0 o r1 <= c, r0 o r1 o r2 <= s, r0 o r1 o r3 <= t) and more sub-roles, to
 exercise RoleChainCache's prefix stand-ins (files chain3-NNN; Pellet over-generalises on these). Compare with classify_crosscheck.sh (Pellet's
 classification against `pellet-rs classify`), or with examples/tableau_classify.rs.
