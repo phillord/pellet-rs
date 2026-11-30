@@ -19,7 +19,7 @@ use crate::kb::rbox::RoleBox;
 use crate::tableau::completion::rule::all_values;
 use crate::tableau::graph::{Graph, NodeId};
 use crate::tableau::label::Bucket;
-use crate::terms::{RoleExpr, Term, Terms};
+use crate::terms::{RoleExpr, RoleId, Term, TermId, Terms};
 use rustc_hash::FxHashSet as HashSet;
 
 /// Which condition lets a node block another (Pellet `BlockingFactory`).
@@ -238,7 +238,7 @@ impl<'a> Blocking<'a> {
             && (!matches!(self.kind, Kind::Double(_))
                 || (block4(graph, terms, roles, blocked, blocker)
                     && (block3(graph, terms, roles, blocked, blocker)
-                        || block5(graph, terms, blocked, blocker))))
+                        || block5(graph, terms, roles, blocked, blocker))))
     }
 
     /// Whether the neighbours of the blocked node have what the lazy domains give them for the
@@ -371,9 +371,40 @@ fn block2(
         })
 }
 
+/// The maximum restrictions of `blocker` that blocking has to respect: those in its label, and
+/// `max(1, s, Top)` for each functional role `s`, which is in no label (the max rule applies
+/// it from the role box) but restricts every node all the same. Without them a node could be
+/// blocked by one that has an `s`-successor, though the copy of that blocker would give the
+/// parent a second `s`-neighbour (TASK-252).
+fn blocker_maxes(
+    graph: &Graph,
+    terms: &Terms,
+    roles: &RoleBox,
+    blocker: NodeId,
+) -> Vec<(u32, RoleExpr, TermId)> {
+    let from_label = graph
+        .node(blocker)
+        .label()
+        .bucket(Bucket::Max)
+        .iter()
+        .map(|&mc| {
+            let Term::Max(n, s, c) = *terms.get(mc) else {
+                unreachable!("the max bucket holds maximum restrictions")
+            };
+            (n, s, c)
+        });
+    let functional = (0..roles.role_count() as u32)
+        .flat_map(|id| [RoleExpr::Named(RoleId(id)), RoleExpr::Inverse(RoleId(id))])
+        .filter(|&s| roles.is_functional(s))
+        .map(|s| (1, s, Terms::TOP));
+    from_label.chain(functional).collect()
+}
+
 /// Pellet `Block3`: each `max(n, s, C)` at the blocker that the blocked node, as an `s-`
 /// successor, would apply to its parent must be harmless there: the parent is not a `C`, or it
-/// is one and the blocker has fewer than `n` `s`-successors with `C` to make room for it.
+/// is one and the blocker has fewer than `n` `s`-successors with `C` to make room for it. The
+/// blocker's own parent does not count: a node with an edge back to its parent (the witness of
+/// an `some`) has that neighbour in the copy as the parent of the blocked node (TASK-252).
 fn block3(
     graph: &Graph,
     terms: &Terms,
@@ -382,15 +413,9 @@ fn block3(
     blocker: NodeId,
 ) -> bool {
     let parent = graph.node(blocked.parent);
-    graph
-        .node(blocker)
-        .label()
-        .bucket(Bucket::Max)
-        .iter()
-        .all(|&mc| {
-            let Term::Max(n, s, c) = *terms.get(mc) else {
-                unreachable!("the max bucket holds maximum restrictions")
-            };
+    blocker_maxes(graph, terms, roles, blocker)
+        .into_iter()
+        .all(|(n, s, c)| {
             !blocked.is_successor_over(s.inverse())
                 || terms
                     .find_complement(c)
@@ -398,7 +423,9 @@ fn block3(
                 || (parent.has_type(c)
                     && graph
                         .r_successors_or_self_with_type(roles, blocker, s, c)
-                        .len()
+                        .into_iter()
+                        .filter(|&y| Some(y) != graph.node(blocker).parent())
+                        .count()
                         < n as usize)
         })
 }
@@ -434,17 +461,17 @@ fn block4(
 
 /// Pellet `Block5`: each `max(_, t, C)` at the blocker leaves the parent alone: the blocked node
 /// is not a `t-` successor, or the parent is not a `C`.
-fn block5(graph: &Graph, terms: &Terms, blocked: &Blocked, blocker: NodeId) -> bool {
+fn block5(
+    graph: &Graph,
+    terms: &Terms,
+    roles: &RoleBox,
+    blocked: &Blocked,
+    blocker: NodeId,
+) -> bool {
     let parent = graph.node(blocked.parent);
-    graph
-        .node(blocker)
-        .label()
-        .bucket(Bucket::Max)
-        .iter()
-        .all(|&mc| {
-            let Term::Max(_, t, c) = *terms.get(mc) else {
-                unreachable!("the max bucket holds maximum restrictions")
-            };
+    blocker_maxes(graph, terms, roles, blocker)
+        .into_iter()
+        .all(|(_, t, c)| {
             !blocked.is_successor_over(t.inverse())
                 || terms
                     .find_complement(c)

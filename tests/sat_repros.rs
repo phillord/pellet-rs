@@ -92,6 +92,32 @@ fn choose_skips_neighbours_pruned_by_an_earlier_choice() {
     assert_eq!(unsat_classes("choose-on-pruned-neighbour.ofn"), ["Q"]);
 }
 
+/// TASK-252 (sroiq tracing seed 3). `r0` is functional and `r1` a symmetric sub-role of it, so a
+/// node with a `r1`-neighbour has no other `r0`-neighbour. Blocking looked only at the maximum
+/// restrictions in the blocker's label, not at functional roles, and blocked a node by one with
+/// an `r0`-successor: the copy of that blocker would have given the parent a second `r0`-neighbour.
+/// `A4` is unsatisfiable (so `A4 and not A2` is, HermiT agrees), but without the caches the
+/// subsumption test found a model for `A4 and not A2`.
+#[test]
+fn blocking_counts_a_functional_role_as_a_maximum_restriction() {
+    let mut kb = load_kb("subsumption-misses-unsat-uncached-sroiq.ofn");
+    kb.set_options(pellet::Options {
+        caching: false,
+        ..Default::default()
+    });
+    let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, name: &str| {
+        let id = kb
+            .classes()
+            .find(|(_, iri)| iri.to_string().ends_with(name))
+            .unwrap()
+            .0;
+        kb.terms.class(id)
+    };
+    let (a4, a2) = (class(&mut kb, "#A4"), class(&mut kb, "#A2"));
+    assert!(!kb.is_satisfiable(a4).unwrap());
+    assert!(kb.is_subclass_of(a4, a2).unwrap());
+}
+
 /// TASK-217, found by `gold-standard/cache_crosscheck.sh shi` (cached against uncached). `r0` and
 /// `r1` are inverse, `r1` is symmetric and transitive, so `C1 = all(r0, not(C1))` in a child sends
 /// `all(r0, not(C1))` up to its parent, which sends it on to the child again and clashes. The
