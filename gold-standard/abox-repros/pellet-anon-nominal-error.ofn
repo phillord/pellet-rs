@@ -1,0 +1,12 @@
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t17>
+Declaration(Class(:C0))
+Declaration(Class(:C2))
+Declaration(NamedIndividual(:i1))
+Declaration(ObjectProperty(:r0))
+Declaration(ObjectProperty(:r1))
+EquivalentClasses(:C2 ObjectOneOf(:i1))
+InverseFunctionalObjectProperty(:r0)
+SubClassOf(ObjectExactCardinality(0 ObjectInverseOf(:r1) ObjectSomeValuesFrom(:r0 :C2)) ObjectExactCardinality(3 :r1 ObjectIntersectionOf(:C2 :C0)))
+SymmetricObjectProperty(:r1)
+)

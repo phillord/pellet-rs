@@ -416,3 +416,57 @@ fn data_property_values_are_asserted_and_entailed() {
     let missing = Build::<RcStr>::new().data_property(iri("missing").to_string());
     assert_eq!(r.data_property_values(&iri("a"), &missing).unwrap(), None);
 }
+
+/// Anonymous individuals in the premise (TASK-133): never reported, but they take part. `dan` has
+/// the parents `alice` and an anonymous `_:p`, `hasParent` is functional, so `_:p` is `alice`, and
+/// `alice` has the anonymous short child `_:q`. Pellet gives the same (gold-standard/anon-repros).
+#[test]
+fn anonymous_individuals_in_the_premise() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/gold-standard/anon-repros/anon-premise.ofn"
+    ))
+    .unwrap();
+    let (ontology, _) = ofn::reader::read(
+        &mut text.as_bytes(),
+        ParserConfiguration::new(Build::<RcStr>::new()),
+    )
+    .unwrap();
+    let mut r = PelletReasoner::new(ontology);
+    assert_eq!(
+        r.types(&iri("alice"), true).unwrap(),
+        Some(names(&["Parent", "Tall"]))
+    );
+    assert_eq!(
+        r.instances(&class("Tall"), false).unwrap(),
+        names(&["alice"])
+    );
+    assert_eq!(
+        r.instances(&class("Person"), false).unwrap(),
+        names(&["dan"])
+    );
+    assert_eq!(
+        r.is_instance_of(&iri("dan"), &class("Animal")).unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        r.is_instance_of(&iri("alice"), &class("Animal")).unwrap(),
+        Some(false)
+    );
+}
+
+/// Pellet fails on this consistent ontology (an error about an anonymous nominal, TASK-133).
+#[test]
+fn nominal_cardinality_repro_is_consistent() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/gold-standard/abox-repros/pellet-anon-nominal-error.ofn"
+    ))
+    .unwrap();
+    let (ontology, _) = ofn::reader::read(
+        &mut text.as_bytes(),
+        ParserConfiguration::new(Build::<RcStr>::new()),
+    )
+    .unwrap();
+    assert!(PelletReasoner::new(ontology).is_consistent().unwrap());
+}

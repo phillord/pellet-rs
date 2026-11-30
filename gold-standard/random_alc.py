@@ -7,6 +7,8 @@ MODE is `degen` or `degend` (TASK-246: `shiqf` / `data` with degenerate fillers 
 Top or complements of those, data fillers spelled as Literal or its complement; files degen-NNN, degend-NNN), `alc` (default), `shi`, `card`, `shiq`, `func`, `shiqf`, `sroiq`, `top`, `shoiq` or `data`. With `top` (TASK-135)
 the `shi` mode also uses owl:topObjectProperty as a role in restrictions, domains, ranges and
 SubObjectPropertyOf (it is not simple, so never in a number restriction); files top-NNN.
+With `anon` (TASK-133) `shoiq` also puts anonymous individuals (_:a0.._:a2) in the class and
+property assertions; files anon-NNN.
 The other modes:  With `shi` (TASK-18) the roles
 also appear inverted (ObjectInverseOf) in restrictions, domains, ranges and SubObjectPropertyOf, and the
 role axioms TransitiveObjectProperty, SymmetricObjectProperty and InverseObjectProperties are
@@ -68,18 +70,18 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon"), mode
 merge = mode == "merge"
-nom = mode in ("shoiq", "merge")
-shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "forced", "merge", "gcii", "degen", "degend")
+nom = mode in ("shoiq", "merge", "anon")
+shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "anon", "forced", "merge", "gcii", "degen", "degend")
 forced = mode in ("forced", "merge")
 top = mode == "top"
 data = mode in ("data", "dataf", "datak", "degend")
 kinds = mode == "datak"
 floats = mode == "dataf"
 degen = mode in ("degen", "degend")
-card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci", "degen", "degend")
-func = mode in ("func", "shiqf", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci", "degen", "degend")
+card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci", "degen", "degend", "anon")
+func = mode in ("func", "shiqf", "shoiq", "anon", "data", "dataf", "datak", "forced", "merge", "gci", "degen", "degend")
 sroiq = mode in ("sroiq", "chaindr")
 chaindr = mode == "chaindr"
 nroles = 3 if sroiq or forced else 2
@@ -209,6 +211,13 @@ def number(depth):
 
 def individual():
     return ":i%d" % rng.randrange(3)
+
+
+def assertee():
+    """An individual of an assertion; in the `anon` mode (TASK-133) often an anonymous one."""
+    if mode == "anon" and rng.randrange(3) == 0:
+        return "_:a%d" % rng.randrange(3)
+    return individual()
 
 
 XSD = "http://www.w3.org/2001/XMLSchema#"
@@ -465,9 +474,9 @@ for n in range(count):
         for _ in range(rng.randrange(0, 5)):
             k = rng.randrange(7)
             if k < 3:
-                axioms.append("ClassAssertion(%s %s)" % (cls(1), individual()))
+                axioms.append("ClassAssertion(%s %s)" % (cls(1), assertee()))
             elif k < 5:
-                axioms.append("ObjectPropertyAssertion(:r%d %s %s)" % (rng.randrange(2), individual(), individual()))
+                axioms.append("ObjectPropertyAssertion(:r%d %s %s)" % (rng.randrange(2), assertee(), assertee()))
             elif k == 5:
                 a, b = rng.sample([":i0", ":i1", ":i2"], 2)
                 axioms.append("SameIndividual(%s %s)" % (a, b))
