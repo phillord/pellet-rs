@@ -5,9 +5,11 @@
 # DIFF for each ontology where the output differs (copied to WORKDIR/DIFF-MODE-SEED-NAME.ofn). A
 # file where either run fails or takes over 10 s is counted, not compared. The uncached run is the
 # reference, so a difference is a cache hazard; set PELLET_LAZY_DOMAINS_MIN=1 to reach the lazy
-# domains on small ontologies. Every run is capped (4 GB, no swap) and timed out. Needs a release
+# domains on small ontologies. The output includes every subsumption between two classes
+# (SAT_DUMP_SUBS=1, asked after the satisfiability tests, TASK-174). Every run is capped (4 GB, no swap) and timed out. Needs a release
 # build of the example.
 set -u
+export SAT_DUMP_SUBS=1
 HERE=$(cd "$(dirname "$0")" && pwd)
 BIN=$HERE/../target/release/examples/sat_dump
 MODE=$1 COUNT=$2 SEED=$3 MAXAX=$4

@@ -994,3 +994,28 @@ fn a_double_negation_is_a_told_subsumer() {
         "C4"
     ));
 }
+
+/// TASK-174 (`gold-standard/sat-repros/cache-subsumption-differs-shiq.ofn`). With inverse roles
+/// a cached model answered `A0 subClassOf A1` false after `is_satisfiable(A4)`, though the tableau
+/// says true (HermiT agrees; Pellet gives false). The cached answer must be the tableau's.
+#[test]
+fn cached_subsumption_agrees_with_the_tableau_under_inverse_roles() {
+    let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, n: &str| {
+        let iri = horned_owl::model::Build::<RcStr>::new().iri(format!("http://example.org/t#{n}"));
+        let id = kb.class(&iri);
+        kb.terms.class(id)
+    };
+    let mut cached = load_kb("cache-subsumption-differs-shiq.ofn");
+    let (a4, a0, a1) = (
+        class(&mut cached, "A4"),
+        class(&mut cached, "A0"),
+        class(&mut cached, "A1"),
+    );
+    cached.is_satisfiable(a4).unwrap();
+    let with_caches = cached.is_subclass_of(a0, a1).unwrap();
+    let mut plain = load_kb("cache-subsumption-differs-shiq.ofn");
+    let (a0, a1) = (class(&mut plain, "A0"), class(&mut plain, "A1"));
+    let tableau = plain.is_subclass_of(a0, a1).unwrap();
+    assert!(tableau);
+    assert_eq!(with_caches, tableau);
+}

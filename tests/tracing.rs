@@ -485,11 +485,9 @@ fn class_term(kb: &mut KnowledgeBase<RcStr>, name: &str) -> pellet::terms::TermI
     kb.terms.class(id)
 }
 
-/// `caches_agree`: whether to compare a KB with the caches on as well. Pellet's own caches answer
-/// differently from its tableau with inverse roles and the port copies them (repro
-/// `gold-standard/sat-repros/cache-subsumption-differs-shiq.ofn`, same answers from Pellet), so
-/// only the modes without inverse roles are compared.
-fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(), Failure> {
+/// A KB with the caches on is compared with the one without as well (TASK-174: with inverse roles
+/// too, which Pellet's caches get wrong, see `gold-standard/sat-repros/cache-subsumption-differs-shiq.ofn`).
+fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
     let ontology = parse(text);
     let (mut plain, mut traced) = (kb_without_caches(&ontology), kb(&ontology, true));
     let mut cached = kb(&ontology, false);
@@ -551,7 +549,7 @@ fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(
     if consistent != traced.is_consistent()? {
         return Err("consistency differs under tracing".into());
     }
-    if caches_agree && consistent != cached.is_consistent()? {
+    if consistent != cached.is_consistent()? {
         return Err("consistency differs with the caches on".into());
     }
     if !consistent {
@@ -565,7 +563,7 @@ fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(
         if sat != traced.is_satisfiable(tt[i])? {
             return Err(format!("{name}: satisfiability differs under tracing").into());
         }
-        if caches_agree && sat != cached.is_satisfiable(ct[i])? {
+        if sat != cached.is_satisfiable(ct[i])? {
             return Err(format!("{name}: satisfiability differs with the caches on").into());
         }
         if !sat {
@@ -588,7 +586,7 @@ fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(
             if sub != sub_traced {
                 return Err(format!("{name} below {other} differs under tracing").into());
             }
-            if caches_agree && sub != cached.is_subclass_of(ct[i], ct[j])? {
+            if sub != cached.is_subclass_of(ct[i], ct[j])? {
                 return Err(format!("{name} below {other} differs with the caches on").into());
             }
             if sub {
@@ -620,7 +618,7 @@ fn run(mode: Mode, seed: u64, count: u64, axioms: u64) -> Stats {
                 eprintln!("{text}");
             }
         }
-        if let Err(failure) = check_ontology(&text, mode == Mode::Alc, &mut stats) {
+        if let Err(failure) = check_ontology(&text, &mut stats) {
             let why = match failure {
                 Failure::Wrong(why) => why,
                 Failure::TimedOut => {
@@ -826,11 +824,10 @@ fn a_subsumption_of_an_unsatisfiable_class_holds_without_caches_and_when_tracing
     }
 }
 
-/// A trace is checked against the tableau without caches: with inverse roles the concept caches
-/// answer some subsumptions differently (see `cache-subsumption-differs-shiq.ofn`). This is
-/// another such case, found by the 15000-ontology run of TASK-195/198 (six of them, all of the
-/// same kind): the traced axioms do entail `A0 below A4`, the tableau and the tracing run say so,
-/// the cached KB of the sub-ontology says no (as Pellet's caches would).
+/// Found by the 15000-ontology run of TASK-195/198 (six of them, all of the same kind): the traced
+/// axioms do entail `A0 below A4`, the tableau and the tracing run say so, and before TASK-174 the
+/// cached KB of the sub-ontology said no (as Pellet's caches do: see `cache-subsumption-differs-shiq.ofn`).
+/// The sub-ontology is still checked without caches here, which is what the trace is sufficient for.
 #[test]
 fn a_trace_is_sufficient_for_the_tableau_where_the_caches_differ() {
     let path = format!(

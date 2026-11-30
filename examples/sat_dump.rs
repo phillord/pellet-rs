@@ -4,6 +4,8 @@
 //!   consistent TAB true|false|unsupported
 //!   unsat TAB class IRI            (sorted)
 //!   unsupported TAB class IRI      (the tableau declines this class)
+//!   sub TAB class IRI TAB class IRI (with SAT_DUMP_SUBS=1: each subsumption between two different
+//!                                    classes, asked after the satisfiability tests, TASK-174)
 //! An ontology the loader could not fully translate prints `skipped` instead, since the
 //! answers would not be about the whole ontology.
 //! Usage: [SAT_DUMP_NO_CACHE=1] cargo run --release --example sat_dump FILE.ofn...
@@ -44,12 +46,25 @@ fn main() {
                     .map(|(id, iri)| (id, iri.to_string()))
                     .collect();
                 let mut lines = Vec::new();
-                for (id, iri) in classes {
+                for (id, iri) in &classes {
+                    let (id, iri) = (*id, iri);
                     let term = kb.terms.class(id);
                     match kb.is_satisfiable(term) {
                         Ok(true) => {}
                         Ok(false) => lines.push(format!("unsat\t{iri}")),
                         Err(_) => lines.push(format!("unsupported\t{iri}")),
+                    }
+                }
+                if std::env::var_os("SAT_DUMP_SUBS").is_some() {
+                    for (a, a_iri) in &classes {
+                        for (b, b_iri) in classes.iter().filter(|(b, _)| b != a) {
+                            let (ta, tb) = (kb.terms.class(*a), kb.terms.class(*b));
+                            match kb.is_subclass_of(ta, tb) {
+                                Ok(true) => lines.push(format!("sub\t{a_iri}\t{b_iri}")),
+                                Ok(false) => {}
+                                Err(_) => lines.push(format!("unsupported\t{a_iri}\t{b_iri}")),
+                            }
+                        }
                     }
                 }
                 lines.sort();

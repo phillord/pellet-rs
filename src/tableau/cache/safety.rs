@@ -6,14 +6,12 @@
 //! its concept holds. With them a successor can send concepts up to its parent, so the cached
 //! model of the node is checked against the edge to the parent first.
 
-use std::collections::BTreeSet;
-
 use crate::expressivity::Expressivity;
 use crate::kb::rbox::RoleBox;
 use crate::tableau::cache::merge::first_roles;
 use crate::tableau::cache::{CachedNode, ConceptCache, Model};
 use crate::tableau::graph::{Graph, NodeId};
-use crate::terms::{RoleExpr, RoleId, Term, TermId, Terms};
+use crate::terms::{RoleExpr, Term, TermId, Terms};
 
 /// The safety check for a satisfiability test.
 #[derive(Clone, Debug)]
@@ -23,16 +21,7 @@ pub enum Safety {
     /// Nominals (never used: the caches are off then).
     Never,
     /// Inverse roles, no nominals: check each use.
-    Dynamic(Dynamic),
-}
-
-/// `CacheSafetyDynamic`: what it knows of the roles with an inverse.
-#[derive(Clone, Debug)]
-pub struct Dynamic {
-    anon_inverses: BTreeSet<RoleId>,
-    /// Roles that some role with an anonymous inverse and complex sub-roles can be built from
-    /// (the alphabet of its automaton). Empty without complex sub-roles.
-    chain_alphabet: BTreeSet<RoleExpr>,
+    Dynamic,
 }
 
 impl Safety {
@@ -41,10 +30,19 @@ impl Safety {
         if expressivity.has_nominal() {
             Safety::Never
         } else if expressivity.inverse || roles.chain_inverses().next().is_some() {
-            Safety::Dynamic(Dynamic::new(expressivity, roles))
+            Safety::Dynamic
         } else {
             Safety::Always
         }
+    }
+
+    /// Whether the concept a node was expanded with may be cached as satisfiable once the test
+    /// succeeds. Not with inverse roles: the node's subtree may have used the node's parent (an
+    /// inverse existential met by it, a universal sent down to it), so the concept alone, with no
+    /// parent, need not be satisfiable. Pellet records it and answers some subsumptions wrongly
+    /// (`gold-standard/sat-repros/cache-subsumption-differs-shiq.ofn`, TASK-174).
+    pub fn records_node_concepts(&self) -> bool {
+        !matches!(self, Safety::Dynamic)
     }
 
     /// Whether the cached answer for the concept `key` of node `x` of `graph` can be used for `x`
@@ -61,99 +59,49 @@ impl Safety {
         match self {
             Safety::Always => true,
             Safety::Never => false,
-            Safety::Dynamic(d) => d.is_safe(cache, terms, roles, graph, x, key),
+            Safety::Dynamic => is_safe_with_inverses(cache, terms, roles, graph, x, key),
         }
     }
 }
 
-impl Dynamic {
-    fn new(expressivity: &Expressivity, roles: &RoleBox) -> Dynamic {
-        // An inverse in a chain is no inverse of the expressivity, but it is one here.
-        let mut anon_inverses = expressivity.anon_inverses.clone();
-        anon_inverses.extend(roles.chain_inverses());
-        let mut chain_alphabet = BTreeSet::new();
-        if expressivity.complex_sub_roles {
-            for &p in &anon_inverses {
-                let p = RoleExpr::Named(p);
-                if roles.has_complex_sub_role(p) {
-                    alphabet(roles, p, &mut chain_alphabet);
+/// `CacheSafetyDynamic.isSafe`: the cached model of `key` is checked against the edge to the parent
+/// of `x`, whatever its role. Pellet skips the check unless the edge role or a super-role is
+/// the inverse of a role that is used with an inverse; but a sub-role of the edge role used
+/// with an inverse reaches the parent as well (`r0 <= r2 <= r1`, `r1` inverse functional: the
+/// child's `r0`-inverse neighbour and its parent are both `r1`-neighbours and must be one), so
+/// the check is made for every edge (`gold-standard/sat-repros/cache-subsumption-differs-shiq.ofn`,
+/// TASK-174). A concept without a model is no use here, as it says nothing of what the node
+/// sends up.
+fn is_safe_with_inverses(
+    cache: &ConceptCache,
+    terms: &Terms,
+    roles: &RoleBox,
+    graph: &Graph,
+    x: NodeId,
+    key: &[TermId],
+) -> bool {
+    let Some((role, parent)) = parent_edge(graph, roles, x) else {
+        return false;
+    };
+    if !parent_is_safe(terms, roles, graph, role, parent) {
+        return false;
+    }
+    let nodes = cached_nodes(cache, key);
+    if nodes.is_empty() {
+        return false;
+    }
+    for node in nodes {
+        match node {
+            CachedNode::Bottom => return true,
+            CachedNode::Model(m) => {
+                if !model_is_safe(terms, roles, graph, parent, role.inverse(), m) {
+                    return false;
                 }
             }
-        }
-        Dynamic {
-            anon_inverses,
-            chain_alphabet,
+            _ => return false,
         }
     }
-
-    fn is_safe(
-        &self,
-        cache: &ConceptCache,
-        terms: &Terms,
-        roles: &RoleBox,
-        graph: &Graph,
-        x: NodeId,
-        key: &[TermId],
-    ) -> bool {
-        let Some((role, parent)) = parent_edge(graph, roles, x) else {
-            return false;
-        };
-        if !parent_is_safe(terms, roles, graph, role, parent) {
-            return false;
-        }
-        let nodes = cached_nodes(cache, key);
-        if nodes.is_empty() {
-            return false;
-        }
-        if self.interacts_with_inverses(roles, role) {
-            for node in nodes {
-                match node {
-                    CachedNode::Bottom => return true,
-                    CachedNode::Model(m) => {
-                        if !model_is_safe(terms, roles, graph, parent, role.inverse(), m) {
-                            return false;
-                        }
-                    }
-                    _ => return false,
-                }
-            }
-        }
-        true
-    }
-
-    /// `interactsWithInverses`: `role` or a super-role of it is an anonymous inverse or has one,
-    /// or an anonymous inverse is built from chains that use `role`.
-    fn interacts_with_inverses(&self, roles: &RoleBox, role: RoleExpr) -> bool {
-        roles
-            .super_roles(role)
-            .iter()
-            .any(|&sup| self.has_anon_inverse(roles, sup))
-            || self.chain_alphabet.contains(&role)
-    }
-
-    fn has_anon_inverse(&self, roles: &RoleBox, role: RoleExpr) -> bool {
-        !roles.is_top(role)
-            && match role {
-                RoleExpr::Inverse(_) => true,
-                RoleExpr::Named(p) => self.anon_inverses.contains(&p),
-            }
-    }
-}
-
-/// The roles `role` stands for in a chain: its sub-roles, and, for each chain below it, the
-/// roles of the chain and what they stand for (the alphabet of `Role.getFSM`).
-fn alphabet(roles: &RoleBox, role: RoleExpr, found: &mut BTreeSet<RoleExpr>) {
-    if !found.insert(role) {
-        return;
-    }
-    for &sub in roles.sub_roles(role) {
-        alphabet(roles, sub, found);
-    }
-    for chain in roles.sub_role_chains(role) {
-        for &r in chain {
-            alphabet(roles, r, found);
-        }
-    }
+    true
 }
 
 /// The edge from the parent of `x` to it with the most specific role, and the parent

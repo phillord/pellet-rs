@@ -124,7 +124,7 @@ impl Completion<'_> {
         let lazy_edge = self.lazy_domain_is_over_edge_of(x);
         let caching = self.caching.as_mut()?;
         let Some(sat) = cached_sat_of_concept(caching.cache, env, key) else {
-            if record {
+            if record && caching.safety.records_node_concepts() {
                 caching.nodes.insert(x, key.into());
             }
             return None;
