@@ -170,7 +170,15 @@ fn model_is_safe(
     role: RoleExpr,
     node: &Model,
 ) -> bool {
-    if roles.is_functional(role) && has_r_neighbor_edge(roles, node, role) {
+    // The model's root may not have a neighbour that the parent would have to be too, over
+    // `role` or over a functional super-role of it (`r1 <= r2`, `r2` inverse functional: a model
+    // with an `r2` neighbour already has its one, which cannot also be the parent,
+    // `gold-standard/sat-repros/cache-functional-super-role.ofn`, TASK-253).
+    if roles
+        .functional_supers(role)
+        .iter()
+        .any(|&f| has_r_neighbor_edge(roles, node, f))
+    {
         return false;
     }
     node.types.keys().all(|c| match terms.get(c) {

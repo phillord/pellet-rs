@@ -46,25 +46,37 @@ fn main() {
                     .map(|(id, iri)| (id, iri.to_string()))
                     .collect();
                 let mut lines = Vec::new();
+                // SAT_DUMP_INTERLEAVED: a class's subsumptions straight after its own test, the
+                // order of tests/tracing.rs (the caches make the answers order-dependent, TASK-253).
+                let subs = std::env::var_os("SAT_DUMP_SUBS").is_some();
+                let interleaved = std::env::var_os("SAT_DUMP_INTERLEAVED").is_some();
+                let sub_lines = |kb: &mut pellet::kb::KnowledgeBase<RcStr>,
+                                 a: &_,
+                                 a_iri: &String,
+                                 lines: &mut Vec<String>| {
+                    for (b, b_iri) in classes.iter().filter(|(b, _)| b != a) {
+                        let (ta, tb) = (kb.terms.class(*a), kb.terms.class(*b));
+                        match kb.is_subclass_of(ta, tb) {
+                            Ok(true) => lines.push(format!("sub\t{a_iri}\t{b_iri}")),
+                            Ok(false) => {}
+                            Err(_) => lines.push(format!("unsupported\t{a_iri}\t{b_iri}")),
+                        }
+                    }
+                };
                 for (id, iri) in &classes {
-                    let (id, iri) = (*id, iri);
-                    let term = kb.terms.class(id);
+                    let term = kb.terms.class(*id);
                     match kb.is_satisfiable(term) {
                         Ok(true) => {}
                         Ok(false) => lines.push(format!("unsat\t{iri}")),
                         Err(_) => lines.push(format!("unsupported\t{iri}")),
                     }
+                    if subs && interleaved {
+                        sub_lines(&mut kb, id, iri, &mut lines);
+                    }
                 }
-                if std::env::var_os("SAT_DUMP_SUBS").is_some() {
+                if subs && !interleaved {
                     for (a, a_iri) in &classes {
-                        for (b, b_iri) in classes.iter().filter(|(b, _)| b != a) {
-                            let (ta, tb) = (kb.terms.class(*a), kb.terms.class(*b));
-                            match kb.is_subclass_of(ta, tb) {
-                                Ok(true) => lines.push(format!("sub\t{a_iri}\t{b_iri}")),
-                                Ok(false) => {}
-                                Err(_) => lines.push(format!("unsupported\t{a_iri}\t{b_iri}")),
-                            }
-                        }
+                        sub_lines(&mut kb, a, a_iri, &mut lines);
                     }
                 }
                 lines.sort();

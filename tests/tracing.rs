@@ -15,7 +15,7 @@
 //! must break the entailment; the totals of the sizes before and after are reported.
 //!
 //! A trace that is not `complete` (an untraced path took part) is counted but not checked.
-//! `TRACING_RANDOM=n` runs `n` ontologies per mode instead of the default (500; 15000 per mode passes, TASK-195/198; with `TRACING_LIST` the skipped ontologies (too slow, or declined by the tableau, with the reason) are printed, the two shoiq ones of TASK-195 were one requeue loop, fixed in TASK-210).
+//! `TRACING_RANDOM=n` runs `n` ontologies per mode instead of the default (500; 15000 per mode passes, TASK-195/198; at 60000 (TASK-253) sroiq, shoiq, data and rules pass, alc and shiq still differ with the caches on at ontologies alc 22384, 29456, 59605 and shiq 23923, reduced in `gold-standard/sat-repros/cache-subsumption-differs-*.ofn` (a subsumption the cached models answer false that the tableau says holds, no inverse roles needed); `TRACING_ONLY=i` runs only ontology index `i` of each mode (to reproduce a failure at a large count; `TRACING_RANDOM` must exceed `i`); with `TRACING_LIST` the skipped ontologies (too slow, or declined by the tableau, with the reason) are printed, the two shoiq ones of TASK-195 were one requeue loop, fixed in TASK-210).
 
 use std::collections::BTreeSet;
 
@@ -606,7 +606,13 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
 fn run(mode: Mode, seed: u64, count: u64, axioms: u64) -> Stats {
     let mut stats = Stats::default();
     let mut failures: Vec<String> = Vec::new();
+    let only = std::env::var("TRACING_ONLY")
+        .ok()
+        .and_then(|n| n.parse::<u64>().ok());
     for n in 0..count {
+        if only.is_some_and(|o| o != n) {
+            continue;
+        }
         let mut gen = Gen {
             rng: Rng(seed * 1_000_003 + n),
             mode,

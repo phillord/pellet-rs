@@ -1045,3 +1045,47 @@ fn cached_subsumption_agrees_with_the_tableau_under_inverse_roles() {
     assert!(tableau);
     assert_eq!(with_caches, tableau);
 }
+
+/// TASK-253 (tracing seed 3, ontology 58877): `r1 <= r2` with `r2` inverse functional. A cached
+/// model of `A1` has its one `r2`-inverse neighbour (an `A2`-free one); under the parent edge `r1`
+/// the parent is that neighbour, so the model cannot be used when the parent is an `A2`. The
+/// safety check looked only at neighbours over the edge's own role, so `A2 subClassOf A1` came out
+/// false with the caches on after `A1` and `A2` were tested.
+#[test]
+fn cache_checks_functional_super_roles_of_the_parent_edge() {
+    let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, n: &str| {
+        let iri = horned_owl::model::Build::<RcStr>::new().iri(format!("http://example.org/t#{n}"));
+        let id = kb.class(&iri);
+        kb.terms.class(id)
+    };
+    let mut cached = load_kb("cache-functional-super-role.ofn");
+    let (a1, a2) = (class(&mut cached, "A1"), class(&mut cached, "A2"));
+    assert!(cached.is_satisfiable(a1).unwrap());
+    assert!(cached.is_satisfiable(a2).unwrap());
+    assert!(cached.is_subclass_of(a2, a1).unwrap());
+}
+
+/// TASK-253 (tracing seed 2, ontology 55701): a node with two parents, one of them pruned by a
+/// merge, keeps its edge from the live one. The existential rule, over a role with at most one
+/// neighbour, took that edge's far end as the neighbour and added a type to the pruned node (a
+/// panic). Needs the default lazy domains and no caches.
+#[test]
+fn existential_over_a_functional_role_skips_a_pruned_neighbour() {
+    let mut kb = load_kb_lazy_from(
+        "some-over-pruned-neighbour.ofn",
+        pellet::kb::KnowledgeBase::<RcStr>::LAZY_DOMAINS_MIN,
+    );
+    kb.set_options(pellet::Options {
+        caching: false,
+        ..Default::default()
+    });
+    let classes: Vec<_> = kb.classes().map(|(id, _)| id).collect();
+    for &a in &classes {
+        let ta = kb.terms.class(a);
+        kb.is_satisfiable(ta).unwrap();
+        for &b in classes.iter().filter(|&&b| b != a) {
+            let tb = kb.terms.class(b);
+            kb.is_subclass_of(ta, tb).unwrap();
+        }
+    }
+}

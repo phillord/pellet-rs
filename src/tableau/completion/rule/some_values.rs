@@ -9,7 +9,7 @@
 
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
-use crate::tableau::graph::NodeId;
+use crate::tableau::graph::{EdgeId, NodeId};
 use crate::tableau::label::Bucket;
 use crate::terms::{RoleExpr, Term, TermId};
 
@@ -62,7 +62,7 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
     if let Some(max_ds) = c.graph().node(x).at_most_one(c.terms(), c.roles(), role) {
         ds = ds.union(&max_ds);
         // At most one neighbour: whatever there is must be the one.
-        if let Some(e) = c.graph().r_neighbor_edges(c.roles(), x, role).last() {
+        if let Some(e) = live_neighbor_edges(c, x, role).last() {
             let edge = c.graph().edge(e);
             let why = c.graph().neighbor_edge_why(c.roles(), x, e, role);
             let (y, ds) = (
@@ -93,6 +93,24 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
     }
 }
 
+/// The edges to the `role`-neighbours of `x` that are not pruned. A pruned node stays in the
+/// graph and an edge from a live node can still lead to it (a node with two parents, one of them
+/// pruned); it is out of the model and cannot be given a type (TASK-253).
+fn live_neighbor_edges<'a>(
+    c: &'a Completion<'_>,
+    x: NodeId,
+    role: RoleExpr,
+) -> impl Iterator<Item = EdgeId> + 'a {
+    let graph = c.graph();
+    graph
+        .r_neighbor_edges(c.roles(), x, role)
+        .filter(move |&e| {
+            !graph
+                .node(graph.edge(e).neighbor(x).expect("incident edge"))
+                .is_pruned()
+        })
+}
+
 /// A functional `role` with no `role`-neighbour yet but a neighbour over a functional super-role
 /// `f`: that neighbour is the one, so it is reused (several, over different super-roles, are
 /// merged). Returns it and the dependency set of the edge that led to it (inline in Pellet's
@@ -106,7 +124,7 @@ fn reuse_over_functional_supers(
 ) -> Option<(NodeId, DepSet)> {
     let mut first: Option<(NodeId, DepSet)> = None;
     for &f in c.roles().functional_supers(role) {
-        let Some(e) = c.graph().r_neighbor_edges(c.roles(), x, f).next() else {
+        let Some(e) = live_neighbor_edges(c, x, f).next() else {
             continue;
         };
         let edge = c.graph().edge(e);
