@@ -1,7 +1,7 @@
 //! Roundtrip check (TASK-77): every corpus ontology is read, written back in each of OWL functional
 //! syntax, OWL/XML and RDF/XML, and read again; the axioms must be the same. Then `pellet-rs classify` of
-//! the original and of the OWL/XML copy must print the same class hierarchy, so a writer or parser
-//! change cannot silently change reasoning results.
+//! the original and of the written copies must print the same class hierarchy, so a writer or parser
+//! change cannot silently change reasoning results (TASK-250).
 //!
 //! Opt-in: `ROUNDTRIP_FULL=1 cargo test --release --test roundtrip -- --nocapture`. Each document is read
 //! on its own (no imports: both sides of the comparison see the same document). Environment:
@@ -9,6 +9,12 @@
 //! - `ROUNDTRIP_MAX_MB`: skip documents over this size (default 100).
 //! - `ROUNDTRIP_CLASSIFY_SECS`: per-classification limit for the before/after comparison (default 30);
 //!   a document either side cannot classify in time is not compared.
+//! - `ROUNDTRIP_CLASSIFY`: which written copies are classified and compared with the original: a comma
+//!   list of `ofn,owx,rdf`, `all`, or `none` (default `owx`; classifying all three costs about three times
+//!   as much).
+//! - `ROUNDTRIP_CLASSIFY_BUDGET_SECS`: total time for all classification in the run (default 0 = no limit).
+//!   Each classification gets at most the time left; once spent, remaining documents are `not compared
+//!   (budget)`. Documents are taken in manifest order, so a spent budget leaves the last ones unchecked.
 //! - `ROUNDTRIP_REPORT_DIR`: where `roundtrip.tsv` and `roundtrip-summary.txt` are written (default
 //!   `target/roundtrip`).
 //!
@@ -174,10 +180,57 @@ fn classify(file: &Path, secs: u64) -> Option<(i32, Vec<String>)> {
     }
 }
 
-/// Classification before and after, or a note why it was not compared.
-fn classification_step(original: &Path, copy: &Path, secs: u64) -> Result<Option<String>, String> {
-    let (a, b) = (classify(original, secs), classify(copy, secs));
-    match (a, b) {
+/// Total classification time allowed for the run (`ROUNDTRIP_CLASSIFY_BUDGET_SECS`, 0 = unlimited).
+struct Budget {
+    total: Option<Duration>,
+    used: Duration,
+}
+
+impl Budget {
+    fn new(secs: u64) -> Self {
+        Budget {
+            total: (secs > 0).then(|| Duration::from_secs(secs)),
+            used: Duration::ZERO,
+        }
+    }
+
+    /// The per-classification limit in seconds (`cap` or what is left), or `None` when nothing is left.
+    fn limit(&self, cap: u64) -> Option<u64> {
+        match self.total {
+            None => Some(cap),
+            Some(t) => {
+                let left = t.saturating_sub(self.used).as_secs();
+                (left > 0).then_some(cap.min(left))
+            }
+        }
+    }
+
+    /// `classify`, charged to the budget; `None` if the budget is spent or the run timed out.
+    fn classify(&mut self, file: &Path, cap: u64) -> Classified {
+        let secs = self.limit(cap).ok_or("budget")?;
+        let t = Instant::now();
+        let r = classify(file, secs);
+        self.used += t.elapsed();
+        Ok(r)
+    }
+}
+
+/// Which written copies to classify (`ROUNDTRIP_CLASSIFY`).
+fn classify_syntaxes(spec: &str) -> Vec<Syntax> {
+    let spec = spec.trim();
+    FORMATS
+        .into_iter()
+        .filter(|f| spec == "all" || spec.split(',').any(|w| w.trim() == name(*f)))
+        .collect()
+}
+
+/// Compare the classification of the original with that of one written copy: `Ok(None)` if the same,
+/// `Ok(Some(why))` if different, `Err(why)` if not compared.
+fn compare_classification(
+    original: &Option<(i32, Vec<String>)>,
+    copy: &Option<(i32, Vec<String>)>,
+) -> Result<Option<String>, String> {
+    match (original, copy) {
         (Some((ca, la)), Some((cb, lb))) => {
             if ca != cb {
                 Ok(Some(format!("classify exit code {ca} before, {cb} after")))
@@ -223,14 +276,83 @@ impl Row {
     }
 }
 
-fn check_entry(
-    id: &str,
-    file: &Path,
-    format: &str,
-    tmp: &Path,
+/// Classification settings for a run: which copies, the per-run limit and the shared budget.
+struct Classifier {
+    tmp: PathBuf,
     secs: u64,
-    row: &mut Row,
-) -> String {
+    syntaxes: Vec<Syntax>,
+    budget: Budget,
+}
+
+type Classified = Result<Option<(i32, Vec<String>)>, &'static str>;
+
+impl Classifier {
+    /// Classify the written copy and compare it with the original's classification (`original` is
+    /// filled on first use and shared by the syntaxes).
+    fn compare_copy(
+        &mut self,
+        id: &str,
+        file: &Path,
+        syntax: Syntax,
+        bytes: &[u8],
+        original: &mut Option<Classified>,
+    ) -> Result<Option<String>, String> {
+        let a = original.get_or_insert_with(|| self.budget.classify(file, self.secs));
+        let a = a.clone().map_err(str::to_string)?;
+        let copy = self
+            .tmp
+            .join(format!("{}.{}", id.replace('/', "_"), name(syntax)));
+        std::fs::write(&copy, bytes).unwrap();
+        let b = self.budget.classify(&copy, self.secs);
+        std::fs::remove_file(&copy).ok();
+        compare_classification(&a, &b.map_err(str::to_string)?)
+    }
+
+    /// One column per written syntax (`-` if not classified); differences go to `notes`, and the worst
+    /// outcome becomes `differ`.
+    fn columns(
+        &mut self,
+        id: &str,
+        file: &Path,
+        copies: &[(Syntax, Option<Vec<u8>>)],
+        notes: &mut Vec<String>,
+        worst: &mut &'static str,
+    ) -> Vec<String> {
+        let mut original = None; // the original's classification, made on first need
+        let mut cols = Vec::new();
+        for (syntax, bytes) in copies {
+            if !self.syntaxes.contains(syntax) {
+                cols.push("-".to_string());
+                continue;
+            }
+            let Some(bytes) = bytes else {
+                cols.push("not compared".into());
+                continue;
+            };
+            let outcome = self.compare_copy(id, file, *syntax, bytes, &mut original);
+            cols.push(match outcome {
+                Ok(None) => "same".to_string(),
+                Ok(Some(d)) => {
+                    notes.push(format!("{}: {d}", name(*syntax)));
+                    *worst = "differ";
+                    "differ".into()
+                }
+                Err(why) => {
+                    notes.push(format!("{}: {why}", name(*syntax)));
+                    if why == "budget" {
+                        "budget"
+                    } else {
+                        "not compared"
+                    }
+                    .into()
+                }
+            });
+        }
+        cols
+    }
+}
+
+fn check_entry(id: &str, file: &Path, format: &str, cls: &mut Classifier, row: &mut Row) -> String {
     let syntax = match format {
         "ofn" => Syntax::Ofn,
         "owl_xml" => Syntax::Owx,
@@ -252,7 +374,7 @@ fn check_entry(
             return "skipped".into();
         }
     };
-    let (mut worst, mut notes, mut owx_bytes) = ("same", Vec::new(), None);
+    let (mut worst, mut notes, mut copies) = ("same", Vec::new(), Vec::new());
     for f in FORMATS {
         let (step, bytes) = roundtrip(&read, f);
         let (col, outcome) = match &step {
@@ -270,47 +392,28 @@ fn check_entry(
         if outcome == "failed" || (outcome == "differ" && worst == "same") {
             worst = outcome;
         }
-        if f == Syntax::Owx {
-            owx_bytes = bytes;
-        }
+        copies.push((f, bytes));
     }
-    let class_col = match owx_bytes {
-        Some(bytes) => {
-            let copy = tmp.join(format!("{}.owx", id.replace('/', "_")));
-            std::fs::write(&copy, bytes).unwrap();
-            let step = classification_step(file, &copy, secs);
-            std::fs::remove_file(&copy).ok();
-            match step {
-                Ok(None) => "same".to_string(),
-                Ok(Some(d)) => {
-                    notes.push(d);
-                    worst = "differ";
-                    "differ".into()
-                }
-                Err(why) => {
-                    notes.push(why);
-                    "not compared".into()
-                }
-            }
-        }
-        None => "not compared".into(),
-    };
-    row.cols.push(class_col);
+    let class_cols = cls.columns(id, file, &copies, &mut notes, &mut worst);
+    row.cols.extend(class_cols);
     row.note = notes.join(" | ").chars().take(400).collect();
     worst.into()
 }
 
-fn summarise(rows: &[Row], wall: f64) -> String {
+fn summarise(rows: &[Row], wall: f64, classify: f64) -> String {
     let n = |k: &str| rows.iter().filter(|r| r.outcome == k).count();
     let col = |i: usize, k: &str| {
         rows.iter()
             .filter(|r| r.cols.get(i).is_some_and(|c| c == k))
             .count()
     };
+    // The classification columns are 3..6.
+    let cls = |k: &str| (3..6).map(|i| col(i, k)).sum::<usize>();
     format!(
         "roundtrip: {} documents: same {} | known {} | DIFFER {} | FAILED {} | skipped {} | unexpected-same {}\n\
-         per syntax differing: ofn {}, owx {}, rdf {}; classification differing {}, compared {}\n\
-         total wall-clock {wall:.0}s\n",
+         per syntax differing: ofn {}, owx {}, rdf {}\n\
+         classification: compared {}, differing {}, not compared {}, over budget {}\n\
+         total wall-clock {wall:.0}s, classification {classify:.0}s\n",
         rows.len(),
         n("same"),
         n("known"),
@@ -321,8 +424,10 @@ fn summarise(rows: &[Row], wall: f64) -> String {
         col(0, "differ") + col(0, "failed"),
         col(1, "differ") + col(1, "failed"),
         col(2, "differ") + col(2, "failed"),
-        col(3, "differ"),
-        col(3, "same") + col(3, "differ"),
+        cls("same") + cls("differ"),
+        cls("differ"),
+        cls("not compared"),
+        cls("budget"),
     )
 }
 
@@ -333,12 +438,18 @@ fn roundtrip_over_corpus() {
         return;
     }
     let max_bytes = env_u64("ROUNDTRIP_MAX_MB", 100) << 20;
-    let secs = env_u64("ROUNDTRIP_CLASSIFY_SECS", 30);
+    let spec = std::env::var("ROUNDTRIP_CLASSIFY").unwrap_or_else(|_| "owx".into());
     let known = known_failures(&corpus_dir().join("roundtrip_known.txt"));
     let dir = PathBuf::from(
         std::env::var("ROUNDTRIP_REPORT_DIR").unwrap_or_else(|_| "target/roundtrip".into()),
     );
     std::fs::create_dir_all(&dir).unwrap();
+    let mut cls = Classifier {
+        tmp: dir.clone(),
+        secs: env_u64("ROUNDTRIP_CLASSIFY_SECS", 30),
+        syntaxes: classify_syntaxes(&spec),
+        budget: Budget::new(env_u64("ROUNDTRIP_CLASSIFY_BUDGET_SECS", 0)),
+    };
     let started = Instant::now();
     let mut rows: Vec<Row> = Vec::new();
     for e in manifest["entries"].as_array().unwrap() {
@@ -362,7 +473,7 @@ fn roundtrip_over_corpus() {
             row.note = format!("over size cap ({} MB)", max_bytes >> 20);
             "skipped".to_string()
         } else {
-            check_entry(id, &file, format_of(path), &dir, secs, &mut row)
+            check_entry(id, &file, format_of(path), &mut cls, &mut row)
         };
         row.wall = t.elapsed().as_secs_f64();
         row.outcome = match (outcome.as_str(), known.contains_key(id)) {
@@ -373,13 +484,17 @@ fn roundtrip_over_corpus() {
         eprintln!("{}", row.tsv());
         rows.push(row);
     }
-    let summary = summarise(&rows, started.elapsed().as_secs_f64());
+    let summary = summarise(
+        &rows,
+        started.elapsed().as_secs_f64(),
+        cls.budget.used.as_secs_f64(),
+    );
     eprintln!("{summary}");
     let body: Vec<String> = rows.iter().map(Row::tsv).collect();
     std::fs::write(
         dir.join("roundtrip.tsv"),
         format!(
-            "id\toutcome\tbytes\twall_s\tofn\towx\trdf\tclassification\tnote\n{}\n",
+            "id\toutcome\tbytes\twall_s\tofn\towx\trdf\tcls_ofn\tcls_owx\tcls_rdf\tnote\n{}\n",
             body.join("\n")
         ),
     )
@@ -396,4 +511,25 @@ fn roundtrip_over_corpus() {
         bad.len(),
         bad.join("\n")
     );
+}
+
+#[test]
+fn classify_selection_and_budget() {
+    assert_eq!(classify_syntaxes("owx"), vec![Syntax::Owx]);
+    assert_eq!(
+        classify_syntaxes("ofn, rdf"),
+        vec![Syntax::Ofn, Syntax::Rdf]
+    );
+    assert_eq!(classify_syntaxes("all"), FORMATS.to_vec());
+    assert!(classify_syntaxes("none").is_empty());
+    let mut b = Budget::new(0);
+    assert_eq!(b.limit(30), Some(30));
+    b = Budget::new(10);
+    assert_eq!(b.limit(30), Some(10));
+    b.used = Duration::from_secs(4);
+    assert_eq!(b.limit(30), Some(6));
+    assert_eq!(b.limit(3), Some(3));
+    b.used = Duration::from_secs(10);
+    assert_eq!(b.limit(30), None);
+    assert_eq!(b.classify(Path::new("/nonexistent"), 30), Err("budget"));
 }

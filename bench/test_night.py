@@ -25,13 +25,15 @@ class NightTests(unittest.TestCase):
              "conformance [w3c EL (pellet-rs)]: 83 cases: 66 pass, 0 fail, 0 known fail, 0 unexpected pass, 17 skip",
              "conformance [pellet-rs]: 231 cases: 172 pass, 0 fail, 5 known fail, 0 unexpected pass, 54 skip",
              "agree 126 | known disagreement 5 | DISAGREE 0 | timeout 0 | declined 2 | skipped 8 | FAILED 0",
-             "roundtrip: 226 documents: same 170 | known 14 | DIFFER 0 | FAILED 0 | skipped 42 | unexpected-same 0"]
+             "roundtrip: 226 documents: same 170 | known 14 | DIFFER 0 | FAILED 0 | skipped 42 | unexpected-same 0",
+             "classification: compared 176, differing 1, not compared 2, over budget 5"]
 
     def test_parse_metrics(self):
         m = night.parse_metrics("s", self.LINES)
         self.assertEqual(m["s: w3c EL (pellet-rs)"], dict(**{"pass": 66, "fail": 0, "known": 0, "unexpected": 0, "skip": 17}))
         self.assertEqual(m["s: pellet-rs"]["known"], 5)
         self.assertEqual(m["s: "]["same"], 170)  # unlabelled: one such line per stage in practice
+        self.assertEqual(m["s: "]["cls_budget"], 5)
         self.assertEqual(night.parse_metrics("bioportal", self.LINES[3:4])["bioportal: "],
                          {"agree": 126, "known": 5, "disagree": 0, "timeout": 0})
 
@@ -101,8 +103,12 @@ class NightTests(unittest.TestCase):
         a.budgets, a.rundir, a.roundtrip_cmd, a.roundtrip_timeout = {}, "/x", "", 60
         a.w3c_timeout = a.bioportal_timeout = a.w3c_extra_timeout = 10
         a.conformance_timeout, a.w3c_extra, a.with_big = 60, False, False
+        a.roundtrip_classify, a.roundtrip_classify_budget = "ofn,owx", 99
         names = [n for n, _, _ in night.overnight_stages(a, {}, set())]
         self.assertEqual(names, ["conformance", "w3c", "roundtrip", "bioportal"])
+        rt = [j for n, _, js in night.overnight_stages(a, {}, set()) if n == "roundtrip" for j in js][0]
+        self.assertEqual(rt.env["ROUNDTRIP_CLASSIFY"], "ofn,owx")
+        self.assertEqual(rt.env["ROUNDTRIP_CLASSIFY_BUDGET_SECS"], "99")
         a.w3c_extra = True
         stages = night.overnight_stages(a, {}, set())
         self.assertEqual(stages[-1][0], "w3c-extra")

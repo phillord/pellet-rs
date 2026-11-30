@@ -10,7 +10,7 @@ Profiles (what to run; the machinery is shared):
              each tool in --tools, via bench/run_bench.py's command lines.
   overnight  TASK-77/202: conformance (tests/conformance.rs: EL corpus, wg, whelk), stage 1 (W3C test),
              roundtrip (tests/roundtrip.rs: write and re-read every corpus ontology in ofn/owx/rdf, compare
-             axioms and classification), stage 2 (BioPortal test); optionally --w3c-extra (null-status and
+             axioms; classify the original and the written copies and compare, within a classification budget), stage 2 (BioPortal test); optionally --w3c-extra (null-status and
              EXTRACREDIT W3C cases, not a gate) and --with-big (the nightly profile's large ontologies).
              Result counts are compared with BASELINES and with the previous run, and regressions flagged.
 
@@ -208,6 +208,8 @@ def overnight_stages(args, entries, with_imports):
     secs = lambda stage, default: int(wb(stage, default) * 60)  # the stage budget is the job limit
     rt = cargo_job("roundtrip", "roundtrip",
                    {"ROUNDTRIP_FULL": "1", "ROUNDTRIP_CLASSIFY_SECS": str(args.roundtrip_timeout),
+                    "ROUNDTRIP_CLASSIFY": args.roundtrip_classify,
+                    "ROUNDTRIP_CLASSIFY_BUDGET_SECS": str(args.roundtrip_classify_budget),
                     "ROUNDTRIP_REPORT_DIR": os.path.join(args.rundir, "roundtrip")}, 8, secs("roundtrip", 15))
     rt_cmd = args.roundtrip_cmd or os.environ.get("NIGHTLY_ROUNDTRIP_CMD", "")
     if rt_cmd:  # an override replaces tests/roundtrip.rs
@@ -376,7 +378,7 @@ def append_history(path, rows):
 
 
 SUMMARY_MARKERS = ("test result", "conformance [", "bioportal stage 2", "agree ", "consistency checked",
-                   "total wall-clock", "roundtrip: ", "per syntax differing", "regressions", "roundtrip problems",
+                   "total wall-clock", "roundtrip: ", "per syntax differing", "classification: compared", "regressions", "roundtrip problems",
                    "Fail\t", "UnexpectedPass\t", "DISAGREE", "FAILED")
 
 
@@ -409,6 +411,9 @@ METRIC_LINES = [
      [("agree", "good"), ("known", "info"), ("disagree", "bad"), ("timeout", "bad")]),
     (re.compile(r"roundtrip: \d+ documents: same (?P<label>)(\d+) \| known (\d+) \| DIFFER (\d+) \| FAILED (\d+)"),
      [("same", "good"), ("known", "info"), ("differ", "bad"), ("failed", "bad")]),
+    # Info only: a classification difference in an unlisted document already makes its row (and the stage) DIFFER.
+    (re.compile(r"classification: compared (?P<label>)(\d+), differing (\d+), not compared (\d+), over budget (\d+)"),
+     [("cls_compared", "info"), ("cls_differ", "info"), ("cls_unchecked", "info"), ("cls_budget", "info")]),
 ]
 KINDS = {name: kind for _, fields in METRIC_LINES for name, kind in fields}
 # Expected counts (TASK-202, 2026-11-28); a key is "<stage>: <label>". Update them when a task changes them
@@ -430,7 +435,7 @@ def parse_metrics(stage, lines):
             if m:
                 skip = rx.groupindex["label"]
                 nums = [int(g) for i, g in enumerate(m.groups(), 1) if i != skip]
-                found[f"{stage}: {m.group('label')}"] = dict(zip((n for n, _ in fields), nums))
+                found.setdefault(f"{stage}: {m.group('label')}", {}).update(zip((n for n, _ in fields), nums))
     return found
 
 
@@ -651,6 +656,10 @@ def main():
     r.add_argument("--min-job-s", type=float, default=30, help="do not start a job with less time left")
     r.add_argument("--roundtrip-cmd", default="", help="replace the roundtrip stage's command (default: tests/roundtrip.rs)")
     r.add_argument("--roundtrip-timeout", type=int, default=60, help="per classification in the roundtrip stage, seconds")
+    r.add_argument("--roundtrip-classify", default="owx", help="roundtrip stage: written copies to classify and compare "
+                   "with the original: comma list of ofn,owx,rdf, `all` or `none` (TASK-250; `all` roughly doubles the classification time)")
+    r.add_argument("--roundtrip-classify-budget", type=int, default=240, help="roundtrip stage: total seconds of "
+                   "classification for the whole stage, 0 = unlimited; documents after it is spent are not compared")
     r.add_argument("--w3c-timeout", type=int, default=10, help="per W3C case, seconds")
     r.add_argument("--conformance-timeout", type=int, default=60, help="per conformance case, seconds")
     r.add_argument("--w3c-extra", action="store_true", help="overnight: also the W3C null-status/EXTRACREDIT cases (not a gate)")

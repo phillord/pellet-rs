@@ -26,7 +26,7 @@ anything bigger in the queue below.
     `nightly` profile and is not run by `overnight`.
     The default budgets add up to 320 of the 360 min deadline (`--deadline-min`). Everything is a flag:
     `--budget conformance=..,w3c=..,roundtrip=..,bioportal=..,w3c-extra=..,bench=..`,
-    `--w3c-timeout`, `--conformance-timeout`, `--roundtrip-timeout`, `--bioportal-timeout`,
+    `--w3c-timeout`, `--conformance-timeout`, `--roundtrip-timeout`, `--roundtrip-classify`, `--roundtrip-classify-budget`, `--bioportal-timeout`,
     `--w3c-extra-timeout` (per case, seconds), `--job-timeout`.
     The whole night, one command: `bench/nightly.sh --profile overnight --w3c-extra --with-big`.
     The Pellet gold standard (`corpus/data/gold-standard`, `conformance/data`) is read from the cache,
@@ -118,15 +118,53 @@ The task names roundtripping but no tool existed, and the corpus harness (horned
 separate crate. `tests/roundtrip.rs` is the smallest useful reading: for every manifest document
 (BioPortal `corpus/` and the W3C `wg/` cases; whelk fixtures excluded; over `ROUNDTRIP_MAX_MB`,
 default 100, skipped) it reads the file with horned-owl 5.0.0, writes it as OWL functional syntax,
-OWL/XML and RDF/XML, reads each copy back and compares the axiom sets; then runs `pellet-rs classify`
-on the original and on the OWL/XML copy (limit `ROUNDTRIP_CLASSIFY_SECS`, 30 by default, 60 in the
-night job) and compares the hierarchies, so a writer or parser change cannot change reasoning
-results. Imports are not followed (both sides see the same document). `corpus/roundtrip_known.txt`
-lists the understood differences (all horned-owl reader/writer behaviour: `xsd:string` literals come
-back simple, `_:` kept on anonymous individual names in OFN, RDF/XML writer losses); anything else
-fails, as does a listed document that now round-trips. It takes about two minutes, so the 15 minute
-budget is generous; the output is `roundtrip.tsv` and `roundtrip-summary.txt` in
+OWL/XML and RDF/XML, reads each copy back and compares the axiom sets; then runs `pellet-rs classify
+--format tsv` on the original and on written copies and compares the hierarchies, so a writer or parser
+change cannot change reasoning results. Imports are not followed (both sides see the same document).
+`corpus/roundtrip_known.txt` lists the understood differences (all horned-owl reader/writer behaviour:
+`xsd:string` literals come back simple, `_:` kept on anonymous individual names in OFN, RDF/XML writer
+losses); anything else fails, as does a listed document that now round-trips. The output is
+`roundtrip.tsv` (columns `ofn owx rdf cls_ofn cls_owx cls_rdf`) and `roundtrip-summary.txt` in
 `runs/<stamp>-overnight/roundtrip/`.
+
+### Classification in the roundtrip stage (TASK-250)
+
+Which copies are classified, and how long it may take, are flags of `night.py run` (environment
+variables of `tests/roundtrip.rs` in brackets):
+
+- `--roundtrip-classify owx|ofn,owx,rdf|all|none` (`ROUNDTRIP_CLASSIFY`, default `owx`): the written copies
+  whose classification is compared with the original's. A difference in an unlisted document is a finding
+  (`DIFFER`, stage fails); an RDF-only difference in a known document (lost axioms) shows in `cls_rdf` and
+  the note only.
+- `--roundtrip-timeout SECS` (`ROUNDTRIP_CLASSIFY_SECS`, 60): cap on each classification; a timeout on
+  both sides is "not compared".
+- `--roundtrip-classify-budget SECS` (`ROUNDTRIP_CLASSIFY_BUDGET_SECS`, default 240, 0 = unlimited): total
+  classification time of the stage. Each classification gets the lesser of the cap and what is left;
+  when it is spent the remaining documents (manifest order) are `budget` (not compared) and counted
+  in the summary line `classification: compared N, differing N, not compared N, over budget N`, which
+  the report carries (as information, not a regression).
+
+Measured cost (2026-11-30, 8 MB size cap, daytime, `ROUNDTRIP_MAX_MB=8`; 226 documents, same hardware):
+see the table below; the earlier full-corpus (100 MB cap) figure for the default `owx` was about 2 min
+for the whole stage, almost all of it classification. Not yet measured uncapped (night job).
+
+| `--roundtrip-classify` | stage wall | classification time | comparisons |
+|---|---|---|---|
+| `none` | not measured (about 11 s of the 74 s is the roundtrip itself) | 0 | 0 |
+| `owx` (default, as before) | 74 s | 63 s | 176 (0 differ) |
+| `all` | 142 s | 131 s | 523 (1 differ, 5 not compared) |
+| `all`, budget 20 s | 30 s | 19 s | 421 (102 over budget) |
+
+The one differing classification is `wg/FS2RDF-domain-range-simple-ar`, a known document whose RDF
+copy loses domain/range axioms (the writer bug already listed), so the classification follows the
+axiom difference; the five "not compared" are the known RDF re-read failures. The 8 MB cap leaves out the
+biggest ontologies, which are the ones that dominate the uncapped run: extrapolating from the earlier
+2 min total for `owx`, `all` is about 4 min and still inside the 15 min stage budget; the default
+240 s classification budget keeps the default `owx` run near its old size and bounds `all`.
+
+Classifying all three syntaxes about doubles the classification time (four runs per document instead of
+two), so it is opt-in. Pass `--roundtrip-classify all --roundtrip-classify-budget 600` for it in the
+overnight job; the stage budget (15 min) and `--deadline-min` still bound everything.
 
 The report's stage blocks hold each test's summary lines (the runners print to stderr, so both
 streams are searched): libtest's `test result`, `conformance [...]`, `bioportal stage 2` and
