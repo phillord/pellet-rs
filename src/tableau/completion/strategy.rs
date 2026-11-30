@@ -80,7 +80,8 @@ pub struct Completion<'a> {
     guesses: bool,
     /// Whether some restriction is qualified, which also turns on the guess for `max(1, r, Top)`.
     guesses_qualified: bool,
-    /// Whether the choose rule is on (Pellet adds it for qualified or data number restrictions).
+    /// Whether the choose rule is on (Pellet adds it for qualified or data number restrictions;
+    /// here also for any in the terms, see `new`).
     chooses: bool,
     /// The SWRL rules, and how many individuals they range over (see `rule::swrl`).
     pub(super) rules: Vec<swrl::CompiledRule>,
@@ -121,7 +122,12 @@ impl<'a> Completion<'a> {
             control: None,
             guesses: expressivity.cardinality_q || expressivity.cardinality,
             guesses_qualified: expressivity.cardinality_q,
-            chooses: expressivity.cardinality_q || expressivity.cardinality_d,
+            // Also whenever the arena has a qualified number restriction: `Expressivity` simplifies
+            // some (`max(n, r, Bottom)`, which is `Top`) that the terms keep, and a max term the
+            // choose rule does not see makes the tree grow for ever (TASK-246).
+            chooses: expressivity.cardinality_q
+                || expressivity.cardinality_d
+                || terms.number_restrictions().1,
             rules: Vec::new(),
             individual_count: 0,
             datatypes: data::default_reasoner(),

@@ -1,0 +1,12 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/pellet-min-zero-bottom-filler>
+Declaration(Class(:A))
+Declaration(Class(:B))
+Declaration(Class(:C))
+Declaration(ObjectProperty(:r))
+# min(0, r, Nothing) is Top; Pellet says A, B and C are unsatisfiable (HermiT: none are).
+SubClassOf(:A ObjectMinCardinality(0 :r owl:Nothing))
+SubClassOf(:B ObjectExactCardinality(0 :r owl:Nothing))
+SubClassOf(:C ObjectMinCardinality(0 :r ObjectIntersectionOf(:A ObjectComplementOf(:A))))
+)

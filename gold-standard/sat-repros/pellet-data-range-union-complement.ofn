@@ -1,0 +1,15 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/pellet-data-range-union-complement>
+Declaration(Class(:A))
+Declaration(Class(:B))
+Declaration(Class(:C))
+Declaration(DataProperty(:d))
+Declaration(DataProperty(:e))
+# A data range written as `R or not R` is all literals. With the range of d integer, Pellet says
+# A and B are unsatisfiable, and with `R and not R` inside min(0, ..) that C is (HermiT: none).
+DataPropertyRange(:d xsd:integer)
+SubClassOf(:A DataSomeValuesFrom(:d DataUnionOf(xsd:integer DataComplementOf(xsd:integer))))
+SubClassOf(:B DataMinCardinality(1 :d DataUnionOf(DataOneOf("b") DataComplementOf(DataOneOf("b")))))
+SubClassOf(:C DataMinCardinality(0 :e DataIntersectionOf(xsd:integer DataComplementOf(xsd:integer))))
+)

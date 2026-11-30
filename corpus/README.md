@@ -148,3 +148,14 @@ HermiT and ELK and the hermit-rs / whelk-rs binaries on minimal repros.
   `It all went pear-shaped: InconsistentOntologyException` on stderr, which the adapter used to read as
   "consistent" with an empty hierarchy (the original TASK-5 observation); it now reports inconsistent
   (CSTD agrees with the gold standard) or ERROR (MRO, malformed literal).
+
+## Feature worktrees (TASK-236, TASK-246)
+
+`corpus/data`, `conformance/data` and the whelk-rs fixtures are gitignored, so a worktree such as
+`pellet-rs/feature/<name>` has none. The tests (`tests/common/mod.rs`) and the scripts
+(`gold-standard/lib.sh`) look in the checkout, then in the nearest ancestor's `main/` worktree, so no
+symlink is needed; `PELLET_CORPUS_DATA` and `WHELK_RS_FIXTURES` override. Checked in TASK-246: a fresh
+worktree with no symlink passes `corpus_manifest`, `imports`, `conformance` and `w3c`. A worktree that
+still needed one was most likely made from a `main` older than TASK-236 (f06a97f), or sits outside a
+directory that has a `main/` sibling (then set `PELLET_CORPUS_DATA`). A relative symlink in an old
+worktree can dangle, so use an absolute target or none.

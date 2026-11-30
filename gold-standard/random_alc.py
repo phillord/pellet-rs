@@ -3,7 +3,8 @@
 
 usage: random_alc.py OUTDIR [COUNT] [SEED] [MAX_AXIOMS] [MODE]
 MAX_AXIOMS (default 7) raises the axiom count, which makes unsatisfiable classes more common.
-MODE is `alc` (default), `shi`, `card`, `shiq`, `func`, `shiqf`, `sroiq`, `top`, `shoiq` or `data`. With `top` (TASK-135)
+MODE is `degen` or `degend` (TASK-246: `shiqf` / `data` with degenerate fillers and cardinalities: min 0, max over Bottom,
+Top or complements of those, data fillers spelled as Literal or its complement; files degen-NNN, degend-NNN), `alc` (default), `shi`, `card`, `shiq`, `func`, `shiqf`, `sroiq`, `top`, `shoiq` or `data`. With `top` (TASK-135)
 the `shi` mode also uses owl:topObjectProperty as a role in restrictions, domains, ranges and
 SubObjectPropertyOf (it is not simple, so never in a number restriction); files top-NNN.
 The other modes:  With `shi` (TASK-18) the roles
@@ -67,17 +68,18 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci", "gcii", "chaindr"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend"), mode
 merge = mode == "merge"
 nom = mode in ("shoiq", "merge")
-shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "forced", "merge", "gcii")
+shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "forced", "merge", "gcii", "degen", "degend")
 forced = mode in ("forced", "merge")
 top = mode == "top"
-data = mode in ("data", "dataf", "datak")
+data = mode in ("data", "dataf", "datak", "degend")
 kinds = mode == "datak"
 floats = mode == "dataf"
-card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci")
-func = mode in ("func", "shiqf", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci")
+degen = mode in ("degen", "degend")
+card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci", "degen", "degend")
+func = mode in ("func", "shiqf", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci", "degen", "degend")
 sroiq = mode in ("sroiq", "chaindr")
 chaindr = mode == "chaindr"
 nroles = 3 if sroiq or forced else 2
@@ -172,9 +174,35 @@ def pair(depth):
             return a, b
 
 
+def degenerate(depth):
+    """TASK-246: a class expression that means Top or Bottom, or a restriction that does (min 0, max
+    with a Bottom filler, a complement of one, a complement of Thing), as a filler or on its own."""
+    d = max(depth - 1, 0)
+    c = cls(d)
+    r = role(True)
+    return rng.choice([
+        "owl:Nothing", "owl:Thing",
+        "ObjectComplementOf(owl:Thing)", "ObjectComplementOf(owl:Nothing)",
+        "ObjectMinCardinality(0 %s %s)" % (r, c), "ObjectMinCardinality(0 %s)" % r,
+        "ObjectComplementOf(ObjectMinCardinality(0 %s %s))" % (r, c),
+        "ObjectComplementOf(ObjectMinCardinality(0 %s))" % r,
+        "ObjectMaxCardinality(0 %s %s)" % (r, c), "ObjectMaxCardinality(%d %s owl:Nothing)" % (rng.randrange(4), r),
+        "ObjectComplementOf(ObjectMaxCardinality(%d %s owl:Nothing))" % (rng.randrange(4), r),
+        "ObjectMinCardinality(%d %s owl:Nothing)" % (rng.randrange(4), r),
+        "ObjectExactCardinality(0 %s %s)" % (r, c), "ObjectExactCardinality(%d %s owl:Nothing)" % (rng.randrange(4), r),
+        "ObjectMaxCardinality(%d %s owl:Thing)" % (rng.randrange(4), r),
+        "ObjectComplementOf(ObjectMaxCardinality(%d %s owl:Thing))" % (rng.randrange(4), r),
+        "ObjectSomeValuesFrom(%s owl:Nothing)" % r, "ObjectAllValuesFrom(%s owl:Thing)" % r,
+        "ObjectUnionOf(%s ObjectComplementOf(%s))" % (c, c), "ObjectIntersectionOf(%s ObjectComplementOf(%s))" % (c, c),
+        "ObjectComplementOf(ObjectUnionOf(%s ObjectComplementOf(%s)))" % (c, c),
+    ])
+
+
 def number(depth):
     """A min, max or exact cardinality, qualified (Thing is the unqualified one in the OWL API)."""
     kind = rng.choice(["Min", "Max", "Exact"])
+    if degen and depth > 1 and rng.randrange(2):
+        return "Object%sCardinality(%d %s %s)" % (kind, rng.choice([0, 1, 1, 2, 3]), role(True), degenerate(depth - 1))
     filler = " " + cls(depth - 1) if rng.randrange(3) else ""
     return "Object%sCardinality(%d %s%s)" % (kind, rng.randrange(4), role(True), filler)
 
@@ -295,8 +323,20 @@ def drange(depth):
     return rng.choice(NAMED_RANGES)
 
 
+def ddegenerate(depth):
+    """TASK-246: a data range that is all of rdfs:Literal or nothing, however spelled."""
+    r = drange(max(depth - 1, 0))
+    return rng.choice([
+        "rdfs:Literal", "DataComplementOf(rdfs:Literal)", "DataUnionOf(%s DataComplementOf(%s))" % (r, r),
+        "DataIntersectionOf(%s DataComplementOf(%s))" % (r, r),
+        "DataComplementOf(DataUnionOf(%s DataComplementOf(%s)))" % (r, r),
+    ])
+
+
 def dnumber(depth):
     kind = rng.choice(["Min", "Max", "Exact"])
+    if degen and depth > 1 and rng.randrange(2):
+        return "Data%sCardinality(%d %s %s)" % (kind, rng.choice([0, 1, 1, 2, 3]), dprop(), ddegenerate(depth - 1))
     rng_ = " " + drange(depth - 1) if rng.randrange(3) else ""
     return "Data%sCardinality(%d %s%s)" % (kind, rng.randrange(4), dprop(), rng_)
 
@@ -322,6 +362,8 @@ def cls(depth):
         return "ObjectHasSelf(%s)" % simple()
     if forced and k == 13:
         return "ObjectHasSelf(%s)" % role()
+    if degen and depth and k >= 3 and rng.randrange(6) == 0:
+        return degenerate(depth)
     if k >= 10:
         return number(depth)
     if k < 3:
@@ -439,5 +481,5 @@ for n in range(count):
     if data:
         decls += ["Declaration(DataProperty(:d%d))" % i for i in range(2)]
     with open(os.path.join(out, "%s-%03d.ofn" % (mode, n)), "w") as f:
-        f.write("Prefix(:=<http://example.org/t#>)\nPrefix(xsd:=<%s>)\nPrefix(owl:=<http://www.w3.org/2002/07/owl#>)\nOntology(<http://example.org/t%d>\n" % (XSD, n))
+        f.write("Prefix(:=<http://example.org/t#>)\nPrefix(xsd:=<%s>)\nPrefix(owl:=<http://www.w3.org/2002/07/owl#>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nOntology(<http://example.org/t%d>\n" % (XSD, n))
         f.write("\n".join(decls + axioms) + "\n)\n")

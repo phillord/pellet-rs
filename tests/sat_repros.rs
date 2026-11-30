@@ -917,6 +917,42 @@ fn a_reflexive_role_with_an_inverse_max_and_exact_cardinality_ends() {
     );
 }
 
+/// TASK-246. `min(2, r0, max(2, r1, Nothing))` with `r1` the inverse of `r0` (`Expressivity` calls
+/// `max(2, r1, Nothing)` `Top`, so no qualified restriction and no choose rule, while the term
+/// stayed a real `max`): the consistency test did not end. The choose rule is now on whenever the
+/// arena has a qualified number restriction. Pellet and HermiT: consistent.
+#[test]
+fn a_max_over_nothing_in_a_min_over_an_inverse_role_ends() {
+    let file = "max-bottom-filler-loop.ofn";
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send((consistent(file), unsat_classes(file)));
+    });
+    assert_eq!(
+        rx.recv_timeout(std::time::Duration::from_secs(20)),
+        Ok((true, Vec::<String>::new()))
+    );
+}
+
+/// TASK-246 (`random_alc.py degen`; HermiT agrees with pellet-rs). `min(0, r, Nothing)` (also as
+/// part of `exactly(0, r, Nothing)`, and over `and(A, not A)`) is `Top`, so nothing is
+/// unsatisfiable; Pellet calls the three classes unsatisfiable.
+#[test]
+fn where_pellet_is_wrong_min_zero_over_a_bottom_filler() {
+    assert!(consistent("pellet-min-zero-bottom-filler.ofn"));
+    assert!(unsat_classes("pellet-min-zero-bottom-filler.ofn").is_empty());
+}
+
+/// TASK-246 (`random_alc.py degend`; HermiT agrees with pellet-rs). A data range `R or not R` is
+/// every literal, so a class needing a value in it is satisfiable even when the range of the
+/// property is `xsd:integer`; and `min(0, e, R and not R)` is `Top`. Pellet calls all three
+/// classes unsatisfiable.
+#[test]
+fn where_pellet_is_wrong_data_range_of_a_union_with_its_complement() {
+    assert!(consistent("pellet-data-range-union-complement.ofn"));
+    assert!(unsat_classes("pellet-data-range-union-complement.ofn").is_empty());
+}
+
 /// TASK-241 (`classify_crosscheck.sh`, random `sroiq` and `forced`; HermiT agrees with pellet-rs
 /// on both). With `r1` reflexive, `some(r1, C3)` holds at every `C3`, so `C3 <= C1`, which
 /// Pellet's classification misses; and `self(r1)` with reflexive functional `r1` has a model,
