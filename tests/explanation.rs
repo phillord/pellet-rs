@@ -316,9 +316,8 @@ fn glass_box_and_black_box_agree() {
 }
 
 /// A small pseudo-random EL ontology over classes A0..A4, roles r0, r1 and individuals a, b:
-/// conjunctions, existentials, sub-roles, domains, ranges, disjointness and assertions. (No
-/// transitive roles or chains: the explainer leaves those to the tableau, see
-/// `el::classifier::entails`.)
+/// conjunctions, existentials, sub-roles, transitivity, role chains, domains, ranges,
+/// disjointness and assertions.
 fn random_el_ontology(seed: u64) -> String {
     let mut state = seed
         .wrapping_mul(6364136223846793005)
@@ -350,7 +349,16 @@ fn random_el_ontology(seed: u64) -> String {
         out += &match next(12) {
             0 => format!("DisjointClasses(:A{} :A{})\n", next(5), next(5)),
             1 => format!("SubObjectPropertyOf(:r{} :r{})\n", next(2), next(2)),
-            2 => format!("SubObjectPropertyOf(:r{} :r{})\n", next(2), next(2)),
+            2 => match next(3) {
+                0 => format!("TransitiveObjectProperty(:r{})\n", next(2)),
+                1 => format!("SubObjectPropertyOf(:r{} :r{})\n", next(2), next(2)),
+                _ => format!(
+                    "SubObjectPropertyOf(ObjectPropertyChain(:r{} :r{}) :r{})\n",
+                    next(2),
+                    next(2),
+                    next(2)
+                ),
+            },
             3 => format!("ObjectPropertyDomain(:r{} :A{})\n", next(2), next(5)),
             4 => format!("ObjectPropertyRange(:r{} :A{})\n", next(2), next(5)),
             5 => format!("ClassAssertion({l} :{})\n", ["a", "b"][next(2) as usize]),

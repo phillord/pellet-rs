@@ -653,6 +653,14 @@ impl RoleBox {
             .any(|(&t, &c)| t || c)
     }
 
+    /// Whether any role has a sub-role chain or is transitive, however it is written. Wider than
+    /// [`Self::has_complex_roles`], which follows Pellet and leaves out `r0 o r0 <= r1` with
+    /// `r1 <= r0` (a transitive role Pellet's flags do not see): what the EL saturation needs to
+    /// compose edges.
+    pub fn has_role_compositions(&self) -> bool {
+        self.chains.iter().any(|c| !c.is_empty())
+    }
+
     /// Whether some role has a sub-role chain beyond `t o t` for a transitive `t`.
     pub fn has_role_chains(&self) -> bool {
         self.complex.iter().any(|&c| c)

@@ -24,8 +24,8 @@
 //! Anything that becomes a subclass of `Bottom` is unsatisfiable, and so is
 //! every predecessor of it.
 //!
-//! When the roles include transitive roles or role chains (Pellet's
-//! `hasComplexRoles`), a new edge is also composed with the edges around it,
+//! When the roles include transitive roles or role chains (Pellet's `hasComplexRoles` misses
+//! `r0 o r0 <= r1` with `r1 <= r0`, so [`RoleBox::has_role_compositions`] is used; TASK-249), a new edge is also composed with the edges around it,
 //! through the [`RoleChainCache`], and successors are stored for that.
 //! Nominals in class expressions are not EL in Pellet and are refused (see
 //! [`super::classifier`]); an individual of the ABox is a nominal concept
@@ -149,7 +149,7 @@ fn run(
     trace: Option<Tracer>,
 ) -> Result<Saturation, ElError> {
     let restrictions = RoleRestrictionCache::new(terms, roles);
-    let complex = roles.has_complex_roles();
+    let complex = roles.has_role_compositions();
     let mut concepts = Concepts::new();
     let top = concepts.intern(terms.top());
     let bottom = concepts.intern(terms.bottom());

@@ -22,7 +22,7 @@ use crate::kb::{KnowledgeBase, Origins, TOP_OBJECT_PROPERTY};
 use crate::tableau::depset::DepSet;
 use crate::taxonomy::Taxonomy;
 use crate::tbox::{Axiom, Axioms};
-use crate::terms::{IndividualId, RoleExpr, TermId};
+use crate::terms::{IndividualId, RoleExpr, RoleId, TermId};
 use horned_owl::model::ForIRI;
 
 /// The named classes each individual is an instance of (realisation), as
@@ -143,7 +143,10 @@ fn types<A: ForIRI>(kb: &mut KnowledgeBase<A>, sat: &Saturation) -> Types {
 /// one the saturation decides (not with `owl:topObjectProperty` in a restriction or a domain,
 /// which the tableau classifies)?
 pub fn is_el<A: ForIRI>(kb: &KnowledgeBase<A>) -> bool {
-    expressivity::el_expressivity(kb, &kb.prepare_roles()).is_ok() && check_top_role(kb).is_ok()
+    let roles = kb.prepare_roles();
+    expressivity::el_expressivity(kb, &roles).is_ok()
+        && check_top_role(kb).is_ok()
+        && check_complete(&roles).is_ok()
 }
 
 /// Classify the named classes of `kb`, which must be an EL ontology.
@@ -151,6 +154,7 @@ pub fn classify<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Result<Classified, ElEr
     let roles = kb.prepare_roles();
     expressivity::el_expressivity(kb, &roles)?;
     check_top_role(kb)?;
+    check_complete(&roles)?;
     let classes: Vec<_> = kb.classes().map(|(c, _)| c).collect();
     if Identities::new(&kb.abox, kb.individual_count()).is_contradictory() {
         return Ok(Classified::Inconsistent);
@@ -175,16 +179,32 @@ pub fn classify<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Result<Classified, ElEr
     Ok(Classified::Taxonomy(taxonomy, types))
 }
 
-/// Refuse what the saturation can miss, which an explanation must not (the tableau then
-/// decides, TASK-238): with transitive roles or role chains it can lose an entailment. Found:
-/// `r1 <= r0`, `r0 <= r1`, `r0 o r0 <= r1` and `A SubClassOf B`, `A = some(r1, C)` do not give
-/// `some(r1, A) SubClassOf A`; and a range on a composed role is not passed on to the other
-/// concepts that stand for the same successor. Pellet's EL classifier misses the first as well
-/// (TASK-240, `docs/deviations.md`), so a classification keeps its answer; an explanation's
-/// "not entailed" has to be exact.
+/// Refuse the one case the saturation can still lose an entailment in, so the tableau decides
+/// (TASK-249): a range on the super-role `s` of a role chain `r1 o ... o rn <= s` that the range
+/// of `rn` does not already include. An element at the end of such a chain is in the range of
+/// `s`, but the concept standing for it is the filler of an `rn` edge, which is not (the
+/// saturation puts the range on the composed edge's target only, `with_range`), so what that
+/// element does as a node of its own is missed: `some(r1, A3) <= A3` with `r1 o r1 <= r1` is
+/// found, but not `a r0 b`, `r0 o r1 <= r0`, `range(r0) = A2`, `A2 <= some(r1, A4)`,
+/// `A0 = some(r1, A1)`, `A2 <= A1` and `A0, A4` disjoint (inconsistent; the chain gives `a r0`
+/// the successor of `b`, which is then an `A2`, hence `A1`). Concepts do not carry the context
+/// of the edge they were reached by. Pellet's EL classifier misses these as well.
 fn check_complete(roles: &RoleBox) -> Result<(), NotEl> {
-    if roles.has_complex_roles() {
-        return Err(NotEl("transitive roles or role chains".into()));
+    for id in 0..roles.role_count() as u32 {
+        let s = RoleExpr::Named(RoleId(id));
+        let ranges = roles.ranges(s);
+        if ranges.is_empty() || roles.is_data(s) {
+            continue;
+        }
+        let unmet = roles.sub_role_chains(s).iter().any(|chain| {
+            chain.last().is_some_and(|&last| {
+                let of_last = roles.ranges(last);
+                ranges.iter().any(|t| !of_last.contains(t))
+            })
+        });
+        if unmet {
+            return Err(NotEl("a range on the super-role of a role chain".into()));
+        }
     }
     Ok(())
 }

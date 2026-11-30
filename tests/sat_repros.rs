@@ -766,18 +766,17 @@ fn a_minimum_over_a_finite_range_is_counted_not_enumerated() {
     }
 }
 
-/// TASK-240. `r1 <= r0`, `r0 <= r1` and `r0 o r0 <= r1` with `A3 = some(r1, A1)`, `A3 <= A4`
-/// and `X = some(r1, A3)` entail `X <= A3` (so `X <= A4`): an `r1` edge to an `r1` edge is an
-/// `r0` edge to an `r0` edge, hence an `r1` edge, to an `A1`. The tableau finds it. The EL
-/// saturation does not, and neither does Pellet's EL classifier (checked with the docker
-/// Pellet), so `classify` keeps Pellet's answer; the explainer therefore leaves such
-/// ontologies (roles with chains or transitivity) to the tableau (`check_complete`).
+/// TASK-240, TASK-249. `r1 <= r0`, `r0 <= r1` and `r0 o r0 <= r1` with `A3 = some(r1, A1)`,
+/// `A3 <= A4` and `X = some(r1, A3)` entail `X <= A3` (so `X <= A4`): an `r1` edge to an `r1`
+/// edge is an `r0` edge to an `r0` edge, hence an `r1` edge, to an `A1`. The tableau finds it.
+/// Pellet's EL classifier does not (checked with the docker Pellet): its flags do not see the
+/// chain as composition, since `r0` is below `r1`. pellet-rs is more complete there.
 #[test]
-fn el_saturation_misses_a_cycle_of_sub_roles_with_a_chain_as_pellet_does() {
+fn el_saturation_finds_a_cycle_of_sub_roles_with_a_chain() {
     let file = "el-cyclic-subroles-chain-missed.ofn";
     assert!(el_subsumes(file, "A3", "A4"));
-    assert!(!el_subsumes(file, "X", "A3"));
-    assert!(!el_subsumes(file, "X", "A4"));
+    assert!(el_subsumes(file, "X", "A3"));
+    assert!(el_subsumes(file, "X", "A4"));
     let mut kb = load_kb(file);
     let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, name: &str| {
         let id = kb
@@ -789,6 +788,18 @@ fn el_saturation_misses_a_cycle_of_sub_roles_with_a_chain_as_pellet_does() {
     };
     let (x, a4) = (class(&mut kb, "#X"), class(&mut kb, "#A4"));
     assert!(kb.is_subclass_of(x, a4).unwrap());
+}
+
+/// TASK-249. `a r0 b`, `r0 o r1 <= r0`, `range(r0) = A2`, `A2 <= some(r1, A4)`, `A2 <= A1`,
+/// `A0 = some(r1, A1)` and `A0`, `A4` disjoint are inconsistent: `b` has an `r1` successor in
+/// `A4`, which `a` reaches by `r0` too and so is in `A2`, hence has an `r1` successor in `A4`
+/// that is in `A2`, hence `A1`, so is `A0` and `A4`. The saturation cannot see it (the concept
+/// `A4` is a filler of an edge that is not an `r0` edge), so the ontology is left to the tableau.
+#[test]
+fn a_range_on_the_super_role_of_a_chain_is_left_to_the_tableau() {
+    let file = "el-range-on-chain-super-role.ofn";
+    assert!(!consistent(file));
+    assert!(!pellet::el::classifier::is_el(&load_kb(file)));
 }
 
 /// TASK-235 (top-055, 176, 244 of random `top` seed 1, 7 axioms). The inverse of the top role is
