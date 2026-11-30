@@ -50,6 +50,7 @@ impl Completion<'_> {
         }
         match self.cached_sat(x, true) {
             Some(true) => {
+                self.graph.set_cache_cut(x, true);
                 self.queue.pop_front();
             }
             Some(false) => {
@@ -69,7 +70,11 @@ impl Completion<'_> {
 
     /// Whether `x` is not to be expanded because the cache says its concept is satisfiable.
     pub(super) fn is_satisfiable_by_cache(&mut self, x: NodeId) -> bool {
-        self.cached_sat(x, false) == Some(true)
+        let sat = self.cached_sat(x, false) == Some(true);
+        if sat {
+            self.graph.set_cache_cut(x, true);
+        }
+        sat
     }
 
     /// The types of `x` that make the cached concept `key` unsatisfiable: the clash depends on
@@ -200,9 +205,17 @@ impl Completion<'_> {
                     && !self.roles.has_lazy_domains()
             })
             .and_then(|n| caching.nodes.get(&n).cloned());
-        caching
-            .nodes
-            .retain(|&n, _| (n.0 as usize) < kept && Some(n) != clash_node);
+        // A node that survives may have lost types the restore took back, ones added after the
+        // concept was remembered (a universal sent down by a branch that was then given up): the
+        // concept is not what the node now holds, and its subtree may no longer need it to be
+        // satisfiable (`sat-repros/cache-subsumption-differs-alc29456.ofn`, TASK-255).
+        let graph = &self.graph;
+        caching.nodes.retain(|&n, key| {
+            (n.0 as usize) < kept && Some(n) != clash_node && {
+                let label = graph.node(n).label();
+                key.iter().all(|&c| label.contains(c))
+            }
+        });
         if let Some(key) = unsatisfiable {
             caching.cache.put_sat(self.terms, &key, false);
         }

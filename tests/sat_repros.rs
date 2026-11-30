@@ -1089,3 +1089,65 @@ fn existential_over_a_functional_role_skips_a_pruned_neighbour() {
         }
     }
 }
+
+/// Subsumptions between the named classes of `file`, asked in the order of `sat_dump`
+/// (`SAT_DUMP_INTERLEAVED`: each class's satisfiability test, then its subsumptions), with the
+/// concept caches on or off.
+fn subsumptions(file: &str, caching: bool) -> Vec<(String, String)> {
+    let mut kb = load_kb(file);
+    kb.set_options(pellet::Options {
+        caching,
+        ..Default::default()
+    });
+    let classes: Vec<_> = kb
+        .classes()
+        .map(|(id, iri)| (id, iri.to_string()))
+        .collect();
+    let mut out = Vec::new();
+    for (a, a_iri) in &classes {
+        let ta = kb.terms.class(*a);
+        kb.is_satisfiable(ta).unwrap();
+        for (b, b_iri) in classes.iter().filter(|(b, _)| b != a) {
+            let tb = kb.terms.class(*b);
+            if kb.is_subclass_of(ta, tb).unwrap() {
+                out.push((a_iri.clone(), b_iri.clone()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// TASK-255 (`cache-subsumption-differs-alc29456.ofn` and `-alc59605.ofn`). A node's concept is
+/// remembered when it is expanded, and cached as satisfiable if the test ends clash-free. A
+/// restore that gave up a branch took back types the branch had sent to a node that survived (a
+/// universal restriction sent down), and the node kept the concept it had with them: `A3` was
+/// cached with a model that chose `all(r2, not A1)`, which is unsatisfiable, so `A3 subClassOf
+/// A4` came out false.
+#[test]
+fn cache_does_not_keep_the_concept_of_a_node_the_restore_changed() {
+    for file in [
+        "cache-subsumption-differs-alc29456.ofn",
+        "cache-subsumption-differs-alc59605.ofn",
+    ] {
+        assert_eq!(
+            subsumptions(file, true),
+            subsumptions(file, false),
+            "{file}"
+        );
+    }
+}
+
+/// TASK-255 (`cache-subsumption-differs-shiq23923.ofn`). With inverse roles a node the cache
+/// stopped (its label is just `A3`) was taken as the blocker of the `A3` children of another
+/// node, though a copy of it would send `all(r1, A4)` up to the parent, which the unexpanded
+/// node never did: the parent missed the clash and `A4 subClassOf A3` came out false.
+#[test]
+fn a_node_stopped_by_the_cache_blocks_nothing() {
+    let file = "cache-subsumption-differs-shiq23923.ofn";
+    let plain = subsumptions(file, false);
+    assert!(plain
+        .iter()
+        .any(|(a, b)| a.ends_with("#A4") && b.ends_with("#A3")));
+    assert_eq!(subsumptions(file, true), plain);
+}

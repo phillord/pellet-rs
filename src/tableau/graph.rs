@@ -138,6 +138,8 @@ pub struct Node {
     out: Vec<EdgeId>,
     inn: Vec<EdgeId>,
     concept_root: bool,
+    /// Left unexpanded because the concept cache has an answer for its concept.
+    cache_cut: bool,
 }
 
 impl Node {
@@ -155,6 +157,7 @@ impl Node {
             out: Vec::new(),
             inn: Vec::new(),
             concept_root: false,
+            cache_cut: false,
         }
     }
 
@@ -219,6 +222,11 @@ impl Node {
     }
     pub fn is_concept_root(&self) -> bool {
         self.concept_root
+    }
+    /// Whether the node was left unexpanded because the concept cache knows its concept: its
+    /// label is not complete, so it must not stand in for a node as a blocker.
+    pub fn is_cache_cut(&self) -> bool {
+        self.cache_cut
     }
     pub fn is_pruned(&self) -> bool {
         self.pruned.is_some()
@@ -474,6 +482,7 @@ enum Undo {
     RemoveOutEdge(NodeId, usize, EdgeId),
     SetBlocked(NodeId, bool),
     SetConceptRoot(NodeId, bool),
+    SetCacheCut(NodeId, bool),
     SetNominalLevel(NodeId, u32),
 }
 
@@ -690,6 +699,16 @@ impl Graph {
         if old != root {
             self.node_mut(n).concept_root = root;
             self.trail.push(Undo::SetConceptRoot(n, old));
+        }
+    }
+
+    /// Note that `n` is left unexpanded because of the concept cache (see [`Node::is_cache_cut`]).
+    /// Changes what blocking sees, so the graph's version moves on.
+    pub fn set_cache_cut(&mut self, n: NodeId, cut: bool) {
+        let old = self.node(n).cache_cut;
+        if old != cut {
+            self.node_mut(n).cache_cut = cut;
+            self.record(Undo::SetCacheCut(n, old));
         }
     }
 
@@ -1275,6 +1294,7 @@ impl Graph {
                 }
             }
             Undo::SetConceptRoot(n, old) => self.node_mut(n).concept_root = old,
+            Undo::SetCacheCut(n, old) => self.node_mut(n).cache_cut = old,
             Undo::SetNominalLevel(n, old) => {
                 if let NodeKind::Individual { nominal_level, .. } = &mut self.node_mut(n).kind {
                     *nominal_level = old;

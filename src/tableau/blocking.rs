@@ -225,7 +225,11 @@ impl<'a> Blocking<'a> {
 
     /// Whether `blocker` may block `blocked`.
     fn blocks(&self, graph: &Graph, blocked: &Blocked, blocker: NodeId) -> bool {
-        if !subset(graph, blocked.node, blocker)
+        // A node the concept cache stopped is not expanded: it lacks what its concept would
+        // add (a universal restriction a copy of it would send up), so it blocks nothing
+        // (`sat-repros/cache-subsumption-differs-shiq23923.ofn`, TASK-255).
+        if graph.node(blocker).is_cache_cut()
+            || !subset(graph, blocked.node, blocker)
             || !self.has_lazy_fillers_of(graph, blocked, blocker)
             || !root_edges_covered(graph, blocked.node, blocker)
         {
