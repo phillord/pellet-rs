@@ -136,7 +136,12 @@ impl DataExpr {
                 while let Some(a) = todo.pop() {
                     match a {
                         DataExpr::Or(inner) => todo.extend(inner.into_iter().rev()),
-                        a => args.push(a.dnf_of_nnf()),
+                        // A conjunction becomes a disjunction of conjunctions: its disjuncts
+                        // are ours (a nested disjunction is no disjunct).
+                        a => match a.dnf_of_nnf() {
+                            DataExpr::Or(ds) => args.extend(ds),
+                            d => args.push(d),
+                        },
                     }
                 }
                 Self::or(dedup(args))
@@ -206,6 +211,14 @@ mod tests {
         let d = e.dnf();
         assert_eq!(d.len(), 4);
         assert!(d.iter().all(|c| c.conjuncts().len() == 2));
+        // A disjunction of a conjunction over a disjunction is flat: (1 and (2 or 3)) or 4.
+        let e = DataExpr::Or(vec![
+            DataExpr::And(vec![n(1), DataExpr::Or(vec![n(2), n(3)])]),
+            n(4),
+        ]);
+        let d = e.dnf();
+        assert_eq!(d.len(), 3);
+        assert!(d.iter().all(|c| !matches!(c, DataExpr::Or(_))));
         // A nested conjunction is flattened and repeats go.
         let e = DataExpr::And(vec![n(1), DataExpr::And(vec![n(1), n(2)])]);
         let d = e.dnf();

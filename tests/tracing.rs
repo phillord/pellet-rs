@@ -10,6 +10,10 @@
 //!   trace names, loaded alone, still have it. That is sufficiency: no axiom that contributed
 //!   is missing. It is not minimality (the set is the first justification found).
 //!
+//! With `TRACING_MINIMAL` set each trace is also shrunk by deletion (contraction: drop an axiom
+//! while the entailment still holds) and the result is checked, removing any one of its axioms
+//! must break the entailment; the totals of the sizes before and after are reported.
+//!
 //! A trace that is not `complete` (an untraced path took part) is counted but not checked.
 //! `TRACING_RANDOM=n` runs `n` ontologies per mode instead of the default (500; 15000 per mode passes, TASK-195/198; with `TRACING_LIST` the skipped ontologies (too slow, or declined by the tableau, with the reason) are printed, the two shoiq ones of TASK-195 were one requeue loop, fixed in TASK-210).
 
@@ -90,11 +94,18 @@ enum Mode {
     Sroiq,
     /// Individuals, nominals, assertions.
     Shoiq,
+    /// Data properties: restrictions, ranges (with facets and enumerations), domains, functional,
+    /// sub-properties, disjointness and assertions, over a few object-role axioms.
+    Data,
+    /// DL-safe SWRL rules (class, role, same/different atoms) over individuals, roles and
+    /// assertions.
+    Rules,
 }
 
 const CLASSES: u64 = 5;
 const ROLES: u64 = 3;
 const INDIVIDUALS: u64 = 3;
+const DATA_ROLES: u64 = 2;
 
 struct Gen {
     rng: Rng,
@@ -137,7 +148,10 @@ impl Gen {
             };
         }
         let sub = |g: &mut Gen| g.expr(depth - 1);
-        let numbers = !matches!(self.mode, Mode::Alc);
+        if self.mode == Mode::Data && self.rng.below(3) == 0 {
+            return self.data_expr();
+        }
+        let numbers = !matches!(self.mode, Mode::Alc | Mode::Data | Mode::Rules);
         let nominals = matches!(self.mode, Mode::Shoiq);
         match self.rng.below(if numbers { 11 } else { 7 }) {
             0 => format!("ObjectIntersectionOf({} {})", sub(self), sub(self)),
@@ -164,9 +178,150 @@ impl Gen {
         }
     }
 
+    fn data_property(&mut self) -> String {
+        format!(":d{}", self.rng.below(DATA_ROLES))
+    }
+
+    fn literal(&mut self) -> String {
+        match self.rng.below(4) {
+            0 => format!("\"{}\"^^xsd:integer", self.rng.below(6)),
+            1 => format!("\"{}\"^^xsd:integer", self.rng.below(6)),
+            2 => format!("\"s{}\"^^xsd:string", self.rng.below(2)),
+            _ => "\"true\"^^xsd:boolean".to_string(),
+        }
+    }
+
+    fn data_range(&mut self, depth: u32) -> String {
+        match self.rng.below(if depth == 0 { 6 } else { 9 }) {
+            0 | 1 => "xsd:integer".into(),
+            2 => "xsd:string".into(),
+            3 => "xsd:boolean".into(),
+            4 => format!(
+                "DatatypeRestriction(xsd:integer xsd:{} \"{}\"^^xsd:integer)",
+                if self.rng.below(2) == 0 {
+                    "minInclusive"
+                } else {
+                    "maxInclusive"
+                },
+                self.rng.below(6)
+            ),
+            5 => format!("DataOneOf({} {})", self.literal(), self.literal()),
+            6 => format!("DataComplementOf({})", self.data_range(depth - 1)),
+            7 => format!(
+                "DataIntersectionOf({} {})",
+                self.data_range(depth - 1),
+                self.data_range(depth - 1)
+            ),
+            _ => format!(
+                "DataUnionOf({} {})",
+                self.data_range(depth - 1),
+                self.data_range(depth - 1)
+            ),
+        }
+    }
+
+    fn data_expr(&mut self) -> String {
+        let d = self.data_property();
+        match self.rng.below(6) {
+            0 | 1 => format!("DataSomeValuesFrom({d} {})", self.data_range(1)),
+            2 => format!("DataAllValuesFrom({d} {})", self.data_range(1)),
+            3 => format!("DataHasValue({d} {})", self.literal()),
+            4 => format!("DataMinCardinality({} {d})", 1 + self.rng.below(2)),
+            _ => format!("DataMaxCardinality({} {d})", self.rng.below(2)),
+        }
+    }
+
+    fn data_axiom(&mut self) -> String {
+        let d = self.data_property();
+        match self.rng.below(9) {
+            0 | 1 => format!("DataPropertyRange({d} {})", self.data_range(2)),
+            2 => format!("DataPropertyDomain({d} {})", self.expr(1)),
+            3 => format!("FunctionalDataProperty({d})"),
+            4 => format!("SubDataPropertyOf({d} {})", self.data_property()),
+            5 => format!("DisjointDataProperties({d} {})", self.data_property()),
+            6 | 7 => format!(
+                "DataPropertyAssertion({d} {} {})",
+                self.individual(),
+                self.literal()
+            ),
+            _ => format!("ClassAssertion({} {})", self.expr(1), self.individual()),
+        }
+    }
+
+    /// An argument of a rule atom: a variable, now and then an individual.
+    fn rule_arg(&mut self) -> String {
+        if self.rng.below(7) == 0 {
+            self.individual()
+        } else {
+            format!("Variable(<urn:v{}>)", self.rng.below(3))
+        }
+    }
+
+    /// An atom over `args` (two different arguments for the binary ones: Pellet misjoins a
+    /// repeated variable, see `gold-standard/swrl-repros`).
+    fn rule_atom(&mut self, body: bool) -> String {
+        let (x, mut y) = (self.rule_arg(), self.rule_arg());
+        while y == x {
+            y = self.rule_arg();
+        }
+        let r = format!(":r{}", self.rng.below(ROLES));
+        // A SameIndividual atom in a body is declined (as Pellet ignores the rule).
+        match self.rng.below(5) {
+            0 | 1 => format!("ClassAtom({} {x})", self.expr(1)),
+            2 | 3 => format!("ObjectPropertyAtom({r} {x} {y})"),
+            4 if !body => format!("SameIndividualAtom({x} {y})"),
+            _ => format!("DifferentIndividualsAtom({x} {y})"),
+        }
+    }
+
+    fn rule(&mut self) -> String {
+        let atoms = |g: &mut Gen, n: u64, body: bool| -> Vec<String> {
+            (0..n).map(|_| g.rule_atom(body)).collect()
+        };
+        let n = 1 + self.rng.below(2);
+        let body = atoms(self, n, true);
+        // Head variables must occur in the body (DL safety): rebuild the head until they do.
+        loop {
+            let m = 1 + self.rng.below(2);
+            let head = atoms(self, m, false);
+            let unbound = head.iter().any(|h| {
+                h.match_indices("Variable(<urn:v")
+                    .any(|(i, _)| !body.iter().any(|b| b.contains(&h[i..i + 18])))
+            });
+            if !unbound {
+                return format!(
+                    "DLSafeRule(Body({}) Head({}))",
+                    body.join(" "),
+                    head.join(" ")
+                );
+            }
+        }
+    }
+
+    fn rules_axiom(&mut self) -> String {
+        match self.rng.below(11) {
+            0..=2 => self.rule(),
+            3 | 4 => format!("SubClassOf({} {})", self.expr(1), self.expr(1)),
+            5 => format!("DisjointClasses({} {})", self.expr(1), self.expr(1)),
+            6 | 7 => format!("ClassAssertion({} {})", self.expr(1), self.individual()),
+            8 | 9 => format!(
+                "ObjectPropertyAssertion(:r{} {} {})",
+                self.rng.below(ROLES),
+                self.individual(),
+                self.individual()
+            ),
+            _ => format!("SubObjectPropertyOf({} {})", self.role(), self.role()),
+        }
+    }
+
     fn axiom(&mut self) -> String {
+        match self.mode {
+            Mode::Data if self.rng.below(3) > 0 => return self.data_axiom(),
+            Mode::Rules => return self.rules_axiom(),
+            _ => {}
+        }
         let sroiq = matches!(self.mode, Mode::Sroiq | Mode::Shoiq);
-        let roles = !matches!(self.mode, Mode::Alc);
+        let roles = !matches!(self.mode, Mode::Alc | Mode::Data);
         let abox = matches!(self.mode, Mode::Shoiq);
         let kinds =
             5 + if roles { 9 } else { 0 } + if sroiq { 5 } else { 0 } + if abox { 5 } else { 0 };
@@ -220,6 +375,9 @@ impl Gen {
         for c in 0..CLASSES {
             text.push_str(&format!("Declaration(Class(:A{c}))\n"));
         }
+        for d in 0..DATA_ROLES {
+            text.push_str(&format!("Declaration(DataProperty(:d{d}))\n"));
+        }
         for _ in 0..axioms {
             text.push_str(&self.axiom());
             text.push('\n');
@@ -238,6 +396,45 @@ fn sub_ontology(ontology: &Ontology, trace: &Trace) -> Ontology {
         sub.insert(components[i as usize].clone());
     }
     sub
+}
+
+/// The size of a subset of the trace's axioms that is minimal for `holds`: shrunk by deletion,
+/// then checked: the whole set entails, and no axiom can be left out.
+fn minimal_size(
+    ontology: &Ontology,
+    trace: &Trace,
+    holds: &dyn Fn(&Ontology) -> bool,
+) -> Result<usize, Failure> {
+    let components = source_order(ontology);
+    let build = |ids: &[u32]| {
+        let mut sub = Ontology::new();
+        for &i in ids {
+            sub.insert(components[i as usize].clone());
+        }
+        sub
+    };
+    let mut kept: Vec<u32> = trace.axioms.to_vec();
+    let mut i = 0;
+    while i < kept.len() {
+        let mut without = kept.clone();
+        without.remove(i);
+        if holds(&build(&without)) {
+            kept = without;
+        } else {
+            i += 1;
+        }
+    }
+    if !holds(&build(&kept)) {
+        return Err("the shrunk trace does not entail it".into());
+    }
+    for i in 0..kept.len() {
+        let mut without = kept.clone();
+        without.remove(i);
+        if holds(&build(&without)) {
+            return Err(format!("axiom {} of {kept:?} is not needed", kept[i]).into());
+        }
+    }
+    Ok(kept.len())
 }
 
 /// Why a check of one ontology ended.
@@ -277,6 +474,8 @@ struct Stats {
     traces: usize,
     incomplete: usize,
     sizes: usize,
+    /// With `TRACING_MINIMAL`: the total size of the traces shrunk by deletion.
+    minimal_sizes: usize,
 }
 
 /// A class's term in `kb`, made if the ontology does not mention it.
@@ -327,7 +526,12 @@ fn check_ontology(text: &str, caches_agree: bool, stats: &mut Stats) -> Result<(
         }
         let sub = sub_ontology(&ontology, &trace);
         match holds(&sub) {
-            true => Ok(()),
+            true => {
+                if std::env::var_os("TRACING_MINIMAL").is_some() {
+                    stats.minimal_sizes += minimal_size(&ontology, &trace, holds)?;
+                }
+                Ok(())
+            }
             false => {
                 let components = source_order(&ontology);
                 let named: Vec<String> = trace
@@ -471,6 +675,18 @@ fn random_sroiq_ontologies_are_traced_correctly() {
 #[test]
 fn random_individual_ontologies_are_traced_correctly() {
     let stats = run(Mode::Shoiq, 4, count(500), 10);
+    assert!(stats.traces > 10, "too few unsatisfiable cases: {stats:?}");
+}
+
+#[test]
+fn random_data_ontologies_are_traced_correctly() {
+    let stats = run(Mode::Data, 5, count(500), 8);
+    assert!(stats.traces > 10, "too few unsatisfiable cases: {stats:?}");
+}
+
+#[test]
+fn random_rule_ontologies_are_traced_correctly() {
+    let stats = run(Mode::Rules, 6, count(500), 9);
     assert!(stats.traces > 10, "too few unsatisfiable cases: {stats:?}");
 }
 
@@ -637,4 +853,52 @@ fn a_trace_is_sufficient_for_the_tableau_where_the_caches_differ() {
     let mut plain = kb_without_caches(&sub);
     let (a, b) = (class_term(&mut plain, "A0"), class_term(&mut plain, "A4"));
     assert!(plain.is_subclass_of(a, b).unwrap());
+}
+
+/// The axioms of the inconsistency of `body`, which must be complete.
+fn inconsistent_trace(body: &str) -> Vec<String> {
+    let ontology = parse(body);
+    let mut k = kb(&ontology, true);
+    let trace = k.trace_inconsistent().unwrap().expect("inconsistent");
+    assert!(trace.complete);
+    names(&ontology, &trace)
+}
+
+/// Found by the random data mode: the range is a union whose first disjunct is an intersection
+/// of an enumeration (a disjunction itself), and the disjunctions inside it were not flattened,
+/// so the datatype reasoner found a value for the literal in it and the ontology was consistent.
+#[test]
+fn a_data_range_with_a_union_over_an_enumerated_intersection_has_no_value_outside_it() {
+    let body = "DataPropertyAssertion(:d :a \"s1\"^^xsd:string) \
+         DataPropertyRange(:d DataUnionOf(DataIntersectionOf(xsd:integer \
+         DataOneOf(\"s0\"^^xsd:string \"true\"^^xsd:boolean)) xsd:integer)) SubClassOf(:B :C)";
+    let named = inconsistent_trace(body);
+    assert_eq!(named.len(), 2, "{named:?}");
+    assert!(named.iter().all(|a| !a.contains("#B")), "{named:?}");
+}
+
+/// Found by the random rule mode: an atom `r(x, y)` of a body held by an edge of a sub-role of
+/// `r` without the sub-role axiom in the trace.
+#[test]
+fn a_rule_body_atom_over_a_sub_role_names_the_sub_role_axiom() {
+    let named = inconsistent_trace(
+        "SubObjectPropertyOf(:s :r) SubObjectPropertyOf(:t :u) ObjectPropertyAssertion(:s :a :b) \
+         DLSafeRule(Body(ObjectPropertyAtom(:r Variable(<urn:x>) Variable(<urn:y>))) \
+         Head(ClassAtom(:A Variable(<urn:x>)))) ClassAssertion(:B :a) DisjointClasses(:A :B)",
+    );
+    assert_eq!(named.len(), 5, "{named:?}");
+    assert!(named.iter().all(|a| !a.contains("#t")), "{named:?}");
+}
+
+/// Found by the random rule mode: a rule is applied to the individuals there are, so the
+/// axiom that first names an individual is part of what the rule's conclusion rests on.
+#[test]
+fn a_rule_instance_names_an_axiom_that_mentions_its_individual() {
+    let named = inconsistent_trace(
+        "SubClassOf(owl:Thing :A) SubClassOf(:B owl:Nothing) \
+         DLSafeRule(Body(ClassAtom(:A Variable(<urn:x>))) Head(ClassAtom(:B Variable(<urn:x>)))) \
+         ClassAssertion(:C :a) ClassAssertion(:D :z)",
+    );
+    assert_eq!(named.len(), 4, "{named:?}");
+    assert!(named.iter().any(|a| a.contains("#a")), "{named:?}");
 }

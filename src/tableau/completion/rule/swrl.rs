@@ -386,7 +386,11 @@ impl Completion<'_> {
                     .find(|&e| {
                         self.graph.edge(e).neighbor(nx).map(|n| self.graph.same(n)) == Some(ny)
                     })
-                    .map(|e| self.graph.edge(e).ds.union(&dx).union(&dy))
+                    .map(|e| {
+                        // The edge may be of a sub-role (or an inverse one) of the atom's role.
+                        let why = self.graph.neighbor_edge_why(self.roles, nx, e, role);
+                        self.graph.edge(e).ds.union(&why).union(&dx).union(&dy)
+                    })
             }
             CompiledAtom::Same(a, b) => {
                 let (y, x) = (self.arg(b, binding), self.arg(a, binding));
@@ -513,6 +517,12 @@ impl Completion<'_> {
             return;
         }
         let mut ds = DepSet::independent().union(&rule.why);
+        // The individuals the instance is about have to exist.
+        for i in binding {
+            if let Some(why) = self.individual_why.get(i.0 as usize) {
+                ds = ds.union(why);
+            }
+        }
         let mut open = Vec::new();
         for (i, atom) in rule.body.iter().enumerate() {
             match self.atom_true(atom, binding) {

@@ -86,6 +86,9 @@ pub struct Completion<'a> {
     /// The SWRL rules, and how many individuals they range over (see `rule::swrl`).
     pub(super) rules: Vec<swrl::CompiledRule>,
     pub(super) individual_count: usize,
+    /// What each individual's existence depends on (the component that first named it); empty
+    /// unless tracing. An instance of a rule at a binding needs the individuals bound to exist.
+    pub(super) individual_why: Vec<DepSet>,
     /// The datatype reasoner, for the literal nodes (see `data`).
     pub(super) datatypes: &'a DatatypeReasoner,
     /// Whether the data cardinality rule is on (Pellet `USE_FULL_DATATYPE_REASONING` and a KB
@@ -130,6 +133,7 @@ impl<'a> Completion<'a> {
                 || terms.number_restrictions().1,
             rules: Vec::new(),
             individual_count: 0,
+            individual_why: Vec::new(),
             datatypes: data::default_reasoner(),
             data_cardinality: expressivity.user_defined_datatype
                 || expressivity.cardinality_d
@@ -163,9 +167,15 @@ impl<'a> Completion<'a> {
     }
 
     /// Apply `rules` to the `individuals` of the knowledge base whenever the nodes are saturated.
-    pub fn with_rules(mut self, rules: Vec<swrl::CompiledRule>, individuals: usize) -> Self {
+    pub fn with_rules(
+        mut self,
+        rules: Vec<swrl::CompiledRule>,
+        individuals: usize,
+        individual_why: Vec<DepSet>,
+    ) -> Self {
         self.rules = rules;
         self.individual_count = individuals;
+        self.individual_why = individual_why;
         self
     }
 

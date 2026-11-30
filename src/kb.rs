@@ -48,6 +48,9 @@ pub struct Origins {
     pub rbox: Vec<u32>,
     pub abox: Vec<u32>,
     pub rules: Vec<u32>,
+    /// The first component to mention each individual: a rule instance for it needs the
+    /// individual to exist.
+    pub individuals: Vec<u32>,
 }
 
 impl Origins {
@@ -250,6 +253,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
             list.resize(was, DepSet::UNTRACED);
             list.resize(now, source);
         }
+        let individuals = self.individual_count();
+        self.origins.individuals.resize(individuals, source);
     }
 
     /// Whether this run names the axioms behind what it concludes ([`Options::tracing`]).

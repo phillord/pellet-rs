@@ -99,6 +99,13 @@ impl Individuals<'_> {
             .map_or_else(DepSet::empty, |o| Origins::why(&o.abox, i))
     }
 
+    /// The sets naming the ontology axiom that first mentioned each individual; empty unless
+    /// tracing.
+    fn existence_whys(&self) -> Vec<DepSet> {
+        self.origins
+            .map_or_else(Vec::new, |o| Origins::whys(&o.individuals, self.count))
+    }
+
     /// Whether there is nothing to make a node of.
     fn is_empty(&self) -> bool {
         self.count == 0 && self.extra.is_empty()
@@ -238,7 +245,7 @@ pub(crate) fn run_graph(
         completion.add_type(root, concept, DepSet::independent());
     }
     if let Some(individuals) = test.individuals {
-        completion = completion.with_rules(rules, individuals.count);
+        completion = completion.with_rules(rules, individuals.count, individuals.existence_whys());
         load_individuals(&mut completion, individuals, &classes);
     }
     drop(t_setup);
