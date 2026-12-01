@@ -1,0 +1,12 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(NamedIndividual(:a))
+Declaration(DataProperty(:d))
+Declaration(Class(:B))
+Declaration(Class(:C))
+DataPropertyAssertion(:d :a "s1"^^xsd:string)
+DataPropertyRange(:d DataUnionOf(DataIntersectionOf(xsd:integer DataOneOf("s0"^^xsd:string "true"^^xsd:boolean)) xsd:integer))
+SubClassOf(:B :C)
+)
