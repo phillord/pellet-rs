@@ -769,7 +769,9 @@ fn a_minimum_over_fewer_nominals_is_unsatisfiable() {
 /// individual must lie outside `max(3, r1, {i1})`, which is `min(4, r1, {i1})`, with one nominal.
 #[test]
 fn a_negated_maximum_over_one_nominal_makes_the_ontology_inconsistent() {
-    assert!(!consistent("pellet-min-over-fewer-nominals-via-gci-274.ofn"));
+    assert!(!consistent(
+        "pellet-min-over-fewer-nominals-via-gci-274.ofn"
+    ));
 }
 
 /// TASK-208 (forced-580). Closing the role box under its chains (`r0 o r2 <= r0` with
