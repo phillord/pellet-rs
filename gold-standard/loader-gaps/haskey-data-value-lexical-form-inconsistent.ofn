@@ -1,0 +1,10 @@
+Prefix(:=<http://example.org/swrl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/swrl>
+HasKey(:A () (:d))
+ClassAssertion(:A :a)
+ClassAssertion(:A :b)
+DataPropertyAssertion(:d :a "1"^^xsd:integer)
+DataPropertyAssertion(:d :b "01"^^xsd:integer)
+DifferentIndividuals(:a :b)
+)

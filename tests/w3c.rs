@@ -61,7 +61,8 @@ fn out_of_scope(id: &str, status: &str, export: &str, profiles: &[&str]) -> Opti
     if !profiles.contains(&"DL") {
         return Some("not in the OWL 2 DL profile".into());
     }
-    (export != "ok").then(|| format!("test export failed: {export}"))
+    (export != "ok" && !export.starts_with("recovered:"))
+        .then(|| format!("test export failed: {export}"))
 }
 
 /// One manifest entry in the shape the shared runner reads.

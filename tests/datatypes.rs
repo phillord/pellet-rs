@@ -848,6 +848,10 @@ fn where_pellet_is_wrong() {
         "functional-merges-values-of-different-types",
         "C3"
     ));
+    // Two rdf:XMLLiteral literals that differ in the order of attributes and the spelling of
+    // the tags are one value (TASK-222; WebOnt-miscellaneous-202). Pellet compares the lexical
+    // forms, takes them as two values of a functional property, and finds A unsatisfiable.
+    assert!(!repro_unsat("xmlliteral-attribute-order-is-one-value", "A"));
     // A boolean and its complement on one literal: Pellet finds C1 satisfiable.
     assert!(repro_unsat(
         "boolean-and-its-complement-on-one-literal",

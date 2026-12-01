@@ -17,7 +17,7 @@
 //! Core datatypes in this module: `rdfs:Literal`, `rdf:PlainLiteral`, `xsd:string` and the
 //! string types derived from it, `xsd:boolean`, the numbers (`owl:real`, `owl:rational`,
 //! `xsd:decimal`, `xsd:integer` and its derived types), the date and time types, `xsd:duration`,
-//! `xsd:anyURI`, the binary types, `xsd:float` and `xsd:double`. The length and language range facets of the string, URI and binary
+//! `xsd:anyURI`, the binary types, `xsd:float`, `xsd:double` and `rdf:XMLLiteral` (compared by canonical XML; no facets). The length and language range facets of the string, URI and binary
 //! types are supported, `xsd:pattern` is not. A new
 //! datatype is a [`Datatype`] and a [`Restricted`] implementation plus a [`Value`]
 //! variant, and registers in [`DatatypeReasoner::new`]. Datatypes the reasoner does not know
@@ -37,12 +37,14 @@ mod real;
 mod reasoner;
 mod text;
 mod time;
+mod xml_literal;
 
 pub use expr::DataExpr;
 pub use number::Number;
 pub use range::{Range, Restricted};
 pub use reasoner::{
-    DataNode, Datatype, DatatypeReasoner, RDFS_LITERAL, RDF_PLAIN_LITERAL, XSD_BOOLEAN, XSD_STRING,
+    DataNode, Datatype, DatatypeReasoner, RDFS_LITERAL, RDF_PLAIN_LITERAL, RDF_XML_LITERAL,
+    XSD_BOOLEAN, XSD_STRING,
 };
 
 use crate::terms::{DatatypeId, Literal};

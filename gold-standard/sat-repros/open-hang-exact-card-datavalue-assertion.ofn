@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Ontology(<http://example.org/t308>
+SubClassOf(ObjectExactCardinality(2 :r1 DataHasValue(:d0 "2"^^xsd:nonNegativeInteger)) ObjectIntersectionOf(ObjectComplementOf(:C0) DataMaxCardinality(3 :d1)))
+InverseFunctionalObjectProperty(:r0)
+DataPropertyAssertion(:d0 :i0 "2"^^xsd:long)
+)

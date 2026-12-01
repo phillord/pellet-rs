@@ -114,6 +114,39 @@ class NightTests(unittest.TestCase):
         self.assertEqual(stages[-1][0], "w3c-extra")
         self.assertFalse(stages[-1][2][0].gate)
 
+    def test_w3c_extra_is_one_process_per_case(self):
+        import tempfile
+        rows = ["id\tkind\tstatus\tprofiles\tdir\tconcl\texport",
+                "a\tconsistency\tAPPROVED\tDL\ta\t-\tok",
+                "b\tconsistency\tnull\tDL,EL\tb\t-\tok",
+                "c\tconsistency\tEXTRACREDIT\tDL\tc\t-\trecovered:ofn",
+                "d\tconsistency\tEXTRACREDIT\tFULL\td\t-\tok",
+                "e\tconsistency\tEXTRACREDIT\tDL\te\t-\tFAILED: X"]
+        with tempfile.NamedTemporaryFile("w", suffix=".tsv") as f:
+            f.write("\n".join(rows) + "\n")
+            f.flush()
+            self.assertEqual(night.w3c_extra_cases(f.name), [("b", "null"), ("c", "EXTRACREDIT")])
+
+            class A: pass
+            a = A()
+            a.w3c_extra_timeout = 7
+            real = night.w3c_manifest
+            try:
+                night.w3c_manifest = lambda: f.name
+                jobs = night.w3c_extra_stage(a)
+                self.assertEqual([j.name for j in jobs], ["w3c-extra/b", "w3c-extra/c"])
+                self.assertEqual(jobs[1].env["W3C_ONLY"], "c")
+                self.assertEqual(jobs[1].env["W3C_ALSO_STATUS"], "EXTRACREDIT")
+                self.assertEqual((jobs[0].timeout, jobs[0].gate), (67, False))
+                night.w3c_manifest = lambda: None
+                self.assertTrue(night.w3c_extra_stage(a)[0].skip)
+            finally:
+                night.w3c_manifest = real
+        found = {}
+        night.add_metrics(found, {"s: x": {"pass": 1, "fail": 0}})
+        night.add_metrics(found, {"s: x": {"pass": 2, "fail": 1}})
+        self.assertEqual(found, {"s: x": {"pass": 3, "fail": 1}})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -53,6 +53,12 @@ min/max facets (date kinds, including zones) and the Boolean combinations; files
 `date` range and has no binary types, and HermiT refuses what is outside the OWL 2 datatype map, so differences
 are expected (docs/deviations.md). Left out: the literal "--01Z"^^xsd:gMonth, which Pellet takes
 to be ill typed (docs/deviations.md).
+With `datakey` (TASK-222) the `data` mode also has HasKey axioms over the data properties (and sometimes
+an object property), and DataPropertyAssertion axioms whose literals are one value spelled in different
+datatypes of the integer family (1 as xsd:int, xsd:integer, xsd:byte, "01"), ClassAssertion and DifferentIndividuals
+axioms, so that keys fire only when the literals are compared by value; files datakey-NNN. Decimals are left
+out: Pellet takes "1.0"^^xsd:decimal, "1"^^xsd:decimal and "1"^^xsd:integer as different key values (BigDecimal equality), we
+take them as one value (docs/deviations.md, datatype-repros/key-decimal-*.ofn).
 With `data` (TASK-70) the `func` mode also has the data properties d0 and d1 and individuals i0..i2:
 DataSomeValuesFrom, DataAllValuesFrom, DataHasValue and data cardinalities over data ranges (integers,
 decimals, bytes, facet restrictions, DataOneOf and the Boolean
@@ -76,18 +82,18 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv"), mode
 merge = mode == "merge"
 nom = mode in ("shoiq", "merge", "anon", "funcinv")
 shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "anon", "forced", "merge", "gcii", "degen", "degend")
 forced = mode in ("forced", "merge")
 top = mode == "top"
-data = mode in ("data", "dataf", "datak", "degend")
+data = mode in ("data", "dataf", "datak", "datakey", "degend")
 kinds = mode == "datak"
 floats = mode == "dataf"
 degen = mode in ("degen", "degend")
-card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci", "degen", "degend", "anon")
-func = mode in ("func", "shiqf", "shoiq", "anon", "data", "dataf", "datak", "forced", "merge", "gci", "degen", "degend")
+card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "degen", "degend", "anon")
+func = mode in ("func", "shiqf", "shoiq", "anon", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "degen", "degend")
 sroiq = mode in ("sroiq", "chaindr")
 chaindr = mode == "chaindr"
 nroles = 3 if sroiq or forced or mode == "funcinv" else 2
@@ -289,6 +295,8 @@ def kind_range(kind, depth):
 
 
 def dliteral():
+    if mode == "datakey":
+        return key_literal()
     if kinds:
         return kind_literal(rng.choice(kind_pair)) if rng.randrange(8) else '"a"'
     if floats:
@@ -484,6 +492,36 @@ def funcinv_ontology():
     return axioms
 
 
+SPELLINGS = {
+    0: ['"0"^^xsd:integer', '"0"^^xsd:int', '"0"^^xsd:byte', '"+0"^^xsd:integer', '"00"^^xsd:long'],
+    1: ['"1"^^xsd:integer', '"1"^^xsd:int', '"1"^^xsd:short', '"01"^^xsd:integer', '"+1"^^xsd:int'],
+    2: ['"2"^^xsd:integer', '"2"^^xsd:long', '"2"^^xsd:nonNegativeInteger'],
+}
+
+
+def key_literal():
+    """TASK-222: a number in one of several spellings (no strings: Pellet merges the values of a
+    functional property across datatypes, datatype-repros/functional-merges-values-of-different-types.ofn)."""
+    return rng.choice(SPELLINGS[rng.randrange(3)])
+
+
+def datakey_axioms():
+    """TASK-222: HasKey axioms and the assertions that make them fire."""
+    axioms = []
+    for _ in range(rng.randrange(1, 3)):
+        objects, datas = rng.choice([("", ":d0"), ("", ":d1"), ("", ":d0 :d1"), (":r0", ":d0"), (":r1", ":d1 :d0")])
+        axioms.append("HasKey(%s (%s) (%s))" % (rng.choice([":C%d" % rng.randrange(5), "owl:Thing"]), objects, datas))
+    for _ in range(rng.randrange(3, 8)):
+        axioms.append("DataPropertyAssertion(%s %s %s)" % (dprop(), individual(), key_literal()))
+    for _ in range(rng.randrange(0, 3)):
+        axioms.append("ClassAssertion(:C%d %s)" % (rng.randrange(5), individual()))
+    for _ in range(rng.randrange(0, 3)):
+        axioms.append("ObjectPropertyAssertion(:r%d %s %s)" % (rng.randrange(2), individual(), individual()))
+    if rng.randrange(3) == 0:
+        axioms.append("DifferentIndividuals(%s)" % " ".join(rng.sample([":i0", ":i1", ":i2"], 2)))
+    return axioms
+
+
 for n in range(count):
     axioms = []
     if mode == "funcinv":
@@ -583,4 +621,6 @@ for n in range(count):
             else:
                 a, b = rng.sample([":i0", ":i1", ":i2"], 2)
                 axioms.append("DifferentIndividuals(%s %s)" % (a, b))
+    if mode == "datakey":
+        axioms += datakey_axioms()
     write(n, axioms)

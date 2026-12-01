@@ -16,10 +16,14 @@ anything bigger in the queue below.
     `conformance` (`cargo test --release --test conformance pellet_rs_over_the_el_corpus`: EL corpus, wg,
     whelk; 15), `w3c` (10), `roundtrip` (`ROUNDTRIP_FULL=1`; 15), `bioportal` (`BIOPORTAL_FULL=1`, no size
     cap; 15). Two optional stages:
-    `--w3c-extra` adds `w3c-extra` (25): the W3C test with `W3C_ALSO_STATUS=null,EXTRACREDIT`, a case cap of
-    `--w3c-extra-timeout` (10 s), the stage budget as the process cap, and NOT a gate (a failure is reported
-    but does not set exit status 1; TASK-222 is about why the combined run hit 1500 s). Its counts are
-    compared with the previous run only.
+    `--w3c-extra` adds `w3c-extra` (25): the W3C cases outside the gate (status null or EXTRACREDIT, DL profile,
+    premise exported or recovered; 42 in 2026-12), each in its own process (TASK-222): the job is
+    `cargo test --release --test w3c` with `W3C_ONLY=<id>`, `W3C_ALSO_STATUS=<its status>`, the test's own case cap
+    `--w3c-extra-timeout` (10 s) and a process cap of that plus 60 s, in its own 4G scope. A case that overflows
+    its stack, exhausts memory or hangs (the combined run hit 1500 s) costs only its own job (`error(-6)`,
+    `killed(oom?)`, `timeout` in the report, row `w3c-extra/<id>`). Not a gate: a failure is reported but does not
+    set exit status 1. The counts of the cases are summed per stage and compared with the previous run only. It needs
+    `conformance/data/export/manifest.tsv` (this checkout's or the main worktree's), else the stage is skipped.
     `--with-big` appends the `nightly` profile's large set (GO, EFO, GALEN, NCIT, FTC, TCO; stage `bench`,
     240; per job `--job-timeout` 900 s, 10G for GO and 6G otherwise, `--mem` overrides). Without
     `--ids`, that is the whole set; `--ids corpus/FAO` runs a small one. The queue belongs to the
@@ -67,7 +71,7 @@ only for sets without a regression, so a regression keeps being flagged until fi
 |---|---|
 | conformance (pellet-rs) | 172 pass / 0 fail / 5 known / 54 skip |
 | W3C EL | 66 pass / 0 fail / 17 skip |
-| W3C other DL | 199 pass / 0 fail / 195 skip |
+| W3C other DL | 204 pass / 0 fail / 190 skip (TASK-222: the premises recovered by `conformance/export_failed.py`; 199 and 195 before) |
 | BioPortal stage 2 (no cap) | agree 126 / known 5 / disagree 0 / timeout 0 |
 
 The extra stage has no baseline; its failures are not regressions, only a change from the previous run is. A regression is fewer passes (agree, same) or more failures (fail, disagree, timeout, unexpected pass,

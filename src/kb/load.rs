@@ -22,12 +22,14 @@ use std::collections::{HashMap, HashSet};
 use super::abox::Assertion;
 use super::rbox::RoleAxiom;
 use super::{KnowledgeBase, TOP_OBJECT_PROPERTY};
-use crate::datatypes::{DataExpr, RDF_PLAIN_LITERAL, XSD_STRING};
+use crate::datatypes::{DataExpr, Value, RDF_PLAIN_LITERAL, XSD_STRING};
 use crate::options::{Interruption, Options, Ticker};
 use crate::reasoner::Unsupported;
 use crate::rules::{explain_not_usable, Arg, Atom, Rule};
 use crate::tbox::Axiom;
-use crate::terms::{DatatypeId, Facet, IndividualId, Literal, OperandOrder, RoleExpr, TermId};
+use crate::terms::{
+    DatatypeId, Facet, IndividualId, Literal, OperandOrder, RoleExpr, Term, TermId,
+};
 
 const RDFS_LITERAL: &str = "http://www.w3.org/2000/01/rdf-schema#Literal";
 const TOP_DATA_PROPERTY: &str = "http://www.w3.org/2002/07/owl#topDataProperty";
@@ -741,17 +743,20 @@ impl<A: ForIRI> Loader<A> {
     }
 
     /// The rules of a key with data properties, once the assertions are loaded: the key rule
-    /// for each combination of literals that two individuals have in common. The literal is
-    /// matched as a term, so `"1"^^xsd:int` and `"1"^^xsd:integer` are different values here,
-    /// and a value inferred rather than asserted is never one (Pellet's rules see the same
-    /// literals only when the data atoms match them in its Rete network).
+    /// for each combination of values that two individuals have in common. Literals are
+    /// compared by value (TASK-222), so `"1"^^xsd:int`, `"01"^^xsd:integer` and `"1.0"^^xsd:decimal`
+    /// are one value (Pellet takes the last as another, docs/deviations.md), and a value inferred
+    /// rather than asserted is never one (Pellet's rules see the same literals only when the data
+    /// atoms match them in its Rete network).
     fn expand_data_key(&mut self, key: &Key) {
         // The values several named individuals have for each data property.
         let shared: Vec<Vec<TermId>> = key
             .data_roles
             .iter()
             .map(|&role| {
-                let mut holders: HashMap<TermId, HashSet<IndividualId>> = HashMap::new();
+                // Keyed by value, so `"1"^^xsd:int` and `"1"^^xsd:integer` are one value; the
+                // first term seen stands for it.
+                let mut holders: HashMap<Value, (TermId, HashSet<IndividualId>)> = HashMap::new();
                 for a in self.kb.abox.iter() {
                     if let Assertion::Data {
                         role: r,
@@ -760,12 +765,17 @@ impl<A: ForIRI> Loader<A> {
                     } = a
                     {
                         if *r == role {
-                            holders.entry(*value).or_default().insert(*from);
+                            let key = self.literal_value(*value);
+                            holders
+                                .entry(key)
+                                .or_insert_with(|| (*value, HashSet::new()))
+                                .1
+                                .insert(*from);
                         }
                     }
                 }
                 let mut values: Vec<TermId> = holders
-                    .into_iter()
+                    .into_values()
                     .filter(|(_, from)| from.len() > 1)
                     .map(|(v, _)| v)
                     .collect();
@@ -804,6 +814,17 @@ impl<A: ForIRI> Loader<A> {
                 .collect();
             self.add_rule(Ok(key.rule(&has)));
         }
+    }
+
+    /// The value of the literal term `term`; a literal the datatype reasoner rejects is its own value.
+    fn literal_value(&self, term: TermId) -> Value {
+        let Term::DataValue(literal) = self.kb.terms.get(term) else {
+            unreachable!("a data assertion's value is a literal term")
+        };
+        self.kb
+            .datatypes
+            .value(literal)
+            .unwrap_or_else(|_| Value::Opaque(literal.clone()))
     }
 
     fn add_rule(&mut self, rule: Result<Rule, String>) {

@@ -198,9 +198,42 @@ def nightly_stages(args, entries, with_imports):
             ("bench", args.budgets.get("bench", 240), jobs)]
 
 
-def cargo_job(stage, test, env, mem_gb, timeout, filters=(), gate=True, note=""):
+def cargo_job(stage, test, env, mem_gb, timeout, filters=(), gate=True, note="", name=None):
     argv = ["cargo", "test", "--release", "--test", test, *filters, "--", "--nocapture"]
-    return Job(stage, "cargo", stage, argv, env, mem_gb, timeout, note=note, gate=gate)
+    return Job(name or stage, "cargo", stage, argv, env, mem_gb, timeout, note=note, gate=gate)
+
+
+def w3c_manifest():
+    """The W3C export manifest (conformance/export.sh): this checkout's data, else the main worktree's
+    (a feature worktree is one level deeper), as tests/common does."""
+    for base in (ROOT, os.path.join(ROOT, "../main"), os.path.join(ROOT, "../../main")):
+        path = os.path.join(base, "conformance/data/export/manifest.tsv")
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def w3c_extra_cases(path):
+    """The W3C cases outside the gate that tests/w3c.rs can run (status other than Approved and Proposed, in the
+    DL profile, premise exported or recovered): [(id, status)]."""
+    with open(path) as f:
+        rows = [l.rstrip("\n").split("\t") for l in f][1:]
+    return [(r[0], r[2]) for r in rows if r[2] not in ("APPROVED", "PROPOSED") and "DL" in r[3].split(",")
+            and (r[6] == "ok" or r[6].startswith("recovered:"))]
+
+
+def w3c_extra_stage(args):
+    """TASK-222: the null-status and EXTRACREDIT W3C cases, each its own process (W3C_ONLY) with its own memory cap
+    and time limit, so one that overflows its stack, runs out of memory or hangs costs only itself (the combined
+    run once hit its 1500 s timeout). The case cap `--w3c-extra-timeout` is the test's own limit; the process
+    gets that plus a minute (cargo, the manifest, the model of a timed-out case winding down). Not a gate."""
+    manifest = w3c_manifest()
+    cap = args.w3c_extra_timeout
+    if manifest is None:
+        return [Job("w3c-extra", "cargo", "w3c-extra", [], skip="no conformance/data/export/manifest.tsv")]
+    return [cargo_job("w3c-extra", "w3c", {"W3C_ONLY": i, "W3C_ALSO_STATUS": status, "W3C_TIMEOUT_SECS": str(cap)},
+                      4, cap + 60, gate=False, note=f"not a gate; {status}", name=f"w3c-extra/{i}")
+            for i, status in w3c_extra_cases(manifest)]
 
 
 def overnight_stages(args, entries, with_imports):
@@ -226,11 +259,8 @@ def overnight_stages(args, entries, with_imports):
             {"BIOPORTAL_FULL": "1", "BIOPORTAL_TIMEOUT_SECS": str(args.bioportal_timeout),
              "BIOPORTAL_REPORT_DIR": os.path.join(args.rundir, "bioportal")}, 10, secs("bioportal", 15))]),
     ]
-    if args.w3c_extra:  # TASK-222: the combined run once hit 1500 s, so a case cap, a stage cap, and no gate
-        stages.append(("w3c-extra", wb("w3c-extra", 25), [cargo_job(
-            "w3c-extra", "w3c", {"W3C_ALSO_STATUS": "null,EXTRACREDIT",
-                                 "W3C_TIMEOUT_SECS": str(args.w3c_extra_timeout)}, 8,
-            secs("w3c-extra", 25), gate=False, note="not a gate")]))
+    if args.w3c_extra:  # TASK-222
+        stages.append(("w3c-extra", wb("w3c-extra", 25), w3c_extra_stage(args)))
     if args.with_big:
         stages += nightly_stages(args, entries, with_imports)[1:]  # the large set; the queue is nightly's
     return stages
@@ -416,12 +446,12 @@ METRIC_LINES = [
      [("cls_compared", "info"), ("cls_differ", "info"), ("cls_unchecked", "info"), ("cls_budget", "info")]),
 ]
 KINDS = {name: kind for _, fields in METRIC_LINES for name, kind in fields}
-# Expected counts (TASK-202, 2026-11-28); a key is "<stage>: <label>". Update them when a task changes them
+# Expected counts (TASK-202, 2026-11-28; w3c DL 204/0/190 since TASK-222, with the premises of `conformance/export_failed.py`); a key is "<stage>: <label>". Update them when a task changes them
 # on purpose. The extra stage has none: it is compared with the previous run only.
 BASELINES = {
     "conformance: pellet-rs": {"pass": 172, "fail": 0, "known": 5, "skip": 54},
     "w3c: w3c EL (pellet-rs)": {"pass": 66, "fail": 0, "skip": 17},
-    "w3c: w3c other DL (pellet-rs)": {"pass": 199, "fail": 0, "skip": 195},
+    "w3c: w3c other DL (pellet-rs)": {"pass": 204, "fail": 0, "skip": 190},
     "bioportal: ": {"agree": 126, "known": 5, "disagree": 0, "timeout": 0},
 }
 
@@ -437,6 +467,14 @@ def parse_metrics(stage, lines):
                 nums = [int(g) for i, g in enumerate(m.groups(), 1) if i != skip]
                 found.setdefault(f"{stage}: {m.group('label')}", {}).update(zip((n for n, _ in fields), nums))
     return found
+
+
+def add_metrics(found, new):
+    """Add the counts of `new` to `found` (a stage of one job per case sums them)."""
+    for key, counts in new.items():
+        have = found.setdefault(key, {})
+        for field, n in counts.items():
+            have[field] = have.get(field, 0) + n
 
 
 def judge(found, expected):
@@ -598,7 +636,7 @@ def execute(args):
                     bad = True
                 if job.tool in ("cargo", "shell"):
                     lines = read_lines([res["out"], res["err"]])
-                    found.update(parse_metrics(name, lines))
+                    add_metrics(found, parse_metrics(name, lines))
                     log += [f"### {name} ({res['status']}, {res['wall'] / 60:.1f} min)", "```"] \
                         + tail_summary(lines) + ["```", ""]
                 if getattr(job, "queue_line", None):

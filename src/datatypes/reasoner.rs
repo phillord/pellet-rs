@@ -21,6 +21,7 @@ use super::lexical::{Lexical, LexicalType};
 use super::real::{self, NumericType, Shape};
 use super::text::PlainText;
 use super::time::{Kind, TimeType};
+use super::xml_literal::XmlLiteral;
 use super::{DataExpr, DatatypeError, Range, Restricted, UndefinedDatatypeHandling, Value};
 use crate::terms::{DatatypeId, Literal};
 
@@ -28,6 +29,7 @@ pub const RDFS_LITERAL: &str = "http://www.w3.org/2000/01/rdf-schema#Literal";
 pub const RDF_PLAIN_LITERAL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral";
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 pub const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
+pub const RDF_XML_LITERAL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral";
 pub const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
 
 /// A built-in datatype (Pellet `Datatype`).
@@ -114,6 +116,8 @@ impl DatatypeReasoner {
                 Entry::Core(Arc::new(LexicalType { kind, id })),
             );
         }
+        let xml = DatatypeId(r.entries.len() as u32);
+        r.add(RDF_XML_LITERAL, Entry::Core(Arc::new(XmlLiteral(xml))));
         r
     }
 
