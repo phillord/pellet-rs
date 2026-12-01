@@ -181,8 +181,7 @@ fn literals() {
         r.value(&lit(r, "x", XSD_STRING)),
         r.value(&lit(r, "x", RDF_PLAIN_LITERAL))
     );
-    // A facet on a boolean is invalid, a pattern on text unsupported (Pellet throws on every
-    // facet of text), and a length that is not a number invalid.
+    // A facet on a boolean is invalid, and a length that is not a number invalid.
     let facet = Facet {
         iri: "http://www.w3.org/2001/XMLSchema#minLength".into(),
         value: lit(r, "1", XSD_STRING),
@@ -197,14 +196,16 @@ fn literals() {
         r.is_satisfiable(&[on_text]),
         Err(DatatypeError::InvalidFacet { .. })
     ));
-    let pattern = Facet {
+    // A pattern on text is understood (Pellet throws), a bad one is an invalid facet.
+    let pattern = |p: &str| Facet {
         iri: "http://www.w3.org/2001/XMLSchema#pattern".into(),
-        value: lit(r, "a*", XSD_STRING),
+        value: lit(r, p, XSD_STRING),
     };
-    let on_text = DataExpr::Restricted(r.lookup(XSD_STRING).unwrap(), vec![pattern]);
+    let on_text = |p: &str| DataExpr::Restricted(r.lookup(XSD_STRING).unwrap(), vec![pattern(p)]);
+    assert_eq!(r.is_satisfiable(&[on_text("a*")]), Ok(true));
     assert!(matches!(
-        r.is_satisfiable(&[on_text]),
-        Err(DatatypeError::Unsupported(_))
+        r.is_satisfiable(&[on_text("(a")]),
+        Err(DatatypeError::InvalidFacet { .. })
     ));
 }
 

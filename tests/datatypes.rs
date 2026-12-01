@@ -257,8 +257,9 @@ fn unsupported_datatypes_and_invalid_literals_are_declined() {
     assert!(declined(
         "SubClassOf(:A DataHasValue(:p \"abc\"^^xsd:integer))"
     ));
+    // A pattern on a number is declined, as a facet that does not apply.
     assert!(declined(
-        "SubClassOf(:A DataSomeValuesFrom(:p DatatypeRestriction(xsd:string xsd:pattern \"a*\")))"
+        "SubClassOf(:A DataSomeValuesFrom(:p DatatypeRestriction(xsd:integer xsd:pattern \"1*\")))"
     ));
     assert!(declined(
         "SubClassOf(:A DataSomeValuesFrom(:p <http://example.org/t#mine>))"
@@ -624,10 +625,194 @@ fn language_ranges_filter_the_tags() {
     assert!(declined(&some(
         "DatatypeRestriction(rdf:PlainLiteral rdf:langRange \"1\"^^xsd:integer)"
     )));
-    // The patterns of XSD stay unsupported, as in Pellet.
-    assert!(declined(&some(
-        "DatatypeRestriction(rdf:PlainLiteral xsd:pattern \"a*\"^^xsd:string)"
+}
+
+/// `xsd:pattern` on the string types (TASK-223): Pellet throws on it, these answer.
+fn pat(ty: &str, patterns: &[&str]) -> String {
+    let facets: String = patterns
+        .iter()
+        .map(|p| format!(" xsd:pattern \"{}\"^^xsd:string", p.replace('\\', "\\\\")))
+        .collect();
+    format!("DatatypeRestriction({ty}{facets})")
+}
+
+fn range_unsat(range: &str) -> bool {
+    unsat(&some(range), "A")
+}
+
+#[test]
+fn patterns_cut_the_strings() {
+    // A pattern is matched as a whole.
+    let ab = pat("xsd:string", &["a(b|c)"]);
+    assert!(!range_unsat(&ab));
+    assert!(range_unsat(&format!(
+        "DataIntersectionOf({ab} DataOneOf(\"a\"^^xsd:string))"
     )));
+    assert!(range_unsat(&format!(
+        "DataIntersectionOf({ab} DataOneOf(\"abc\"^^xsd:string))"
+    )));
+    assert!(!range_unsat(&format!(
+        "DataIntersectionOf({ab} DataOneOf(\"ac\"^^xsd:string))"
+    )));
+    // Two patterns in one restriction are both required.
+    assert!(!range_unsat(&pat("xsd:string", &["a*", ".{2}"])));
+    assert!(range_unsat(&pat("xsd:string", &["a*", "b+"])));
+    assert!(range_unsat(&pat("xsd:string", &["a+", "(ab)*"])));
+    // A pattern and a length.
+    let sized = |lo, hi| {
+        format!(
+            "DatatypeRestriction(xsd:string xsd:pattern \"a*\"^^xsd:string xsd:minLength \"{lo}\"^^xsd:integer xsd:maxLength \"{hi}\"^^xsd:integer)"
+        )
+    };
+    assert!(!range_unsat(&sized(2, 5)));
+    assert!(range_unsat(&sized(5, 2)));
+    // The complement of a pattern and of its datatype.
+    assert!(range_unsat(&format!(
+        "DataIntersectionOf({ab} DataComplementOf({ab}))"
+    )));
+    assert!(range_unsat(&format!(
+        "DataIntersectionOf({} DataComplementOf({}))",
+        pat("xsd:string", &["a+"]),
+        pat("xsd:string", &["a*"])
+    )));
+    assert!(!range_unsat(&format!(
+        "DataIntersectionOf({} DataComplementOf({}))",
+        pat("xsd:string", &["a*"]),
+        pat("xsd:string", &["a+"])
+    )));
+    // Classes, subtraction and escapes.
+    assert!(range_unsat(&pat("xsd:string", &["[a-c-[a-c]]"])));
+    assert!(!range_unsat(&pat("xsd:string", &["[a-c-[b]]+"])));
+    assert!(range_unsat(&format!(
+        "DataIntersectionOf({} DataOneOf(\"b\"^^xsd:string))",
+        pat("xsd:string", &["[a-c-[b]]"])
+    )));
+    assert!(range_unsat(&format!(
+        "DataIntersectionOf({} DataOneOf(\"a1\"^^xsd:string))",
+        pat("xsd:string", &["\\p{L}+"])
+    )));
+    assert!(!range_unsat(&format!(
+        "DataIntersectionOf({} DataOneOf(\"a1\"^^xsd:string))",
+        pat("xsd:string", &["\\p{L}\\d"])
+    )));
+    // The syntax of a pattern is checked.
+    assert!(declined(&some(&pat("xsd:string", &["(a"]))));
+    assert!(declined(&some(&pat("xsd:string", &["a{3,2}"]))));
+    // Only a string is a pattern.
+    assert!(declined(&some(
+        "DatatypeRestriction(xsd:string xsd:pattern \"1\"^^xsd:integer)"
+    )));
+}
+
+#[test]
+fn patterns_meet_the_string_types() {
+    // A pattern that only a string with a space in it matches is no token of one space.
+    let spaced = pat("xsd:token", &["a b"]);
+    assert!(!range_unsat(&spaced));
+    assert!(range_unsat(&pat("xsd:token", &["a  b"])));
+    assert!(!range_unsat(&pat("xsd:normalizedString", &["a  b"])));
+    assert!(range_unsat(&pat("xsd:normalizedString", &["a\\tb"])));
+    assert!(!range_unsat(&pat("xsd:string", &["a\\tb"])));
+    // Names, no names and languages.
+    assert!(!range_unsat(&pat("xsd:Name", &["a:b"])));
+    assert!(range_unsat(&pat("xsd:NCName", &["a:b"])));
+    assert!(range_unsat(&pat("xsd:Name", &["[0-9]+"])));
+    assert!(!range_unsat(&pat("xsd:NMTOKEN", &["[0-9]+"])));
+    assert!(!range_unsat(&pat("xsd:language", &["en-GB"])));
+    assert!(range_unsat(&pat("xsd:language", &["en-GBR123456"])));
+    assert!(range_unsat(&pat("xsd:language", &["\\d+"])));
+    // Strings of one type but not another.
+    assert!(!range_unsat(&format!(
+        "DataIntersectionOf({} DataComplementOf(xsd:NCName))",
+        pat("xsd:Name", &["a+(:a+)?"])
+    )));
+    assert!(range_unsat(&format!(
+        "DataIntersectionOf({} DataComplementOf(xsd:NCName))",
+        pat("xsd:Name", &["a+"])
+    )));
+    assert!(range_unsat(&format!(
+        "DataIntersectionOf({} DataComplementOf(xsd:NCName))",
+        pat("xsd:Name", &["a+(:a+)?", "[^:]*"])
+    )));
+}
+
+#[test]
+fn patterns_count_the_strings() {
+    // a(b|c) has two values: a cardinality of three cannot be met, two can.
+    let ab = pat("xsd:string", &["a(b|c)"]);
+    let body = |n| {
+        format!(
+            "SubClassOf(:A DataMinCardinality({n} :p {ab})) SubClassOf(:A DataMaxCardinality(1 :p xsd:string))"
+        )
+    };
+    assert!(unsat(&body(2), "A"));
+    let atleast = |n| format!("SubClassOf(:A DataMinCardinality({n} :p {ab}))");
+    assert!(!unsat(&atleast(2), "A"));
+    assert!(unsat(&atleast(3), "A"));
+    // An infinite language and a finite one by length.
+    let star = pat("xsd:string", &["a*"]);
+    assert!(!unsat(
+        &format!("SubClassOf(:A DataMinCardinality(1000 :p {star}))"),
+        "A"
+    ));
+    let short = "DatatypeRestriction(xsd:string xsd:pattern \"a*\"^^xsd:string xsd:maxLength \"3\"^^xsd:integer)";
+    assert!(!unsat(
+        &format!("SubClassOf(:A DataMinCardinality(4 :p {short}))"),
+        "A"
+    ));
+    assert!(unsat(
+        &format!("SubClassOf(:A DataMinCardinality(5 :p {short}))"),
+        "A"
+    ));
+    // An excluded value uses one up.
+    let other = format!("DataIntersectionOf({ab} DataComplementOf(DataOneOf(\"ab\"^^xsd:string)))");
+    assert!(!unsat(
+        &format!("SubClassOf(:A DataMinCardinality(1 :p {other}))"),
+        "A"
+    ));
+    assert!(unsat(
+        &format!("SubClassOf(:A DataMinCardinality(2 :p {other}))"),
+        "A"
+    ));
+}
+
+#[test]
+fn patterns_on_plain_literals_and_data_properties() {
+    // A plain literal may have a tag, so a pattern leaves infinitely many literals.
+    let plain = pat("rdf:PlainLiteral", &["a(b|c)"]);
+    assert!(!unsat(
+        &format!("SubClassOf(:A DataMinCardinality(100 :p {plain}))"),
+        "A"
+    ));
+    assert!(range_unsat(&format!(
+        "DataIntersectionOf({plain} DataOneOf(\"abc\"^^xsd:string))"
+    )));
+    // The W3C test: values that the pattern lacks make the individual inconsistent.
+    let body = format!(
+        "DisjointDataProperties(:dp1 :dp2) SubClassOf(:A DataSomeValuesFrom(:dp2 {})) ClassAssertion(:A :a) DataPropertyAssertion(:dp1 :a \"ab\"^^xsd:string) DataPropertyAssertion(:dp1 :a \"ac\"^^xsd:string)",
+        pat("xsd:string", &["a(b|c)"])
+    );
+    assert!(!consistent(&body));
+    let body = body.replace("\"ac\"", "\"ad\"");
+    assert!(consistent(&body));
+    // A data property range with a pattern.
+    assert!(!consistent(&format!(
+        "DataPropertyRange(:p {}) DataPropertyAssertion(:p :i \"ax\"^^xsd:string)",
+        pat("xsd:string", &["a(b|c)"])
+    )));
+    assert!(consistent(&format!(
+        "DataPropertyRange(:p {}) DataPropertyAssertion(:p :i \"ab\"^^xsd:string)",
+        pat("xsd:string", &["a(b|c)"])
+    )));
+    // A named datatype made with a pattern.
+    let code = |value: &str| {
+        format!(
+            "DatatypeDefinition(:code {}) DataPropertyRange(:p :code) DataPropertyAssertion(:p :i \"{value}\"^^xsd:string)",
+            pat("xsd:string", &["[a-z]{2}[0-9]"])
+        )
+    };
+    assert!(consistent(&code("ab1")));
+    assert!(!consistent(&code("ab")));
 }
 
 #[test]
@@ -969,6 +1154,11 @@ fn facets_pellet_throws_on() {
             "lang-range-facets-throw",
             &["C0", "C1", "C2"][..],
             &["C3"][..],
+        ),
+        (
+            "string-pattern-throws",
+            &["C1", "C2", "C3"][..],
+            &["C0"][..],
         ),
     ] {
         for c in unsat_classes {

@@ -28,6 +28,8 @@ clap = { version = "4", default-features = false, features = ["std", "derive", "
 
 # Fast hashing for the integer-keyed maps of the saturation (rustc's FxHash; MIT OR Apache-2.0).
 rustc-hash = "1"
+# Unicode category tables for the `\p{..}` classes of xsd:pattern (MIT OR Apache-2.0).
+regex-syntax = { version = "0.8", default-features = false, features = ["unicode-gencat"] }
 num-bigint = "0.4"
 num-integer = "0.1"
 num-traits = "0.2"

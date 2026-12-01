@@ -4,9 +4,10 @@
 //! `InfiniteNamedDatatype`).
 //!
 //! Pellet's ranges of text never record that a negated restriction removes values; these do.
-//! Pellet throws on every facet of text; here `xsd:length`, `xsd:minLength`, `xsd:maxLength` and
-//! `rdf:langRange` work and `xsd:pattern` is declined (it would need regular languages that can
-//! be intersected, complemented and counted).
+//! Pellet throws on every facet of text; here `xsd:length`, `xsd:minLength`, `xsd:maxLength`,
+//! `rdf:langRange` and `xsd:pattern` work. A pattern is an automaton ([`super::pattern`]); a
+//! cell of the literals that a pattern cuts is counted by intersecting the automaton with the
+//! automaton of its string type ([`level_dfa`]) instead of by the closed forms.
 //!
 //! The string types nest in a chain, `xsd:language` in `xsd:NCName` in `xsd:Name` in
 //! `xsd:NMTOKEN` in `xsd:token` in `xsd:normalizedString` in `xsd:string`, so the untagged
@@ -23,6 +24,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
 use super::length::{length_facet, pieces, Alphabet, Cells, Count, LengthSet, Strings, CAP, XSD};
+use super::pattern::{CharSet, Dfa, PatternError};
 use super::reasoner::Datatype;
 use super::{DatatypeError, Restricted, Value};
 use crate::terms::{DatatypeId, Literal};
@@ -46,7 +48,7 @@ fn levels_from(from: Level) -> u8 {
 }
 
 /// XML 1.0 (fifth edition) NameStartChar.
-fn is_name_start(c: char) -> bool {
+pub(super) fn is_name_start(c: char) -> bool {
     matches!(c, ':' | 'A'..='Z' | '_' | 'a'..='z'
         | '\u{C0}'..='\u{D6}' | '\u{D8}'..='\u{F6}' | '\u{F8}'..='\u{2FF}'
         | '\u{370}'..='\u{37D}' | '\u{37F}'..='\u{1FFF}' | '\u{200C}'..='\u{200D}'
@@ -55,7 +57,7 @@ fn is_name_start(c: char) -> bool {
 }
 
 /// XML 1.0 (fifth edition) NameChar.
-fn is_name_char(c: char) -> bool {
+pub(super) fn is_name_char(c: char) -> bool {
     is_name_start(c)
         || matches!(c, '-' | '.' | '0'..='9' | '\u{B7}' | '\u{300}'..='\u{36F}'
             | '\u{203F}'..='\u{2040}')
@@ -207,6 +209,188 @@ impl Datatype for PlainText {
     }
 }
 
+/// The kinds of character that decide a string's level.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    Ctrl,
+    Space,
+    Colon,
+    Letter,
+    Digit,
+    Hyphen,
+    Dot,
+    Underscore,
+    /// A name start character outside ASCII.
+    WideStart,
+    /// A name character that starts no name, outside ASCII.
+    WideExtra,
+    Other,
+}
+
+const KINDS: [Kind; 11] = [
+    Kind::Ctrl,
+    Kind::Space,
+    Kind::Colon,
+    Kind::Letter,
+    Kind::Digit,
+    Kind::Hyphen,
+    Kind::Dot,
+    Kind::Underscore,
+    Kind::WideStart,
+    Kind::WideExtra,
+    Kind::Other,
+];
+
+fn kind_of(c: char) -> Kind {
+    match c {
+        '\t' | '\r' | '\n' => Kind::Ctrl,
+        ' ' => Kind::Space,
+        ':' => Kind::Colon,
+        'a'..='z' | 'A'..='Z' => Kind::Letter,
+        '0'..='9' => Kind::Digit,
+        '-' => Kind::Hyphen,
+        '.' => Kind::Dot,
+        '_' => Kind::Underscore,
+        _ if is_name_start(c) => Kind::WideStart,
+        _ if is_name_char(c) => Kind::WideExtra,
+        _ => Kind::Other,
+    }
+}
+
+/// What [`level_of`] looks at in the characters read so far.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Shape {
+    empty: bool,
+    ctrl: bool,
+    first_space: bool,
+    last_space: bool,
+    double_space: bool,
+    all_name: bool,
+    first_start: bool,
+    colon: bool,
+    /// Reading `[a-zA-Z]{1,8}(-[a-zA-Z0-9]{1,8})*`: in the first part or not and the length of
+    /// the part, or `None` once it cannot be one.
+    language: Option<(bool, u8)>,
+}
+
+impl Shape {
+    const START: Shape = Shape {
+        empty: true,
+        ctrl: false,
+        first_space: false,
+        last_space: false,
+        double_space: false,
+        all_name: true,
+        first_start: false,
+        colon: false,
+        language: Some((true, 0)),
+    };
+
+    fn step(self, kind: Kind) -> Shape {
+        if self.ctrl || kind == Kind::Ctrl {
+            // Nothing else matters to a string with a tab or line end.
+            return Shape {
+                empty: false,
+                ctrl: true,
+                language: None,
+                all_name: false,
+                ..Shape::START
+            };
+        }
+        let is_space = kind == Kind::Space;
+        let name = !matches!(kind, Kind::Space | Kind::Other);
+        let language = self.language.and_then(|(first, len)| match kind {
+            Kind::Letter if len < 8 => Some((first, len + 1)),
+            Kind::Digit if !first && len < 8 => Some((first, len + 1)),
+            Kind::Hyphen if len >= 1 => Some((false, 0)),
+            _ => None,
+        });
+        Shape {
+            empty: false,
+            first_space: if self.empty {
+                is_space
+            } else {
+                self.first_space
+            },
+            last_space: is_space,
+            double_space: self.double_space || (is_space && self.last_space),
+            all_name: self.all_name && name,
+            first_start: if self.empty {
+                matches!(
+                    kind,
+                    Kind::Colon | Kind::Letter | Kind::Underscore | Kind::WideStart
+                )
+            } else {
+                self.first_start
+            },
+            colon: self.colon || kind == Kind::Colon,
+            language,
+            ..self
+        }
+    }
+
+    /// The same decision as [`level_of`].
+    fn level(self) -> Level {
+        if self.ctrl {
+            STRING
+        } else if self.first_space || self.last_space || self.double_space {
+            NORMALIZED
+        } else if self.empty || !self.all_name {
+            TOKEN
+        } else if !self.first_start {
+            NMTOKEN
+        } else if self.colon {
+            NAME
+        } else if self.language.is_some_and(|(_, len)| len >= 1) {
+            LANGUAGE
+        } else {
+            NCNAME
+        }
+    }
+}
+
+/// The automata of the strings of each level, by level.
+fn level_dfa(level: Level) -> &'static Arc<Dfa> {
+    static DFAS: OnceLock<Vec<Arc<Dfa>>> = OnceLock::new();
+    &DFAS.get_or_init(|| {
+        let mut sets: Vec<Vec<(u32, u32)>> = vec![Vec::new(); KINDS.len()];
+        for c in (0..0x110000).filter_map(char::from_u32) {
+            let k = KINDS.iter().position(|&k| k == kind_of(c)).expect("a kind");
+            match sets[k].last_mut() {
+                Some(last) if last.1 + 1 == c as u32 => last.1 = c as u32,
+                _ => sets[k].push((c as u32, c as u32)),
+            }
+        }
+        let sets: Vec<CharSet> = sets.into_iter().map(CharSet::from_ranges).collect();
+        let mut ids = std::collections::HashMap::from([(Shape::START, 0u32)]);
+        let mut shapes = vec![Shape::START];
+        let mut trans: Vec<Vec<(CharSet, u32)>> = Vec::new();
+        while trans.len() < shapes.len() {
+            let shape = shapes[trans.len()];
+            let mut row: Vec<(CharSet, u32)> = Vec::new();
+            for (k, set) in KINDS.iter().zip(&sets) {
+                let next = shape.step(*k);
+                let fresh = u32::try_from(ids.len()).expect("few shapes");
+                let id = *ids.entry(next).or_insert(fresh);
+                if id == fresh {
+                    shapes.push(next);
+                }
+                match row.iter_mut().find(|(_, t)| *t == id) {
+                    Some((cs, _)) => *cs = cs.union(set),
+                    None => row.push((set.clone(), id)),
+                }
+            }
+            trans.push(row);
+        }
+        (0..=LANGUAGE)
+            .map(|l| {
+                let accept = shapes.iter().map(|s| s.level() == l).collect();
+                Arc::new(Dfa::from_parts(trans.clone(), accept))
+            })
+            .collect()
+    })[level as usize]
+}
+
 /// How many characters there are of each kind that decides a string's level.
 struct CharKinds {
     /// All Unicode scalar values.
@@ -329,6 +513,62 @@ enum Class<'a> {
     Tagged(&'a str),
 }
 
+/// A set of strings that every literal of a cell of the cut has or lacks together: all of
+/// them, none or those an automaton takes.
+enum StringSet {
+    Every,
+    Nothing,
+    Dfa(Arc<Dfa>),
+}
+
+impl StringSet {
+    fn not(self) -> StringSet {
+        match self {
+            StringSet::Every => StringSet::Nothing,
+            StringSet::Nothing => StringSet::Every,
+            StringSet::Dfa(d) => StringSet::Dfa(Arc::new(d.complement())),
+        }
+    }
+
+    fn combine(self, other: StringSet, op: fn(bool, bool) -> bool) -> StringSet {
+        let constant = |s: &StringSet| match s {
+            StringSet::Every => Some(true),
+            StringSet::Nothing => Some(false),
+            StringSet::Dfa(_) => None,
+        };
+        match (&self, &other) {
+            (StringSet::Dfa(a), StringSet::Dfa(b)) => StringSet::Dfa(Arc::new(a.product(b, op))),
+            (StringSet::Dfa(d), c) | (c, StringSet::Dfa(d)) => {
+                let c = constant(c).expect("not an automaton");
+                match (op(c, true), op(c, false)) {
+                    (true, true) => StringSet::Every,
+                    (false, false) => StringSet::Nothing,
+                    (true, false) => StringSet::Dfa(d.clone()),
+                    (false, true) => StringSet::Dfa(Arc::new(d.complement())),
+                }
+            }
+            (a, b) => {
+                if op(
+                    constant(a).expect("constant"),
+                    constant(b).expect("constant"),
+                ) {
+                    StringSet::Every
+                } else {
+                    StringSet::Nothing
+                }
+            }
+        }
+    }
+
+    fn and(self, other: StringSet) -> StringSet {
+        self.combine(other, |a, b| a && b)
+    }
+
+    fn or(self, other: StringSet) -> StringSet {
+        self.combine(other, |a, b| a || b)
+    }
+}
+
 /// A set of plain literals as a Boolean combination of the things a datatype or facet says
 /// about them.
 #[derive(Clone, Debug)]
@@ -341,6 +581,8 @@ enum Set {
     Length(LengthSet),
     /// The literals whose tag is in a language range.
     Lang(Box<str>),
+    /// The literals whose string is in the regular language of an `xsd:pattern`.
+    Pattern(Arc<Dfa>),
     And(Arc<Set>, Arc<Set>),
     Or(Arc<Set>, Arc<Set>),
     Not(Arc<Set>),
@@ -348,17 +590,31 @@ enum Set {
 
 impl Set {
     /// Whether a literal of a class and with a string of the lengths (a piece, see
-    /// [`pieces`]) is in the set.
-    fn holds(&self, class: Class, len: (u64, u64)) -> bool {
+    /// [`pieces`]) is in the set. A pattern needs the string itself.
+    fn holds(&self, class: Class, len: (u64, u64), text: Option<&str>) -> bool {
         match (self, class) {
             (Set::Untagged(levels), Class::Untagged(l)) => levels & (1 << l) != 0,
             (Set::Tagged, Class::Tagged(_)) => true,
             (Set::Length(set), _) => set.contains_piece(len),
             (Set::Lang(range), Class::Tagged(tag)) => tag_matches(tag, range),
-            (Set::And(a, b), _) => a.holds(class, len) && b.holds(class, len),
-            (Set::Or(a, b), _) => a.holds(class, len) || b.holds(class, len),
-            (Set::Not(a), _) => !a.holds(class, len),
+            (Set::Pattern(dfa), _) => dfa.accepts(text.expect("a pattern needs the string")),
+            (Set::And(a, b), _) => a.holds(class, len, text) && b.holds(class, len, text),
+            (Set::Or(a, b), _) => a.holds(class, len, text) || b.holds(class, len, text),
+            (Set::Not(a), _) => !a.holds(class, len, text),
             _ => false,
+        }
+    }
+
+    /// The strings that the literals of a class and length have, in the set: all, none or those
+    /// of an automaton (what the patterns in the set leave).
+    fn strings(&self, class: Class, len: (u64, u64)) -> StringSet {
+        match self {
+            Set::Pattern(dfa) => StringSet::Dfa(dfa.clone()),
+            Set::And(a, b) => a.strings(class, len).and(b.strings(class, len)),
+            Set::Or(a, b) => a.strings(class, len).or(b.strings(class, len)),
+            Set::Not(a) => a.strings(class, len).not(),
+            leaf if leaf.holds(class, len, None) => StringSet::Every,
+            _ => StringSet::Nothing,
         }
     }
 
@@ -380,7 +636,8 @@ impl Set {
 
     /// The cells that cut the plain literals so that each is in the set or out of it
     /// altogether: a string type, the tags that no language range tells apart, and the lengths
-    /// that no length facet does, and which of them are in the set.
+    /// that no length facet does. A pattern cuts no cell (it cuts the strings of a cell), so
+    /// [`Set::strings`] says what of a cell is in the set.
     fn cells(&self) -> Vec<(Class<'_>, (u64, u64))> {
         let (mut lengths, mut ranges) = (Vec::new(), Vec::new());
         self.parts(&mut lengths, &mut ranges);
@@ -392,11 +649,7 @@ impl Set {
             let classes = (0..=LANGUAGE)
                 .map(Class::Untagged)
                 .chain(tags.iter().map(|t| Class::Tagged(t)));
-            cells.extend(
-                classes
-                    .filter(|&c| self.holds(c, piece))
-                    .map(|c| (c, piece)),
-            );
+            cells.extend(classes.map(|c| (c, piece)));
         }
         cells
     }
@@ -411,8 +664,20 @@ impl Set {
         } else {
             Class::Tagged(lang)
         };
-        self.holds(class, (n, n))
+        self.holds(class, (n, n), Some(lexical))
     }
+}
+
+/// The strings of a level with `lo..=hi` characters, by trying them all.
+fn level_strings(level: Level, lo: u64, hi: u64) -> impl Iterator<Item = String> {
+    // Only the strings of an `xsd:language` use fewer characters.
+    let alphabet = if level == LANGUAGE {
+        Alphabet::Language
+    } else {
+        Alphabet::All
+    };
+    (lo..=hi)
+        .flat_map(move |n| Strings::new(alphabet, n as usize).filter(move |s| level_of(s) == level))
 }
 
 /// A set of plain literals, less some excluded values.
@@ -446,16 +711,33 @@ impl TextRange {
         self.with_set(both, self.excluded.clone())
     }
 
-    /// How many values the range has. A string of every length has infinitely many tags to go
-    /// with it, so a tagged literal makes a range infinite and excluded values never use one up.
+    /// How many untagged strings of a cell are in the set, or whether there are any tagged
+    /// ones: a string of every length has infinitely many tags to go with it.
+    fn cell_count(&self, class: Class, (lo, hi): (u64, u64)) -> Count {
+        let strings = self.set.strings(class, (lo, hi));
+        match (class, strings) {
+            (_, StringSet::Nothing) => Count::Finite(0),
+            (Class::Untagged(level), StringSet::Every) => {
+                level_cells(level).count(&LengthSet::between(lo, hi))
+            }
+            (Class::Untagged(level), StringSet::Dfa(d)) => {
+                level_dfa(level).product(&d, |a, b| a && b).count(lo, hi)
+            }
+            (Class::Tagged(_), StringSet::Every) => Count::Infinite,
+            (Class::Tagged(_), StringSet::Dfa(d)) => match d.count(lo, hi) {
+                Count::Finite(0) => Count::Finite(0),
+                _ => Count::Infinite,
+            },
+        }
+    }
+
+    /// How many values the range has. Excluded values never use up tagged literals.
     fn count(&self) -> Count {
         let mut total = Count::Finite(0);
-        for (class, (lo, hi)) in self.set.cells() {
-            match class {
-                Class::Tagged(_) => return Count::Infinite,
-                Class::Untagged(level) => {
-                    total = total.plus(level_cells(level).count(&LengthSet::between(lo, hi)))
-                }
+        for (class, piece) in self.set.cells() {
+            total = total.plus(self.cell_count(class, piece));
+            if total == Count::Infinite {
+                return total;
             }
         }
         let inside = self.excluded.iter().filter(|v| self.set.holds_value(v));
@@ -491,29 +773,25 @@ impl Restricted for TextRange {
     fn values(&self) -> Box<dyn Iterator<Item = Value>> {
         assert!(self.is_finite(), "an infinite range is not enumerable");
         let excluded = self.excluded.clone();
-        let cells: Vec<(Level, u64, u64)> = self
-            .set
-            .cells()
-            .into_iter()
-            .map(|(class, (lo, hi))| match class {
-                Class::Untagged(level) => (level, lo, hi),
-                Class::Tagged(_) => unreachable!("a finite range has no tagged literals"),
-            })
-            .collect();
+        let mut cells: Vec<Box<dyn Iterator<Item = String>>> = Vec::new();
+        for (class, (lo, hi)) in self.set.cells() {
+            let Class::Untagged(level) = class else {
+                // A tagged literal in a finite range would have made it infinite.
+                continue;
+            };
+            match self.set.strings(class, (lo, hi)) {
+                StringSet::Nothing => {}
+                StringSet::Every => cells.push(Box::new(level_strings(level, lo, hi))),
+                StringSet::Dfa(d) => {
+                    let words = Arc::new(level_dfa(level).product(&d, |a, b| a && b));
+                    cells.push(Box::new(words.words(lo, hi)));
+                }
+            }
+        }
         Box::new(
             cells
                 .into_iter()
-                .flat_map(|(level, lo, hi)| {
-                    // Only the strings of an `xsd:language` use fewer characters.
-                    let alphabet = if level == LANGUAGE {
-                        Alphabet::Language
-                    } else {
-                        Alphabet::All
-                    };
-                    (lo..=hi).flat_map(move |n| {
-                        Strings::new(alphabet, n as usize).filter(move |s| level_of(s) == level)
-                    })
-                })
+                .flatten()
                 .map(|s| Value::string(&s))
                 .filter(move |v| !excluded.contains(v)),
         )
@@ -532,7 +810,17 @@ impl Restricted for TextRange {
         }
         match facet.strip_prefix(XSD) {
             Some("pattern") => {
-                return Err(DatatypeError::Unsupported("xsd:pattern on a text datatype"))
+                let Value::Text { lexical, lang } = value else {
+                    return Err(invalid());
+                };
+                if !lang.is_empty() {
+                    return Err(invalid());
+                }
+                return match Dfa::parse(lexical) {
+                    Ok(dfa) => Ok(self.restricted_by(Set::Pattern(Arc::new(dfa)))),
+                    Err(PatternError::Syntax) => Err(invalid()),
+                    Err(PatternError::Unsupported(what)) => Err(DatatypeError::Unsupported(what)),
+                };
             }
             Some(_) => return Err(invalid()),
             None => {}
@@ -621,6 +909,37 @@ mod tests {
             let counts: Vec<u128> = (1..60).map(|n| level_count(level, n)).collect();
             assert!(counts.windows(2).all(|w| w[0] <= w[1]), "level {level}");
             assert_eq!(*counts.last().unwrap(), CAP);
+        }
+    }
+
+    #[test]
+    fn level_automata_agree_with_the_levels() {
+        let alphabet = [
+            'a', 'Z', '0', '-', '.', '_', ':', ' ', '\t', '\n', '\u{e9}', '\u{300}', '\u{b7}', '!',
+        ];
+        let mut words = vec![String::new()];
+        let mut layer = words.clone();
+        for _ in 0..4 {
+            layer = layer
+                .iter()
+                .flat_map(|w| alphabet.iter().map(move |c| format!("{w}{c}")))
+                .collect();
+            words.extend(layer.iter().cloned());
+        }
+        for w in &words {
+            for l in 0..=LANGUAGE {
+                assert_eq!(level_dfa(l).accepts(w), level_of(w) == l, "{w:?} level {l}");
+            }
+        }
+        // And the automata count what the closed forms do.
+        for l in 0..=LANGUAGE {
+            for n in 0..=4 {
+                assert_eq!(
+                    level_dfa(l).count(n, n),
+                    Count::Finite(level_count(l, n)),
+                    "level {l}, {n} characters"
+                );
+            }
         }
     }
 

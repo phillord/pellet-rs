@@ -1,0 +1,15 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+Declaration(Class(:C0)) Declaration(Class(:C1)) Declaration(Class(:C2)) Declaration(Class(:C3))
+# Satisfiable: "ab".
+SubClassOf(:C0 DataSomeValuesFrom(:p DatatypeRestriction(xsd:string xsd:pattern "a(b|c)")))
+# Unsatisfiable: no string is both of a* and of b+.
+SubClassOf(:C1 DataSomeValuesFrom(:p DatatypeRestriction(xsd:string xsd:pattern "a*" xsd:pattern "b+")))
+# Unsatisfiable: a(b|c) has two values.
+SubClassOf(:C2 DataMinCardinality(3 :p DatatypeRestriction(xsd:string xsd:pattern "a(b|c)")))
+# Unsatisfiable: the strings of a+ and not of a*.
+SubClassOf(:C3 DataSomeValuesFrom(:p DataIntersectionOf(DatatypeRestriction(xsd:string xsd:pattern "a+") DataComplementOf(DatatypeRestriction(xsd:string xsd:pattern "a*")))))
+)

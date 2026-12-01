@@ -1,0 +1,11 @@
+Prefix(:=<http://example.org/p#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/p>
+Declaration(Class(:C3))
+Declaration(DataProperty(:p0))
+# Satisfiable (values "ba" and "A" are outside the max-1 range, which is {"aa"}), pellet-rs says so.
+# hermit-rs calls C3 unsatisfiable (found by gold-standard/pattern_crosscheck.py, TASK-223);
+# without the pattern, or with the max range written as DataOneOf("aa"), hermit-rs agrees.
+SubClassOf(:C3 DataMaxCardinality(1 :p0 DataIntersectionOf(DatatypeRestriction(xsd:string xsd:pattern "(a|b)(a|b)") DataOneOf("abc" "aa"))))
+SubClassOf(:C3 DataMinCardinality(2 :p0 DataOneOf("ba" "A" "bab")))
+)

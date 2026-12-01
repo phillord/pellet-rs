@@ -18,7 +18,7 @@
 //! string types derived from it, `xsd:boolean`, the numbers (`owl:real`, `owl:rational`,
 //! `xsd:decimal`, `xsd:integer` and its derived types), the date and time types, `xsd:duration`,
 //! `xsd:anyURI`, the binary types, `xsd:float`, `xsd:double` and `rdf:XMLLiteral` (compared by canonical XML; no facets). The length and language range facets of the string, URI and binary
-//! types are supported, `xsd:pattern` is not. A new
+//! types are supported, and so is `xsd:pattern` on the string types ([`pattern`]), but not on a duration. A new
 //! datatype is a [`Datatype`] and a [`Restricted`] implementation plus a [`Value`]
 //! variant, and registers in [`DatatypeReasoner::new`]. Datatypes the reasoner does not know
 //! are, as in Pellet (`UndefinedDatatypeHandling`), by default infinite sets of values
@@ -32,6 +32,7 @@ mod intervals;
 mod length;
 mod lexical;
 mod number;
+mod pattern;
 mod range;
 mod real;
 mod reasoner;
