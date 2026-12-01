@@ -697,7 +697,7 @@ def main():
     r = sub.choices["run"]
     r.add_argument("--profile", choices=PROFILES, default="nightly")
     r.add_argument("--deadline-min", type=float, default=None, help="global deadline (default 300 nightly, 360 overnight)")
-    r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 or conformance=30,w3c=10,roundtrip=15,bioportal=15,w3c-extra=25,random=90")
+    r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 or conformance=30,w3c=10,roundtrip=15,bioportal=15,w3c-extra=25,random=30")
     r.add_argument("--tools", default="pellet-rs", help="comma list of pellet-rs,hermit-rs,rustdl,pellet-java "
                    "(Java Pellet in docker: a timing column in the report, no gold standard needed)")
     r.add_argument("--orders", default="", help="comma list of fixed operand orders (desc,asc) for pellet-rs: one "
