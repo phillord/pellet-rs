@@ -150,7 +150,10 @@ fn find_merge_nodes(
                 ds = ds.union(&difference);
             } else if graph.node(x).nominal_level() < graph.node(y).nominal_level() {
                 pairs.push((y, x));
-            } else if graph.node(y).is_nominal() || graph.has_successor(y, node) {
+            } else if graph.node(y).is_nominal()
+                || graph.node(node).parent() == Some(y)
+                || graph.is_ancestor(y, x)
+            {
                 pairs.push((x, y));
             } else {
                 pairs.push((y, x));
@@ -248,7 +251,8 @@ fn merge_neighbors(
         }
         let (mut source, mut target) = (next, head);
         if graph.node(next).nominal_level() < graph.node(head).nominal_level()
-            || (!graph.node(head).is_nominal() && graph.has_successor(next, x))
+            || (!graph.node(head).is_nominal()
+                && (graph.node(x).parent() == Some(next) || graph.is_ancestor(next, head)))
         {
             (source, target) = (head, next);
         }

@@ -311,20 +311,17 @@ impl<'a> Blocking<'a> {
             })
     }
 
-    /// The roles of the edges from `parent` to `x` and their super-roles; empty unless the
-    /// condition looks at them.
+    /// The roles over which `parent` reaches `x` (whichever way the edge is stored) and their
+    /// super-roles; empty unless the condition looks at them.
     fn incoming_roles(&self, graph: &Graph, x: NodeId, parent: NodeId) -> Vec<RoleExpr> {
         let Some(Context { roles, .. }) = self.context() else {
             return Vec::new();
         };
         let mut incoming = Vec::new();
-        for &e in graph.node(x).in_edges() {
-            let edge = graph.edge(e);
-            if edge.from == parent {
-                for &r in roles.super_roles(edge.role) {
-                    if !incoming.contains(&r) {
-                        incoming.push(r);
-                    }
+        for role in graph.roles_from_parent(x, parent) {
+            for &r in roles.super_roles(role) {
+                if !incoming.contains(&r) {
+                    incoming.push(r);
                 }
             }
         }

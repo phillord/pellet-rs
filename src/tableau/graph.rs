@@ -964,7 +964,9 @@ impl Graph {
         let out = self.node(n).out.clone();
         for e in out {
             let succ = self.edge(e).to;
-            if self.node(succ).is_pruned() {
+            // An edge stored from the node to its parent (an inverse role) does not make the
+            // parent a descendant.
+            if self.node(succ).is_pruned() || self.is_ancestor(succ, n) {
                 continue;
             }
             if self.node(succ).is_nominal() {
@@ -1126,7 +1128,12 @@ impl Graph {
         let parent = self.node(n).parent();
         for e in self.r_predecessor_edges(roles, n, role.inverse()) {
             let y = self.edge(e).from;
-            if Some(y) != parent && self.node(y).has_type(c) && !found.contains(&y) {
+            // A node a merge pruned still has its out-edges at their targets.
+            if Some(y) != parent
+                && !self.node(y).is_pruned()
+                && self.node(y).has_type(c)
+                && !found.contains(&y)
+            {
                 found.push(y);
             }
         }
@@ -1140,6 +1147,39 @@ impl Graph {
             .iter()
             .copied()
             .filter(move |&e| self.edge(e).to == to)
+    }
+
+    /// Whether `a` is above `n` in the tree of creators (`n`'s parent, its parent's parent, ...).
+    pub fn is_ancestor(&self, a: NodeId, n: NodeId) -> bool {
+        let mut up = self.node(n).parent();
+        while let Some(p) = up {
+            if p == a {
+                return true;
+            }
+            up = self.node(p).parent();
+        }
+        false
+    }
+
+    /// The roles over which `parent` reaches `n`, whichever way the edge between them is stored
+    /// (a merge moves an edge, or adds it the other way round, and an inverse existential
+    /// stores it from the child): an edge `parent -r-> n` gives `r`, an edge `n -r-> parent`
+    /// gives `r-`.
+    pub fn roles_from_parent(
+        &self,
+        n: NodeId,
+        parent: NodeId,
+    ) -> impl Iterator<Item = RoleExpr> + '_ {
+        let node = self.node(n);
+        let down = node.inn.iter().filter_map(move |&e| {
+            let edge = self.edge(e);
+            (edge.from == parent).then_some(edge.role)
+        });
+        let up = node.out.iter().filter_map(move |&e| {
+            let edge = self.edge(e);
+            (edge.to == parent).then_some(edge.role.inverse())
+        });
+        down.chain(up)
     }
 
     /// Pellet `hasRSuccessor(r)`.

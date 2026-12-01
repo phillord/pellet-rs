@@ -1259,18 +1259,19 @@ fn blocking_does_not_count_the_parent_as_the_witness_of_a_some() {
     assert_eq!(unsat_classes_of(kb), ["A0", "A1", "A2"]);
 }
 
-/// TASK-254, OPEN: found by the funcinv tracing mode (ontology 601), reduced to 8 axioms; HermiT says
+/// TASK-254/260: found by the funcinv tracing mode (ontology 601), reduced to 8 axioms; HermiT says
 /// all of `A0`, `A1`, `A3` and `A4` are unsatisfiable, and so is the hand proof (`r0` is
 /// functional and below the inverse functional `r1`, so `A1`'s `r0`-predecessor `A4` is the
 /// `r1`-predecessor `A3` it shares, and that one's `r0`-successors are one: `A3` is `A1`).
-/// pellet-rs finds only `A3` and `A4`: a merge makes the ancestor (`y`) the source and its own
-/// descendant the target, so the target is pruned with `y`, and pruning follows an edge stored from a child to
-/// its parent (an inverse role), so the parent is pruned with the child. Merging the descendant into
-/// the ancestor instead and sparing ancestors in `prune` gives the right answer here, but
-/// makes `funcinv-edge-to-a-pruned-node.ofn` (the test below) grow a chain for ever (it ends
-/// today because the target is pruned); that chain needs better blocking first. Pellet runs out of stack on this file.
+/// pellet-rs found only `A3` and `A4`: the functional max rule took a node for the child of the
+/// node it merges when an edge to it was stored from the child (an edge over an inverse role is),
+/// so it merged the ancestor into its own descendant, pruned the target with it, and pruning
+/// followed that edge up and pruned the parent too. Now the rule asks for the real parent (and
+/// merges a descendant into its ancestor), and `prune` spares the ancestors. That made
+/// `funcinv-edge-to-a-pruned-node.ofn` (the test below) grow a chain for ever, until blocking
+/// stopped counting the in-edges of pruned nodes (`Graph::r_successors_or_self_with_type`).
+/// Pellet runs out of stack on this file.
 #[test]
-#[ignore = "open: merge into a descendant prunes the target (TASK-254)"]
 fn merging_into_a_descendant_and_pruning_through_an_edge_up() {
     for caching in [false, true] {
         let mut kb = load_kb("funcinv-functional-chain-sat-but-unsat.ofn");
@@ -1282,10 +1283,10 @@ fn merging_into_a_descendant_and_pruning_through_an_edge_up() {
     }
 }
 
-/// TASK-254, funcinv tracing ontology 177: all classes are satisfiable (HermiT agrees). A fix of
-/// the test above that merges the descendant into the ancestor makes this one grow for ever (and,
-/// if it spares the parent when pruning, panic with "adding an edge to a pruned node" at the move of an
-/// edge from a pruned node), so it guards that fix.
+/// TASK-254, funcinv tracing ontology 177: all classes are satisfiable (HermiT agrees). Merging
+/// the descendant into the ancestor makes this one grow for ever (and, if `prune` spares the
+/// parent, panic with "adding an edge to a pruned node" at the move of an edge from a pruned
+/// node), so it guards the fix of the test above.
 #[test]
 fn a_chain_of_merges_into_the_grandparent_ends() {
     for caching in [false, true] {
@@ -1309,6 +1310,36 @@ fn a_chain_of_merges_into_the_grandparent_ends() {
 #[test]
 fn a_clash_never_depends_on_a_branch_that_was_dropped() {
     assert!(!consistent("funcinv-stale-merge-list.ofn"));
+}
+
+/// TASK-254/260: funcinv tracing ontology 327, reduced to nine axioms (`A5` is `A2 and not A4`; `A0`
+/// is below `A4` here, and so is `A2` below `A0`). A node was blocked by a copy of itself whose
+/// edge to the parent is stored from the child to the parent (`r1-`, where the parent has a
+/// functional `r1` successor already): `Blocking::incoming_roles` read only the edges stored
+/// parent to child, so the blocked node's parent looked as good as the blocker's, and the clash
+/// of the copy (a second `r1` successor of the parent, merged with the root) was never reached.
+/// HermiT: `A5` is unsatisfiable.
+#[test]
+fn blocking_reads_an_edge_to_the_parent_stored_from_the_child() {
+    let mut kb = load_kb("funcinv-blocked-copy-needs-parent-edge.ofn");
+    kb.set_options(pellet::Options {
+        caching: false,
+        ..Default::default()
+    });
+    assert_eq!(unsat_classes_of(kb), ["A5"]);
+}
+
+/// TASK-260: the file of the test above with the concept caches on: the answer for `A5` was
+/// satisfiable (and classification stopped with "inconsistent classification result"), since
+/// the merge of a node with its descendant (see the test of ontology 601) pruned the target.
+#[test]
+fn the_caches_do_not_hide_the_clash_of_a_functional_parent_edge() {
+    let mut kb = load_kb("funcinv-blocked-copy-needs-parent-edge.ofn");
+    kb.set_options(pellet::Options {
+        caching: true,
+        ..Default::default()
+    });
+    assert_eq!(unsat_classes_of(kb), ["A5"]);
 }
 
 /// A `some(d, "2")` at every node of a chain of `r`-successors (an exact cardinality with a data

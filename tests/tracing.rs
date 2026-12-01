@@ -726,16 +726,11 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Ontologies known to fail (traces that miss an axiom, answers that agree with HermiT; `TRACING_ONLY=n` runs
-/// one; see TASK-254): skipped until the explanation of what functional and inverse functional
-/// roles merge is complete. 327: `A2 <= A4` (`gold-standard/sat-repros/funcinv-trace-327.ofn`); 5767:
-/// `A3 <= A1` (`funcinv-trace-misses-an-axiom-5767.ofn`); 601: the wrong answer of
-/// `funcinv-functional-chain-sat-but-unsat.ofn` (a merge into a descendant); 6680 panics (`funcinv-stale-merge-list.ofn`).
-const KNOWN_OPEN: [(Mode, u64); 3] = [
-    (Mode::FuncInv, 327),
-    (Mode::FuncInv, 601),
-    (Mode::FuncInv, 5767),
-];
+/// Ontologies known to fail (a wrong answer, or a trace that misses an axiom; `TRACING_ONLY=n` runs
+/// one; see TASK-254, TASK-260): skipped. None now. FuncInv 327 and 5767 (traces that missed an axiom),
+/// 601 (a wrong answer) and 6680 (a panic) were a blocking node that did not see its edge to the
+/// parent, a merge into a descendant, and a stale merge list (`gold-standard/sat-repros/funcinv-*`).
+const KNOWN_OPEN: [(Mode, u64); 0] = [];
 
 fn run(mode: Mode, seed: u64, count: u64, axioms: u64) -> Stats {
     let mut stats = Stats::default();

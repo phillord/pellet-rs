@@ -100,6 +100,10 @@ impl Completion<'_> {
         for e in self.graph().node(y).in_edges().to_vec() {
             let edge = self.graph().edge(e);
             let (z, role, edge_ds) = (edge.from, edge.role, ds.union(&edge.ds));
+            if self.graph().node(z).is_pruned() {
+                // An edge from a node an earlier merge pruned goes nowhere.
+                continue;
+            }
             if z == y {
                 self.add_edge(x, role, x, edge_ds);
             } else if self.graph().has_successor(x, z) {
