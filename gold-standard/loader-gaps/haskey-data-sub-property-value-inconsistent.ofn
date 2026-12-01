@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/swrl#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/swrl>
+SubDataPropertyOf(:d0 :d1)
+HasKey(owl:Thing () (:d1))
+DataPropertyAssertion(:d0 :a "0")
+DataPropertyAssertion(:d1 :b "0")
+DifferentIndividuals(:a :b)
+)

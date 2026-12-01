@@ -754,6 +754,8 @@ impl<A: ForIRI> Loader<A> {
             .data_roles
             .iter()
             .map(|&role| {
+                // A value over a sub-property is a value over the key's property.
+                let below = self.sub_roles(role);
                 // Keyed by value, so `"1"^^xsd:int` and `"1"^^xsd:integer` are one value; the
                 // first term seen stands for it.
                 let mut holders: HashMap<Value, (TermId, HashSet<IndividualId>)> = HashMap::new();
@@ -764,7 +766,7 @@ impl<A: ForIRI> Loader<A> {
                         value,
                     } = a
                     {
-                        if *r == role {
+                        if below.contains(r) {
                             let key = self.literal_value(*value);
                             holders
                                 .entry(key)
@@ -813,6 +815,32 @@ impl<A: ForIRI> Loader<A> {
                 .map(|(&role, v)| self.kb.terms.some(role, v))
                 .collect();
             self.add_rule(Ok(key.rule(&has)));
+        }
+    }
+
+    /// `role` and every role below it in the hierarchy (told sub-role and equivalence axioms).
+    fn sub_roles(&self, role: RoleExpr) -> HashSet<RoleExpr> {
+        let mut below = HashSet::from([role]);
+        loop {
+            let size = below.len();
+            for axiom in self.kb.rbox.iter() {
+                match axiom {
+                    RoleAxiom::SubRole { sub, sup } if below.contains(sup) => {
+                        below.insert(*sub);
+                    }
+                    RoleAxiom::EquivalentRoles(a, b) => {
+                        if below.contains(a) {
+                            below.insert(*b);
+                        } else if below.contains(b) {
+                            below.insert(*a);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if below.len() == size {
+                return below;
+            }
         }
     }
 
