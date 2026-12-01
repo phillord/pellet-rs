@@ -764,6 +764,14 @@ fn a_minimum_over_fewer_nominals_is_unsatisfiable() {
     assert_eq!(unsat_classes("min-over-fewer-nominals.ofn"), ["A", "B"]);
 }
 
+/// TASK-262 (random_alc.py shoiq, seed 2, file 274; HermiT agrees with the tableau, Pellet says
+/// consistent). The known "minimum over fewer nominals" deviation, reached through a GCI: every
+/// individual must lie outside `max(3, r1, {i1})`, which is `min(4, r1, {i1})`, with one nominal.
+#[test]
+fn a_negated_maximum_over_one_nominal_makes_the_ontology_inconsistent() {
+    assert!(!consistent("pellet-min-over-fewer-nominals-via-gci-274.ofn"));
+}
+
 /// TASK-208 (forced-580). Closing the role box under its chains (`r0 o r2 <= r0` with
 /// `r0 o r0 o r0 <= r1 <= r2`, not regular) made ever longer chains and ran out of memory (4 GB)
 /// before the term count limit; the tableau now declines it by the total length as well. Pellet
