@@ -130,6 +130,13 @@ pub fn on_new_edge(
     {
         return true;
     }
+    // Without nominals or individuals in the KB the guess terms are not interned, and the
+    // parentless root of a test (a nominal for the rules) is no nominal a node could be.
+    if c.terms().find_min(1, inverse, Terms::TOP).is_none()
+        || c.terms().find_max(1, inverse, Terms::TOP).is_none()
+    {
+        return true;
+    }
     let min = graph
         .node(to)
         .min_card(c.terms(), c.roles(), inverse, Terms::TOP)

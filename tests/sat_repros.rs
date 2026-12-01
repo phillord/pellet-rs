@@ -1357,6 +1357,31 @@ fn a_pruned_node_is_no_neighbour_of_the_root_above_it() {
     );
 }
 
+/// TASK-260: funcinv ontology 9935, reduced to six axioms (`A1`, `A2` and `A3` are equivalent, and
+/// satisfiable; HermiT agrees). A merge of a node into the root (a descendant into its ancestor,
+/// see the test of ontology 601) added an edge to it over an inverse functional role, which asks
+/// the guess rule for a `max(1, r, Top)` that is interned only when the KB has nominals, and
+/// panicked ("guess restrictions are interned up front"). The root of a test is no nominal a
+/// node could be, so without those terms the rule has nothing to guess.
+#[test]
+fn an_edge_to_the_root_over_an_inverse_functional_role_needs_no_guess_without_nominals() {
+    let mut kb = load_kb("funcinv-edge-to-the-root-needs-no-guess.ofn");
+    let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, n: &str| {
+        let iri = horned_owl::model::Build::<RcStr>::new().iri(format!("http://example.org/t#{n}"));
+        let id = kb.class(&iri);
+        kb.terms.class(id)
+    };
+    let (a1, a2, a3) = (
+        class(&mut kb, "A1"),
+        class(&mut kb, "A2"),
+        class(&mut kb, "A3"),
+    );
+    for (sub, sup) in [(a1, a2), (a1, a3), (a2, a1), (a2, a3), (a3, a1), (a3, a2)] {
+        assert!(kb.is_subclass_of(sub, sup).unwrap());
+    }
+    assert!(unsat_classes_of(load_kb("funcinv-edge-to-the-root-needs-no-guess.ofn")).is_empty());
+}
+
 /// A `some(d, "2")` at every node of a chain of `r`-successors (an exact cardinality with a data
 /// value filler, an inverse functional role to make blocking pairwise) kept every node from being
 /// blocked, since Block4 looked for the data value among the concepts of the blocker's literal
