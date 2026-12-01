@@ -14,6 +14,9 @@ use crate::tableau::label::Bucket;
 /// explanation does.
 pub fn apply(c: &mut Completion<'_>, node: NodeId) {
     let mut j = c.graph().node(node).apply_next(Bucket::Atom);
+    // One buffer for the whole call: most atoms unfold to nothing, and a fresh `Vec` per atom was
+    // the top allocation site without caches (TASK-218).
+    let mut results = Vec::new();
     while j < c.graph().node(node).label().bucket(Bucket::Atom).len() {
         let label = c.graph().node(node).label();
         let atom = label.bucket(Bucket::Atom)[j];
@@ -23,8 +26,8 @@ pub fn apply(c: &mut Completion<'_>, node: NodeId) {
                 c.add_type(node, result, ds.union(&why));
             }
         } else {
-            let results: Vec<_> = c.unfolder().unfold(c.terms(), atom).collect();
-            for result in results {
+            results.extend(c.unfolder().unfold(c.terms(), atom));
+            for result in results.drain(..) {
                 c.add_type(node, result, ds.clone());
             }
         }

@@ -21,6 +21,12 @@ use crate::tableau::graph::{Graph, NodeId};
 use crate::tableau::label::Bucket;
 use crate::terms::{RoleExpr, RoleId, Term, TermId, Terms};
 use rustc_hash::FxHashSet as HashSet;
+use std::cell::RefCell;
+
+thread_local! {
+    /// Scratch for [`Blocking::directly_blocked`]'s descendant search.
+    static SEEN: RefCell<HashSet<NodeId>> = RefCell::new(HashSet::default());
+}
 
 /// Which condition lets a node block another (Pellet `BlockingFactory`).
 #[derive(Clone, Copy)]
@@ -183,7 +189,13 @@ impl<'a> Blocking<'a> {
         // node of the tree can block, not only an ancestor. `blocker` is now the root above
         // `top`.
         let root = blocker.unwrap_or(top);
-        self.blocked_by_descendant(graph, &blocked, root, &mut HashSet::default())
+        // The visited set is a per-thread scratch set, so its table is not regrown from empty on
+        // every call (this search was the top allocation site, TASK-218).
+        let mut seen = SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()));
+        seen.clear();
+        let found = self.blocked_by_descendant(graph, &blocked, root, &mut seen);
+        SEEN.with(|s| *s.borrow_mut() = seen);
+        found
     }
 
     /// Search below `blocker` for a node that blocks (Pellet `isDirectlyBlockedByDescendant`).

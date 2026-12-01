@@ -127,31 +127,44 @@ impl DepSet {
             return other.clone();
         }
         let (a, b) = (self.all(), other.all());
-        let mut out = Vec::with_capacity(a.len() + b.len());
-        let (mut i, mut j) = (0, 0);
+        // Merge into a stack buffer when it fits, so the result is the only allocation (a `Vec`
+        // turned into an `Arc<[u32]>` allocates twice; TASK-218).
+        const STACK: usize = 32;
+        let mut buf = [0u32; STACK];
+        let mut heap = Vec::new();
+        let out: &mut [u32] = if a.len() + b.len() <= STACK {
+            &mut buf
+        } else {
+            heap.resize(a.len() + b.len(), 0);
+            &mut heap
+        };
+        let (mut i, mut j, mut n) = (0, 0, 0);
         while i < a.len() && j < b.len() {
             match a[i].cmp(&b[j]) {
                 std::cmp::Ordering::Less => {
-                    out.push(a[i]);
+                    out[n] = a[i];
                     i += 1;
                 }
                 std::cmp::Ordering::Greater => {
-                    out.push(b[j]);
+                    out[n] = b[j];
                     j += 1;
                 }
                 std::cmp::Ordering::Equal => {
-                    out.push(a[i]);
+                    out[n] = a[i];
                     i += 1;
                     j += 1;
                 }
             }
+            n += 1;
         }
-        out.extend_from_slice(&a[i..]);
-        out.extend_from_slice(&b[j..]);
-        if out.len() == a.len() {
+        for &x in a[i..].iter().chain(&b[j..]) {
+            out[n] = x;
+            n += 1;
+        }
+        if n == a.len() {
             return self.clone();
         }
-        DepSet(Some(out.into()))
+        DepSet(Some(Arc::from(&out[..n])))
     }
 
     /// This set with `branch` added.
@@ -221,6 +234,23 @@ mod tests {
         assert_eq!(ds(&[1]).union(&DepSet::empty()), ds(&[1]));
         assert_eq!(DepSet::empty().union(&ds(&[1])), ds(&[1]));
         assert_eq!(ds(&[1, 2]).union(&ds(&[2])), ds(&[1, 2]));
+    }
+
+    #[test]
+    fn union_past_the_stack_buffer_matches_a_sorted_merge() {
+        // 2 x 20 members: the merged length goes both below and above the 32-entry stack buffer.
+        let evens: Vec<u32> = (0..20).map(|i| i * 2).collect();
+        let threes: Vec<u32> = (0..20).map(|i| i * 3).collect();
+        let mut want: Vec<u32> = evens.iter().chain(&threes).copied().collect();
+        want.sort_unstable();
+        want.dedup();
+        assert_eq!(ds(&evens).union(&ds(&threes)).as_slice(), &want[..]);
+        let small = ds(&[1, 5, 7]).union(&ds(&[2, 5, 40]));
+        assert_eq!(small.as_slice(), &[1, 2, 5, 7, 40]);
+        let wide_a: Vec<u32> = (0..40).collect();
+        let wide_b: Vec<u32> = (20..60).collect();
+        let u = ds(&wide_a).union(&ds(&wide_b));
+        assert_eq!(u.as_slice(), &(0..60).collect::<Vec<u32>>()[..]);
     }
 
     #[test]

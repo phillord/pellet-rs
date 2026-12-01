@@ -3,6 +3,8 @@
 //! Modules mirror the Pellet Java packages (see `docs/plan.md`, section 1).
 //! Everything is generic over horned-owl's `ForIRI`.
 
+#[cfg(feature = "alloc-profile")]
+pub mod alloc_profile;
 pub mod api;
 pub mod datatypes;
 pub mod el;

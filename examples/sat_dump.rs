@@ -15,7 +15,18 @@ use horned_owl::model::RcStr;
 use pellet::kb::load::load;
 use pellet::reasoner::Ontology;
 
+// With `--features alloc-profile` (TASK-218): counts and attributes allocations, reported on stderr.
+#[cfg(feature = "alloc-profile")]
+#[global_allocator]
+static ALLOC: pellet::alloc_profile::Profiler = pellet::alloc_profile::Profiler;
+
 fn main() {
+    run();
+    #[cfg(feature = "alloc-profile")]
+    pellet::alloc_profile::report_from_env();
+}
+
+fn run() {
     for path in std::env::args().skip(1) {
         println!("FILE\t{path}");
         let text = std::fs::read_to_string(&path).unwrap();

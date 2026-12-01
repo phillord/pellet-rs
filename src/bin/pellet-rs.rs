@@ -565,8 +565,16 @@ fn run(cli: Cli) -> Result<(), Failure> {
     Ok(())
 }
 
+// With `--features alloc-profile` (TASK-218): counts and attributes allocations, reported on stderr.
+#[cfg(feature = "alloc-profile")]
+#[global_allocator]
+static ALLOC: pellet::alloc_profile::Profiler = pellet::alloc_profile::Profiler;
+
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    let result = run(Cli::parse());
+    #[cfg(feature = "alloc-profile")]
+    pellet::alloc_profile::report_from_env();
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure(code, message)) => {
             eprintln!("pellet-rs: {message}");
