@@ -9,6 +9,7 @@ pub mod classifier;
 pub mod concept;
 mod conjunctions;
 pub mod hierarchy;
+mod idset;
 pub mod role_chains;
 pub mod role_restrictions;
 pub mod saturation;

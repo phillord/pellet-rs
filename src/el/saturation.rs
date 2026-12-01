@@ -168,6 +168,7 @@ fn run(
         conjunctions: Conjunctions::default(),
         wholes: Vec::new(),
         scratch: Vec::new(),
+        edge_work: Vec::new(),
         trace,
         ticker: Ticker::default(),
     };
@@ -208,6 +209,8 @@ struct Classifier<'a> {
     wholes: Vec<ConceptId>,
     /// Scratch space for the super classes passed on per pair.
     scratch: Vec<ConceptId>,
+    /// Scratch space for the edges [`Classifier::add_successor`] works through.
+    edge_work: Vec<(ConceptId, RoleExpr, ConceptId)>,
     /// The axioms behind each fact, when tracing.
     trace: Option<Tracer>,
     /// Paces the looks at the control while setting up.
@@ -524,7 +527,8 @@ impl Classifier<'_> {
         if let Some(t) = &mut self.trace {
             t.set_edge((pred, p, succ), why);
         }
-        let mut work = vec![(pred, p, succ)];
+        let mut work = std::mem::take(&mut self.edge_work);
+        work.push((pred, p, succ));
         while let Some((pred, p, succ)) = work.pop() {
             crate::prof::count(&crate::prof::EL_EDGE_NEW, 1);
             if succ == self.bottom {
@@ -554,8 +558,8 @@ impl Classifier<'_> {
             }
             // Individuals have no existential to carry a range, so it is
             // applied to them directly.
-            if matches!(self.terms.get(self.concepts.term(succ)), Term::Nominal(_)) {
-                if let Some(range) = self.restrictions.range(p) {
+            if let Some(range) = self.restrictions.range(p) {
+                if matches!(self.terms.get(self.concepts.term(succ)), Term::Nominal(_)) {
                     let range = self.known(range);
                     self.add_to_queue(succ, range, |t| {
                         t.edge((pred, p, succ)).union(&t.role_axioms())
@@ -575,6 +579,7 @@ impl Classifier<'_> {
                 }
             }
         }
+        self.edge_work = work;
     }
 
     /// The target of an edge over `p` that was not made by an existential: the existential's

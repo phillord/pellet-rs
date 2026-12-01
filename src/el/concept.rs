@@ -7,14 +7,25 @@
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
+use super::idset::{self, IdSet};
 use crate::terms::{RoleExpr, TermId};
 
 /// Handle to a concept in a [`Concepts`] arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ConceptId(u32);
 
+impl ConceptId {
+    pub(super) fn index(self) -> usize {
+        self.0 as usize
+    }
+
+    pub(super) fn from_index(i: usize) -> Self {
+        ConceptId(u32::try_from(i).expect("more than u32::MAX concepts"))
+    }
+}
+
 /// Edges labelled by a role, as `role -> concepts`.
-type Edges = HashMap<RoleExpr, HashSet<ConceptId>>;
+type Edges = HashMap<RoleExpr, IdSet>;
 
 /// What the completion rules need to know of a concept's term, so they need not read the term.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,11 +43,11 @@ pub enum Shape {
 struct ConceptInfo {
     term: TermId,
     shape: Shape,
-    super_classes: HashSet<ConceptId>,
+    super_classes: IdSet,
     /// The super classes that were not found by following other super classes
     /// (the rest of `super_classes` is their transitive closure).
     direct_super_classes: HashSet<ConceptId>,
-    predecessors: Edges,
+    predecessors: HashMap<RoleExpr, HashSet<ConceptId>>,
     /// The same edges seen from the predecessor: composing edges needs them (complex roles), and
     /// they answer "is there already an edge from `pred`" from one small set, not from the
     /// predecessor sets of many different concepts.
@@ -76,9 +87,9 @@ impl Concepts {
         self.infos.push(ConceptInfo {
             term,
             shape: Shape::Other,
-            super_classes: HashSet::default(),
+            super_classes: IdSet::default(),
             direct_super_classes: HashSet::default(),
-            predecessors: Edges::default(),
+            predecessors: Default::default(),
             successors: Edges::default(),
         });
         self.index.insert(term, id);
@@ -146,11 +157,11 @@ impl Concepts {
     }
 
     pub fn has_super_class(&self, c: ConceptId, sup: ConceptId) -> bool {
-        self.info(c).super_classes.contains(&sup)
+        self.info(c).super_classes.contains(sup)
     }
 
-    pub fn super_classes(&self, c: ConceptId) -> impl Iterator<Item = ConceptId> + '_ {
-        self.info(c).super_classes.iter().copied()
+    pub fn super_classes(&self, c: ConceptId) -> idset::Iter<'_> {
+        self.info(c).super_classes.iter()
     }
 
     pub fn super_class_count(&self, c: ConceptId) -> usize {
@@ -188,7 +199,7 @@ impl Concepts {
         self.info(pred)
             .successors
             .get(&p)
-            .is_some_and(|s| s.contains(&succ))
+            .is_some_and(|s| s.contains(succ))
     }
 
     /// Record, and push onto `work`, the edges `pred -p-> s` for each super class `s` of `succ`
@@ -203,13 +214,8 @@ impl Concepts {
         let start = work.len();
         let supers = &self.info(succ).super_classes;
         match self.info(pred).successors.get(&p) {
-            Some(known) => work.extend(
-                supers
-                    .iter()
-                    .filter(|s| !known.contains(s))
-                    .map(|&s| (pred, p, s)),
-            ),
-            None => work.extend(supers.iter().map(|&s| (pred, p, s))),
+            Some(known) => supers.for_each_difference(known, |s| work.push((pred, p, s))),
+            None => work.extend(supers.iter().map(|s| (pred, p, s))),
         }
         for &(pred, p, s) in &work[start..] {
             let fresh = self.add_successor(pred, p, s);
@@ -219,7 +225,12 @@ impl Concepts {
 
     /// The `p`-predecessors of `c`.
     pub fn predecessors(&self, c: ConceptId, p: RoleExpr) -> impl Iterator<Item = ConceptId> + '_ {
-        Self::edges(&self.info(c).predecessors, p)
+        self.info(c)
+            .predecessors
+            .get(&p)
+            .into_iter()
+            .flatten()
+            .copied()
     }
 
     /// Roles with at least one predecessor edge into `c`.
@@ -238,7 +249,7 @@ impl Concepts {
     }
 
     fn edges(edges: &Edges, p: RoleExpr) -> impl Iterator<Item = ConceptId> + '_ {
-        edges.get(&p).into_iter().flatten().copied()
+        edges.get(&p).into_iter().flat_map(IdSet::iter)
     }
 
     fn info(&self, c: ConceptId) -> &ConceptInfo {
