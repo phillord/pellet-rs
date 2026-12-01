@@ -964,9 +964,7 @@ impl Graph {
         let out = self.node(n).out.clone();
         for e in out {
             let succ = self.edge(e).to;
-            // An edge stored from the node to its parent (an inverse role) does not make the
-            // parent a descendant.
-            if self.node(succ).is_pruned() || self.is_ancestor(succ, n) {
+            if self.node(succ).is_pruned() {
                 continue;
             }
             if self.node(succ).is_nominal() {
@@ -978,7 +976,9 @@ impl Graph {
                     .expect("edge missing from the in-edges of its target");
                 self.node_mut(succ).inn.remove(pos);
                 self.record(Undo::RemoveInEdge(succ, pos, e));
-            } else {
+            } else if !self.is_ancestor(succ, n) {
+                // An edge stored from the node to its parent (an inverse role) does not make
+                // the parent a descendant.
                 self.prune(succ, ds);
             }
         }

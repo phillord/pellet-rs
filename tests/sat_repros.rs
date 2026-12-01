@@ -1342,6 +1342,21 @@ fn the_caches_do_not_hide_the_clash_of_a_functional_parent_edge() {
     assert_eq!(unsat_classes_of(kb), ["A5"]);
 }
 
+/// TASK-260: funcinv ontology 12/074, reduced to seven axioms (a nominal `C3` with `max(2, r0)`; HermiT:
+/// consistent). `prune` spares the ancestors of a node, but a root that is an ancestor (here the
+/// nominal) must still lose the in-edge from the pruned node, else the pruned node counted as one
+/// of its `r0` neighbours for ever and the max rule merged it again and again.
+#[test]
+fn a_pruned_node_is_no_neighbour_of_the_root_above_it() {
+    assert_eq!(
+        consistent_within(
+            "funcinv-prune-keeps-the-in-edge-of-a-root-ancestor.ofn",
+            std::time::Duration::from_secs(20)
+        ),
+        Some(true)
+    );
+}
+
 /// A `some(d, "2")` at every node of a chain of `r`-successors (an exact cardinality with a data
 /// value filler, an inverse functional role to make blocking pairwise) kept every node from being
 /// blocked, since Block4 looked for the data value among the concepts of the blocker's literal
