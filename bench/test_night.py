@@ -26,6 +26,7 @@ class NightTests(unittest.TestCase):
              "conformance [pellet-rs]: 231 cases: 172 pass, 0 fail, 5 known fail, 0 unexpected pass, 54 skip",
              "agree 126 | known disagreement 5 | DISAGREE 0 | timeout 0 | declined 2 | skipped 8 | FAILED 0",
              "roundtrip: 226 documents: same 170 | known 14 | DIFFER 0 | FAILED 0 | skipped 42 | unexpected-same 0",
+             "random merge 12: 2000 ontologies, 3 differ",
              "classification: compared 176, differing 1, not compared 2, over budget 5"]
 
     def test_parse_metrics(self):
@@ -34,6 +35,7 @@ class NightTests(unittest.TestCase):
         self.assertEqual(m["s: pellet-rs"]["known"], 5)
         self.assertEqual(m["s: "]["same"], 170)  # unlabelled: one such line per stage in practice
         self.assertEqual(m["s: "]["cls_budget"], 5)
+        self.assertEqual(m["s: merge 12"], {"n": 2000, "differ": 3})
         self.assertEqual(night.parse_metrics("bioportal", self.LINES[3:4])["bioportal: "],
                          {"agree": 126, "known": 5, "disagree": 0, "timeout": 0})
 
@@ -102,7 +104,8 @@ class NightTests(unittest.TestCase):
         a = A()
         a.budgets, a.rundir, a.roundtrip_cmd, a.roundtrip_timeout = {}, "/x", "", 60
         a.w3c_timeout = a.bioportal_timeout = a.w3c_extra_timeout = 10
-        a.conformance_timeout, a.w3c_extra, a.with_big = 60, False, False
+        a.conformance_timeout, a.w3c_extra, a.with_big, a.random = 60, False, False, False
+        a.random_specs = night.RANDOM_DEFAULT
         a.roundtrip_classify, a.roundtrip_classify_budget = "ofn,owx", 99
         names = [n for n, _, _ in night.overnight_stages(a, {}, set())]
         self.assertEqual(names, ["conformance", "w3c", "roundtrip", "bioportal"])
@@ -113,6 +116,12 @@ class NightTests(unittest.TestCase):
         stages = night.overnight_stages(a, {}, set())
         self.assertEqual(stages[-1][0], "w3c-extra")
         self.assertFalse(stages[-1][2][0].gate)
+        a.random = True
+        stages = night.overnight_stages(a, {}, set())
+        self.assertEqual(stages[-1][0], "random")
+        job = stages[-1][2][0]
+        self.assertFalse(job.gate)
+        self.assertEqual(job.argv[4:6], ["merge:8:2000", "merge:12:2000"])
 
     def test_w3c_extra_is_one_process_per_case(self):
         import tempfile

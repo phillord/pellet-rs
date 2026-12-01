@@ -24,12 +24,20 @@ anything bigger in the queue below.
     `killed(oom?)`, `timeout` in the report, row `w3c-extra/<id>`). Not a gate: a failure is reported but does not
     set exit status 1. The counts of the cases are summed per stage and compared with the previous run only. It needs
     `conformance/data/export/manifest.tsv` (this checkout's or the main worktree's), else the stage is skipped.
+    `--random` adds `random` (30 min; measured about 0.06 s per file, 40 files of merge:16 in 2.5 s, so the 8000 default files take about 10 min; TASK-209): `gold-standard/random_night.sh` generates random ontologies
+    (`random_alc.py` modes `merge` and `funcinv`) and compares satisfiability of every class and the
+    consistency with Java Pellet (`sat_crosscheck.sh`; Pellet in one 6g container, pellet-rs one 4G-capped
+    process per file). `--random-specs MODE:SIZE:COUNT,..`, default `merge:8:2000,merge:12:2000,merge:16:2000,funcinv:10:1000,funcinv:15:1000`;
+    the seed is the date, so every night draws new files. Each spec prints `random MODE SIZE: N ontologies, D differ`;
+    a directory with differences is kept under `runs/<stamp>-overnight/random/` (`differing.txt`, `pellet.out`, `rust.out`).
+    Not a gate: known deviations (docs/deviations.md) show as differences, so only a change of D from the
+    previous run is flagged.
     `--with-big` appends the `nightly` profile's large set (GO, EFO, GALEN, NCIT, FTC, TCO; stage `bench`,
     240; per job `--job-timeout` 900 s, 10G for GO and 6G otherwise, `--mem` overrides). Without
     `--ids`, that is the whole set; `--ids corpus/FAO` runs a small one. The queue belongs to the
     `nightly` profile and is not run by `overnight`.
     The default budgets add up to 320 of the 360 min deadline (`--deadline-min`). Everything is a flag:
-    `--budget conformance=..,w3c=..,roundtrip=..,bioportal=..,w3c-extra=..,bench=..`,
+    `--budget conformance=..,w3c=..,roundtrip=..,bioportal=..,w3c-extra=..,random=..,bench=..`,
     `--w3c-timeout`, `--conformance-timeout`, `--roundtrip-timeout`, `--roundtrip-classify`, `--roundtrip-classify-budget`, `--bioportal-timeout`,
     `--w3c-extra-timeout` (per case, seconds), `--job-timeout`.
     The whole night, one command: `bench/nightly.sh --profile overnight --w3c-extra --with-big`.

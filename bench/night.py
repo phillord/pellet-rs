@@ -236,6 +236,20 @@ def w3c_extra_stage(args):
             for i, status in w3c_extra_cases(manifest)]
 
 
+RANDOM_SCRIPT = os.path.join(ROOT, "gold-standard/random_night.sh")
+RANDOM_DEFAULT = "merge:8:2000,merge:12:2000,merge:16:2000,funcinv:10:1000,funcinv:15:1000"
+
+
+def random_job(args, timeout):
+    """TASK-209: random ontologies (random_alc.py modes) against Java Pellet, `MODE:SIZE:COUNT,...`; the seed
+    is the date, so each night is new. Not a gate: a difference is a finding to look at, not a failed night."""
+    specs = [x for x in args.random_specs.split(",") if x]
+    seed = int(time.strftime("%Y%m%d"))
+    return Job("random", "shell", "random",
+               ["bash", RANDOM_SCRIPT, str(seed), os.path.join(args.rundir, "random"), *specs],
+               {}, 8, timeout, gate=False, note=f"seed {seed}; compared with the previous run only")
+
+
 def overnight_stages(args, entries, with_imports):
     wb = args.budgets.get
     secs = lambda stage, default: int(wb(stage, default) * 60)  # the stage budget is the job limit
@@ -261,6 +275,8 @@ def overnight_stages(args, entries, with_imports):
     ]
     if args.w3c_extra:  # TASK-222
         stages.append(("w3c-extra", wb("w3c-extra", 25), w3c_extra_stage(args)))
+    if args.random:
+        stages.append(("random", wb("random", 30), [random_job(args, secs("random", 30))]))
     if args.with_big:
         stages += nightly_stages(args, entries, with_imports)[1:]  # the large set; the queue is nightly's
     return stages
@@ -409,7 +425,7 @@ def append_history(path, rows):
 
 SUMMARY_MARKERS = ("test result", "conformance [", "bioportal stage 2", "agree ", "consistency checked",
                    "total wall-clock", "roundtrip: ", "per syntax differing", "classification: compared", "regressions", "roundtrip problems",
-                   "Fail\t", "UnexpectedPass\t", "DISAGREE", "FAILED")
+                   "random ", "Fail\t", "UnexpectedPass\t", "DISAGREE", "FAILED")
 
 
 def read_lines(paths):
@@ -444,6 +460,8 @@ METRIC_LINES = [
     # Info only: a classification difference in an unlisted document already makes its row (and the stage) DIFFER.
     (re.compile(r"classification: compared (?P<label>)(\d+), differing (\d+), not compared (\d+), over budget (\d+)"),
      [("cls_compared", "info"), ("cls_differ", "info"), ("cls_unchecked", "info"), ("cls_budget", "info")]),
+    # TASK-209: one line per mode and size; known deviations make some differences, so only a change counts.
+    (re.compile(r"^random (?P<label>\w+ \d+): (\d+) ontologies, (\d+) differ"), [("n", "info"), ("differ", "bad")]),
 ]
 KINDS = {name: kind for _, fields in METRIC_LINES for name, kind in fields}
 # Expected counts (TASK-202, 2026-11-28; w3c DL 204/0/190 since TASK-222, with the premises of `conformance/export_failed.py`); a key is "<stage>: <label>". Update them when a task changes them
@@ -679,7 +697,7 @@ def main():
     r = sub.choices["run"]
     r.add_argument("--profile", choices=PROFILES, default="nightly")
     r.add_argument("--deadline-min", type=float, default=None, help="global deadline (default 300 nightly, 360 overnight)")
-    r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 or conformance=30,w3c=10,roundtrip=15,bioportal=15,w3c-extra=25")
+    r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 or conformance=30,w3c=10,roundtrip=15,bioportal=15,w3c-extra=25,random=90")
     r.add_argument("--tools", default="pellet-rs", help="comma list of pellet-rs,hermit-rs,rustdl,pellet-java "
                    "(Java Pellet in docker: a timing column in the report, no gold standard needed)")
     r.add_argument("--orders", default="", help="comma list of fixed operand orders (desc,asc) for pellet-rs: one "
@@ -702,6 +720,8 @@ def main():
     r.add_argument("--conformance-timeout", type=int, default=60, help="per conformance case, seconds")
     r.add_argument("--w3c-extra", action="store_true", help="overnight: also the W3C null-status/EXTRACREDIT cases (not a gate)")
     r.add_argument("--w3c-extra-timeout", type=int, default=10, help="per case of --w3c-extra, seconds")
+    r.add_argument("--random", action="store_true", help="overnight: also the random cross-check against Java Pellet (stage `random`, 30 min, not a gate; TASK-209)")
+    r.add_argument("--random-specs", default=RANDOM_DEFAULT, help="MODE:SIZE:COUNT,... for --random (random_alc.py modes)")
     r.add_argument("--with-big", action="store_true", help="overnight: also the large-ontology bench stage (budget `bench`)")
     r.add_argument("--build", action="store_true", help="build the release binary and test binaries after the busy check")
     r.add_argument("--build-timeout", type=int, default=2400, help="per build command, seconds")
