@@ -1129,7 +1129,7 @@ fn subsumptions(file: &str, caching: bool) -> Vec<(String, String)> {
     out
 }
 
-/// TASK-255 (`cache-subsumption-differs-alc29456.ofn` and `-alc59605.ofn`). A node's concept is
+/// TASK-255 (`cache-subsumption-differs-alc29456.ofn`, `-alc59605.ofn`, and `-alc22384.ofn` from TASK-256). A node's concept is
 /// remembered when it is expanded, and cached as satisfiable if the test ends clash-free. A
 /// restore that gave up a branch took back types the branch had sent to a node that survived (a
 /// universal restriction sent down), and the node kept the concept it had with them: `A3` was
@@ -1140,6 +1140,7 @@ fn cache_does_not_keep_the_concept_of_a_node_the_restore_changed() {
     for file in [
         "cache-subsumption-differs-alc29456.ofn",
         "cache-subsumption-differs-alc59605.ofn",
+        "cache-subsumption-differs-alc22384.ofn",
     ] {
         assert_eq!(
             subsumptions(file, true),
