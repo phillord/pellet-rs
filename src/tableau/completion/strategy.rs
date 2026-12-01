@@ -99,6 +99,9 @@ pub struct Completion<'a> {
     pub(super) data_cardinality: bool,
     /// Why the datatype reasoner could not decide, which ends the run.
     pub(super) failure: Option<Unsupported>,
+    /// The only node to expand first, when the graph is a completed ABox with a node added;
+    /// the sweep for nodes with work finds the others the new node changed.
+    start: Option<NodeId>,
 }
 
 /// The level above which no fresh nominal is made (see [`Completion::may_make_nominal`]): the
@@ -149,7 +152,15 @@ impl<'a> Completion<'a> {
                 || expressivity.cardinality_d
                 || expressivity.keys,
             failure: None,
+            start: None,
         }
+    }
+
+    /// Expand `node` first and leave the other nodes, which the graph has completed already, to
+    /// the sweep after it.
+    pub fn starting_from(mut self, node: NodeId) -> Self {
+        self.start = Some(node);
+        self
     }
 
     /// Use `datatypes` for the literals.
@@ -543,13 +554,16 @@ impl<'a> Completion<'a> {
     /// clash is unavoidable (Pellet `EmptySRIQStrategy.complete`). `Err` if the control stopped
     /// the run first.
     pub fn complete(&mut self) -> Result<bool, Unsupported> {
-        self.queue = self
-            .graph
-            .node_ids()
-            .filter(|&n| {
-                self.graph.node(n).is_individual() && self.graph.node(n).parent().is_none()
-            })
-            .collect();
+        self.queue = match self.start {
+            Some(node) => VecDeque::from([node]),
+            None => self
+                .graph
+                .node_ids()
+                .filter(|&n| {
+                    self.graph.node(n).is_individual() && self.graph.node(n).parent().is_none()
+                })
+                .collect(),
+        };
         // Loading the individuals can already have ended in a clash.
         if self.is_closed() {
             if !self.backtrack() {

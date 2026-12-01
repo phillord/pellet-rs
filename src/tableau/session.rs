@@ -60,6 +60,37 @@ pub struct Carried {
     /// Pellet copies for a test share `disjBranchStats`, so what one test learns orders the
     /// alternatives of the next. Only the order changes, never an answer.
     pub disjunct_stats: DisjunctStats,
+    /// The completed ABox for each kind of test, to start a concept test from (see
+    /// [`AboxBase`]).
+    bases: Vec<AboxBase>,
+}
+
+/// The ABox completed once, with no concept, for the tests of one expressivity (Pellet copies
+/// the completed ABox for each satisfiability test). A concept test clones it and adds its own
+/// root node, instead of making every individual a node again.
+#[derive(Debug)]
+struct AboxBase {
+    expressivity: Expressivity,
+    /// The size of the ABox it was made from: the knowledge base keeps what is prepared when
+    /// assertions are added.
+    individuals: usize,
+    assertions: usize,
+    /// None if the ABox cannot be reused: it is inconsistent, or the completion left a branch
+    /// open (a later clash could backtrack to a state without the new root node).
+    graph: Option<Graph>,
+}
+
+impl Carried {
+    /// How many kinds of test to keep a completed ABox for.
+    const MAX_BASES: usize = 8;
+
+    fn base_for(&self, ex: &Expressivity, individuals: &Individuals<'_>) -> Option<&AboxBase> {
+        self.bases.iter().find(|b| {
+            b.expressivity == *ex
+                && b.individuals == individuals.count
+                && b.assertions == individuals.assertions.len()
+        })
+    }
 }
 
 /// What a test needs to use the concept cache.
@@ -113,6 +144,7 @@ impl Individuals<'_> {
 }
 
 /// The pieces of a test, which the knowledge base prepares once and a test only reads.
+#[derive(Clone, Copy)]
 pub struct Test<'a> {
     /// The expressivity of the KB, and of the concept tested: it chooses strategy and blocking.
     pub expressivity: &'a Expressivity,
@@ -164,12 +196,77 @@ pub(crate) fn run_graph(
     terms: &mut Terms,
     test: Test<'_>,
     carried: &mut Carried,
-    mut caches: Option<Caches<'_>>,
+    caches: Option<Caches<'_>>,
     control: Option<&Control>,
 ) -> Result<(bool, Option<Graph>), Unsupported> {
     if let Some(control) = control {
         control.test_started()?;
     }
+    let base = match test.individuals.filter(|i| reuses_abox(&test, i)) {
+        Some(individuals) => abox_base(terms, &test, individuals, carried, control)?,
+        None => None,
+    };
+    run_on(terms, test, carried, caches, control, base)
+        .map(|(satisfiable, graph, _)| (satisfiable, graph))
+}
+
+/// Whether a test of a concept can start from the ABox completed once: the individuals are the
+/// KB's own, with nothing to add and no rules or trace to apply to them.
+fn reuses_abox(test: &Test<'_>, individuals: &Individuals<'_>) -> bool {
+    test.concept.is_some()
+        && individuals.extra.is_empty()
+        && individuals.rules.is_empty()
+        && individuals.origins.is_none()
+}
+
+/// A copy of the ABox completed for `test`, made on first use; none if it cannot be reused.
+fn abox_base(
+    terms: &mut Terms,
+    test: &Test<'_>,
+    individuals: &Individuals<'_>,
+    carried: &mut Carried,
+    control: Option<&Control>,
+) -> Result<Option<Graph>, Unsupported> {
+    if let Some(base) = carried.base_for(test.expressivity, individuals) {
+        return Ok(base.graph.clone());
+    }
+    let (satisfiable, graph, branch_free) = run_on(
+        terms,
+        Test {
+            concept: None,
+            ..*test
+        },
+        carried,
+        None,
+        control,
+        None,
+    )?;
+    let graph = graph.filter(|_| satisfiable && branch_free).map(|mut g| {
+        g.forget_history();
+        g
+    });
+    if carried.bases.len() == Carried::MAX_BASES {
+        carried.bases.remove(0);
+    }
+    carried.bases.push(AboxBase {
+        expressivity: test.expressivity.clone(),
+        individuals: individuals.count,
+        assertions: individuals.assertions.len(),
+        graph: graph.clone(),
+    });
+    Ok(graph)
+}
+
+/// [`run_graph`] from `base`, a completed ABox, when there is one, and whether no branch was
+/// left open.
+fn run_on(
+    terms: &mut Terms,
+    test: Test<'_>,
+    carried: &mut Carried,
+    mut caches: Option<Caches<'_>>,
+    control: Option<&Control>,
+    base: Option<Graph>,
+) -> Result<(bool, Option<Graph>, bool), Unsupported> {
     let individuals = test.individuals;
     let t_prepare = crate::prof::time(crate::prof::Phase::Prepare);
     let strategy = Strategy::choose(
@@ -196,7 +293,7 @@ pub(crate) fn run_graph(
         })
         .unwrap_or_default();
     intern_complements(terms);
-    let classes = prepare_individuals(terms, test.roles, test.individuals);
+    let classes = prepare_individuals(terms, test.roles, test.individuals, base.is_none());
     // Last, so that the universals the two steps above intern (the negation normal form of
     // an assertion, say) are closed too.
     all_values::close_under_chains(terms, test.roles, &mut carried.chains_closed)?;
@@ -206,7 +303,7 @@ pub(crate) fn run_graph(
     let t_lookup = crate::prof::time(crate::prof::Phase::Lookup);
     if let (Some(c), Some(key)) = (caches.as_mut().filter(|c| c.cache_model), key.as_ref()) {
         if let Some(known) = c.cache.get(key).filter(|k| k.is_complete()) {
-            return Ok((!known.is_bottom(), None));
+            return Ok((!known.is_bottom(), None, true));
         }
     }
     drop(t_lookup);
@@ -218,7 +315,8 @@ pub(crate) fn run_graph(
             .is_none_or(|i| i.is_empty())
             .then_some(Terms::TOP)
     });
-    let mut graph = Graph::new();
+    let from_base = base.is_some();
+    let mut graph = base.unwrap_or_default();
     let root = concept.map(|_| {
         let root = graph.add_fresh_individual(terms, None, DepSet::independent());
         graph.set_concept_root(root, true);
@@ -240,11 +338,14 @@ pub(crate) fn run_graph(
     if let Some(c) = caches.as_mut() {
         completion = completion.with_caching(Caching::new(&mut *c.cache, c.safety.clone()));
     }
+    if let Some(root) = root.filter(|_| from_base) {
+        completion = completion.starting_from(root);
+    }
     if let (Some(root), Some(concept)) = (root, concept) {
         completion.apply_universal_restrictions(root);
         completion.add_type(root, concept, DepSet::independent());
     }
-    if let Some(individuals) = test.individuals {
+    if let Some(individuals) = test.individuals.filter(|_| !from_base) {
         completion = completion.with_rules(rules, individuals.count, individuals.existence_whys());
         load_individuals(&mut completion, individuals, &classes);
     }
@@ -254,6 +355,7 @@ pub(crate) fn run_graph(
     drop(t_complete);
     carried.disjunct_stats = completion.take_disjunct_stats();
     let t_into = crate::prof::time(crate::prof::Phase::IntoGraph);
+    let branch_free = completion.branches().is_empty();
     let graph = completion.into_graph();
     drop(t_into);
     if let (Some(c), Some(key), Some(root)) = (caches.filter(|c| c.cache_model), key, root) {
@@ -265,7 +367,7 @@ pub(crate) fn run_graph(
             c.cache.put_sat(terms, &key, false);
         }
     }
-    Ok((satisfiable, Some(graph)))
+    Ok((satisfiable, Some(graph), branch_free))
 }
 
 /// Intern the complement of every filler of an existential or number restriction: the choose
@@ -279,10 +381,12 @@ fn intern_complements(terms: &mut Terms) {
 
 /// What the test makes of the asserted individuals before the terms become read-only: their
 /// class assertions in negation normal form, and the terms the nominal and guess rules need.
+/// `load` is false when the individuals are in a graph already, which needs only the latter.
 fn prepare_individuals(
     terms: &mut Terms,
     roles: &RoleBox,
     individuals: Option<&Individuals<'_>>,
+    load: bool,
 ) -> Vec<(IndividualId, TermId, DepSet)> {
     if terms.has_nominals() || individuals.is_some() {
         // The guess rule adds `min(m, r, C)` and `max(m, r, C)` to a nominal, and one
@@ -299,7 +403,7 @@ fn prepare_individuals(
             }
         }
     }
-    let Some(individuals) = individuals else {
+    let Some(individuals) = individuals.filter(|_| load) else {
         return Vec::new();
     };
     let mut classes: Vec<_> = (individuals.absorbed.iter().enumerate())
