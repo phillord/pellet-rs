@@ -102,6 +102,19 @@ pub struct Completion<'a> {
     /// The only node to expand first, when the graph is a completed ABox with a node added;
     /// the sweep for nodes with work finds the others the new node changed.
     start: Option<NodeId>,
+    /// The concept test started from a completed ABox that still has open branches (see
+    /// [`Completion::from_open_abox`]).
+    reseed: Option<Reseed>,
+}
+
+/// A concept test whose root node was added after the branches of the completed ABox it started
+/// from. Backtracking into one of those branches restores a state without the root, which is
+/// then made again.
+struct Reseed {
+    concept: TermId,
+    /// How many branches the ABox had: the root is gone after a backtrack to one of them.
+    branches: usize,
+    root: NodeId,
 }
 
 /// The level above which no fresh nominal is made (see [`Completion::may_make_nominal`]): the
@@ -153,6 +166,7 @@ impl<'a> Completion<'a> {
                 || expressivity.keys,
             failure: None,
             start: None,
+            reseed: None,
         }
     }
 
@@ -161,6 +175,42 @@ impl<'a> Completion<'a> {
     pub fn starting_from(mut self, node: NodeId) -> Self {
         self.start = Some(node);
         self
+    }
+
+    /// Start from a completed ABox that left `branches` open (the graph keeps its undo trail),
+    /// for a test of `concept` whose root node `root` was added since. The search goes on from
+    /// where the ABox left it, and a backtrack into one of its branches makes the root again.
+    pub fn from_open_abox(mut self, branches: Vec<Branch>, concept: TermId, root: NodeId) -> Self {
+        crate::prof::count(&crate::prof::OPEN_ABOX_TESTS, 1);
+        self.reseed = Some(Reseed {
+            concept,
+            branches: branches.len(),
+            root,
+        });
+        self.branches = branches;
+        self.starting_from(root)
+    }
+
+    /// A node of its own for `concept`, as a concept test starts with.
+    pub fn seed_root(&mut self, concept: TermId) -> NodeId {
+        let root = self
+            .graph
+            .add_fresh_individual(self.terms, None, DepSet::independent());
+        self.graph.set_concept_root(root, true);
+        self.apply_universal_restrictions(root);
+        self.add_type(root, concept, DepSet::independent());
+        root
+    }
+
+    /// The root of the concept test, which a backtrack into the ABox it started from may have
+    /// made again.
+    pub fn reseeded_root(&self) -> Option<NodeId> {
+        self.reseed.as_ref().map(|r| r.root)
+    }
+
+    /// The branches left open, and the graph.
+    pub fn into_parts(self) -> (Graph, Vec<Branch>) {
+        (self.graph, self.branches)
     }
 
     /// Use `datatypes` for the literals.
@@ -783,6 +833,21 @@ impl<'a> Completion<'a> {
             self.clear_merge_list();
             if self.retry_branch(target - 1) {
                 self.queue = self.branches[target - 1].pending().clone();
+                if self.reseed.as_ref().is_some_and(|r| target <= r.branches) {
+                    // The branch is older than the root: the restore dropped it.
+                    let concept = self.reseed.as_ref().expect("checked").concept;
+                    crate::prof::count(&crate::prof::RESEEDS, 1);
+                    let root = self.seed_root(concept);
+                    // The branches up to this one are older than the new root, the later ones
+                    // (the ABox's are dropped) are newer.
+                    let reseed = self.reseed.as_mut().expect("checked");
+                    reseed.root = root;
+                    reseed.branches = target;
+                    self.queue.push_front(root);
+                    if self.is_closed() {
+                        continue;
+                    }
+                }
                 return true;
             }
         }

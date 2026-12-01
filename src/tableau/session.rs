@@ -10,7 +10,7 @@ use crate::kb::Origins;
 use crate::options::Control;
 use crate::reasoner::Unsupported;
 use crate::rules::Rule;
-use crate::tableau::branch::DisjunctStats;
+use crate::tableau::branch::{Branch, DisjunctStats};
 use crate::tableau::cache::{key_of, CachedNode, ConceptCache, Safety};
 use crate::tableau::choice::{Choice, Strategy};
 use crate::tableau::completion::caching::Caching;
@@ -75,9 +75,17 @@ struct AboxBase {
     /// assertions are added.
     individuals: usize,
     assertions: usize,
-    /// None if the ABox cannot be reused: it is inconsistent, or the completion left a branch
-    /// open (a later clash could backtrack to a state without the new root node).
-    graph: Option<Graph>,
+    /// None if the ABox cannot be reused: it is inconsistent.
+    completed: Option<CompletedAbox>,
+}
+
+/// A completed ABox with the branches it left open. A test that starts from it carries on the
+/// search, and a clash that backtracks into one of the branches makes the new root node again
+/// (see [`Completion::from_open_abox`]); the graph keeps its undo trail for that.
+#[derive(Clone, Debug)]
+struct CompletedAbox {
+    graph: Graph,
+    branches: Vec<Branch>,
 }
 
 impl Carried {
@@ -226,11 +234,11 @@ fn abox_base(
     individuals: &Individuals<'_>,
     carried: &mut Carried,
     control: Option<&Control>,
-) -> Result<Option<Graph>, Unsupported> {
+) -> Result<Option<CompletedAbox>, Unsupported> {
     if let Some(base) = carried.base_for(test.expressivity, individuals) {
-        return Ok(base.graph.clone());
+        return Ok(base.completed.clone());
     }
-    let (satisfiable, graph, branch_free) = run_on(
+    let (satisfiable, graph, branches) = run_on(
         terms,
         Test {
             concept: None,
@@ -241,9 +249,11 @@ fn abox_base(
         control,
         None,
     )?;
-    let graph = graph.filter(|_| satisfiable && branch_free).map(|mut g| {
-        g.forget_history();
-        g
+    let completed = graph.filter(|_| satisfiable).map(|mut graph| {
+        if branches.is_empty() {
+            graph.forget_history();
+        }
+        CompletedAbox { graph, branches }
     });
     if carried.bases.len() == Carried::MAX_BASES {
         carried.bases.remove(0);
@@ -252,21 +262,20 @@ fn abox_base(
         expressivity: test.expressivity.clone(),
         individuals: individuals.count,
         assertions: individuals.assertions.len(),
-        graph: graph.clone(),
+        completed: completed.clone(),
     });
-    Ok(graph)
+    Ok(completed)
 }
 
-/// [`run_graph`] from `base`, a completed ABox, when there is one, and whether no branch was
-/// left open.
+/// [`run_graph`] from `base`, a completed ABox, when there is one, and the branches left open.
 fn run_on(
     terms: &mut Terms,
     test: Test<'_>,
     carried: &mut Carried,
     mut caches: Option<Caches<'_>>,
     control: Option<&Control>,
-    base: Option<Graph>,
-) -> Result<(bool, Option<Graph>, bool), Unsupported> {
+    base: Option<CompletedAbox>,
+) -> Result<(bool, Option<Graph>, Vec<Branch>), Unsupported> {
     let individuals = test.individuals;
     let t_prepare = crate::prof::time(crate::prof::Phase::Prepare);
     let strategy = Strategy::choose(
@@ -303,7 +312,7 @@ fn run_on(
     let t_lookup = crate::prof::time(crate::prof::Phase::Lookup);
     if let (Some(c), Some(key)) = (caches.as_mut().filter(|c| c.cache_model), key.as_ref()) {
         if let Some(known) = c.cache.get(key).filter(|k| k.is_complete()) {
-            return Ok((!known.is_bottom(), None, true));
+            return Ok((!known.is_bottom(), None, Vec::new()));
         }
     }
     drop(t_lookup);
@@ -316,12 +325,7 @@ fn run_on(
             .then_some(Terms::TOP)
     });
     let from_base = base.is_some();
-    let mut graph = base.unwrap_or_default();
-    let root = concept.map(|_| {
-        let root = graph.add_fresh_individual(terms, None, DepSet::independent());
-        graph.set_concept_root(root, true);
-        root
-    });
+    let (graph, open_branches) = base.map_or_else(Default::default, |b| (b.graph, b.branches));
     let mut completion = Completion::new(
         test.expressivity,
         graph,
@@ -338,12 +342,13 @@ fn run_on(
     if let Some(c) = caches.as_mut() {
         completion = completion.with_caching(Caching::new(&mut *c.cache, c.safety.clone()));
     }
-    if let Some(root) = root.filter(|_| from_base) {
-        completion = completion.starting_from(root);
-    }
-    if let (Some(root), Some(concept)) = (root, concept) {
-        completion.apply_universal_restrictions(root);
-        completion.add_type(root, concept, DepSet::independent());
+    let mut root = concept.map(|c| completion.seed_root(c));
+    if let (Some(root), Some(concept)) = (root, concept.filter(|_| from_base)) {
+        completion = if open_branches.is_empty() {
+            completion.starting_from(root)
+        } else {
+            completion.from_open_abox(open_branches, concept, root)
+        };
     }
     if let Some(individuals) = test.individuals.filter(|_| !from_base) {
         completion = completion.with_rules(rules, individuals.count, individuals.existence_whys());
@@ -355,8 +360,9 @@ fn run_on(
     drop(t_complete);
     carried.disjunct_stats = completion.take_disjunct_stats();
     let t_into = crate::prof::time(crate::prof::Phase::IntoGraph);
-    let branch_free = completion.branches().is_empty();
-    let graph = completion.into_graph();
+    // A backtrack into the ABox's branches may have made the root again.
+    root = completion.reseeded_root().or(root);
+    let (graph, branches) = completion.into_parts();
     drop(t_into);
     if let (Some(c), Some(key), Some(root)) = (caches.filter(|c| c.cache_model), key, root) {
         let _t = crate::prof::time(crate::prof::Phase::CachePut);
@@ -367,7 +373,7 @@ fn run_on(
             c.cache.put_sat(terms, &key, false);
         }
     }
-    Ok((satisfiable, Some(graph), branch_free))
+    Ok((satisfiable, Some(graph), branches))
 }
 
 /// Intern the complement of every filler of an existential or number restriction: the choose

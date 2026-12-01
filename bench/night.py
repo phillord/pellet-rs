@@ -222,6 +222,11 @@ def w3c_extra_cases(path):
             and (r[6] == "ok" or r[6].startswith("recovered:"))]
 
 
+# W3C extra cases that need more than `--w3c-extra-timeout` (TASK-229, TASK-226): id -> (seconds, GB of memory).
+# They did not finish in 120 s under 6 GB; the night run finds out what 600 s under 8 GB does.
+W3C_EXTRA_HEAVY = {f"WebOnt-description-logic-{n}": (600, 8) for n in (662, 663, 664, 903)}
+
+
 def w3c_extra_stage(args):
     """TASK-222: the null-status and EXTRACREDIT W3C cases, each its own process (W3C_ONLY) with its own memory cap
     and time limit, so one that overflows its stack, runs out of memory or hangs costs only itself (the combined
@@ -231,9 +236,14 @@ def w3c_extra_stage(args):
     cap = args.w3c_extra_timeout
     if manifest is None:
         return [Job("w3c-extra", "cargo", "w3c-extra", [], skip="no conformance/data/export/manifest.tsv")]
-    return [cargo_job("w3c-extra", "w3c", {"W3C_ONLY": i, "W3C_ALSO_STATUS": status, "W3C_TIMEOUT_SECS": str(cap)},
-                      4, cap + 60, gate=False, note=f"not a gate; {status}", name=f"w3c-extra/{i}")
-            for i, status in w3c_extra_cases(manifest)]
+    jobs = []
+    for i, status in w3c_extra_cases(manifest):
+        # The heavy ones (TASK-229) get a night-sized limit and cap; the others the quick one.
+        case_cap, mem = W3C_EXTRA_HEAVY.get(i, (cap, 4))
+        jobs.append(cargo_job("w3c-extra", "w3c", {"W3C_ONLY": i, "W3C_ALSO_STATUS": status,
+                                                    "W3C_TIMEOUT_SECS": str(case_cap)},
+                              mem, case_cap + 60, gate=False, note=f"not a gate; {status}", name=f"w3c-extra/{i}"))
+    return jobs
 
 
 RANDOM_SCRIPT = os.path.join(ROOT, "gold-standard/random_night.sh")

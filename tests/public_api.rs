@@ -384,3 +384,20 @@ fn a_reasoner_can_be_moved_to_a_thread_and_classify() {
         .expect("classifying on another thread panicked");
     assert!(r.is_subclass_of(&iri("A"), &iri("D")).unwrap());
 }
+
+/// The concept tests start from the ABox completed once, with its open branches (`a` is `A` or
+/// `B`); a clash of the tested concept with the alternative the ABox chose backtracks into that
+/// branch, where the test's own node is made again. Whichever alternative the ABox chose first,
+/// one of the two concepts needs the other.
+#[test]
+fn a_concept_test_can_backtrack_into_the_branches_of_the_abox() {
+    let h = classify(&parse::<RcStr>(
+        "ClassAssertion(ObjectUnionOf(:A :B) :a) DisjointClasses(:A :B) \
+         EquivalentClasses(:CA ObjectIntersectionOf(ObjectOneOf(:a) :A)) \
+         EquivalentClasses(:CB ObjectIntersectionOf(ObjectOneOf(:a) :B)) \
+         EquivalentClasses(:CAB ObjectIntersectionOf(ObjectOneOf(:a) :A :B))",
+    ))
+    .unwrap();
+    assert!(h.is_consistent());
+    assert_eq!(h.unsatisfiable(), set(&["CAB"]).unwrap());
+}

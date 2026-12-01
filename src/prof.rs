@@ -97,6 +97,11 @@ pub fn report() -> String {
         BACKTRACKS.load(Relaxed)
     );
     out += &format!(
+        "tests from an ABox with open branches {}, root made again {}\n",
+        OPEN_ABOX_TESTS.load(Relaxed),
+        RESEEDS.load(Relaxed)
+    );
+    out += &format!(
         "el: pairs {}, inherited tries {} new {}, edges {}\n",
         EL_PAIRS.load(Relaxed),
         EL_INHERIT_TRIES.load(Relaxed),
@@ -141,6 +146,10 @@ pub static OR_BRANCHES: AtomicU64 = AtomicU64::new(0);
 pub static OR_TRIED: AtomicU64 = AtomicU64::new(0);
 pub static OR_FAILED: AtomicU64 = AtomicU64::new(0);
 pub static BACKTRACKS: AtomicU64 = AtomicU64::new(0);
+/// Concept tests that started from a completed ABox with open branches, and how often a backtrack
+/// into one of its branches made the root node again.
+pub static OPEN_ABOX_TESTS: AtomicU64 = AtomicU64::new(0);
+pub static RESEEDS: AtomicU64 = AtomicU64::new(0);
 
 /// Count one event (a relaxed add; the counters are only read when `PELLET_PROF` is set).
 pub fn count(counter: &AtomicU64, n: u64) {
