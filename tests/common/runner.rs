@@ -303,7 +303,8 @@ pub fn known_failures(path: &Path) -> BTreeMap<String, String> {
 pub type MakeReasoner<'a> = &'a dyn Fn() -> Box<dyn Reasoner + Send>;
 
 /// Run one entry on its own thread. Rust cannot kill a thread, so a case that overruns
-/// `limit` is reported as a failure and left running.
+/// `limit` is reported as a failure and its reasoner's interrupt is triggered (when it has
+/// one), so the thread stops at its next check instead of running on through the other cases.
 fn run_limited(
     manifest: &Arc<Value>,
     make: MakeReasoner,
@@ -316,6 +317,7 @@ fn run_limited(
         reasoner: make(),
     };
     let entry = entry.clone();
+    let interrupt = runner.reasoner.interrupt_handle();
     let spawned = std::thread::Builder::new().spawn(move || {
         let _ = tx.send(runner.run_entry(&entry));
     });
@@ -324,7 +326,12 @@ fn run_limited(
     }
     match rx.recv_timeout(limit) {
         Ok(v) => v,
-        Err(mpsc::RecvTimeoutError::Timeout) => fail(format!("timeout after {limit:?}")),
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            if let Some(i) = interrupt {
+                i.cancel();
+            }
+            fail(format!("timeout after {limit:?}"))
+        }
         Err(mpsc::RecvTimeoutError::Disconnected) => fail("reasoner panicked"),
     }
 }

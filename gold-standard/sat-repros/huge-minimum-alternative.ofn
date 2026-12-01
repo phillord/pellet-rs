@@ -1,0 +1,14 @@
+# TASK-231: a disjunct with a minimum of 10^9 + 1 (as in W3C description-logic-909). `A` is satisfiable
+# through `B`; building the 10^9 + 1 nodes of the minimum ran out of memory (a disjunction now starts with
+# the other alternative, see `initial_stats`). `C` has the minimum alone: no run can build it, so the
+# answer is declined (Unsupported), not an OOM.
+Prefix(:=<http://example.org/huge#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/huge>
+Declaration(Class(:A))
+Declaration(Class(:B))
+Declaration(Class(:C))
+Declaration(ObjectProperty(:r))
+SubClassOf(:A ObjectUnionOf(ObjectMinCardinality(1000000001 :r) ObjectSomeValuesFrom(:r :B)))
+SubClassOf(:C ObjectMinCardinality(1000000001 :r))
+)

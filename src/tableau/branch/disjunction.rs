@@ -25,6 +25,9 @@ pub enum StatsKey {
     Choose(TermId),
 }
 
+/// The starting failure count of an alternative to try last (fewer failures go first).
+const LATE: i32 = i32::MAX / 2;
+
 /// How often each alternative failed (Pellet `abox.disjBranchStats`).
 pub type DisjunctStats = HashMap<StatsKey, Vec<i32>>;
 
@@ -45,12 +48,9 @@ impl Branch {
         else {
             unreachable!("only a disjunction has alternatives to sort")
         };
-        let stats = all_stats.entry(*key).or_insert_with(|| {
-            let preferred = preferred_disjunct(terms, disjuncts);
-            (0..disjuncts.len())
-                .map(|i| if Some(i) == preferred { i32::MIN } else { 0 })
-                .collect()
-        });
+        let stats = all_stats
+            .entry(*key)
+            .or_insert_with(|| initial_stats(terms, disjuncts));
         if k > 0 {
             stats[order[k - 1]] += 1;
         }
@@ -138,6 +138,20 @@ impl Completion<'_> {
     }
 }
 
+/// The failure counts a disjunction starts with: the preferred disjunct first, and an alternative
+/// that needs a huge minimum last (the others may decide it, and the min rule declines to build
+/// its nodes; the order never changes an answer).
+fn initial_stats(terms: &Terms, disjuncts: &[TermId]) -> Vec<i32> {
+    let preferred = preferred_disjunct(terms, disjuncts);
+    (0..disjuncts.len())
+        .map(|i| match i {
+            _ if terms.has_huge_min(disjuncts[i]) => LATE,
+            _ if Some(i) == preferred => i32::MIN,
+            _ => 0,
+        })
+        .collect()
+}
+
 /// Pellet `DisjunctionBranch.preferredDisjunct`: for `or(A, all(r, not C))`, which an absorbed
 /// definition `A = B and some(r, C)` leaves behind, the universal restriction, since it clashes
 /// at once for instances of `A`.
@@ -159,7 +173,20 @@ fn preferred_disjunct(terms: &Terms, disjuncts: &[TermId]) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::tableau::graph::{Graph, NodeId, Restore};
+    use crate::terms::HUGE_MINIMUM;
     use crate::terms::{ClassId, RoleExpr, RoleId};
+
+    #[test]
+    fn an_alternative_with_a_huge_minimum_starts_last() {
+        let mut t = Terms::new();
+        let (a, r) = (t.class(ClassId(0)), RoleExpr::Named(RoleId(0)));
+        let huge = t.min(HUGE_MINIMUM + 1, r, Terms::TOP);
+        let small = t.min(HUGE_MINIMUM, r, Terms::TOP);
+        let both = t.and([a, huge]);
+        assert_eq!(initial_stats(&t, &[huge, a]), vec![LATE, 0]);
+        assert_eq!(initial_stats(&t, &[a, small]), vec![0, 0]);
+        assert_eq!(initial_stats(&t, &[both, small]), vec![LATE, 0]);
+    }
 
     #[test]
     fn prefers_the_universal_restriction_of_an_absorbed_definition() {

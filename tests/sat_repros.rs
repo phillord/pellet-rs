@@ -718,6 +718,29 @@ fn counting_through_a_nominal_over_inverse_roles_is_exact() {
     assert!(consistent("count-multiplication-2-3-6.ofn"));
 }
 
+/// TASK-231: an alternative with a minimum of 10^9 + 1 is tried last, so the other one decides
+/// (the `A` of W3C description-logic-909); a minimum that no run can build is declined, not built.
+#[test]
+fn a_huge_minimum_alternative_is_tried_last_and_never_built() {
+    let mut kb = load_kb("huge-minimum-alternative.ofn");
+    let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, name: &str| {
+        let id = kb
+            .classes()
+            .find(|(_, iri)| iri.ends_with(name))
+            .map(|(id, _)| id)
+            .unwrap();
+        kb.terms.class(id)
+    };
+    let a = class(&mut kb, "#A");
+    assert_eq!(kb.is_satisfiable(a).ok(), Some(true));
+    let c = class(&mut kb, "#C");
+    let declined = kb.is_satisfiable(c).unwrap_err();
+    assert!(
+        declined.to_string().contains("too large to build"),
+        "{declined}"
+    );
+}
+
 /// TASK-203 (`chaindr` of random_alc.py, chaindr-171 and -296; HermiT agrees with the tableau,
 /// Pellet answers otherwise). 171: Pellet finds `C3` unsatisfiable, a chain `r2 o r0 <= r2` with
 /// the reflexive `r0` and a domain and range on `r2` and its inverse. 296: Pellet finds the

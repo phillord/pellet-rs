@@ -4,7 +4,7 @@
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::graph::NodeId;
 use crate::tableau::label::Bucket;
-use crate::terms::{Term, TermId};
+use crate::terms::{Term, TermId, HUGE_MINIMUM};
 
 pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     super::apply_new(
@@ -26,6 +26,14 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
         return;
     }
     let ds = c.graph().node(x).dependency(mc);
+    if n > HUGE_MINIMUM {
+        c.refuse(
+            x,
+            ds,
+            format!("a minimum restriction of {n} is too large to build"),
+        );
+        return;
+    }
     let mut created: Vec<NodeId> = Vec::new();
     for _ in 0..n {
         // Adding an edge can merge `x` away (a functional role elsewhere).

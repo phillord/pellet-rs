@@ -16,7 +16,7 @@ use crate::api;
 use crate::el::classifier;
 use crate::kb::load::load_kb;
 use crate::kb::KnowledgeBase;
-use crate::options::{Interruption, Options};
+use crate::options::{Interrupt, Interruption, Options};
 use crate::tbox::Axiom;
 use crate::terms::{IndividualId, RoleExpr, TermId};
 
@@ -162,6 +162,12 @@ impl std::error::Error for Unsupported {}
 pub trait Reasoner {
     fn name(&self) -> &str;
     fn classify(&mut self, ontology: &Ontology) -> Result<Classification, Unsupported>;
+
+    /// A handle that stops this reasoner's runs from another thread, if it has one. A harness
+    /// that abandons a run at its time limit triggers it so the abandoned thread ends.
+    fn interrupt_handle(&self) -> Option<Interrupt> {
+        None
+    }
 
     /// Is the ontology consistent? Defaults to the classification's verdict.
     fn is_consistent(&mut self, ontology: &Ontology) -> Result<bool, Unsupported> {
@@ -433,6 +439,10 @@ impl Drop for GoldStandardAdapter {
 impl Reasoner for GoldStandardAdapter {
     fn name(&self) -> &str {
         "pellet-rs"
+    }
+
+    fn interrupt_handle(&self) -> Option<Interrupt> {
+        Some(self.options.interrupt.clone())
     }
 
     fn classify(&mut self, ontology: &Ontology) -> Result<Classification, Unsupported> {

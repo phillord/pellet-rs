@@ -42,10 +42,17 @@ impl<'a> Completion<'a> {
     /// The datatype reasoner could not answer: the test cannot go on, so end this branch and
     /// remember why (the run reports it as unsupported).
     fn data_failure(&mut self, node: NodeId, error: DatatypeError) {
-        self.failure
-            .get_or_insert_with(|| Unsupported::new(format!("datatype reasoning: {error}")));
-        self.graph_mut()
-            .set_clash(Clash::unexplained(node, DepSet::independent()));
+        self.refuse(
+            node,
+            DepSet::independent(),
+            format!("datatype reasoning: {error}"),
+        );
+    }
+
+    /// Decline to go on: end this branch and remember why (the run reports it as unsupported).
+    pub(super) fn refuse(&mut self, node: NodeId, ds: DepSet, why: String) {
+        self.failure.get_or_insert_with(|| Unsupported::new(why));
+        self.graph_mut().set_clash(Clash::unexplained(node, ds));
     }
 
     /// A new literal with no value, an `rdfs:Literal` so far (Pellet `ABox.addLiteral(ds)`).

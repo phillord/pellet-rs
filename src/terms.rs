@@ -133,6 +133,12 @@ pub enum Term {
 /// The largest `n` for which the guess rule guesses for an unqualified `max(n, r, Top)`.
 pub const UNQUALIFIED_GUESS_LIMIT: u32 = 32;
 
+/// The largest minimum the min rule will build the nodes for (TASK-231). A `min(n, r, C)` above
+/// it needs more nodes than a run can hold (W3C `description-logic-909` has `n = 10^9 + 1`), so
+/// the run stops with no answer instead of running out of memory; a disjunction tries an
+/// alternative with such a minimum last ([`Terms::has_huge_min`]).
+pub const HUGE_MINIMUM: u32 = 1_000_000;
+
 /// The order of the operands of an `and` or `or`, which is the order a disjunction is searched in
 /// (Pellet uses the ATerm hash order; TASK-175, TASK-201). The answers do not depend on it, the
 /// time can: the order is a search heuristic, kept fixed for repeatable timings.
@@ -375,6 +381,15 @@ impl Terms {
         self.complements.insert(t, c);
         self.complements.entry(c).or_insert(t);
         c
+    }
+
+    /// Whether `t` is a minimum above [`HUGE_MINIMUM`], or a conjunction with one.
+    pub fn has_huge_min(&self, t: TermId) -> bool {
+        match self.get(t) {
+            Term::Min(n, ..) => *n > HUGE_MINIMUM,
+            Term::And(parts) => parts.iter().any(|&p| self.has_huge_min(p)),
+            _ => false,
+        }
     }
 
     /// The complement of `t` if [`Terms::complement`] has made it; never interns.
