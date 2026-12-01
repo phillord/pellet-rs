@@ -1301,3 +1301,18 @@ fn a_chain_of_merges_into_the_grandparent_ends() {
 fn a_clash_never_depends_on_a_branch_that_was_dropped() {
     assert!(!consistent("funcinv-stale-merge-list.ofn"));
 }
+
+/// A `some(d, "2")` at every node of a chain of `r`-successors (an exact cardinality with a data
+/// value filler, an inverse functional role to make blocking pairwise) kept every node from being
+/// blocked, since Block4 looked for the data value among the concepts of the blocker's literal
+/// (TASK-261). HermiT and Pellet answer consistent.
+#[test]
+fn a_data_value_at_each_node_does_not_stop_blocking() {
+    assert_eq!(
+        consistent_within(
+            "data-value-successor-blocks-nothing.ofn",
+            std::time::Duration::from_secs(20)
+        ),
+        Some(true)
+    );
+}

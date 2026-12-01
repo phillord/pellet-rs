@@ -487,6 +487,13 @@ fn block4(
                 Term::Some(role, c) => (1, role, c),
                 _ => unreachable!("the min and some buckets hold min and some restrictions"),
             };
+            // A data role has no inverse and its neighbours are literals, which hold no
+            // concepts to find: the blocker's literals are met by the data rules at the blocked
+            // node itself, and shared by value (`sat-repros/data-value-successor-blocks-nothing.ofn`,
+            // TASK-261: `some(d, 2)` at every node made it unblockable).
+            if roles.is_data(role) {
+                return true;
+            }
             let neighbours = graph.r_successors_or_self_with_type(roles, blocker, role, c);
             let own_parent = graph.node(blocker).parent();
             let others = neighbours
