@@ -1298,16 +1298,15 @@ fn a_chain_of_merges_into_the_grandparent_ends() {
     }
 }
 
-/// TASK-254, OPEN: funcinv tracing ontology 6680, reduced to 6 axioms (`A3` is `exactly(2, r1)`
+/// TASK-254/260: funcinv tracing ontology 6680, reduced to 6 axioms (`A3` is `exactly(2, r1)`
 /// and a nominal, `A1 <= some(r0, A0)` with `r0` inverse functional, `max(1, r0, A1) <= A3`). The ontology is
-/// inconsistent (HermiT). pellet-rs panics with an index out of bounds: a merge still waiting in the
-/// merge list after a clash names nodes that a restore took back. Dropping those entries (or all
-/// of them at a clash) makes it panic with "clash depends on a branch that does not exist" instead
-/// (a dependency set that holds the number of a dropped branch), and makes
-/// `funcinv-edge-to-a-pruned-node.ofn` (the test above) grow for ever: that one ends today
-/// only because stale merges run.
+/// inconsistent (HermiT). pellet-rs panicked with an index out of bounds: a merge still waiting in the
+/// merge list after a clash named nodes that a restore took back (the list is now dropped when an
+/// alternative is undone). Then "clash depends on a branch that does not exist": a merge in a max
+/// branch can open branches of its own (at a node it moved edges to), the clash depended on one of
+/// those and on the max branch, and the max branch dropped its alternative and forgot the nested
+/// branch (the max branch now leaves a clash that depends on a later branch to backtracking).
 #[test]
-#[ignore = "open: dependency set with a dropped branch number (TASK-254)"]
 fn a_clash_never_depends_on_a_branch_that_was_dropped() {
     assert!(!consistent("funcinv-stale-merge-list.ofn"));
 }

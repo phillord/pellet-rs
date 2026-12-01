@@ -77,7 +77,9 @@ impl Completion<'_> {
                 return;
             };
             let clash_ds = clash.ds.clone();
-            if !clash_ds.contains(number) {
+            // A merge can open branches of its own (a max or a choice at a node it moved edges
+            // to); if the clash depends on one of them, backtracking retries that one first.
+            if clash_ds.max() != number {
                 return;
             }
             // This merge alone caused the clash.

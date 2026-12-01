@@ -67,7 +67,7 @@ impl Completion<'_> {
     }
 
     /// Forget the merges still waiting, after a backtrack.
-    pub(super) fn clear_merge_list(&mut self) {
+    pub(crate) fn clear_merge_list(&mut self) {
         self.merge_list.clear();
     }
 

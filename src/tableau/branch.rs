@@ -256,6 +256,7 @@ impl Completion<'_> {
         let own_clash = clash_node.is_some_and(|n| self.clash_is_of_own_concept(n));
         self.graph_mut().restore(mark);
         self.graph_mut().clear_clash();
+        self.clear_merge_list();
         let kept = self.graph().len();
         self.forget_cached_nodes(clash_node, own_clash, kept);
     }
