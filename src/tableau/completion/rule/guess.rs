@@ -97,7 +97,11 @@ fn plan(c: &Completion<'_>, x: NodeId, mc: TermId) -> Option<Guess> {
     // Not clear which dependencies are the right ones; like Pellet take everything.
     let ds = graph
         .r_neighbor_edges(c.roles(), x, role)
-        .fold(node.dependency(mc), |ds, e| ds.union(&graph.edge(e).ds))
+        .fold(node.dependency(mc), |ds, e| {
+            // The edge and the role axioms that make it a neighbour over `role`.
+            ds.union(&graph.edge(e).ds)
+                .union(&graph.neighbor_edge_why(c.roles(), x, e, role))
+        })
         // The alternatives below the least number the label needs are not tried.
         .union(&node.min_card_why(c.terms(), c.roles(), role, filler));
     Some(Guess {

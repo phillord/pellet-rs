@@ -729,7 +729,11 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
 /// Ontologies known to fail (a wrong answer, or a trace that misses an axiom; `TRACING_ONLY=n` runs
 /// one; see TASK-254, TASK-260): skipped. None now. FuncInv 327 and 5767 (traces that missed an axiom),
 /// 601 (a wrong answer) and 6680 (a panic) were a blocking node that did not see its edge to the
-/// parent, a merge into a descendant, and a stale merge list (`gold-standard/sat-repros/funcinv-*`).
+/// parent, a merge into a descendant, and a stale merge list (`gold-standard/sat-repros/funcinv-*`;
+/// 5767 was a guess that left the inverse role axiom out of its dependency set). Still open, beyond the
+/// default 500 (`TRACING_RANDOM=15000`, TASK-260): FuncInv 10856 and 14459 (a trace misses an axiom, also
+/// before TASK-260; 10856 misses `InverseFunctionalObjectProperty(r0)`), and the cases that time out
+/// (`TRACING_LIST`): 604, 2820, 6680, 7132, 8473, 8634, 8911, 10981, 13260, 13267 (1887 and 2514 no longer do).
 const KNOWN_OPEN: [(Mode, u64); 0] = [];
 
 fn run(mode: Mode, seed: u64, count: u64, axioms: u64) -> Stats {
