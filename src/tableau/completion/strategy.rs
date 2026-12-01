@@ -80,6 +80,9 @@ pub struct Completion<'a> {
     guesses: bool,
     /// Whether some restriction is qualified, which also turns on the guess for `max(1, r, Top)`.
     guesses_qualified: bool,
+    /// Fresh nominals are made only from nominals of a lower level than this (TASK-254): see
+    /// [`Completion::may_make_nominal`].
+    nominal_level_cap: u32,
     /// Whether the choose rule is on (Pellet adds it for qualified or data number restrictions;
     /// here also for any in the terms, see `new`).
     chooses: bool,
@@ -96,6 +99,12 @@ pub struct Completion<'a> {
     pub(super) data_cardinality: bool,
     /// Why the datatype reasoner could not decide, which ends the run.
     pub(super) failure: Option<Unsupported>,
+}
+
+/// The level above which no fresh nominal is made (see [`Completion::may_make_nominal`]): the
+/// number of maximum restrictions the tableau can meet, the functional roles included.
+fn nominal_level_cap(terms: &Terms, roles: &RoleBox) -> u32 {
+    (terms.max_count() + 2 * roles.role_count() + 1) as u32
 }
 
 impl<'a> Completion<'a> {
@@ -125,6 +134,7 @@ impl<'a> Completion<'a> {
             control: None,
             guesses: expressivity.cardinality_q || expressivity.cardinality,
             guesses_qualified: expressivity.cardinality_q,
+            nominal_level_cap: nominal_level_cap(terms, roles),
             // Also whenever the arena has a qualified number restriction: `Expressivity` simplifies
             // some (`max(n, r, Bottom)`, which is `Top`) that the terms keep, and a max term the
             // choose rule does not see makes the tree grow for ever (TASK-246).
@@ -313,10 +323,22 @@ impl<'a> Completion<'a> {
         node
     }
 
-    /// A new nominal of level 1, for the nodes the guess rule and the functional max rule make
-    /// (Pellet `createFreshIndividual(null, ds)`).
-    pub fn add_fresh_nominal(&mut self, ds: DepSet) -> NodeId {
+    /// Whether the guess rule and the functional max rule may make a nominal for `from`. The
+    /// nominals they make are one level above `from`, and the SHOIQ tableau needs no level
+    /// above the number of maximum restrictions: without the cap each such nominal has blockable
+    /// neighbours of its own that ask for the next (Pellet has no cap, and runs out of memory
+    /// on `gold-standard/sat-repros/funcinv-inverse-functional-nominal-chain.ofn`).
+    pub fn may_make_nominal(&self, from: NodeId) -> bool {
+        self.graph.node(from).nominal_level() < self.nominal_level_cap
+    }
+
+    /// A new nominal for the nodes the guess rule and the functional max rule make, one level
+    /// above `from` (Pellet `createFreshIndividual(null, ds)` gives level 1 whatever the level of
+    /// `from`).
+    pub fn add_fresh_nominal(&mut self, from: NodeId, ds: DepSet) -> NodeId {
         let node = self.graph.add_fresh_individual(self.terms, None, ds);
+        let level = self.graph.node(from).nominal_level().saturating_add(1);
+        self.graph.set_nominal_level(node, level);
         self.apply_universal_restrictions(node);
         all_values::on_new_node(self, node);
         self.queue.push_back(node);

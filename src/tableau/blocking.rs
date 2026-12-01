@@ -240,9 +240,28 @@ impl<'a> Blocking<'a> {
         };
         block2(graph, terms, roles, blocked, blocker)
             && (!matches!(self.kind, Kind::Double(_))
-                || (block4(graph, terms, roles, blocked, blocker)
+                || (block4(self, graph, terms, roles, blocked, blocker)
                     && (block3(graph, terms, roles, blocked, blocker)
                         || block5(graph, terms, roles, blocked, blocker))))
+    }
+
+    /// Whether the blocked node hangs from a parent like the blocker's own: at least the roles on
+    /// the edge and the concepts of the blocker's parent at the parent (a cheaper form of
+    /// pairwise blocking: equal concepts blocked too little). Block3 to Block5 count
+    /// the blocker's parent among its neighbours, which is only right for a copy of the blocker
+    /// whose parent plays the blocker's parent; a parent of another kind, over another role, gave
+    /// models of unsatisfiable concepts (`sat-repros/funcinv-trace-misses-an-axiom.ofn`, TASK-254).
+    fn same_parent_edge(&self, graph: &Graph, blocked: &Blocked, blocker: NodeId) -> bool {
+        let Some(parent) = graph.node(blocker).parent() else {
+            return true;
+        };
+        let (mine, theirs) = (
+            graph.node(blocked.parent).label(),
+            graph.node(parent).label(),
+        );
+        let theirs_incoming = self.incoming_roles(graph, blocker, parent);
+        theirs.types().all(|c| mine.contains(c))
+            && theirs_incoming.iter().all(|r| blocked.incoming.contains(r))
     }
 
     /// Whether the neighbours of the blocked node have what the lazy domains give them for the
@@ -438,6 +457,7 @@ fn block3(
 /// at the blocker, or is met by the parent, when the blocked node is a `t-` successor and the
 /// parent is a `C`.
 fn block4(
+    blocking: &Blocking<'_>,
     graph: &Graph,
     terms: &Terms,
     roles: &RoleBox,
@@ -455,11 +475,18 @@ fn block4(
                 Term::Some(role, c) => (1, role, c),
                 _ => unreachable!("the min and some buckets hold min and some restrictions"),
             };
+            let neighbours = graph.r_successors_or_self_with_type(roles, blocker, role, c);
+            let own_parent = graph.node(blocker).parent();
+            let others = neighbours
+                .iter()
+                .filter(|&&y| Some(y) != own_parent)
+                .count();
             (blocked.is_successor_over(role.inverse()) && parent.has_type(c))
-                || graph
-                    .r_successors_or_self_with_type(roles, blocker, role, c)
-                    .len()
-                    >= m as usize
+                || others >= m as usize
+                // The blocker's own parent meets the restriction too if the blocked node's parent
+                // is like it (the copy of the blocker has a parent just like the blocker's).
+                || (neighbours.len() >= m as usize
+                    && blocking.same_parent_edge(graph, blocked, blocker))
         })
 }
 

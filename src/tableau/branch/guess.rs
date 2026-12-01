@@ -44,7 +44,7 @@ impl Completion<'_> {
             for _ in 0..n {
                 // An edge added below can merge `node` away: carry on with what stands for it.
                 let node = self.graph().same(node);
-                let mut y = self.add_fresh_nominal(ds.clone());
+                let mut y = self.add_fresh_nominal(node, ds.clone());
                 self.add_edge(node, role, y, ds.clone());
                 y = self.graph().same(y);
                 self.add_type(y, filler, ds.clone());

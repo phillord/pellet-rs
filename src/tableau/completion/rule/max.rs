@@ -236,12 +236,13 @@ fn merge_neighbors(
         // a nominal the guess rule would not find, so give the nominal a fresh neighbour for
         // them to be merged into.
         if graph.node(x).is_nominal()
+            && c.may_make_nominal(x)
             && graph.node(head).is_blockable()
             && graph.node(next).is_blockable()
             && graph.has_successor(head, x)
             && graph.has_successor(next, x)
         {
-            let fresh = c.add_fresh_nominal(ds.clone());
+            let fresh = c.add_fresh_nominal(x, ds.clone());
             c.add_edge(x, role, fresh, ds.clone());
             return;
         }

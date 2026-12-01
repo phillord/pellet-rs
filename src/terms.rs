@@ -470,6 +470,14 @@ impl Terms {
         )
     }
 
+    /// How many maximum restrictions are in the arena.
+    pub fn max_count(&self) -> usize {
+        self.terms
+            .iter()
+            .filter(|t| matches!(t, Term::Max(..)))
+            .count()
+    }
+
     /// The roles and filler of every universal restriction (plain or over a chain) among the
     /// terms from index `start` on.
     pub fn universals_from(&self, start: usize) -> Vec<(Vec<RoleExpr>, TermId)> {

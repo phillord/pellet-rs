@@ -19,6 +19,12 @@ is `shi` and `card` together, with the number restrictions over the plain roles 
 (simple roles), files card-NNN and shiq-NNN. With `func` (TASK-126) the `card` mode also has
 FunctionalObjectProperty and InverseFunctionalObjectProperty axioms (and, being inverse-functional,
 already has inverse roles); `shiqf` is `shiq` with them; `gci` (TASK-188) is `func` (no inverse roles) and `gcii` is `shi` (no number restrictions), with half the axioms absorbable domain GCIs `some(r, Ci) SubClassOf D` and their surroundings (the lazy domains are off with inverse roles and number restrictions together); files func-NNN and shiqf-NNN.
+With `funcinv` (TASK-254) a dedicated generator for the shape that exposed the blocking bug of TASK-252: FunctionalObjectProperty
+and InverseFunctionalObjectProperty on the simple roles r0, r1, inverse roles, sub-role axioms (r0, r1 and their inverses) and chains
+into the complex role r2, existential chains that reach back to the start (A SubClassOf some(r, B), B SubClassOf some(s-, A), with
+two to three links), qualified and unqualified cardinalities over r0, r1, and the nominal-child shape of TASK-151 (a nominal
+with an edge to an anonymous node: SubClassOf(ObjectOneOf(i) some(r, C)), ObjectHasValue, property assertions). MAX_AXIOMS is
+the size, so use 10 to 15; files funcinv-NNN.
 With `chaindr` (TASK-203) `sroiq` also gets about a third of its axioms as chains into r2 and domains or ranges
 of r2, its inverse, r0 and r1: the axioms of src/kb/chain_implied.rs; files chaindr-NNN.
 With `sroiq` (TASK-20) the roles r0 and r1 are simple and r2 is the complex one: restrictions
@@ -70,9 +76,9 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv"), mode
 merge = mode == "merge"
-nom = mode in ("shoiq", "merge", "anon")
+nom = mode in ("shoiq", "merge", "anon", "funcinv")
 shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "anon", "forced", "merge", "gcii", "degen", "degend")
 forced = mode in ("forced", "merge")
 top = mode == "top"
@@ -84,7 +90,7 @@ card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "data
 func = mode in ("func", "shiqf", "shoiq", "anon", "data", "dataf", "datak", "forced", "merge", "gci", "degen", "degend")
 sroiq = mode in ("sroiq", "chaindr")
 chaindr = mode == "chaindr"
-nroles = 3 if sroiq or forced else 2
+nroles = 3 if sroiq or forced or mode == "funcinv" else 2
 os.makedirs(out, exist_ok=True)
 
 
@@ -387,8 +393,102 @@ def cls(depth):
     return "%s(%s %s)" % (name, role(), cls(depth - 1))
 
 
+def write(n, axioms):
+    decls = ["Declaration(Class(:C%d))" % i for i in range(5)]
+    if nom or data:
+        decls += ["Declaration(NamedIndividual(:i%d))" % i for i in range(3)]
+    decls += ["Declaration(ObjectProperty(:r%d))" % i for i in range(nroles)]
+    if data:
+        decls += ["Declaration(DataProperty(:d%d))" % i for i in range(2)]
+    with open(os.path.join(out, "%s-%03d.ofn" % (mode, n)), "w") as f:
+        f.write("Prefix(:=<http://example.org/t#>)\nPrefix(xsd:=<%s>)\nPrefix(owl:=<http://www.w3.org/2002/07/owl#>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nOntology(<http://example.org/t%d>\n" % (XSD, n))
+        f.write("\n".join(decls + axioms) + "\n)\n")
+
+
+
+def funcinv_ontology():
+    """TASK-254: one ontology of the `funcinv` mode, as a list of axioms."""
+    def srole():
+        r = ":r%d" % rng.randrange(2)
+        return "ObjectInverseOf(%s)" % r if rng.randrange(2) else r
+
+    def arole():
+        r = ":r%d" % rng.randrange(3)
+        return "ObjectInverseOf(%s)" % r if rng.randrange(2) else r
+
+    def named():
+        return ":C%d" % rng.randrange(5)
+
+    def filler():
+        k = rng.randrange(8)
+        if k < 5:
+            return named()
+        if k == 5:
+            return "ObjectComplementOf(%s)" % named()
+        if k == 6:
+            return "ObjectIntersectionOf(%s)" % " ".join(rng.sample([":C%d" % i for i in range(5)], 2))
+        return "ObjectSomeValuesFrom(%s %s)" % (arole(), named())
+
+    def card():
+        kind = rng.choice(["Min", "Max", "Max", "Exact"])
+        q = " " + filler() if rng.randrange(2) else ""
+        return "Object%sCardinality(%d %s%s)" % (kind, rng.choice([1, 1, 2]), srole(), q)
+
+    def cycle():
+        n = rng.randrange(2, 4)
+        cs = rng.sample(range(5), n)
+        out = []
+        for i in range(n):
+            a, b = cs[i], cs[(i + 1) % n]
+            out.append("SubClassOf(:C%d ObjectSomeValuesFrom(%s :C%d))" % (a, arole(), b))
+        return out
+
+    def nominal_child():
+        i = individual()
+        k = rng.randrange(5)
+        if k == 0:
+            return "SubClassOf(ObjectOneOf(%s) ObjectSomeValuesFrom(%s %s))" % (i, arole(), filler())
+        if k == 1:
+            return "SubClassOf(ObjectOneOf(%s) %s)" % (i, rng.choice([card(), named()]))
+        if k == 2:
+            return "ClassAssertion(%s %s)" % (rng.choice([named(), card(), filler()]), i)
+        if k == 3:
+            return "ObjectPropertyAssertion(:r%d %s %s)" % (rng.randrange(2), i, individual())
+        return "SubClassOf(%s ObjectOneOf(%s))" % (named(), i)
+
+    axioms = []
+    n = max(rng.randrange(max_axioms - 3, max_axioms + 1), 4)
+    while len(axioms) < n:
+        k = rng.randrange(20)
+        if k < 4:
+            axioms += cycle()
+        elif k < 7:
+            axioms.append(rng.choice(["Functional", "InverseFunctional"]) + "ObjectProperty(:r%d)" % rng.randrange(2))
+        elif k < 9:
+            axioms.append("SubObjectPropertyOf(%s %s)" % tuple(rng.sample([":r0", "ObjectInverseOf(:r0)", ":r1", "ObjectInverseOf(:r1)"], 2))
+                          if rng.randrange(3) else "SubObjectPropertyOf(%s :r2)" % srole())
+        elif k == 9:
+            axioms.append(chain_axiom())
+        elif k == 10:
+            axioms.append("InverseObjectProperties(:r0 :r1)")
+        elif k < 13:
+            axioms.append("SubClassOf(%s %s)" % (named(), card()))
+        elif k < 15:
+            axioms.append("SubClassOf(%s %s)" % (rng.choice([named(), card()]), filler()))
+        elif k < 17:
+            axioms.append("SubClassOf(%s ObjectAllValuesFrom(%s %s))" % (named(), arole(), filler()))
+        elif k == 17:
+            axioms.append("DisjointClasses(%s)" % " ".join(rng.sample([":C%d" % i for i in range(5)], 2)))
+        else:
+            axioms.append(nominal_child())
+    return axioms
+
+
 for n in range(count):
     axioms = []
+    if mode == "funcinv":
+        write(n, funcinv_ontology())
+        continue
     if kinds:
         kind_pair = rng.sample(sorted(KINDS), 2)
     for _ in range(rng.randrange(2, max_axioms)):
@@ -483,12 +583,4 @@ for n in range(count):
             else:
                 a, b = rng.sample([":i0", ":i1", ":i2"], 2)
                 axioms.append("DifferentIndividuals(%s %s)" % (a, b))
-    decls = ["Declaration(Class(:C%d))" % i for i in range(5)]
-    if nom or data:
-        decls += ["Declaration(NamedIndividual(:i%d))" % i for i in range(3)]
-    decls += ["Declaration(ObjectProperty(:r%d))" % i for i in range(nroles)]
-    if data:
-        decls += ["Declaration(DataProperty(:d%d))" % i for i in range(2)]
-    with open(os.path.join(out, "%s-%03d.ofn" % (mode, n)), "w") as f:
-        f.write("Prefix(:=<http://example.org/t#>)\nPrefix(xsd:=<%s>)\nPrefix(owl:=<http://www.w3.org/2002/07/owl#>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nOntology(<http://example.org/t%d>\n" % (XSD, n))
-        f.write("\n".join(decls + axioms) + "\n)\n")
+    write(n, axioms)

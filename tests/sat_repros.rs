@@ -1162,3 +1162,118 @@ fn a_node_stopped_by_the_cache_blocks_nothing() {
         .any(|(a, b)| a.ends_with("#A4") && b.ends_with("#A3")));
     assert_eq!(subsumptions(file, true), plain);
 }
+
+/// TASK-254, found by `gold-standard/random_alc.py funcinv` (funcinv-262 of seed 12). `r0` is
+/// functional and `C0`, `C3` and `C4` make a chain that reaches back (`C0 <= some(r0-, C4)`,
+/// `C4 <= some(r0, C3)`, `C3 <= some(r0, C0)`), so every node on it ends as the same merged class.
+/// After `C1` was tested (its model is cached), a node `{C1}` that the functional role merged
+/// with `C0` and `C2` stayed marked as stopped by the cache, though it was expanded in full, and
+/// a node stopped by the cache blocks nothing: the chain grew for ever. The caches off, or `C3`
+/// first, were fine. Pellet answers at once. All the classes are satisfiable.
+#[test]
+fn a_node_the_cache_stopped_blocks_again_once_expanded() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut kb = load_kb("funcinv-functional-inverse-cycle-hangs.ofn");
+        assert!(kb.is_consistent().unwrap());
+        let ids: Vec<_> = kb.classes().map(|(id, _)| id).collect();
+        let answers: Vec<bool> = [1, 3]
+            .into_iter()
+            .map(|i| {
+                let t = kb.terms.class(ids[i]);
+                kb.is_satisfiable(t).unwrap()
+            })
+            .collect();
+        let _ = tx.send(answers);
+    });
+    let answers = rx.recv_timeout(std::time::Duration::from_secs(20));
+    assert_eq!(answers, Ok(vec![true, true]));
+}
+
+/// TASK-254, found by `gold-standard/random_alc.py funcinv` (funcinv-110 of seed 12). `r0` and
+/// `r1` are inverse functional, `r0-` is below `r1`, and a nominal (`i2 r0 i1`) with blockable
+/// neighbours over them: the guess rule made a fresh nominal for each, each of those had
+/// blockable neighbours of its own, and so on until memory ran out (all nominals were level 1;
+/// the SHOIQ rule needs no level above the number of maximum restrictions). HermiT says the
+/// ontology is consistent; Pellet runs out of heap (a Pellet defect, docs/deviations.md).
+#[test]
+fn guessed_nominals_stop_at_a_level() {
+    assert_eq!(
+        consistent_within(
+            "funcinv-inverse-functional-nominal-chain.ofn",
+            std::time::Duration::from_secs(20)
+        ),
+        Some(true)
+    );
+}
+
+/// TASK-254, found by the funcinv tracing mode (ontology 262: a trace that does not entail what it
+/// explains) and reduced to 9 axioms. `A0`, `A1` and `A2` are unsatisfiable (HermiT agrees; with
+/// the caches on, `A0` is asked first and the cache gives the other two), but the tableau without
+/// the caches called `A1` and `A2` satisfiable: Block4 counts the blocker's parent as a neighbour
+/// that meets `some(r1, A2)`, and a node whose parent lacked `A2` was blocked by one that has it.
+/// A blocked node's parent must now have at least the blocker's parent's concepts, over at least the same
+/// roles (`Blocking::same_parent_edge`). Pellet fails on this file ("Caching inconsistent results").
+#[test]
+
+fn blocking_does_not_count_the_parent_as_the_witness_of_a_some() {
+    let mut kb = load_kb("funcinv-trace-misses-an-axiom.ofn");
+    kb.set_options(pellet::Options {
+        caching: false,
+        ..Default::default()
+    });
+    assert_eq!(unsat_classes_of(kb), ["A0", "A1", "A2"]);
+}
+
+/// TASK-254, OPEN: found by the funcinv tracing mode (ontology 601), reduced to 8 axioms; HermiT says
+/// all of `A0`, `A1`, `A3` and `A4` are unsatisfiable, and so is the hand proof (`r0` is
+/// functional and below the inverse functional `r1`, so `A1`'s `r0`-predecessor `A4` is the
+/// `r1`-predecessor `A3` it shares, and that one's `r0`-successors are one: `A3` is `A1`).
+/// pellet-rs finds only `A3` and `A4`: a merge makes the ancestor (`y`) the source and its own
+/// descendant the target, so the target is pruned with `y`, and pruning follows an edge stored from a child to
+/// its parent (an inverse role), so the parent is pruned with the child. Merging the descendant into
+/// the ancestor instead and sparing ancestors in `prune` gives the right answer here, but
+/// makes `funcinv-edge-to-a-pruned-node.ofn` (the test below) grow a chain for ever (it ends
+/// today because the target is pruned); that chain needs better blocking first. Pellet runs out of stack on this file.
+#[test]
+#[ignore = "open: merge into a descendant prunes the target (TASK-254)"]
+fn merging_into_a_descendant_and_pruning_through_an_edge_up() {
+    for caching in [false, true] {
+        let mut kb = load_kb("funcinv-functional-chain-sat-but-unsat.ofn");
+        kb.set_options(pellet::Options {
+            caching,
+            ..Default::default()
+        });
+        assert_eq!(unsat_classes_of(kb), ["A0", "A1", "A3", "A4"]);
+    }
+}
+
+/// TASK-254, funcinv tracing ontology 177: all classes are satisfiable (HermiT agrees). A fix of
+/// the test above that merges the descendant into the ancestor makes this one grow for ever (and,
+/// if it spares the parent when pruning, panic with "adding an edge to a pruned node" at the move of an
+/// edge from a pruned node), so it guards that fix.
+#[test]
+fn a_chain_of_merges_into_the_grandparent_ends() {
+    for caching in [false, true] {
+        let mut kb = load_kb_lazy_from("funcinv-edge-to-a-pruned-node.ofn", usize::MAX);
+        kb.set_options(pellet::Options {
+            caching,
+            ..Default::default()
+        });
+        assert!(unsat_classes_of(kb).is_empty());
+    }
+}
+
+/// TASK-254, OPEN: funcinv tracing ontology 6680, reduced to 6 axioms (`A3` is `exactly(2, r1)`
+/// and a nominal, `A1 <= some(r0, A0)` with `r0` inverse functional, `max(1, r0, A1) <= A3`). The ontology is
+/// inconsistent (HermiT). pellet-rs panics with an index out of bounds: a merge still waiting in the
+/// merge list after a clash names nodes that a restore took back. Dropping those entries (or all
+/// of them at a clash) makes it panic with "clash depends on a branch that does not exist" instead
+/// (a dependency set that holds the number of a dropped branch), and makes
+/// `funcinv-edge-to-a-pruned-node.ofn` (the test above) grow for ever: that one ends today
+/// only because stale merges run.
+#[test]
+#[ignore = "open: dependency set with a dropped branch number (TASK-254)"]
+fn a_clash_never_depends_on_a_branch_that_was_dropped() {
+    assert!(!consistent("funcinv-stale-merge-list.ofn"));
+}

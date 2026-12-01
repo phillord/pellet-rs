@@ -78,6 +78,9 @@ fn plan(c: &Completion<'_>, x: NodeId, mc: TermId) -> Option<Guess> {
     };
     let graph = c.graph();
     let node = graph.node(x);
+    if !c.may_make_nominal(x) {
+        return None;
+    }
     // x must be an r-neighbour of some blockable node.
     let blockable_neighbor = graph
         .r_predecessor_edges(c.roles(), x, role.inverse())
@@ -121,6 +124,7 @@ pub fn on_new_edge(
     if !(graph.node(from).is_blockable()
         && graph.node(to).is_nominal()
         && graph.node(to).is_individual()
+        && c.may_make_nominal(to)
         && c.roles().is_functional(inverse))
         || graph.has_distinct_r_neighbors_for_min(c.roles(), to, inverse, 1, Terms::TOP, true)
     {

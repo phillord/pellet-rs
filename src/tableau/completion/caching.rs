@@ -54,6 +54,7 @@ impl Completion<'_> {
                 self.queue.pop_front();
             }
             Some(false) => {
+                self.graph.set_cache_cut(x, false);
                 let mut key = Vec::new();
                 self.fill_node_key(x, &mut key);
                 let core = self.unsat_core(&key);
@@ -63,7 +64,10 @@ impl Completion<'_> {
                     .fold(DepSet::empty(), |ds, &c| ds.union(&node.dependency(c)));
                 self.graph.set_clash(Clash::unexplained(x, ds));
             }
-            None => return false,
+            None => {
+                self.graph.set_cache_cut(x, false);
+                return false;
+            }
         }
         true
     }
@@ -71,9 +75,10 @@ impl Completion<'_> {
     /// Whether `x` is not to be expanded because the cache says its concept is satisfiable.
     pub(super) fn is_satisfiable_by_cache(&mut self, x: NodeId) -> bool {
         let sat = self.cached_sat(x, false) == Some(true);
-        if sat {
-            self.graph.set_cache_cut(x, true);
-        }
+        // A cut node that has since gained concepts the cache does not know is expanded in
+        // full, and a node expanded in full can block again (funcinv-262: the chain it cut
+        // never stopped growing).
+        self.graph.set_cache_cut(x, sat);
         sat
     }
 
