@@ -198,6 +198,41 @@ fn an_interrupt_from_another_thread_stops_el_saturation() {
     );
 }
 
+/// `n` classes before and `n` after one transitive edge, `M` to `N`: the saturation composes
+/// the `n * n` edges across it while it processes that one pair.
+fn el_hub(n: usize) -> SetOntology<RcStr> {
+    let axioms: String = (0..n)
+        .map(|i| {
+            format!(
+                "SubClassOf(:B{i} ObjectSomeValuesFrom(:r :M))\n\
+                 SubClassOf(:N ObjectSomeValuesFrom(:r :C{i}))\n"
+            )
+        })
+        .collect();
+    parse(&format!(
+        "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
+         TransitiveObjectProperty(:r) SubClassOf(:M ObjectSomeValuesFrom(:r :N))\n{axioms})\n"
+    ))
+}
+
+#[test]
+fn a_timeout_stops_the_making_of_el_successors() {
+    let ontology = el_hub(1500);
+    let full = uncapped(&ontology);
+    let options = Options {
+        timeout: Some(full / 20),
+        ..Default::default()
+    };
+    let start = Instant::now();
+    let err = classify_with(&ontology, options).unwrap_err();
+    let stopped = start.elapsed();
+    assert_eq!(err.interruption(), Some(Interruption::TimedOut));
+    assert!(
+        stopped < full / 2,
+        "stopped after {stopped:?}, a full run takes {full:?}"
+    );
+}
+
 /// Many classes with a few axioms each: every phase of the EL classifier (loading, setting up,
 /// saturating, building the taxonomy) goes round its loop more than a thousand times.
 fn el_wide(n: usize) -> SetOntology<RcStr> {

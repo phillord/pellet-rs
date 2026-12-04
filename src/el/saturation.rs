@@ -213,7 +213,7 @@ struct Classifier<'a> {
     edge_work: Vec<(ConceptId, RoleExpr, ConceptId)>,
     /// The axioms behind each fact, when tracing.
     trace: Option<Tracer>,
-    /// Paces the looks at the control while setting up.
+    /// Paces the looks at the control while setting up and while making edges.
     ticker: Ticker,
 }
 
@@ -287,7 +287,7 @@ impl Classifier<'_> {
             for &c in &concepts {
                 self.tick()?;
                 let why = self.tw(Tracer::role_axioms);
-                self.add_successor(c, RoleExpr::Named(r), c, why);
+                self.add_successor(c, RoleExpr::Named(r), c, why)?;
             }
         }
         Ok(())
@@ -395,7 +395,7 @@ impl Classifier<'_> {
         let mut pops = 0u64;
         while let Some((sub, sup)) = self.queue.pop_front() {
             crate::prof::count(&crate::prof::EL_PAIRS, 1);
-            self.add_super_class(sub, sup);
+            self.add_super_class(sub, sup)?;
             pops += 1;
             if pops & CHECK_EVERY_MASK == 0 {
                 self.control.el_progress(pops, self.concepts.len())?;
@@ -421,7 +421,7 @@ impl Classifier<'_> {
     }
 
     /// Apply the rules for the new fact `sub` is a subclass of `sup`.
-    fn add_super_class(&mut self, sub: ConceptId, sup: ConceptId) {
+    fn add_super_class(&mut self, sub: ConceptId, sup: ConceptId) -> Result<(), Interruption> {
         if sup == self.bottom {
             let preds = self.all_predecessors(sub);
             for (pred, p) in preds {
@@ -429,7 +429,7 @@ impl Classifier<'_> {
                     t.pair(sub, sup).union(&t.edge((pred, p, sub)))
                 });
             }
-            return;
+            return Ok(());
         }
 
         // Passing on only the direct super classes of `sup` is enough: each
@@ -463,7 +463,7 @@ impl Classifier<'_> {
                 if self.trace.is_some() && self.restrictions.range(p).is_some() {
                     why = why.union(&self.tw(Tracer::role_axioms));
                 }
-                self.add_successor(sub, p, succ, why);
+                self.add_successor(sub, p, succ, why)?;
             }
             Shape::Other => {}
         }
@@ -502,6 +502,7 @@ impl Classifier<'_> {
                 }
             }
         }
+        Ok(())
     }
 
     /// The existentials `some(r, ..)` over `sup` that have a concept, for every
@@ -520,9 +521,17 @@ impl Classifier<'_> {
     /// An edge is recorded when it is put on the work list, not when it is taken off, so no edge
     /// is on the list twice (a concept with hundreds of super classes gave each edge to each of
     /// them hundreds of times). The edges are the same; their consequences come in another order.
-    fn add_successor(&mut self, pred: ConceptId, p: RoleExpr, succ: ConceptId, why: DepSet) {
+    ///
+    /// One edge can compose into very many, so the control is looked at on the way.
+    fn add_successor(
+        &mut self,
+        pred: ConceptId,
+        p: RoleExpr,
+        succ: ConceptId,
+        why: DepSet,
+    ) -> Result<(), Interruption> {
         if !self.concepts.add_successor(pred, p, succ) {
-            return;
+            return Ok(());
         }
         if let Some(t) = &mut self.trace {
             t.set_edge((pred, p, succ), why);
@@ -530,6 +539,7 @@ impl Classifier<'_> {
         let mut work = std::mem::take(&mut self.edge_work);
         work.push((pred, p, succ));
         while let Some((pred, p, succ)) = work.pop() {
+            self.ticker.tick(self.control)?;
             crate::prof::count(&crate::prof::EL_EDGE_NEW, 1);
             if succ == self.bottom {
                 self.add_to_queue(pred, self.bottom, |t| t.edge((pred, p, succ)));
@@ -580,6 +590,7 @@ impl Classifier<'_> {
             }
         }
         self.edge_work = work;
+        Ok(())
     }
 
     /// The target of an edge over `p` that was not made by an existential: the existential's
