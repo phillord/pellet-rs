@@ -17,7 +17,10 @@ const MAX_CHAR: u32 = 0x10FFFF;
 /// More states than this in an automaton (or a regular expression's NFA) and the pattern is
 /// declined.
 const MAX_STATES: usize = 50_000;
-/// Nesting of parentheses beyond which a pattern is declined.
+/// More NFA states than this in all the subsets of a determinisation and the pattern is
+/// declined: `(a?){n}` has about n states, each a set of about n.
+const MAX_SUBSET_STATES: usize = 4_000_000;
+/// Nesting of parentheses or class subtractions beyond which a pattern is declined.
 const MAX_DEPTH: usize = 100;
 
 /// Why a pattern is no automaton.
@@ -154,6 +157,18 @@ enum Node {
     Repeat(Box<Node>, u32, Option<u32>),
 }
 
+impl Node {
+    /// Whether the node is written as the empty word, which an NFA needs no state for: `()`,
+    /// `()()`, `(){3}`.
+    fn is_stateless(&self) -> bool {
+        match self {
+            Node::Cat(nodes) => nodes.iter().all(Node::is_stateless),
+            Node::Repeat(node, ..) => node.is_stateless(),
+            Node::Set(_) | Node::Alt(_) => false,
+        }
+    }
+}
+
 /// The unit of an escape: one character, or a set of them.
 enum Esc {
     Char(char),
@@ -185,6 +200,17 @@ impl Parser {
         let c = self.peek().ok_or(PatternError::Syntax)?;
         self.i += 1;
         Ok(c)
+    }
+
+    /// Parses something inside brackets, unless they are nested too deeply.
+    fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(PatternError::Unsupported("deeply nested brackets"));
+        }
+        let inner = parse(self)?;
+        self.depth -= 1;
+        Ok(inner)
     }
 
     fn alternatives(&mut self) -> Result<Node> {
@@ -254,12 +280,7 @@ impl Parser {
     fn atom(&mut self) -> Result<Node> {
         match self.next()? {
             '(' => {
-                self.depth += 1;
-                if self.depth > MAX_DEPTH {
-                    return Err(PatternError::Unsupported("deeply nested parentheses"));
-                }
-                let inner = self.alternatives()?;
-                self.depth -= 1;
+                let inner = self.nested(Self::alternatives)?;
                 if !self.eat(')') {
                     return Err(PatternError::Syntax);
                 }
@@ -341,7 +362,7 @@ impl Parser {
                 '-' if self.peek_at(1) == Some('[') => {
                     // Subtraction: what is in the group less the class that follows.
                     self.i += 2;
-                    let sub = self.class()?;
+                    let sub = self.nested(Self::class)?;
                     if !self.eat(']') || items == 0 {
                         return Err(PatternError::Syntax);
                     }
@@ -512,6 +533,8 @@ impl Nfa {
                 }
                 Ok(end)
             }
+            // However often it is repeated: the loops below would not run out of states.
+            Node::Repeat(n, ..) if n.is_stateless() => Ok(from),
             Node::Repeat(n, min, max) => {
                 let mut at = from;
                 for _ in 0..*min {
@@ -558,6 +581,7 @@ impl Nfa {
         let mut ids: HashMap<Vec<usize>, u32> = HashMap::new();
         let mut subsets: Vec<Vec<usize>> = Vec::new();
         let start = self.closure([0]);
+        let mut held = start.len();
         ids.insert(start.clone(), 0);
         subsets.push(start);
         let mut trans: Vec<Vec<(CharSet, u32)>> = Vec::new();
@@ -594,7 +618,8 @@ impl Nfa {
                 let next = u32::try_from(ids.len()).expect("few states");
                 let id = *ids.entry(target.clone()).or_insert(next);
                 if id == next {
-                    if subsets.len() >= MAX_STATES {
+                    held += target.len();
+                    if subsets.len() >= MAX_STATES || held > MAX_SUBSET_STATES {
                         return Err(PatternError::Unsupported("a pattern with too many states"));
                     }
                     subsets.push(target);
@@ -1007,6 +1032,23 @@ mod tests {
         ));
         assert!(matches!(
             Dfa::parse("(a{1000}){1000}"),
+            Err(PatternError::Unsupported(_))
+        ));
+    }
+
+    /// Patterns that once ran out of memory or stack (TASK-267).
+    #[test]
+    fn hostile_patterns() {
+        // Repeating what adds no state costs nothing, however often.
+        assert!(matches("a(){0,4000000000}", "a") && matches("((){4000000000}){4000000000}", ""));
+        let subtractions = format!("{}a{}", "[a-".repeat(100_000), "]".repeat(100_000));
+        assert!(matches!(
+            Dfa::parse(&subtractions),
+            Err(PatternError::Unsupported(_))
+        ));
+        // The sets of NFA states behind the DFA states grow with the square of the count.
+        assert!(matches!(
+            Dfa::parse("(a?){20000}"),
             Err(PatternError::Unsupported(_))
         ));
     }
