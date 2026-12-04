@@ -132,9 +132,10 @@ class NightTests(unittest.TestCase):
         a.w3c_timeout = a.bioportal_timeout = a.w3c_extra_timeout = 10
         a.conformance_timeout, a.w3c_extra, a.with_big, a.random = 60, False, False, False
         a.random_specs = night.RANDOM_DEFAULT
+        a.queue, a.job_timeout = os.devnull, 900
         a.roundtrip_classify, a.roundtrip_classify_budget = "ofn,owx", 99
         names = [n for n, _, _ in night.overnight_stages(a, {}, set())]
-        self.assertEqual(names, ["conformance", "w3c", "roundtrip", "bioportal"])
+        self.assertEqual(names, ["conformance", "w3c", "roundtrip", "bioportal", "queue"])
         rt = [j for n, _, js in night.overnight_stages(a, {}, set()) if n == "roundtrip" for j in js][0]
         self.assertEqual(rt.env["ROUNDTRIP_CLASSIFY"], "ofn,owx")
         self.assertEqual(rt.env["ROUNDTRIP_CLASSIFY_BUDGET_SECS"], "99")
@@ -148,6 +149,72 @@ class NightTests(unittest.TestCase):
         job = stages[-1][2][0]
         self.assertFalse(job.gate)
         self.assertEqual(job.argv[4:6], ["merge:8:2000", "merge:12:2000"])
+
+    def test_default_budgets_fit_the_deadline(self):
+        for profile, budgets in night.BUDGETS.items():
+            self.assertLessEqual(sum(budgets.values()), night.DEADLINE_MIN[profile] - night.BUILD_RESERVE_MIN)
+
+    def test_queue_in_both_profiles(self):
+        import tempfile
+        class A: pass
+        a = A()
+        a.rundir, a.job_timeout = "/x", 900
+        with tempfile.NamedTemporaryFile("w", suffix=".txt") as f:
+            f.write("bench/GO timeout=1800 # long\nbench/GO\n")
+            f.flush()
+            a.queue = f.name
+            entries = {"bench/GO": {"id": "bench/GO", "path": "bench-corpus/GO.ofn"}}
+            jobs = night.queue_jobs(a, entries, set(), 60)
+            self.assertEqual([j.min_s for j in jobs], [1800, 900])
+            self.assertEqual([j.min_s for j in night.queue_jobs(a, entries, set(), 10)], [540, 540])
+            self.assertEqual([j.min_s for j in night.queue_jobs(a, entries, set(), 0)], [0, 0])
+            a.budgets, a.tools, a.ids, a.dir = {"queue": 7}, [], [], "/x"
+            a.compare_timeout, a.mem = 60, None
+            name, budget, jobs = night.nightly_stages(a, entries, set())[0]
+            self.assertEqual((name, budget, len(jobs)), ("queue", 7, 2))
+
+    def test_only_jobs_that_ran_leave_the_queue(self):
+        import argparse, contextlib, io, tempfile
+        from unittest import mock
+        def plan(args, entries, with_imports):
+            jobs = [night.Job(n, "pellet-rs", "queue", ["true"], min_s=s) for n, s in (("long", 600), ("short", 0))]
+            for j in jobs:
+                j.queue_line = j.name
+            return [("queue", 5, jobs)]
+        ran = dict(status="ok", wall=1, user=1, rss=1, checksum="-", out=None, err="x")
+        with tempfile.TemporaryDirectory() as d:
+            queue = os.path.join(d, "queue.txt")
+            with open(queue, "w") as f:
+                f.write("long\nshort\n")
+            args = argparse.Namespace(dir=d, queue=queue, profile="p", dry_run=False, wait_backup=0, build=False,
+                                      min_free_gb=0, max_load=1, deadline_min=60, min_job_s=30, queue_consume=True)
+            with mock.patch.dict(night.PROFILES, {"p": plan}), mock.patch.object(night, "run_job", lambda *_: ran), \
+                    mock.patch.object(night, "busy_reason", lambda *_: None), \
+                    mock.patch.object(night, "git_rev", lambda: "r"), \
+                    mock.patch.object(night.subprocess, "run", lambda *a, **k: argparse.Namespace(returncode=0)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(night.execute(args), 0)
+            with open(queue) as f:
+                self.assertEqual(f.read(), "long\n")
+            with open(os.path.join(d, "queue-done.tsv")) as f:
+                self.assertEqual([l.split("\t")[1] for l in f], ["short"])
+
+    def test_repeated_job_keeps_both_outputs(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            job = night.Job("bench/GO", "pellet-rs", "queue", ["true"])
+            first, second = (night.run_job(job, 10, d, systemd=False) for _ in range(2))
+            self.assertNotEqual(first["err"], second["err"])
+
+    def test_heavy_w3c_cases_run_last(self):
+        from unittest import mock
+        class A: pass
+        a = A()
+        a.w3c_extra_timeout = 7
+        heavy = next(iter(night.W3C_EXTRA_HEAVY))
+        with mock.patch.object(night, "w3c_manifest", lambda: "m"), \
+                mock.patch.object(night, "w3c_extra_cases", lambda _: [(heavy, "null"), ("b", "null")]):
+            self.assertEqual([j.name for j in night.w3c_extra_stage(a)], ["w3c-extra/b", f"w3c-extra/{heavy}"])
 
     def test_chain_dr_jobs(self):
         import tempfile

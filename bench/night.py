@@ -12,9 +12,11 @@ Profiles (what to run; the machinery is shared):
              with ELK (conformance/diff_reasoners.py --reference elk; Pellet gives no gold standard).
   overnight  TASK-77/202: conformance (tests/conformance.rs: EL corpus, wg, whelk), stage 1 (W3C test),
              roundtrip (tests/roundtrip.rs: write and re-read every corpus ontology in ofn/owx/rdf, compare
-             axioms; classify the original and the written copies and compare, within a classification budget), stage 2 (BioPortal test); optionally --w3c-extra (null-status and
-             EXTRACREDIT W3C cases, not a gate) and --with-big (the nightly profile's large ontologies, then
-             `chain-dr`: the BioPortal ontologies over 8 MB with role chains and domains/ranges, TASK-237).
+             axioms; classify the original and the written copies and compare, within a classification budget),
+             stage 2 (BioPortal test), then the queue (TASK-268); optionally --w3c-extra (null-status and
+             EXTRACREDIT W3C cases, not a gate), --random and --with-big (the nightly profile's large
+             ontologies, then `chain-dr`: the BioPortal ontologies over 8 MB with role chains and
+             domains/ranges, TASK-237).
              Result counts are compared with BASELINES and with the previous run, and regressions flagged.
 
 Every job runs alone, under `systemd-run --user --scope -p MemoryMax=NG -p MemorySwapMax=0`, with a
@@ -50,6 +52,15 @@ CHAIN_DR_FILE = os.path.join(ROOT, "bench/chain_dr.json")
 CHAIN_DR_CONVERT_MEM_GB = 10  # robot on a document of over 100 MB
 NO_IMPLIED = "-no-implied"  # not " [..]": the answers may differ, so this is no order of the same job
 IMPLIED_LINE = re.compile(r"^chain-implied axioms: (\d+)", re.M)
+DEADLINE_MIN = {"nightly": 300, "overnight": 360}
+BUILD_RESERVE_MIN = 15  # --build runs inside the deadline
+# Default stage budgets in minutes. Each profile's sum, with every option, leaves BUILD_RESERVE_MIN of its
+# deadline, so no stage is cut unless the build or a --budget takes more (TASK-268; docs/nightly.md).
+BUDGETS = {
+    "nightly": {"queue": 60, "bench": 180, "compare": 40},
+    "overnight": {"conformance": 10, "w3c": 5, "roundtrip": 15, "bioportal": 10, "queue": 60,
+                  "w3c-extra": 25, "random": 20, "bench": 120, "compare": 40, "chain-dr": 40},
+}
 BIG_MEM_GB = {"bench/GO": 10}  # Standing instruction 7: 10G for GO, 6G otherwise
 DEFAULT_MEM_GB = 6
 
@@ -255,7 +266,9 @@ def with_conversions(jobs):
     return out
 
 
-def queue_jobs(args, entries, with_imports):
+def queue_jobs(args, entries, with_imports, budget_min):
+    """The queued requests. One is not started, and so stays queued, unless its whole time limit is left (or,
+    for a limit beyond the stage budget, nearly the whole stage): a cut run would be consumed as a timeout."""
     jobs = []
     for line in read_queue(args.queue):
         entry_id, opts, note = parse_queue_line(line)
@@ -265,20 +278,30 @@ def queue_jobs(args, entries, with_imports):
                         shlex.split(opts.get("extra", "")), opts.get("prof", "1") != "0", note or "queued",
                         rundir=args.rundir)
         job.queue_line = line
+        job.min_s = min(job.timeout, max(budget_min * 60 - 60, 0))
         jobs.append(job)
     return with_conversions(jobs)
 
 
-def nightly_stages(args, entries, with_imports):
+def queue_stage(args, entries, with_imports, budgets):
+    return ("queue", budgets["queue"], queue_jobs(args, entries, with_imports, budgets["queue"]))
+
+
+def big_stages(args, entries, with_imports, budgets):
+    """The large ontologies: the `bench` and `compare` stages. pellet-rs's jobs come first, so a short budget
+    cuts the other tools' timings."""
     ids = args.ids or BENCH_IDS
     jobs = [bench_job(entries, with_imports, i, t, "bench", args.job_timeout, args.mem,
                       prof=not args.no_prof, order=o)
             for t in args.tools for i in ids for o in (args.orders if t == "pellet-rs" else [None])]
     compared = [compare_job(entries, i, "compare", args.compare_timeout, args.rundir, args.mem)
                 for i in args.ids or COMPARE_IDS]
-    return [("queue", args.budgets.get("queue", 60), queue_jobs(args, entries, with_imports)),
-            ("bench", args.budgets.get("bench", 240), with_conversions(jobs)),
-            ("compare", args.budgets.get("compare", 40), compared)]
+    return [("bench", budgets["bench"], with_conversions(jobs)), ("compare", budgets["compare"], compared)]
+
+
+def nightly_stages(args, entries, with_imports):
+    budgets = {**BUDGETS["nightly"], **args.budgets}
+    return [queue_stage(args, entries, with_imports, budgets), *big_stages(args, entries, with_imports, budgets)]
 
 
 def chain_implied_count(err_text):
@@ -411,7 +434,8 @@ def w3c_extra_stage(args):
     if manifest is None:
         return [Job("w3c-extra", "cargo", "w3c-extra", [], skip="no conformance/data/export/manifest.tsv")]
     jobs = []
-    for i, status in w3c_extra_cases(manifest):
+    # The heavy cases last: they can use the whole stage budget.
+    for i, status in sorted(w3c_extra_cases(manifest), key=lambda c: c[0] in W3C_EXTRA_HEAVY):
         # The heavy ones (TASK-229) get a night-sized limit and cap; the others the quick one.
         case_cap, mem = W3C_EXTRA_HEAVY.get(i, (cap, 4))
         jobs.append(cargo_job("w3c-extra", "w3c", {"W3C_ONLY": i, "W3C_ALSO_STATUS": status,
@@ -435,37 +459,39 @@ def random_job(args, timeout):
 
 
 def overnight_stages(args, entries, with_imports):
-    wb = args.budgets.get
-    secs = lambda stage, default: int(wb(stage, default) * 60)  # the stage budget is the job limit
+    """In order of what must not be lost to the deadline: the gates, the queue, then the optional stages."""
+    budgets = {**BUDGETS["overnight"], **args.budgets}
+    secs = lambda stage: int(budgets[stage] * 60)  # the stage budget is the job limit
     rt = cargo_job("roundtrip", "roundtrip",
                    {"ROUNDTRIP_FULL": "1", "ROUNDTRIP_CLASSIFY_SECS": str(args.roundtrip_timeout),
                     "ROUNDTRIP_CLASSIFY": args.roundtrip_classify,
                     "ROUNDTRIP_CLASSIFY_BUDGET_SECS": str(args.roundtrip_classify_budget),
-                    "ROUNDTRIP_REPORT_DIR": os.path.join(args.rundir, "roundtrip")}, 8, secs("roundtrip", 15))
+                    "ROUNDTRIP_REPORT_DIR": os.path.join(args.rundir, "roundtrip")}, 8, secs("roundtrip"))
     rt_cmd = args.roundtrip_cmd or os.environ.get("NIGHTLY_ROUNDTRIP_CMD", "")
     if rt_cmd:  # an override replaces tests/roundtrip.rs
-        rt = Job("roundtrip", "cargo", "roundtrip", ["bash", "-c", rt_cmd], {}, 8, secs("roundtrip", 15))
+        rt = Job("roundtrip", "cargo", "roundtrip", ["bash", "-c", rt_cmd], {}, 8, secs("roundtrip"))
     stages = [
-        ("conformance", wb("conformance", 15), [cargo_job(
+        ("conformance", budgets["conformance"], [cargo_job(
             "conformance", "conformance", {"CONFORMANCE_TIMEOUT_SECS": str(args.conformance_timeout)}, 8,
-            secs("conformance", 15), filters=["pellet_rs_over_the_el_corpus"])]),
-        ("w3c", wb("w3c", 10), [cargo_job("w3c", "w3c", {"W3C_TIMEOUT_SECS": str(args.w3c_timeout)}, 8,
-                                          secs("w3c", 10))]),
-        ("roundtrip", wb("roundtrip", 15), [rt]),
-        ("bioportal", wb("bioportal", 15), [cargo_job(
+            secs("conformance"), filters=["pellet_rs_over_the_el_corpus"])]),
+        ("w3c", budgets["w3c"], [cargo_job("w3c", "w3c", {"W3C_TIMEOUT_SECS": str(args.w3c_timeout)}, 8,
+                                           secs("w3c"))]),
+        ("roundtrip", budgets["roundtrip"], [rt]),
+        ("bioportal", budgets["bioportal"], [cargo_job(
             "bioportal", "bioportal",
             {"BIOPORTAL_FULL": "1", "BIOPORTAL_TIMEOUT_SECS": str(args.bioportal_timeout),
-             "BIOPORTAL_REPORT_DIR": os.path.join(args.rundir, "bioportal")}, 10, secs("bioportal", 15))]),
+             "BIOPORTAL_REPORT_DIR": os.path.join(args.rundir, "bioportal")}, 10, secs("bioportal"))]),
+        queue_stage(args, entries, with_imports, budgets),
     ]
     if args.w3c_extra:  # TASK-222
-        stages.append(("w3c-extra", wb("w3c-extra", 25), w3c_extra_stage(args)))
+        stages.append(("w3c-extra", budgets["w3c-extra"], w3c_extra_stage(args)))
     if args.random:
-        stages.append(("random", wb("random", 30), [random_job(args, secs("random", 30))]))
+        stages.append(("random", budgets["random"], [random_job(args, secs("random"))]))
     if args.with_big:
-        stages += nightly_stages(args, entries, with_imports)[1:]  # bench and compare; the queue is nightly's
-        # Last: it takes what the others leave of the deadline.
+        stages += big_stages(args, entries, with_imports, budgets)
+        # Last: its ontologies rotate from night to night, so cutting it loses least.
         history = read_history(os.path.join(args.dir, "history.tsv"))
-        stages.append(("chain-dr", wb("chain-dr", 60), chain_dr_jobs(args, history)))
+        stages.append(("chain-dr", budgets["chain-dr"], chain_dr_jobs(args, history)))
     return stages
 
 
@@ -482,7 +508,11 @@ def checksum_lines(path):
 
 def run_job(job, timeout, rundir, systemd=True):
     """Run `job` capped and timed out; returns a result dict."""
-    safe = f"{job.stage}-{job.tool}-{job.name}".replace("/", "_")
+    stem = safe = f"{job.stage}-{job.tool}-{job.name}".replace("/", "_")
+    n = 1
+    while os.path.exists(os.path.join(rundir, safe + ".err")):  # queued requests can repeat a job
+        n += 1
+        safe = f"{stem}-{n}"
     out_path, err_path = os.path.join(rundir, safe + ".out"), os.path.join(rundir, safe + ".err")
     # /usr/bin/time reports the child's peak RSS; wait4 on our own fork would include the python
     # parent's size at fork time.
@@ -855,7 +885,7 @@ def execute(args):
                     add_metrics(found, parse_metrics(name, lines))
                     log += [f"### {name} ({res['status']}, {res['wall'] / 60:.1f} min)", "```"] \
                         + tail_summary(lines) + ["```", ""]
-                if getattr(job, "queue_line", None):
+                if getattr(job, "queue_line", None):  # only one that ran: a skipped one stays queued
                     done_lines.append((job.queue_line, row))
             rows.append(row)
         stage_rows.append((name, budget, time.time() - used0, ran, note))
@@ -865,7 +895,7 @@ def execute(args):
             for line, row in done_lines:
                 f.write("\t".join([stamp, line, row["status"], str(row["wall_s"]), str(row["max_rss_mb"]),
                                    row["change"], f"{stamp}-{args.profile}.md"]) + "\n")
-        ran_lines = {l for l, r in done_lines if r["status"] != "skipped"}
+        ran_lines = {l for l, _ in done_lines}
         keep = [l for l in open(args.queue).read().splitlines() if l not in ran_lines]
         open(args.queue, "w").write("".join(l + "\n" for l in keep))
     bad = bad or bool(order_disagreements(rows))
@@ -894,8 +924,9 @@ def main():
             p.add_argument("request", nargs="+", help="ID [key=value ...] [# note]")
     r = sub.choices["run"]
     r.add_argument("--profile", choices=PROFILES, default="nightly")
-    r.add_argument("--deadline-min", type=float, default=None, help="global deadline (default 300 nightly, 360 overnight)")
-    r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 or conformance=30,w3c=10,roundtrip=15,bioportal=15,w3c-extra=25,random=30,compare=40,chain-dr=60")
+    defaults = ", ".join(f"{v} {k}" for k, v in DEADLINE_MIN.items())
+    r.add_argument("--deadline-min", type=float, default=None, help=f"global deadline (default {defaults})")
+    r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 (defaults: BUDGETS)")
     r.add_argument("--tools", default="pellet-rs,whelk-rs,elk", help="comma list of pellet-rs,whelk-rs,elk,hermit-rs,rustdl,pellet-java "
                    "(Java Pellet in docker: a timing column in the report, no gold standard needed)")
     r.add_argument("--orders", default="", help="comma list of fixed operand orders (desc,asc) for pellet-rs: one "
@@ -919,7 +950,7 @@ def main():
     r.add_argument("--conformance-timeout", type=int, default=60, help="per conformance case, seconds")
     r.add_argument("--w3c-extra", action="store_true", help="overnight: also the W3C null-status/EXTRACREDIT cases (not a gate)")
     r.add_argument("--w3c-extra-timeout", type=int, default=10, help="per case of --w3c-extra, seconds")
-    r.add_argument("--random", action="store_true", help="overnight: also the random cross-check against Java Pellet (stage `random`, 30 min, not a gate; TASK-209)")
+    r.add_argument("--random", action="store_true", help="overnight: also the random cross-check against Java Pellet (stage `random`, not a gate; TASK-209)")
     r.add_argument("--random-specs", default=RANDOM_DEFAULT, help="MODE:SIZE:COUNT,... for --random (random_alc.py modes)")
     r.add_argument("--with-big", action="store_true", help="overnight: also the large-ontology bench, compare and chain-dr stages (budgets `bench`, `compare`, `chain-dr`)")
     r.add_argument("--chain-dr-timeout", type=int, default=300, help="per classification in the chain-dr stage, seconds")
@@ -952,7 +983,7 @@ def main():
         sys.exit(f"unknown tool in {args.tools}")
     args.budgets = parse_budgets(args.budget)
     if args.deadline_min is None:
-        args.deadline_min = 360 if args.profile == "overnight" else 300
+        args.deadline_min = DEADLINE_MIN[args.profile]
     return execute(args)
 
 

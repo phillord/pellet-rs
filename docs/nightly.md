@@ -12,12 +12,13 @@ anything bigger in the queue below.
   - `nightly` (default): the queue, then GO, EFO, GALEN, NCIT, FTC, TCO for each of `--tools`
     (default `pellet-rs,whelk-rs,elk`, optionally `hermit-rs,rustdl`), using `bench/run_bench.py`'s command
     lines, then the `compare` stage (see "Comparisons against ELK").
-  - `overnight` (TASK-77, TASK-202), stages and default budgets (minutes; measured: conformance 1.5 min,
-    w3c 13 s, roundtrip 2 min, bioportal 1 min uncapped, w3c-extra 75 s with a 10 s case cap):
+  - `overnight` (TASK-77, TASK-202), stages in the order run (default budgets in minutes under "Budgets and the
+    deadline"):
     `conformance` (`cargo test --release --test conformance pellet_rs_over_the_el_corpus`: EL corpus, wg,
-    whelk; 15), `w3c` (10), `roundtrip` (`ROUNDTRIP_FULL=1`; 15), `bioportal` (`BIOPORTAL_FULL=1`, no size
-    cap; 15). Two optional stages:
-    `--w3c-extra` adds `w3c-extra` (25): the W3C cases outside the gate (status null or EXTRACREDIT, DL profile,
+    whelk), `w3c`, `roundtrip` (`ROUNDTRIP_FULL=1`), `bioportal` (`BIOPORTAL_FULL=1`, no size cap), then
+    `queue` (TASK-268; see "Asking for a one-off check"; `--budget queue=0` leaves the queue alone).
+    Optional stages:
+    `--w3c-extra` adds `w3c-extra`: the W3C cases outside the gate (status null or EXTRACREDIT, DL profile,
     premise exported or recovered; 42 in 2026-12), each in its own process (TASK-222): the job is
     `cargo test --release --test w3c` with `W3C_ONLY=<id>`, `W3C_ALSO_STATUS=<its status>`, the test's own case cap
     `--w3c-extra-timeout` (10 s) and a process cap of that plus 60 s, in its own 4G scope. A case that overflows
@@ -25,7 +26,8 @@ anything bigger in the queue below.
     `killed(oom?)`, `timeout` in the report, row `w3c-extra/<id>`). Not a gate: a failure is reported but does not
     set exit status 1. The counts of the cases are summed per stage and compared with the previous run only. It needs
     `conformance/data/export/manifest.tsv` (this checkout's or the main worktree's), else the stage is skipped.
-    `--random` adds `random` (30 min; measured about 0.06 s per file, 40 files of merge:16 in 2.5 s, so the 8000 default files take about 10 min; TASK-209): `gold-standard/random_night.sh` generates random ontologies
+    The cases with a night-sized limit (`W3C_EXTRA_HEAVY`, 600 s each) run last.
+    `--random` adds `random` (measured about 0.06 s per file, 40 files of merge:16 in 2.5 s, so the 8000 default files take about 10 min; TASK-209): `gold-standard/random_night.sh` generates random ontologies
     (`random_alc.py` modes `merge` and `funcinv`) and compares satisfiability of every class and the
     consistency with Java Pellet (`sat_crosscheck.sh`; Pellet in one 6g container, pellet-rs one 4G-capped
     process per file). `--random-specs MODE:SIZE:COUNT,..`, default `merge:8:2000,merge:12:2000,merge:16:2000,funcinv:10:1000,funcinv:15:1000`;
@@ -33,22 +35,47 @@ anything bigger in the queue below.
     a directory with differences is kept under `runs/<stamp>-overnight/random/` (`differing.txt`, `pellet.out`, `rust.out`).
     Not a gate: known deviations (docs/deviations.md) show as differences, so only a change of D from the
     previous run is flagged.
-    `--with-big` appends the `nightly` profile's large set (GO, EFO, GALEN, NCIT, FTC, TCO; stages `bench`,
-    240, and `compare`, 40; per job `--job-timeout` 900 s, 10G for GO and 6G otherwise, `--mem` overrides). Without
-    `--ids`, that is the whole set; `--ids corpus/FAO` runs a small one. The queue belongs to the
-    `nightly` profile and is not run by `overnight`. `--with-big` ends with `chain-dr` (60; see "Role chains
+    `--with-big` appends the `nightly` profile's large set (GO, EFO, GALEN, NCIT, FTC, TCO; stages `bench`
+    and `compare`; per job `--job-timeout` 900 s, 10G for GO and 6G otherwise, `--mem` overrides). Without
+    `--ids`, that is the whole set; `--ids corpus/FAO` runs a small one. `--with-big` ends with `chain-dr` (see "Role chains
     with domains and ranges").
-    Budgets are ceilings: with every option the defaults add up to 450 min, more than the 360 min deadline
-    (`--deadline-min`), which cuts what runs last (`chain-dr`, then `compare`) if the earlier stages use their
-    budgets. Everything is a flag:
-    `--budget conformance=..,w3c=..,roundtrip=..,bioportal=..,w3c-extra=..,random=..,bench=..,compare=..,chain-dr=..`,
+    Every budget is a flag:
+    `--budget conformance=..,w3c=..,roundtrip=..,bioportal=..,queue=..,w3c-extra=..,random=..,bench=..,compare=..,chain-dr=..`; so are
     `--w3c-timeout`, `--compare-timeout`, `--conformance-timeout`, `--roundtrip-timeout`, `--roundtrip-classify`, `--roundtrip-classify-budget`, `--bioportal-timeout`,
     `--w3c-extra-timeout` (per case, seconds), `--job-timeout`, `--chain-dr-timeout`, `--chain-dr-ids`.
     The whole night, one command: `bench/nightly.sh --profile overnight --w3c-extra --with-big`.
     The Pellet gold standard (`corpus/data/gold-standard`, `conformance/data`) is read from the cache,
     never regenerated. `--dry-run` prints the plan without building or running anything.
-- A new profile is a function in `night.py` returning `(stage, default_budget_min, [Job, ...])`;
+- A new profile is a function in `night.py` returning `(stage, budget_min, [Job, ...])`, with its defaults in
+  `BUDGETS` and `DEADLINE_MIN`;
   budgets, deadline, caps, busy check, history, report and queue come with it.
+
+## Budgets and the deadline (TASK-268)
+
+Default budgets in minutes (`BUDGETS` in `night.py`), in the order the stages run:
+
+| stage | overnight | nightly | measured or expected need |
+|---|---|---|---|
+| conformance | 10 | - | 1.5 min |
+| w3c | 5 | - | 13 s |
+| roundtrip | 15 | - | 2 min; about 4 min with `--roundtrip-classify all` (estimate) |
+| bioportal | 10 | - | 1 min uncapped |
+| queue | 60 | 60 | depends on what is queued; what does not fit waits for the next night |
+| w3c-extra | 25 | - | 75 s with a 10 s case cap, plus up to 11 min for each of the 4 heavy cases |
+| random | 20 | - | about 10 min |
+| bench | 120 | 180 | pellet-rs about 55 min at worst on these figures; whelk-rs and ELK not measured |
+| compare | 40 | 40 | not measured; each reasoner has 600 s per ontology |
+| chain-dr | 40 | - | all 40 pairs at their limit about 400 min; rotates over nights |
+| **total** | **345** | **280** | |
+| deadline (`--deadline-min`) | 360 | 300 | |
+
+The 15 min left over is for `--build`, which counts against the deadline. A budget is a ceiling, and time a
+stage leaves unused is not passed on to later stages, so a run ends early rather than overrunning. The
+deadline cuts something only if the build takes over 15 min, or `--budget`/`--deadline-min` say otherwise;
+it cuts what runs last: `chain-dr` (its ontologies rotate), then `compare`, then `bench` (where pellet-rs's
+jobs run first, so the whelk-rs and ELK timings go first). The gates run first and are never the ones cut.
+The queue follows them: tasks are waiting for its answers, and it loses nothing by running out of time.
+Within `w3c-extra` the heavy cases run last, and do not all fit its budget.
 
 ## What a run does
 
@@ -149,7 +176,7 @@ only with both limits left. Cost: at most the stage budget (`--budget chain-dr=6
 All 40 at the limit would be about 400 min plus conversions, so the ontologies run longest ago come first
 (never run: smallest first) and the set is covered over several nights; the real times are not yet measured.
 `--chain-dr-ids CARO,ENVO` restricts the set. A first look by hand:
-`bench/nightly.sh --profile overnight --with-big --budget conformance=0,w3c=0,roundtrip=0,bioportal=0,bench=0,compare=0,chain-dr=240`.
+`bench/nightly.sh --profile overnight --with-big --budget conformance=0,w3c=0,roundtrip=0,bioportal=0,queue=0,bench=0,compare=0,chain-dr=240`.
 
 ## Asking for a one-off check from a task
 
@@ -159,8 +186,11 @@ bench/night.py enqueue bench/EFO tool=pellet-rs timeout=1200 mem=8 extra="--no-c
 
 (`tool=compare` queues a comparison; its `timeout` is per reasoner.)
 Line format `ID [tool=..] [timeout=SECS] [mem=GB] [prof=0|1] [extra="CLI args"] [# note]`; ids are
-manifest ids (`bench/GO`, `corpus/FTC`). Queued jobs run first, in their own stage budget, and
-are moved to `queue-done.tsv` with their result; ones not reached stay queued. The next report
+manifest ids (`bench/GO`, `corpus/FTC`). Both profiles run the queue, in its own stage budget (first in
+`nightly`, after the gates in `overnight`). A job is started only if its whole `timeout` is left of that
+budget (a `timeout` beyond the budget: the budget less a minute); one that ran, whatever its result, is
+moved to `queue-done.tsv`, and the others stay queued. Repeated requests for one job keep separate output
+files (`...-2.err`). The next report
 lists them with the task's note. Read the result from the report, `history.tsv` and `runs/`.
 
 ## Scheduling
