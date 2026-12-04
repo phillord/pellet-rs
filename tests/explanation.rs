@@ -94,6 +94,8 @@ fn all_justifications_by_hitting_set_tree() {
     }
     let limited = explain_all(&o, &sub("A", "D"), Some(2), Options::default()).unwrap();
     assert_eq!(limited.justifications.len(), 2);
+    let none = explain_all(&o, &sub("A", "D"), Some(0), Options::default()).unwrap();
+    assert!(none.justifications.is_empty());
 }
 
 /// Each justification entails the subsumption and no proper subset does.

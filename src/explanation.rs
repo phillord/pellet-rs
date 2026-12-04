@@ -96,7 +96,7 @@ pub fn explain<A: ForIRI, O: Ontology<A>>(
 }
 
 /// Every justification of `entailment` in `ontology`, or the first `max` found. Empty if it is
-/// not entailed.
+/// not entailed, or if `max` is 0.
 pub fn explain_all<A: ForIRI, O: Ontology<A>>(
     ontology: &O,
     entailment: &Entailment<A>,
@@ -490,6 +490,9 @@ impl<A: ForIRI> Explainer<A> {
         max: Option<usize>,
         found: &mut Vec<Vec<usize>>,
     ) -> Result<(), Unsupported> {
+        if max == Some(0) {
+            return Ok(());
+        }
         let all: Vec<usize> = (0..self.axioms.len()).collect();
         let Some(first) = self.justification(&all)? else {
             return Ok(());

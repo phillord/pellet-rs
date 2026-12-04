@@ -677,7 +677,8 @@ impl<A: ForIRI> PelletReasoner<A> {
         explain(&self.ontology, entailment, options)
     }
 
-    /// Every justification of `entailment`, or the first `max` found.
+    /// Every justification of `entailment`, or the first `max` found (see
+    /// [`explain_all`](crate::explain_all)).
     pub fn explain_all(
         &self,
         entailment: &Entailment<A>,

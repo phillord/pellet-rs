@@ -429,6 +429,17 @@ fn progress_goes_to_stderr() {
 }
 
 #[test]
+fn explain_max_zero_is_a_usage_error() {
+    let o = run(
+        &["explain", "--inconsistent", "--all", "--max", "0"],
+        &fixture("el.ofn", EL),
+    );
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    assert!(stderr(&o).contains("--max"), "{}", stderr(&o));
+    assert_eq!(stdout(&o), "");
+}
+
+#[test]
 fn explain_prints_a_justification() {
     let t = "http://example.org/t#";
     let (a, d) = (format!("{t}A"), format!("{t}D"));

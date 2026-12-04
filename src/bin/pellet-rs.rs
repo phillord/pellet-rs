@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -82,9 +83,9 @@ enum Command {
         /// Print every justification, not one
         #[arg(long)]
         all: bool,
-        /// With `--all`, stop after this many justifications
+        /// With `--all`, stop after this many justifications (at least 1)
         #[arg(long, value_name = "N", requires = "all")]
-        max: Option<usize>,
+        max: Option<NonZeroUsize>,
     },
     /// Ask about individuals: instances of a class, types, property values, same and different
     /// individuals (a list of IRIs, or `true` or `false`; exit code 1 if the ontology has no
@@ -492,6 +493,7 @@ fn run(cli: Cli, out: &mut impl Write) -> Result<(), Failure> {
         } => {
             let (ontology, entailment) = (input.load()?, target.entailment());
             let found = if all {
+                let max = max.map(NonZeroUsize::get);
                 let e = explain_all(&ontology, &entailment, max, input.options())
                     .map_err(|e| input.failure(e))?;
                 if let Some(why) = e.stopped {
