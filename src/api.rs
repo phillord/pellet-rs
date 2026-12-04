@@ -528,6 +528,11 @@ pub enum Refresh {
 ///
 /// A query that fails ([`Unsupported`], including a timeout from [`Options`]) changes nothing:
 /// the changes stay pending and the next query tries again.
+///
+/// A class expression of a query does not make a role simple, as in Pellet: a number
+/// restriction over a transitive role is not declined but tested against the transitive role.
+/// That is outside OWL 2 DL, so nothing guarantees such an answer is complete or that the test
+/// ends without [`Options::timeout`].
 #[derive(Debug)]
 pub struct PelletReasoner<A: ForIRI> {
     ontology: SetOntology<A>,
