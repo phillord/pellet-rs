@@ -35,8 +35,8 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, nominal: TermId) {
     if c.graph().is_same(x, z) {
         return;
     }
-    if let Some(difference) = c.graph().node(x).difference_dependency(z) {
-        let clash = Clash::nominal(x, ds.union(difference), z);
+    if let Some(difference) = c.graph().difference_dependency(x, z) {
+        let clash = Clash::nominal(x, ds.union(&difference), z);
         c.graph_mut().set_clash(clash);
         return;
     }

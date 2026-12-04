@@ -130,7 +130,10 @@ pub struct Node {
     label: Label,
     /// Next unprocessed position in each label bucket (Pellet `applyNext`).
     apply_next: [u32; Bucket::COUNT],
+    /// The differences asserted pair by pair; [`Graph::differents`] adds those of the group.
     differents: BTreeMap<NodeId, DepSet>,
+    /// The index of the difference group the node is in ([`Graph::join_difference_group`]).
+    group: Option<u32>,
     merged_to: Option<NodeId>,
     merge_deps: DepSet,
     merged: Vec<NodeId>,
@@ -150,6 +153,7 @@ impl Node {
             label: Label::default(),
             apply_next: [0; Bucket::COUNT],
             differents: BTreeMap::new(),
+            group: None,
             merged_to: None,
             merge_deps: DepSet::independent(),
             merged: Vec::new(),
@@ -264,18 +268,6 @@ impl Node {
         self.depends(c)
             .expect("the concept is in the label")
             .clone()
-    }
-    /// Pellet `isDifferent` for asserted differences (no unique name assumption).
-    pub fn is_different(&self, other: NodeId) -> bool {
-        self.differents.contains_key(&other)
-    }
-    /// The dependency set of the difference from `other`, if they are different (Pellet
-    /// `getDifferenceDependency`).
-    pub fn difference_dependency(&self, other: NodeId) -> Option<&DepSet> {
-        self.differents.get(&other)
-    }
-    pub fn differents(&self) -> impl Iterator<Item = (NodeId, &DepSet)> {
-        self.differents.iter().map(|(&n, d)| (n, d))
     }
     /// Position in the label bucket from which the rules have not yet looked.
     pub fn apply_next(&self, b: Bucket) -> usize {
@@ -468,6 +460,18 @@ impl Node {
     }
 }
 
+/// Nodes that are pairwise different for one reason, held once instead of pair by pair: a large
+/// minimum's successors would otherwise need a quadratic number of differences.
+#[derive(Clone, Debug)]
+struct DifferenceGroup {
+    members: Vec<NodeId>,
+    ds: DepSet,
+}
+
+/// Handle to a difference group of a [`Graph`]; allocation order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GroupId(u32);
+
 /// One reversible step.
 #[derive(Clone, Debug)]
 enum Undo {
@@ -476,6 +480,8 @@ enum Undo {
     ApplyNext(NodeId, Bucket, u32),
     NewEdge,
     AddDifferent(NodeId, NodeId),
+    NewGroup,
+    JoinGroup(NodeId),
     SetSame(NodeId),
     Prune(NodeId),
     RemoveInEdge(NodeId, usize, EdgeId),
@@ -495,6 +501,7 @@ pub struct Mark(usize);
 pub struct Graph {
     nodes: Vec<Node>,
     edges: Vec<Edge>,
+    groups: Vec<DifferenceGroup>,
     named: HashMap<IndividualId, NodeId>,
     clash: Option<Clash>,
     trail: Vec<Undo>,
@@ -843,19 +850,66 @@ impl Graph {
         self.same(a) == self.same(b)
     }
 
-    /// Whether `a` and `b` are different: asserted so, or literals of different values (Pellet
-    /// `Literal.isDifferent`).
+    /// Whether `a` and `b` are different: asserted so (Pellet `isDifferent`, no unique name
+    /// assumption), or literals of different values (Pellet `Literal.isDifferent`).
     pub fn is_different(&self, a: NodeId, b: NodeId) -> bool {
-        self.node(a).is_different(b) || self.values_differ(a, b)
+        self.asserted_difference(a, b).is_some() || self.values_differ(a, b)
     }
 
     /// The dependency set of the difference of `a` and `b`, if they are different (Pellet
     /// `getDifferenceDependency`); literals of different values differ independently.
     pub fn difference_dependency(&self, a: NodeId, b: NodeId) -> Option<DepSet> {
-        match self.node(a).difference_dependency(b) {
+        match self.asserted_difference(a, b) {
             Some(ds) => Some(ds.clone()),
             None => self.values_differ(a, b).then(DepSet::independent),
         }
+    }
+
+    fn asserted_difference(&self, a: NodeId, b: NodeId) -> Option<&DepSet> {
+        let node = self.node(a);
+        node.differents.get(&b).or_else(|| {
+            let g = node.group?;
+            (a != b && self.node(b).group == Some(g)).then(|| &self.groups[g as usize].ds)
+        })
+    }
+
+    /// The nodes asserted different from `n`, each with the dependency set of the difference:
+    /// those recorded pair by pair, then the others of its difference group.
+    pub fn differents(&self, n: NodeId) -> impl Iterator<Item = (NodeId, &DepSet)> {
+        let group = self.node(n).group.map(|g| &self.groups[g as usize]);
+        let grouped = group.into_iter().flat_map(move |g| {
+            g.members
+                .iter()
+                .filter(move |&&m| m != n)
+                .map(move |&m| (m, &g.ds))
+        });
+        let pairs = self.node(n).differents.iter().map(|(&m, d)| (m, d));
+        pairs.chain(grouped)
+    }
+
+    /// A new, empty difference group: its members will be pairwise different because of `ds`.
+    pub fn add_difference_group(&mut self, ds: DepSet) -> GroupId {
+        let id = GroupId(self.groups.len() as u32);
+        self.groups.push(DifferenceGroup {
+            members: Vec::new(),
+            ds,
+        });
+        self.record(Undo::NewGroup);
+        id
+    }
+
+    /// Make `n` different from every member of `group`, in constant time and space. `n` must be
+    /// in no group and the same as no member (as a node is that is neither merged nor has had a
+    /// node merged into it), since no clash is looked for.
+    pub fn join_difference_group(&mut self, n: NodeId, group: GroupId) {
+        let node = self.node(n);
+        assert!(
+            node.group.is_none() && !node.is_merged() && node.merged.is_empty(),
+            "only a node of its own can join a difference group"
+        );
+        self.node_mut(n).group = Some(group.0);
+        self.groups[group.0 as usize].members.push(n);
+        self.record(Undo::JoinGroup(n));
     }
 
     fn values_differ(&self, a: NodeId, b: NodeId) -> bool {
@@ -943,11 +997,8 @@ impl Graph {
 
     /// Make `a` inherit every difference of `b` (Pellet `inheritDifferents`).
     pub fn inherit_differents(&mut self, a: NodeId, b: NodeId, ds: &DepSet) {
-        let diffs: Vec<(NodeId, DepSet)> = self
-            .node(b)
-            .differents()
-            .map(|(n, d)| (n, d.clone()))
-            .collect();
+        let diffs: Vec<(NodeId, DepSet)> =
+            self.differents(b).map(|(n, d)| (n, d.clone())).collect();
         for (other, d) in diffs {
             self.set_different(a, other, ds.union(&d));
         }
@@ -1334,6 +1385,15 @@ impl Graph {
                 self.node_mut(a).differents.remove(&b);
                 self.node_mut(b).differents.remove(&a);
             }
+            Undo::NewGroup => {
+                let group = self.groups.pop().expect("group to undo");
+                debug_assert!(group.members.is_empty(), "group undone out of order");
+            }
+            Undo::JoinGroup(n) => {
+                let g = self.node_mut(n).group.take().expect("grouped node");
+                let popped = self.groups[g as usize].members.pop();
+                debug_assert_eq!(popped, Some(n), "join undone out of order");
+            }
             Undo::SetSame(a) => {
                 let node = self.node_mut(a);
                 let target = node.merged_to.take().expect("merged node");
@@ -1582,6 +1642,35 @@ mod tests {
     }
 
     #[test]
+    fn the_members_of_a_difference_group_are_different_until_it_is_undone() {
+        let f = fixture();
+        let mut g = Graph::new();
+        let n: Vec<NodeId> = (0..5)
+            .map(|_| g.add_fresh_individual(&f.terms, None, DepSet::independent()))
+            .collect();
+        let mark = g.mark();
+        let group = g.add_difference_group(ds(&[1]));
+        for &m in &n[..3] {
+            g.join_difference_group(m, group);
+        }
+        assert!(g.set_different(n[0], n[3], ds(&[2])));
+        assert!(!g.set_different(n[0], n[1], ds(&[3])), "already different");
+        assert_eq!(g.difference_dependency(n[2], n[1]), Some(ds(&[1])));
+        assert!(!g.is_different(n[1], n[1]) && !g.is_different(n[1], n[3]));
+        let of_first: Vec<NodeId> = g.differents(n[0]).map(|(m, _)| m).collect();
+        assert_eq!(of_first, vec![n[3], n[1], n[2]]);
+        // A merge passes on the differences of the group, and members cannot be merged.
+        g.inherit_differents(n[4], n[1], &ds(&[4]));
+        assert_eq!(g.difference_dependency(n[4], n[0]), Some(ds(&[1, 4])));
+        assert!(!g.set_same(n[0], n[2], ds(&[5])));
+        assert_eq!(g.clash().expect("a clash").ds, ds(&[5]));
+        g.clear_clash();
+        g.restore(mark);
+        assert!(!g.is_different(n[0], n[1]) && !g.is_different(n[4], n[0]));
+        assert_eq!(g.differents(n[0]).count(), 0);
+    }
+
+    #[test]
     fn merging_follows_chains_and_is_undone() {
         let f = fixture();
         let mut g = Graph::new();
@@ -1646,7 +1735,7 @@ mod tests {
         g.inherit_differents(n[0], n[1], &ds(&[1]));
         assert!(g.is_different(n[0], n[2]));
         assert_eq!(
-            g.node(n[0]).differents().next().map(|(_, d)| d.clone()),
+            g.differents(n[0]).next().map(|(_, d)| d.clone()),
             Some(ds(&[1, 2]))
         );
     }

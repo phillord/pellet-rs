@@ -205,7 +205,7 @@ mod tests {
         assert!(!g.node(z).is_pruned());
         assert_eq!(g.node(z).depends(a), Some(&ds(&[1, 3])));
         assert_eq!(g.node(z).depends(b), Some(&ds(&[2])));
-        assert_eq!(g.node(z).difference_dependency(other), Some(&ds(&[3, 4])));
+        assert_eq!(g.difference_dependency(z, other), Some(ds(&[3, 4])));
         assert!(!g.has_successor(root, y) && g.has_successor(root, z));
         assert_eq!(
             g.node(y).in_edges().len(),

@@ -1,10 +1,19 @@
 //! `MinRule`: `min(n, r, C)` at a node needs `n` pairwise different `r`-neighbours with `C`, so
 //! create the missing ones unless that many exist.
+//!
+//! The new nodes are made different pair by pair, as Pellet does, up to [`GROUPED_MINIMUM`];
+//! above it they form a difference group, which says the same in linear space.
 
+use crate::options::Ticker;
 use crate::tableau::completion::strategy::Completion;
+use crate::tableau::depset::DepSet;
 use crate::tableau::graph::NodeId;
 use crate::tableau::label::Bucket;
 use crate::terms::{Term, TermId, HUGE_MINIMUM};
+
+/// The largest minimum whose successors get their differences pair by pair (half a million of
+/// them). Pellet always does that, and runs out of a 4 GB heap between 5000 and 10000.
+pub const GROUPED_MINIMUM: u32 = 1000;
 
 pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     super::apply_new(
@@ -34,8 +43,15 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
         );
         return;
     }
+    let group = (n > GROUPED_MINIMUM).then(|| c.graph_mut().add_difference_group(ds.clone()));
     let mut created: Vec<NodeId> = Vec::new();
+    // The nodes made that are not in the group.
+    let mut loose: Vec<NodeId> = Vec::new();
+    let mut ticker = Ticker::default();
     for _ in 0..n {
+        if c.is_interrupted(x, &mut ticker) {
+            return;
+        }
         // Adding an edge can merge `x` away (a functional role elsewhere).
         if !c.graph().node(x).is_live() {
             return;
@@ -54,9 +70,25 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
             (y, ds.clone())
         };
         c.add_type(succ, filler, ds.clone());
-        for &other in &created {
-            c.graph_mut().set_different(succ, other, ds.clone());
+        // A node that no merge has touched can be the same as no other, so it can join the
+        // group; any other is made different from each node, to find the clashes.
+        let node = c.graph().node(y);
+        match group {
+            Some(group) if succ == y && node.is_live() && node.merged().is_empty() => {
+                c.graph_mut().join_difference_group(y, group);
+                set_all_different(c, succ, &loose, &ds);
+            }
+            _ => {
+                set_all_different(c, succ, &created, &ds);
+                loose.push(y);
+            }
         }
         created.push(y);
+    }
+}
+
+fn set_all_different(c: &mut Completion<'_>, x: NodeId, others: &[NodeId], ds: &DepSet) {
+    for &other in others {
+        c.graph_mut().set_different(x, other, ds.clone());
     }
 }

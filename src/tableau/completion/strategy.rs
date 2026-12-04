@@ -13,10 +13,11 @@ use std::collections::VecDeque;
 use crate::datatypes::DatatypeReasoner;
 use crate::expressivity::Expressivity;
 use crate::kb::rbox::RoleBox;
-use crate::options::Control;
+use crate::options::{Control, Ticker};
 use crate::reasoner::Unsupported;
 use crate::tableau::blocking::Blocking;
 use crate::tableau::branch::{Branch, DisjunctStats};
+use crate::tableau::clash::Clash;
 use crate::tableau::completion::caching::Caching;
 use crate::tableau::completion::data;
 use crate::tableau::completion::rule::{
@@ -335,6 +336,21 @@ impl<'a> Completion<'a> {
         self.branches
             .push(build(number, self.graph.mark()).with_pending(pending));
         self.try_branch(number as usize - 1)
+    }
+
+    /// For a rule with a long loop at `node`: every [`Ticker::EVERY`] steps ask whether the run
+    /// is to stop. True if it is; the graph is then closed and [`Self::complete`] says why.
+    pub(super) fn is_interrupted(&mut self, node: NodeId, ticker: &mut Ticker) -> bool {
+        let Some(control) = self.control else {
+            return false;
+        };
+        let Err(why) = ticker.tick(control) else {
+            return false;
+        };
+        self.failure = Some(why.into());
+        self.graph
+            .set_clash(Clash::unexplained(node, DepSet::independent()));
+        true
     }
 
     /// Whether the graph has a clash (Pellet `abox.isClosed`).

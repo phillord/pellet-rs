@@ -220,7 +220,7 @@ fn satisfiability(c: &mut Completion<'_>, x: NodeId) {
             continue;
         }
         nodes.push(l);
-        for (other, difference) in graph.node(l).differents() {
+        for (other, difference) in graph.differents(l) {
             if graph.node(other).is_literal() {
                 pending.push(other);
                 ne.entry(l).or_default().insert(other);

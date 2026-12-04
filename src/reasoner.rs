@@ -669,6 +669,28 @@ mod tests {
         assert_eq!(r.is_subclass_of(&a, &iri("A"), &iri("D")), Ok(true));
     }
 
+    /// Above `GROUPED_MINIMUM` the successors are different as a group, not pair by pair.
+    #[test]
+    fn a_large_minimum_is_answered_and_its_successors_are_different() {
+        let mut r = GoldStandardAdapter::default();
+        let mut consistent = |class: &str| {
+            let o = parse_ofn(&format!(
+                "ClassAssertion({class} :a) ClassAssertion(ObjectAllValuesFrom(:r :B) :a)"
+            ));
+            r.is_consistent(&o).unwrap()
+        };
+        assert!(consistent("ObjectMinCardinality(100000 :r)"));
+        // The fillers differ, so the max rule has to see that the successors do.
+        let both = |max: u32| {
+            format!(
+                "ObjectIntersectionOf(ObjectMinCardinality(1500 :r :C) \
+                 ObjectMaxCardinality({max} :r))"
+            )
+        };
+        assert!(consistent(&both(1500)));
+        assert!(!consistent(&both(1499)));
+    }
+
     #[test]
     fn a_stopped_run_is_not_retried_by_the_tableau() {
         let o = parse_ofn("SubClassOf(:A ObjectUnionOf(:B :C))");

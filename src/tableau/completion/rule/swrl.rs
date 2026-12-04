@@ -411,8 +411,7 @@ impl Completion<'_> {
                     self.resolve(self.arg(b, binding)),
                 );
                 self.graph
-                    .node(nx)
-                    .difference_dependency(ny)
+                    .difference_dependency(nx, ny)
                     .map(|d| d.union(&dx).union(&dy))
             }
         }
@@ -436,7 +435,7 @@ impl Completion<'_> {
                     self.node_of(self.arg(a, binding)),
                     self.node_of(self.arg(b, binding)),
                 );
-                self.graph.node(nx).is_different(ny)
+                self.graph.is_different(nx, ny)
             }
             CompiledAtom::Different(a, b) => {
                 self.atom_true(&CompiledAtom::Same(a, b), binding).is_some()

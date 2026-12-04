@@ -85,6 +85,22 @@ fn a_triggered_interrupt_stops_the_run_and_can_be_reset() {
 }
 
 #[test]
+fn a_timeout_stops_the_building_of_a_large_minimum() {
+    let o = parse(
+        "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
+         ClassAssertion(ObjectMinCardinality(1000000 :r) :a))\n",
+    );
+    let options = Options {
+        timeout: Some(Duration::from_millis(200)),
+        ..Default::default()
+    };
+    let started = Instant::now();
+    let err = classify_with(&o, options).unwrap_err();
+    assert_eq!(err.interruption(), Some(Interruption::TimedOut));
+    assert!(started.elapsed() < Duration::from_secs(30));
+}
+
+#[test]
 fn a_decline_is_not_an_interruption() {
     let nominal = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
                    SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#QName>)))\n";
