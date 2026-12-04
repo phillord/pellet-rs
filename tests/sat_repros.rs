@@ -1379,6 +1379,20 @@ fn a_guess_needs_a_blockable_neighbour_with_the_filler() {
     assert!(!kb.is_subclass_of(a1, a2).unwrap());
 }
 
+/// TASK-266: funcinv tracing ontology 10856, the axioms its trace names (HermiT: `A0` is
+/// unsatisfiable; Pellet overflows its stack). Each node of an endless chain gets `some(r0, A1)`
+/// from the node two below it, which was not expanded again until the queue was empty, so
+/// nothing was ever blocked and the clash never found.
+#[test]
+fn an_ancestor_given_work_from_below_is_expanded_while_the_tree_grows() {
+    let mut kb = load_kb("funcinv-ancestor-left-waiting.ofn");
+    kb.set_options(pellet::Options {
+        timeout: Some(std::time::Duration::from_secs(20)),
+        ..Default::default()
+    });
+    assert_eq!(unsat_classes_of(kb), ["A0"]);
+}
+
 /// A `some(d, "2")` at every node of a chain of `r`-successors (an exact cardinality with a data
 /// value filler, an inverse functional role to make blocking pairwise) kept every node from being
 /// blocked, since Block4 looked for the data value among the concepts of the blocker's literal

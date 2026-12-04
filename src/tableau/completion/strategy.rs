@@ -50,6 +50,10 @@ const PENDING: [Bucket; 6] = [
     Bucket::Nom,
 ];
 
+/// How often along a branch of the tree [`Completion::requeue_ancestor_if_needed`] looks past
+/// the parent. Rarely, so that the search order stays Pellet's in shallow trees.
+const ANCESTOR_CHECK_DEPTH: usize = 16;
+
 /// A tableau rule applied to a node.
 type Rule = for<'a, 'b> fn(&'a mut Completion<'b>, NodeId);
 
@@ -639,7 +643,7 @@ impl<'a> Completion<'a> {
                     }
                     self.graph.clear_clash();
                 } else if self.blocking.is_dynamic() {
-                    self.requeue_parent_if_needed(x);
+                    self.requeue_ancestor_if_needed(x);
                 }
                 if self.branches.is_empty() {
                     // Nothing can be restored to, so the undo records are dead weight.
@@ -780,14 +784,31 @@ impl<'a> Completion<'a> {
 
     /// With inverse roles a successor can add concepts to its parent: expand the parent again
     /// before its subtree (Pellet `parentNeedsExpanding`).
-    fn requeue_parent_if_needed(&mut self, x: NodeId) {
-        let Some(parent) = self.graph.node(x).parent() else {
-            return;
+    ///
+    /// A universal restriction can also send concepts past the parent, to any ancestor, which
+    /// Pellet leaves until the queue is empty. A tree that grows for as long as the ancestor
+    /// has not made them (`some(r, A)` there is what lets a node below be blocked) never
+    /// empties it, so at every [`ANCESTOR_CHECK_DEPTH`]th level all the ancestors are looked
+    /// at, and the highest with work is expanded again
+    /// (`sat-repros/funcinv-ancestor-left-waiting.ofn`).
+    fn requeue_ancestor_if_needed(&mut self, x: NodeId) {
+        let ancestors = std::iter::successors(self.graph.node(x).parent(), |&p| {
+            self.graph.node(p).parent()
+        });
+        let depth = ancestors.clone().count();
+        let reach = if depth % ANCESTOR_CHECK_DEPTH == 0 {
+            depth
+        } else {
+            1
         };
-        if self.can_apply(parent, &PENDING) {
-            let subtree = self.subtree(parent);
+        let waiting = ancestors
+            .take(reach)
+            .filter(|&a| !self.graph.node(a).is_pruned() && self.can_apply(a, &PENDING))
+            .last();
+        if let Some(a) = waiting {
+            let subtree = self.subtree(a);
             self.queue.retain(|n| !subtree.contains(n));
-            self.queue.push_front(parent);
+            self.queue.push_front(a);
         }
     }
 
