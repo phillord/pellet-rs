@@ -340,7 +340,7 @@ impl<'a> Completion<'a> {
 
     /// For a rule with a long loop at `node`: every [`Ticker::EVERY`] steps ask whether the run
     /// is to stop. True if it is; the graph is then closed and [`Self::complete`] says why.
-    pub(super) fn is_interrupted(&mut self, node: NodeId, ticker: &mut Ticker) -> bool {
+    pub(in crate::tableau) fn is_interrupted(&mut self, node: NodeId, ticker: &mut Ticker) -> bool {
         let Some(control) = self.control else {
             return false;
         };

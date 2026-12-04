@@ -4,8 +4,11 @@
 //! same restriction.
 
 use super::Kind;
+use crate::options::Ticker;
 use crate::tableau::clash::{Clash, ClashKind};
+use crate::tableau::completion::rule::max::MergePairs;
 use crate::tableau::completion::strategy::Completion;
+use crate::tableau::graph::NodeId;
 
 impl Completion<'_> {
     /// Try the pairs of the max branch `index` from the current one: merge the pair, and if that
@@ -18,24 +21,34 @@ impl Completion<'_> {
             role,
             n,
             filler,
-            pairs,
-        } = &branch.kind
+            ..
+        } = branch.kind
         else {
             unreachable!("not a max branch")
         };
-        let (node, role, n, filler, pairs) = (*node, *role, *n, *filler, pairs.clone());
         let number = branch.number;
         // Like Pellet the set grows over the alternatives, a little more than each needs.
         let mut ds = branch.term_ds.clone();
-        while self.branches()[index].try_next < pairs.len() {
+        let mut ticker = Ticker::default();
+        while self.branches()[index].try_next < self.branches()[index].try_count() {
             let k = self.branches()[index].try_next;
+            // One pair beyond this one, so that the branch knows whether it is the last. It
+            // is listed now, while the graph is as the branch found it.
+            if !self.list_merges(index, node, k + 2) {
+                return;
+            }
             // Semantic branching: the pairs that failed are different.
-            for (m, &(source, target)) in pairs[..k].iter().enumerate() {
+            for m in 0..k {
+                if self.is_interrupted(node, &mut ticker) {
+                    return;
+                }
+                let (source, target) = self.merge_pair(index, m);
                 let (y, z) = (self.graph().same(source), self.graph().same(target));
                 let failed = self.branches()[index].failed[m].clone();
                 self.graph_mut().set_different(y, z, failed);
             }
-            let (y, z) = (self.graph().same(pairs[k].0), self.graph().same(pairs[k].1));
+            let (source, target) = self.merge_pair(index, k);
+            let (y, z) = (self.graph().same(source), self.graph().same(target));
             ds = ds.with(number);
             // The merge also depends on the edges to the two nodes, on their having the filler,
             // and on the earlier max branches over this restriction.
@@ -88,5 +101,28 @@ impl Completion<'_> {
         let combined = self.branches()[index].combined_clash.without(number);
         let clash = Clash::new(node, ClashKind::MaxCard { role, n }, combined);
         self.graph_mut().set_clash(clash);
+    }
+
+    /// [`MergePairs::list`] for the max branch `index` at `node`.
+    fn list_merges(&mut self, index: usize, node: NodeId, count: usize) -> bool {
+        let mut pairs = std::mem::take(self.merge_pairs(index));
+        let going = pairs.list(self, node, count);
+        *self.merge_pairs(index) = pairs;
+        going
+    }
+
+    fn merge_pairs(&mut self, index: usize) -> &mut MergePairs {
+        match &mut self.branch_mut(index).kind {
+            Kind::Max { pairs, .. } => pairs,
+            _ => unreachable!("not a max branch"),
+        }
+    }
+
+    /// Alternative `m` of the max branch `index`.
+    fn merge_pair(&self, index: usize, m: usize) -> (NodeId, NodeId) {
+        match &self.branches()[index].kind {
+            Kind::Max { pairs, .. } => pairs.listed()[m],
+            _ => unreachable!("not a max branch"),
+        }
     }
 }

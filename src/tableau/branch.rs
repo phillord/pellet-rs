@@ -18,6 +18,7 @@
 use std::collections::VecDeque;
 
 use crate::tableau::clash::Clash;
+use crate::tableau::completion::rule::max::MergePairs;
 use crate::tableau::completion::rule::swrl::Alternative;
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
@@ -41,7 +42,8 @@ pub struct Branch {
     try_next: usize,
     /// The union of the clash sets of the alternatives that failed (Pellet `prevDS`).
     combined_clash: DepSet,
-    /// The clash set of each failed alternative.
+    /// The clash set of each failed alternative. Sized for all of them at the start, but for a
+    /// max branch, which does not know how many there are, it grows.
     failed: Vec<DepSet>,
     /// The nodes still to expand when the branch was opened, to go back to (Pellet `mnx`).
     pending: VecDeque<NodeId>,
@@ -66,8 +68,8 @@ enum Kind {
         role: RoleExpr,
         n: u32,
         filler: TermId,
-        /// (source, target): the source is merged into the target.
-        pairs: Vec<(NodeId, NodeId)>,
+        /// The merges: those listed so far, at least one more than tried if there is one.
+        pairs: MergePairs,
     },
     /// The nominal `node` has between `min` and `max` nominal `role`-neighbours with `filler`:
     /// each alternative is a number, the largest first.
@@ -130,11 +132,10 @@ impl Branch {
         mark: Mark,
         node: NodeId,
         restriction: (RoleExpr, u32, TermId),
-        pairs: Vec<(NodeId, NodeId)>,
+        pairs: MergePairs,
         term_ds: DepSet,
     ) -> Self {
         let (role, n, filler) = restriction;
-        let tries = pairs.len();
         let kind = Kind::Max {
             node,
             role,
@@ -142,7 +143,7 @@ impl Branch {
             filler,
             pairs,
         };
-        Self::new(number, mark, term_ds, tries, kind)
+        Self::new(number, mark, term_ds, 0, kind)
     }
 
     /// A branch over the numbers of nominal `role`-neighbours with `filler` that `node` may have,
@@ -204,8 +205,12 @@ impl Branch {
         self.number
     }
 
+    /// The number of alternatives; of a max branch, the number listed.
     fn try_count(&self) -> usize {
-        self.failed.len()
+        match &self.kind {
+            Kind::Max { pairs, .. } => pairs.listed().len(),
+            _ => self.failed.len(),
+        }
     }
 
     /// The node the choice is about.
@@ -222,8 +227,10 @@ impl Branch {
     /// the next.
     fn fail_alternative(&mut self, ds: &DepSet) {
         self.combined_clash = self.combined_clash.union(ds);
-        if let Some(slot) = self.failed.get_mut(self.try_next) {
-            *slot = ds.clone();
+        match self.failed.get_mut(self.try_next) {
+            Some(slot) => *slot = ds.clone(),
+            None if matches!(self.kind, Kind::Max { .. }) => self.failed.push(ds.clone()),
+            None => {}
         }
         self.try_next += 1;
     }

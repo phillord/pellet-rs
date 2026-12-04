@@ -7,6 +7,7 @@
 //! A nominal with two blockable predecessors over a functional role gets a fresh nominal
 //! neighbour instead (Pellet's guess in `applyFunctionalMaxRule`).
 
+use crate::options::Ticker;
 use crate::tableau::branch::Branch;
 use crate::tableau::clash::{Clash, ClashKind};
 use crate::tableau::completion::strategy::Completion;
@@ -83,9 +84,15 @@ fn merge_excess(
     if found <= k as usize {
         return false;
     }
-    let (pairs, difference_ds) = find_merge_nodes(c, x, &merge_candidates(c, &neighbors, k));
+    let mut pairs = MergePairs::new(merge_candidates(c, &neighbors, k));
+    let Some(difference_ds) = pairs.difference_dependency(c, x) else {
+        return false;
+    };
+    if !pairs.list(c, x, 1) {
+        return false;
+    }
     let ds = ds.union(&difference_ds);
-    if pairs.is_empty() {
+    if pairs.listed().is_empty() {
         // All the neighbours are different: the restriction is violated. The clash depends on
         // all of them.
         let clash_ds =
@@ -132,35 +139,95 @@ fn merge_candidates(c: &Completion<'_>, neighbors: &[NodeId], k: u32) -> Vec<Nod
     different
 }
 
-/// The pairs of `neighbors` that may be merged, with the direction (Pellet `findMergeNodes`),
-/// and the dependency set of the differences that rule out the other pairs. The source is
-/// merged into the target: into a nominal of lower level, into a nominal, into the parent of
-/// `node`, else the later one into the earlier.
-fn find_merge_nodes(
-    c: &Completion<'_>,
-    node: NodeId,
-    neighbors: &[NodeId],
-) -> (Vec<(NodeId, NodeId)>, DepSet) {
-    let graph = c.graph();
-    let mut pairs = Vec::new();
-    let mut ds = DepSet::empty();
-    for (i, &y) in neighbors.iter().enumerate() {
-        for &x in &neighbors[i + 1..] {
-            if let Some(difference) = graph.difference_dependency(y, x) {
-                ds = ds.union(&difference);
-            } else if graph.node(x).nominal_level() < graph.node(y).nominal_level() {
-                pairs.push((y, x));
-            } else if graph.node(y).is_nominal()
-                || graph.node(node).parent() == Some(y)
-                || graph.is_ancestor(y, x)
-            {
-                pairs.push((x, y));
-            } else {
-                pairs.push((y, x));
-            }
+/// The pairs of the candidates of a max branch at `node` that may be merged (Pellet
+/// `findMergeNodes`), in the order they are tried. There are quadratically many, so they are
+/// listed only as the branch gets to them. Listing needs the graph as it was when the branch
+/// opened, except for differences between the pairs already listed.
+#[derive(Clone, Debug, Default)]
+pub struct MergePairs {
+    candidates: Vec<NodeId>,
+    /// The positions in `candidates` of the last two looked at.
+    at: (usize, usize),
+    /// (source, target): the source is merged into the target.
+    listed: Vec<(NodeId, NodeId)>,
+}
+
+impl MergePairs {
+    fn new(candidates: Vec<NodeId>) -> Self {
+        MergePairs {
+            candidates,
+            ..Self::default()
         }
     }
-    (pairs, ds)
+
+    pub fn listed(&self) -> &[(NodeId, NodeId)] {
+        &self.listed
+    }
+
+    /// The dependency set of the differences that rule out pairs, over all of them. `None` if
+    /// the run is to stop.
+    fn difference_dependency(&self, c: &mut Completion<'_>, node: NodeId) -> Option<DepSet> {
+        let mut ds = DepSet::empty();
+        let mut ticker = Ticker::default();
+        for (i, &y) in self.candidates.iter().enumerate() {
+            for &x in &self.candidates[i + 1..] {
+                if c.is_interrupted(node, &mut ticker) {
+                    return None;
+                }
+                if let Some(difference) = c.graph().difference_dependency(y, x) {
+                    ds = ds.union(&difference);
+                }
+            }
+        }
+        Some(ds)
+    }
+
+    /// List pairs until there are `count`, or no more. False if the run is to stop.
+    pub fn list(&mut self, c: &mut Completion<'_>, node: NodeId, count: usize) -> bool {
+        let mut ticker = Ticker::default();
+        while self.listed.len() < count {
+            let Some((y, x)) = self.next_two() else {
+                break;
+            };
+            if c.is_interrupted(node, &mut ticker) {
+                return false;
+            }
+            if !c.graph().is_different(y, x) {
+                self.listed.push(merge_direction(c, node, y, x));
+            }
+        }
+        true
+    }
+
+    /// The next two candidates: the first with each later one, then the second, and so on.
+    fn next_two(&mut self) -> Option<(NodeId, NodeId)> {
+        let (mut i, mut j) = self.at;
+        j += 1;
+        if j >= self.candidates.len() {
+            i += 1;
+            j = i + 1;
+        }
+        let two = (*self.candidates.get(i)?, *self.candidates.get(j)?);
+        self.at = (i, j);
+        Some(two)
+    }
+}
+
+/// `y` and `x`, in this order among the candidates, as (source, target): the source is merged
+/// into the target, which is a nominal of lower level, a nominal, the parent of `node`, else
+/// the earlier one.
+fn merge_direction(c: &Completion<'_>, node: NodeId, y: NodeId, x: NodeId) -> (NodeId, NodeId) {
+    let graph = c.graph();
+    if graph.node(x).nominal_level() < graph.node(y).nominal_level() {
+        (y, x)
+    } else if graph.node(y).is_nominal()
+        || graph.node(node).parent() == Some(y)
+        || graph.is_ancestor(y, x)
+    {
+        (x, y)
+    } else {
+        (y, x)
+    }
 }
 
 /// `max(1, role, filler)` (Pellet `applyFunctionalMaxRule`): over each of the most general
@@ -292,4 +359,24 @@ fn edge_and_filler_ds(
         .ds
         .union(&c.graph().neighbor_edge_why(c.roles(), x, e, role))
         .union(&filler_ds(c, node, filler))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pairs_of_the_candidates_come_in_order() {
+        for len in 0..5 {
+            let candidates: Vec<NodeId> = (0..len).map(NodeId).collect();
+            let mut expected = Vec::new();
+            for (i, &y) in candidates.iter().enumerate() {
+                expected.extend(candidates[i + 1..].iter().map(|&x| (y, x)));
+            }
+            let mut pairs = MergePairs::new(candidates);
+            let found: Vec<_> = std::iter::from_fn(|| pairs.next_two()).collect();
+            assert_eq!(found, expected, "{len} candidates");
+            assert_eq!(pairs.next_two(), None, "stays at the end");
+        }
+    }
 }
