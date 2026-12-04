@@ -691,6 +691,42 @@ mod tests {
         assert!(!consistent(&both(1499)));
     }
 
+    /// The data rule must not list the pairs of values that must differ when there are enough
+    /// values, and need not when the filler of a minimum has too few of them.
+    #[test]
+    fn a_large_data_minimum_is_answered() {
+        const XSD: &str = "<http://www.w3.org/2001/XMLSchema#";
+        let mut r = GoldStandardAdapter::default();
+        let mut consistent = |axioms: &str| r.is_consistent(&parse_ofn(axioms)).unwrap();
+        let min =
+            |n: u32, range: &str| format!("ClassAssertion(DataMinCardinality({n} :p{range}) :i)");
+        let ints = |hi: u32| {
+            format!(
+                " DatatypeRestriction({XSD}integer> {XSD}minInclusive> \"1\"^^{XSD}integer> \
+                 {XSD}maxInclusive> \"{hi}\"^^{XSD}integer>)"
+            )
+        };
+        assert!(consistent(&min(100000, "")));
+        assert!(consistent(&min(20000, &ints(20000))));
+        assert!(!consistent(&min(20000, &ints(19999))));
+        assert!(!consistent(&min(20000, &format!(" {XSD}boolean>"))));
+        let disjoint = format!(
+            "DisjointDataProperties(:p :q) {} ClassAssertion(DataMinCardinality(20000 :q) :i)",
+            min(20000, "")
+        );
+        assert!(consistent(&disjoint));
+        // Few enough values that the pairs matter, and are listed.
+        let two = |q: u32| {
+            format!(
+                "DisjointDataProperties(:p :q) {} ClassAssertion(DataMinCardinality({q} :q{}) :i)",
+                min(30, &ints(50)),
+                ints(50)
+            )
+        };
+        assert!(consistent(&two(20)));
+        assert!(!consistent(&two(21)));
+    }
+
     #[test]
     fn a_stopped_run_is_not_retried_by_the_tableau() {
         let o = parse_ofn("SubClassOf(:A ObjectUnionOf(:B :C))");

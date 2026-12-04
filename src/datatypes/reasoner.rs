@@ -625,6 +625,28 @@ impl DatatypeReasoner {
         self.solve(dnfs, values, ne)
     }
 
+    /// Whether `node` is a variable with more values in its ranges than the `differences` it
+    /// takes part in. It can then be given a value after all the nodes it must differ from, so
+    /// [`Self::is_satisfiable_nodes`] answers the same with its pairs left out of `neqs`, which
+    /// saves listing the pairs of a large set of values.
+    pub fn has_value_to_spare(
+        &self,
+        node: &DataNode,
+        differences: usize,
+    ) -> Result<bool, DatatypeError> {
+        if node.value.is_some() {
+            return Ok(false);
+        }
+        let mut disjuncts = self.dnf(&node.types)?;
+        disjuncts.retain(|d| *d != DataExpr::Bottom);
+        if disjuncts.is_empty() {
+            return Ok(false);
+        }
+        Ok(self
+            .union_range(&disjuncts)?
+            .contains_at_least(differences + 1))
+    }
+
     /// Pellet's private `isSatisfiable(consts, vars, dnfTypes, constValues, ne)`: `values[i]`
     /// is the value of constant `i` and `None` for a variable.
     fn solve(
@@ -786,26 +808,29 @@ fn assignable(
     let adjacent: Vec<Vec<usize>> = group
         .iter()
         .map(|&i| {
-            ne[i]
+            let mut others: Vec<usize> = ne[i]
                 .iter()
                 .filter_map(|j| position.get(j).copied())
-                .collect()
+                .collect();
+            others.sort_unstable();
+            others
         })
         .collect();
     let clique = greedy_clique(&adjacent);
-    if !matchable(&clique, &domains) {
+    if clique.len() > numbers.len() || !matchable(&clique, &domains) {
         return false;
     }
     clique.len() == group.len() || search(&adjacent, domains, &mut vec![false; group.len()])
 }
 
-/// A set of pairwise adjacent vertices, grown from the vertex of highest degree.
+/// A set of pairwise adjacent vertices, grown from the vertex of highest degree. Each list of
+/// `adjacent` is in ascending order.
 fn greedy_clique(adjacent: &[Vec<usize>]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..adjacent.len()).collect();
     order.sort_by_key(|&v| std::cmp::Reverse(adjacent[v].len()));
     let mut clique: Vec<usize> = Vec::new();
     for v in order {
-        if clique.iter().all(|c| adjacent[v].contains(c)) {
+        if clique.iter().all(|c| adjacent[v].binary_search(c).is_ok()) {
             clique.push(v);
         }
     }

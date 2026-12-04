@@ -469,7 +469,7 @@ struct DifferenceGroup {
 }
 
 /// Handle to a difference group of a [`Graph`]; allocation order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GroupId(u32);
 
 /// One reversible step.
@@ -915,15 +915,28 @@ impl Graph {
     /// The nodes asserted different from `n`, each with the dependency set of the difference:
     /// those recorded pair by pair, then the others of its difference group.
     pub fn differents(&self, n: NodeId) -> impl Iterator<Item = (NodeId, &DepSet)> {
-        let group = self.node(n).group.map(|g| &self.groups[g as usize]);
-        let grouped = group.into_iter().flat_map(move |g| {
-            g.members
+        let group = self.difference_group(n);
+        let grouped = group.into_iter().flat_map(move |(_, members, ds)| {
+            members
                 .iter()
                 .filter(move |&&m| m != n)
-                .map(move |&m| (m, &g.ds))
+                .map(move |&m| (m, ds))
         });
-        let pairs = self.node(n).differents.iter().map(|(&m, d)| (m, d));
-        pairs.chain(grouped)
+        self.paired_differents(n).chain(grouped)
+    }
+
+    /// The part of [`Graph::differents`] recorded pair by pair.
+    pub fn paired_differents(&self, n: NodeId) -> impl Iterator<Item = (NodeId, &DepSet)> {
+        self.node(n).differents.iter().map(|(&m, d)| (m, d))
+    }
+
+    /// The difference group of `n`, if it is in one: its members (`n` among them), which are
+    /// pairwise different because of the dependency set given.
+    pub fn difference_group(&self, n: NodeId) -> Option<(GroupId, &[NodeId], &DepSet)> {
+        self.node(n).group.map(|g| {
+            let group = &self.groups[g as usize];
+            (GroupId(g), &group.members[..], &group.ds)
+        })
     }
 
     /// A new, empty difference group: its members will be pairwise different because of `ds`.
