@@ -1,8 +1,6 @@
 # Roundtrip differences expected by tests/roundtrip.rs: one manifest id per line, optional "# reason".
 # The test fails on any other difference, and on a listed id that now round-trips. All are horned-owl 5.0.0
 # reader/writer behaviour; none changes pellet-rs's classification (the classification column is "same").
-wg/string-integer-clash # owx: a typed "x"^^xsd:string literal comes back as a simple literal (OWL 2 equal, differs as a value) (also rdf)
-corpus/BIFO # as wg/string-integer-clash: annotation literals typed xsd:string come back simple (owx, rdf)
 corpus/MGBD # ofn writer prints an anonymous individual as `_:anon000001`, the reader keeps the `_:` in its name
 wg/WebOnt-backwardCompatibleWith-002 # as corpus/MGBD
 corpus/ARO # rdf writer/reader drops or changes three annotation assertions

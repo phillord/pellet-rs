@@ -154,8 +154,9 @@ default 100, skipped) it reads the file with horned-owl 5.0.0, writes it as OWL 
 OWL/XML and RDF/XML, reads each copy back and compares the axiom sets; then runs `pellet-rs classify
 --format tsv` on the original and on written copies and compares the hierarchies, so a writer or parser
 change cannot change reasoning results. Imports are not followed (both sides see the same document).
+In the axiom comparison an `xsd:string`-typed literal equals the simple literal (OWL 2 has them as one).
 `corpus/roundtrip_known.txt` lists the understood differences (all horned-owl reader/writer behaviour:
-`xsd:string` literals come back simple, `_:` kept on anonymous individual names in OFN, RDF/XML writer
+`_:` kept on anonymous individual names in OFN, RDF/XML writer
 losses); anything else fails, as does a listed document that now round-trips. The output is
 `roundtrip.tsv` (columns `ofn owx rdf cls_ofn cls_owx cls_rdf`) and `roundtrip-summary.txt` in
 `runs/<stamp>-overnight/roundtrip/`.

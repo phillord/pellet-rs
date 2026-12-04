@@ -3,6 +3,9 @@
 //! the original and of the written copies must print the same class hierarchy, so a writer or parser
 //! change cannot silently change reasoning results (TASK-250).
 //!
+//! Axioms are compared with `"x"^^xsd:string` read as the simple literal `"x"`: OWL 2 has them as one
+//! literal and horned-owl's writers or readers do not keep the difference (TASK-227).
+//!
 //! Opt-in: `ROUNDTRIP_FULL=1 cargo test --release --test roundtrip -- --nocapture`. Each document is read
 //! on its own (no imports: both sides of the comparison see the same document). Environment:
 //! - `ROUNDTRIP_ONLY=id,id`: restrict the run (manifest ids such as `corpus/FAO`).
@@ -37,8 +40,10 @@ use std::time::{Duration, Instant};
 use common::runner::known_failures;
 use common::{corpus_dir, env_u64, format_of, opt_in_corpus, read_manifest, resolve, selected};
 use horned_owl::io::{ofn, owx, rdf, ParserConfiguration, RDFParserConfiguration};
-use horned_owl::model::{AnnotatedComponent, RcAnnotatedComponent, RcStr};
+use horned_owl::model::{AnnotatedComponent, Literal, RcAnnotatedComponent, RcStr};
 use horned_owl::ontology::component_mapped::ComponentMappedOntology;
+use horned_owl::visitor::mutable::{VisitMut, WalkMut};
+use pellet::datatypes::XSD_STRING;
 use pellet::reasoner::Ontology;
 use pellet::syntax::{read_file_lenient, Syntax};
 
@@ -56,8 +61,34 @@ fn name(s: Syntax) -> &'static str {
     }
 }
 
+/// Rewrites every `xsd:string`-typed literal as the simple literal it is syntactic sugar for.
+struct SimpleStrings;
+
+impl VisitMut<RcStr> for SimpleStrings {
+    fn visit_literal(&mut self, l: &mut Literal<RcStr>) {
+        if let Literal::Datatype {
+            literal,
+            datatype_iri,
+        } = l
+        {
+            if &**datatype_iri == XSD_STRING {
+                let literal = std::mem::take(literal);
+                *l = Literal::Simple { literal };
+            }
+        }
+    }
+}
+
+/// The axioms of `o` in the form they are compared in.
 fn components(o: &Ontology) -> Components {
-    o.iter().cloned().collect()
+    let mut walk = WalkMut::new(SimpleStrings);
+    o.iter()
+        .cloned()
+        .map(|mut c| {
+            walk.annotated_component(&mut c);
+            c
+        })
+        .collect()
 }
 
 /// Write `o` in `syntax`.
@@ -511,6 +542,27 @@ fn roundtrip_over_corpus() {
         bad.len(),
         bad.join("\n")
     );
+}
+
+#[test]
+fn xsd_string_literals_compare_as_simple() {
+    // The literal as an annotation value, a nested axiom annotation and inside a class expression.
+    let parse = |lit: &str| {
+        let text = format!(
+            "Prefix(:=<urn:t#>)\n\
+             Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)\n\
+             Ontology(\n\
+             AnnotationAssertion(Annotation(Annotation(:p {lit}) :p {lit}) :p :a {lit})\n\
+             SubClassOf(:A DataSomeValuesFrom(:d DataOneOf({lit})))\n\
+             )"
+        );
+        read(text.as_bytes(), Syntax::Ofn).unwrap().0
+    };
+    let (typed, simple) = (parse("\"x\"^^xsd:string"), parse("\"x\""));
+    assert_eq!(components(&typed), components(&simple));
+    for other in ["\"x\"^^xsd:token", "\"x\"@en", "\"y\""] {
+        assert_ne!(components(&parse(other)), components(&simple), "{other}");
+    }
 }
 
 #[test]
