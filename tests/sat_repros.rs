@@ -47,6 +47,13 @@ fn unsat_classes(file: &str) -> Vec<String> {
     unsat_classes_of(load_kb(file))
 }
 
+/// The term of the class `name` of the repros' namespace.
+fn repro_class(kb: &mut pellet::kb::KnowledgeBase<RcStr>, name: &str) -> pellet::terms::TermId {
+    let iri = horned_owl::model::Build::<RcStr>::new().iri(format!("http://example.org/t#{name}"));
+    let id = kb.class(&iri);
+    kb.terms.class(id)
+}
+
 fn unsat_classes_of(mut kb: pellet::kb::KnowledgeBase<RcStr>) -> Vec<String> {
     let classes: Vec<_> = kb
         .classes()
@@ -676,12 +683,7 @@ fn cache_does_not_blame_a_concept_for_its_parents_universal() {
 #[test]
 fn subsumption_holds_in_a_tbox_without_a_model_after_a_satisfiability_test() {
     let mut kb = load_kb("cache-subsumption-no-model-alc.ofn");
-    let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, n: &str| {
-        let iri = horned_owl::model::Build::<RcStr>::new().iri(format!("http://example.org/t#{n}"));
-        let id = kb.class(&iri);
-        kb.terms.class(id)
-    };
-    let (a0, a2) = (class(&mut kb, "A0"), class(&mut kb, "A2"));
+    let (a0, a2) = (repro_class(&mut kb, "A0"), repro_class(&mut kb, "A2"));
     assert!(!kb.is_satisfiable(a0).unwrap());
     assert!(kb.is_subclass_of(a0, a2).unwrap());
 }
@@ -1039,12 +1041,7 @@ fn where_pellet_is_wrong_data_range_of_a_union_with_its_complement() {
 #[test]
 fn where_pellet_is_wrong_in_classification_with_reflexive_roles() {
     let mut kb = load_kb("pellet-reflexive-some-subsumption-013.ofn");
-    let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, n: &str| {
-        let iri = horned_owl::model::Build::<RcStr>::new().iri(format!("http://example.org/t#{n}"));
-        let id = kb.class(&iri);
-        kb.terms.class(id)
-    };
-    let (c3, c1) = (class(&mut kb, "C3"), class(&mut kb, "C1"));
+    let (c3, c1) = (repro_class(&mut kb, "C3"), repro_class(&mut kb, "C1"));
     assert!(kb.is_subclass_of(c3, c1).unwrap());
     assert!(consistent(
         "pellet-reflexive-self-functional-forced-003.ofn"
@@ -1070,21 +1067,16 @@ fn a_double_negation_is_a_told_subsumer() {
 /// says true (HermiT agrees; Pellet gives false). The cached answer must be the tableau's.
 #[test]
 fn cached_subsumption_agrees_with_the_tableau_under_inverse_roles() {
-    let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, n: &str| {
-        let iri = horned_owl::model::Build::<RcStr>::new().iri(format!("http://example.org/t#{n}"));
-        let id = kb.class(&iri);
-        kb.terms.class(id)
-    };
     let mut cached = load_kb("cache-subsumption-differs-shiq.ofn");
     let (a4, a0, a1) = (
-        class(&mut cached, "A4"),
-        class(&mut cached, "A0"),
-        class(&mut cached, "A1"),
+        repro_class(&mut cached, "A4"),
+        repro_class(&mut cached, "A0"),
+        repro_class(&mut cached, "A1"),
     );
     cached.is_satisfiable(a4).unwrap();
     let with_caches = cached.is_subclass_of(a0, a1).unwrap();
     let mut plain = load_kb("cache-subsumption-differs-shiq.ofn");
-    let (a0, a1) = (class(&mut plain, "A0"), class(&mut plain, "A1"));
+    let (a0, a1) = (repro_class(&mut plain, "A0"), repro_class(&mut plain, "A1"));
     let tableau = plain.is_subclass_of(a0, a1).unwrap();
     assert!(tableau);
     assert_eq!(with_caches, tableau);
@@ -1097,13 +1089,11 @@ fn cached_subsumption_agrees_with_the_tableau_under_inverse_roles() {
 /// false with the caches on after `A1` and `A2` were tested.
 #[test]
 fn cache_checks_functional_super_roles_of_the_parent_edge() {
-    let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, n: &str| {
-        let iri = horned_owl::model::Build::<RcStr>::new().iri(format!("http://example.org/t#{n}"));
-        let id = kb.class(&iri);
-        kb.terms.class(id)
-    };
     let mut cached = load_kb("cache-functional-super-role.ofn");
-    let (a1, a2) = (class(&mut cached, "A1"), class(&mut cached, "A2"));
+    let (a1, a2) = (
+        repro_class(&mut cached, "A1"),
+        repro_class(&mut cached, "A2"),
+    );
     assert!(cached.is_satisfiable(a1).unwrap());
     assert!(cached.is_satisfiable(a2).unwrap());
     assert!(cached.is_subclass_of(a2, a1).unwrap());
@@ -1366,20 +1356,27 @@ fn a_pruned_node_is_no_neighbour_of_the_root_above_it() {
 #[test]
 fn an_edge_to_the_root_over_an_inverse_functional_role_needs_no_guess_without_nominals() {
     let mut kb = load_kb("funcinv-edge-to-the-root-needs-no-guess.ofn");
-    let class = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, n: &str| {
-        let iri = horned_owl::model::Build::<RcStr>::new().iri(format!("http://example.org/t#{n}"));
-        let id = kb.class(&iri);
-        kb.terms.class(id)
-    };
     let (a1, a2, a3) = (
-        class(&mut kb, "A1"),
-        class(&mut kb, "A2"),
-        class(&mut kb, "A3"),
+        repro_class(&mut kb, "A1"),
+        repro_class(&mut kb, "A2"),
+        repro_class(&mut kb, "A3"),
     );
     for (sub, sup) in [(a1, a2), (a1, a3), (a2, a1), (a2, a3), (a3, a1), (a3, a2)] {
         assert!(kb.is_subclass_of(sub, sup).unwrap());
     }
     assert!(unsat_classes_of(load_kb("funcinv-edge-to-the-root-needs-no-guess.ofn")).is_empty());
+}
+
+/// TASK-266: funcinv tracing ontology 14459, reduced. `A2` occurs only in the filler of a
+/// maximum, so nothing is below it but an unsatisfiable class, and `A1` is satisfiable (HermiT
+/// and Pellet agree). The guess rule guessed a nominal `r0`-neighbour with the filler though no
+/// blockable neighbour had it, so `A1` came out below `A2`.
+#[test]
+fn a_guess_needs_a_blockable_neighbour_with_the_filler() {
+    let mut kb = load_kb("funcinv-guess-needs-a-neighbour-with-the-filler.ofn");
+    let (a1, a2) = (repro_class(&mut kb, "A1"), repro_class(&mut kb, "A2"));
+    assert!(kb.is_satisfiable(a1).unwrap());
+    assert!(!kb.is_subclass_of(a1, a2).unwrap());
 }
 
 /// A `some(d, "2")` at every node of a chain of `r`-successors (an exact cardinality with a data

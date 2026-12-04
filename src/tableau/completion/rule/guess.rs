@@ -1,4 +1,4 @@
-//! `GuessRule`: a nominal `x` with `max(n, r, C)` and a blockable node that is an
+//! `GuessRule`: a nominal `x` with `max(n, r, C)` and a blockable node with `C` that is an
 //! `inv(r)`-predecessor of `x` (so `x` is an `r`-neighbour of a blockable node) cannot tell
 //! whether that node is one of the nominals it needs, so it guesses how many nominal
 //! `r`-neighbours with `C` it has, from `n` down to the least its label already demands (Pellet
@@ -81,13 +81,15 @@ fn plan(c: &Completion<'_>, x: NodeId, mc: TermId) -> Option<Guess> {
     if !c.may_make_nominal(x) {
         return None;
     }
-    // x must be an r-neighbour of some blockable node.
+    // x must be an r-neighbour of some blockable node that has the filler: only that makes at
+    // least one such neighbour certain (the SHOIQ NN-rule; Pellet does not look at the filler,
+    // and then guesses a neighbour that need not exist).
     let blockable_neighbor = graph
         .r_predecessor_edges(c.roles(), x, role.inverse())
-        .any(|e| graph.node(graph.edge(e).from).is_blockable());
+        .map(|e| graph.node(graph.edge(e).from))
+        .find(|y| y.is_blockable() && (filler == Terms::TOP || y.has_type(filler)))?;
     if !Terms::guessable(n, filler)
         || (filler == Terms::TOP && n == 1 && !c.guesses_qualified())
-        || !blockable_neighbor
         || node.max_card(c.terms(), c.roles(), role) < n
         || graph.has_distinct_r_neighbors_for_min(c.roles(), x, role, n, Terms::TOP, true)
     {
@@ -103,7 +105,13 @@ fn plan(c: &Completion<'_>, x: NodeId, mc: TermId) -> Option<Guess> {
                 .union(&graph.neighbor_edge_why(c.roles(), x, e, role))
         })
         // The alternatives below the least number the label needs are not tried.
-        .union(&node.min_card_why(c.terms(), c.roles(), role, filler));
+        .union(&node.min_card_why(c.terms(), c.roles(), role, filler))
+        .union(
+            &blockable_neighbor
+                .depends(filler)
+                .cloned()
+                .unwrap_or_default(),
+        );
     Some(Guess {
         role,
         filler,
