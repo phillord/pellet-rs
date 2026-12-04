@@ -156,7 +156,7 @@ pub struct KnowledgeBase<A: ForIRI> {
 #[derive(Debug)]
 pub(crate) struct Prepared {
     /// Number of TBox and role axioms this was built from.
-    stamp: (usize, usize),
+    stamp: [usize; 4],
     pub(crate) unfolder: Unfolder,
     pub(crate) roles: RoleBox,
     pub(crate) ranges: Vec<Range>,
@@ -446,9 +446,15 @@ impl<A: ForIRI> KnowledgeBase<A> {
     }
 
     /// The unfolding TBox and role box for the axioms as they stand, built once and reused until
-    /// the axiom counts change (the axiom lists only grow).
+    /// the axiom counts or the roles change (both only grow; a query can name a new role, which
+    /// may be a data role).
     pub(crate) fn ensure_prepared(&mut self) {
-        let stamp = (self.tbox.len(), self.rbox.len());
+        let stamp = [
+            self.tbox.len(),
+            self.rbox.len(),
+            self.role_count(),
+            self.data_roles.len(),
+        ];
         if self.prepared.as_ref().is_none_or(|p| p.stamp != stamp) {
             // Role absorption (Pellet `TgBox.absorbRole`): a general axiom `some(r, ..) and rest
             // subClassOf Nothing` becomes a domain of `r`, applied to every edge below `r`,

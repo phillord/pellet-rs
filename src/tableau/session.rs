@@ -356,9 +356,11 @@ fn run_on(
     }
     drop(t_setup);
     let t_complete = crate::prof::time(crate::prof::Phase::Complete);
-    let satisfiable = completion.complete()?;
+    let satisfiable = completion.complete();
     drop(t_complete);
+    // Handed on also by a run that was stopped.
     carried.disjunct_stats = completion.take_disjunct_stats();
+    let satisfiable = satisfiable?;
     let t_into = crate::prof::time(crate::prof::Phase::IntoGraph);
     // A backtrack into the ABox's branches may have made the root again.
     root = completion.reseeded_root().or(root);

@@ -202,6 +202,8 @@ impl<'a> Completion<'a> {
             .add_fresh_individual(self.terms, None, DepSet::independent());
         self.graph.set_concept_root(root, true);
         self.apply_universal_restrictions(root);
+        // The individuals of a completed ABox may have universal restrictions over the top role.
+        all_values::on_new_node(self, root);
         self.add_type(root, concept, DepSet::independent());
         root
     }
@@ -606,8 +608,18 @@ impl<'a> Completion<'a> {
 
     /// Run the rules to completion. True if a clash-free graph was built, false if every
     /// clash is unavoidable (Pellet `EmptySRIQStrategy.complete`). `Err` if the control stopped
-    /// the run first.
+    /// the run first, or something it met could not be decided.
     pub fn complete(&mut self) -> Result<bool, Unsupported> {
+        let answer = self.search()?;
+        // A refusal closes its branch, so a run that saw one has no answer, wherever it was seen
+        // (loading, a branch being retried, a rule).
+        match self.failure.take() {
+            Some(failure) => Err(failure),
+            None => Ok(answer),
+        }
+    }
+
+    fn search(&mut self) -> Result<bool, Unsupported> {
         self.queue = match self.start {
             Some(node) => VecDeque::from([node]),
             None => self
@@ -872,5 +884,30 @@ impl<'a> Completion<'a> {
                 return true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A refusal while loading closes the graph without any branch: that is no answer
+    /// (TASK-267: it was reported as unsatisfiable).
+    #[test]
+    fn a_refusal_before_the_first_rule_is_not_an_answer() {
+        let terms = Terms::new();
+        let roles = RoleBox::prepare(&Default::default(), 0);
+        let unfolder = Unfolder::default();
+        let mut c = Completion::new(
+            &Expressivity::default(),
+            Graph::new(),
+            &terms,
+            &unfolder,
+            &roles,
+            &[],
+        );
+        let root = c.seed_root(Terms::TOP);
+        c.refuse(root, DepSet::independent(), "cannot tell".into());
+        assert!(c.complete().is_err());
     }
 }

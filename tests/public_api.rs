@@ -401,3 +401,53 @@ fn a_concept_test_can_backtrack_into_the_branches_of_the_abox() {
     assert!(h.is_consistent());
     assert_eq!(h.unsatisfiable(), set(&["CAB"]).unwrap());
 }
+
+/// A concept test that starts from the completed ABox gives its new root what the universal
+/// restrictions over the top role elsewhere put on every individual (TASK-267).
+#[test]
+fn a_concept_test_from_the_completed_abox_meets_the_top_universals() {
+    let ontology = parse::<RcStr>(
+        "EquivalentClasses(:N ObjectOneOf(:a)) \
+         ClassAssertion(ObjectAllValuesFrom(<http://www.w3.org/2002/07/owl#topObjectProperty> :B) :a) \
+         DisjointClasses(:B :C)",
+    );
+    let hierarchy = classify(&ontology).unwrap();
+    assert!(hierarchy.is_unsatisfiable(&iri("C")));
+    assert!(hierarchy.is_subclass_of(&iri(THING), &iri("B")));
+}
+
+/// A class expression given to a prepared knowledge base can name a data property the
+/// ontology does not: what was prepared before is not used for it (TASK-267).
+#[test]
+fn a_new_data_property_in_a_query_prepares_the_knowledge_base_again() {
+    use horned_owl::model::{DataRange, Datatype, FacetRestriction, Literal};
+    use horned_owl::vocab::Facet;
+    use pellet::kb::load::{class_term, load};
+
+    let build = Build::<RcStr>::new();
+    let xsd = |name: &str| build.iri(format!("http://www.w3.org/2001/XMLSchema#{name}"));
+    let bound = |f: Facet, lexical: &str| FacetRestriction {
+        f,
+        l: Literal::Datatype {
+            literal: lexical.into(),
+            datatype_iri: xsd("integer"),
+        },
+    };
+    let mut kb = load(&parse::<RcStr>("SubClassOf(:A :B)")).kb;
+    assert!(kb.is_consistent().unwrap());
+    let top = kb.terms.top();
+    assert!(kb.is_satisfiable(top).unwrap());
+    // No integer is between 1 and 2.
+    let none = ClassExpression::DataSomeValuesFrom {
+        dp: build.data_property("http://example.org/t#new"),
+        dr: DataRange::DatatypeRestriction(
+            Datatype(xsd("integer")),
+            vec![
+                bound(Facet::MinExclusive, "1"),
+                bound(Facet::MaxExclusive, "2"),
+            ],
+        ),
+    };
+    let term = class_term(&mut kb, &none).unwrap();
+    assert!(!kb.is_satisfiable(term).unwrap());
+}
