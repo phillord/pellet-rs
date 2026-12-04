@@ -29,10 +29,19 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
     let Term::Min(n, role, filler) = *c.terms().get(mc) else {
         unreachable!("the min bucket holds minimum restrictions")
     };
-    if c.graph()
-        .has_distinct_r_neighbors_for_min(c.roles(), x, role, n, filler, false)
-    {
-        return;
+    let found = c.graph().has_distinct_r_neighbors_for_min(
+        c.roles(),
+        x,
+        role,
+        n,
+        filler,
+        false,
+        c.control(),
+    );
+    match found {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(why) => return c.interrupt(x, why),
     }
     let ds = c.graph().node(x).dependency(mc);
     if n > HUGE_MINIMUM {

@@ -59,6 +59,15 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     }
 }
 
+/// Whether `x` has `min` pairwise different nominal `role`-neighbours. The search is not
+/// interrupted: only nominals count, and the callers could not report it.
+fn has_nominal_neighbors(c: &Completion<'_>, x: NodeId, role: RoleExpr, min: u32) -> bool {
+    let found =
+        c.graph()
+            .has_distinct_r_neighbors_for_min(c.roles(), x, role, min, Terms::TOP, true, None);
+    found == Ok(true)
+}
+
 /// Whether the guess rule has something to do at `x`.
 pub fn pending(c: &Completion<'_>, x: NodeId) -> bool {
     let node = c.graph().node(x);
@@ -91,7 +100,7 @@ fn plan(c: &Completion<'_>, x: NodeId, mc: TermId) -> Option<Guess> {
     if !Terms::guessable(n, filler)
         || (filler == Terms::TOP && n == 1 && !c.guesses_qualified())
         || node.max_card(c.terms(), c.roles(), role) < n
-        || graph.has_distinct_r_neighbors_for_min(c.roles(), x, role, n, Terms::TOP, true)
+        || has_nominal_neighbors(c, x, role, n)
     {
         return None;
     }
@@ -138,7 +147,7 @@ pub fn on_new_edge(
         && graph.node(to).is_individual()
         && c.may_make_nominal(to)
         && c.roles().is_functional(inverse))
-        || graph.has_distinct_r_neighbors_for_min(c.roles(), to, inverse, 1, Terms::TOP, true)
+        || has_nominal_neighbors(c, to, inverse, 1)
     {
         return true;
     }

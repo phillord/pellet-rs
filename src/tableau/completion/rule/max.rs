@@ -11,7 +11,7 @@ use crate::options::Ticker;
 use crate::tableau::branch::Branch;
 use crate::tableau::clash::{Clash, ClashKind};
 use crate::tableau::completion::strategy::Completion;
-use crate::tableau::depset::DepSet;
+use crate::tableau::depset::{DepSet, DepSetUnion};
 use crate::tableau::graph::{EdgeId, NodeId};
 use crate::tableau::label::Bucket;
 use crate::terms::{RoleExpr, Term, TermId};
@@ -84,7 +84,10 @@ fn merge_excess(
     if found <= k as usize {
         return false;
     }
-    let mut pairs = MergePairs::new(merge_candidates(c, &neighbors, k));
+    let Some(candidates) = merge_candidates(c, x, &neighbors, k) else {
+        return false;
+    };
+    let mut pairs = MergePairs::new(candidates);
     let Some(difference_ds) = pairs.difference_dependency(c, x) else {
         return false;
     };
@@ -95,14 +98,17 @@ fn merge_excess(
     if pairs.listed().is_empty() {
         // All the neighbours are different: the restriction is violated. The clash depends on
         // all of them.
-        let clash_ds =
-            match c
-                .graph()
-                .distinct_r_neighbors_for_max(c.roles(), x, role, k + 1, filler)
-            {
-                Some(edges_ds) => ds.union(&edges_ds),
-                None => ds,
-            };
+        let found =
+            c.graph()
+                .distinct_r_neighbors_for_max(c.roles(), x, role, k + 1, filler, c.control());
+        let clash_ds = match found {
+            Ok(Some(edges_ds)) => ds.union(&edges_ds),
+            Ok(None) => ds,
+            Err(why) => {
+                c.interrupt(x, why);
+                return false;
+            }
+        };
         let clash = Clash::new(x, ClashKind::MaxCard { role, n: k }, clash_ds);
         c.graph_mut().set_clash(clash);
         return false;
@@ -118,13 +124,22 @@ fn merge_excess(
 /// more alternatives when the neighbours are mostly different, as after a guess). A greedy
 /// maximal set of pairwise different neighbours comes first, so that if there are `k + 1` such
 /// the restriction is violated, and otherwise the rest of the set is the nodes that may merge
-/// with them.
-fn merge_candidates(c: &Completion<'_>, neighbors: &[NodeId], k: u32) -> Vec<NodeId> {
-    let graph = c.graph();
+/// with them. `None` if the run is to stop.
+fn merge_candidates(
+    c: &mut Completion<'_>,
+    node: NodeId,
+    neighbors: &[NodeId],
+    k: u32,
+) -> Option<Vec<NodeId>> {
+    let mut ticker = Ticker::default();
     let mut different: Vec<NodeId> = Vec::new();
     let mut rest: Vec<NodeId> = Vec::new();
     for &y in neighbors {
-        if different.len() <= k as usize && different.iter().all(|&z| graph.is_different(y, z)) {
+        if c.is_interrupted(node, &mut ticker) {
+            return None;
+        }
+        let mut differences = c.graph().differences_of(y);
+        if different.len() <= k as usize && different.iter().all(|&z| differences.is_different(z)) {
             different.push(y);
         } else {
             rest.push(y);
@@ -133,10 +148,10 @@ fn merge_candidates(c: &Completion<'_>, neighbors: &[NodeId], k: u32) -> Vec<Nod
     let wanted = k as usize + 1;
     if different.len() >= wanted {
         different.truncate(wanted);
-        return different;
+    } else {
+        different.extend(rest.into_iter().take(wanted - different.len()));
     }
-    different.extend(rest.into_iter().take(wanted - different.len()));
-    different
+    Some(different)
 }
 
 /// The pairs of the candidates of a max branch at `node` that may be merged (Pellet
@@ -165,21 +180,28 @@ impl MergePairs {
     }
 
     /// The dependency set of the differences that rule out pairs, over all of them. `None` if
-    /// the run is to stop.
+    /// the run is to stop, which is asked once for each candidate.
     fn difference_dependency(&self, c: &mut Completion<'_>, node: NodeId) -> Option<DepSet> {
-        let mut ds = DepSet::empty();
+        let mut union = DepSetUnion::default();
+        let mut by_value = false;
         let mut ticker = Ticker::default();
         for (i, &y) in self.candidates.iter().enumerate() {
+            if c.is_interrupted(node, &mut ticker) {
+                return None;
+            }
+            let graph = c.graph();
+            let mut differences = graph.differences_of(y);
             for &x in &self.candidates[i + 1..] {
-                if c.is_interrupted(node, &mut ticker) {
-                    return None;
-                }
-                if let Some(difference) = c.graph().difference_dependency(y, x) {
-                    ds = ds.union(&difference);
+                match differences.asserted(x) {
+                    Some(difference) => union.add(difference),
+                    None => by_value |= graph.values_differ(y, x),
                 }
             }
         }
-        Some(ds)
+        if by_value {
+            union.add(&DepSet::independent());
+        }
+        Some(union.finish())
     }
 
     /// List pairs until there are `count`, or no more. False if the run is to stop.

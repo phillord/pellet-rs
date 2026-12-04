@@ -22,10 +22,11 @@
 //! `hasObviousType` has no caller yet (instance checks). A literal is a node of the data rules
 //! (`completion::data`): `Top` stands for `rdfs:Literal`, and the rest of its label is data ranges.
 
-use rustc_hash::FxHashMap as HashMap;
-use std::collections::BTreeMap;
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::collections::{btree_map, BTreeMap};
 
 use crate::datatypes::Value;
+use crate::options::{Control, Interruption, Ticker};
 use crate::tableau::clash::{Clash, ClashKind};
 use crate::tableau::depset::DepSet;
 use crate::tableau::label::{Bucket, Label};
@@ -120,6 +121,54 @@ pub enum NodeKind {
         /// The data value, when known. A literal with a value is a nominal.
         value: Option<Value>,
     },
+}
+
+/// The differences of one node, asked about one other node after another, as the loops over
+/// pairs of successors do: asking in increasing order of node walks the differences recorded
+/// rather than searching them every time.
+pub struct Differences<'a> {
+    graph: &'a Graph,
+    node: NodeId,
+    /// The pair-by-pair differences from `next` on.
+    rest: btree_map::Range<'a, NodeId, DepSet>,
+    next: Option<(&'a NodeId, &'a DepSet)>,
+    last: NodeId,
+}
+
+impl<'a> Differences<'a> {
+    /// How far to walk towards a node before searching for it instead.
+    const STEPS: usize = 8;
+
+    /// [`Graph::asserted_difference`] of the node and `other`.
+    pub fn asserted(&mut self, other: NodeId) -> Option<&'a DepSet> {
+        if other < self.last {
+            self.seek(other);
+        }
+        self.last = other;
+        let mut steps = 0;
+        while self.next.is_some_and(|(&m, _)| m < other) {
+            if steps == Self::STEPS {
+                self.seek(other);
+                break;
+            }
+            self.next = self.rest.next();
+            steps += 1;
+        }
+        match self.next {
+            Some((&m, ds)) if m == other => Some(ds),
+            _ => self.graph.group_difference(self.node, other),
+        }
+    }
+
+    /// [`Graph::is_different`] of the node and `other`.
+    pub fn is_different(&mut self, other: NodeId) -> bool {
+        self.asserted(other).is_some() || self.graph.values_differ(self.node, other)
+    }
+
+    fn seek(&mut self, other: NodeId) {
+        self.rest = self.graph.node(self.node).differents.range(other..);
+        self.next = self.rest.next();
+    }
 }
 
 /// A node of the completion graph.
@@ -905,11 +954,33 @@ impl Graph {
     }
 
     fn asserted_difference(&self, a: NodeId, b: NodeId) -> Option<&DepSet> {
-        let node = self.node(a);
-        node.differents.get(&b).or_else(|| {
-            let g = node.group?;
-            (a != b && self.node(b).group == Some(g)).then(|| &self.groups[g as usize].ds)
-        })
+        let paired = self.node(a).differents.get(&b);
+        paired.or_else(|| self.group_difference(a, b))
+    }
+
+    /// The part of [`Graph::asserted_difference`] that comes from a difference group.
+    fn group_difference(&self, a: NodeId, b: NodeId) -> Option<&DepSet> {
+        let g = self.node(a).group?;
+        (a != b && self.node(b).group == Some(g)).then(|| &self.groups[g as usize].ds)
+    }
+
+    /// The differences of `n`, for asking about many other nodes.
+    pub fn differences_of(&self, n: NodeId) -> Differences<'_> {
+        let mut rest = self.node(n).differents.range(..);
+        let next = rest.next();
+        Differences {
+            graph: self,
+            node: n,
+            rest,
+            next,
+            last: NodeId(0),
+        }
+    }
+
+    /// False if `n` is different from no node.
+    fn may_differ(&self, n: NodeId) -> bool {
+        let node = self.node(n);
+        !node.differents.is_empty() || node.group.is_some() || node.value().is_some()
     }
 
     /// The nodes asserted different from `n`, each with the dependency set of the difference:
@@ -964,7 +1035,8 @@ impl Graph {
         self.record(Undo::JoinGroup(n));
     }
 
-    fn values_differ(&self, a: NodeId, b: NodeId) -> bool {
+    /// Whether `a` and `b` are literals of different values.
+    pub fn values_differ(&self, a: NodeId, b: NodeId) -> bool {
         matches!((self.node(a).value(), self.node(b).value()), (Some(x), Some(y)) if x != y)
     }
 
@@ -1167,14 +1239,10 @@ impl Graph {
         n: NodeId,
         role: RoleExpr,
     ) -> Vec<NodeId> {
-        let mut out: Vec<NodeId> = Vec::new();
-        for e in self.r_neighbor_edges(roles, n, role) {
-            let other = self.edge(e).neighbor(n).expect("incident edge");
-            if !out.contains(&other) {
-                out.push(other);
-            }
-        }
-        out
+        let others = self
+            .r_neighbor_edges(roles, n, role)
+            .map(|e| self.edge(e).neighbor(n).expect("incident edge"));
+        distinct(others.collect())
     }
 
     /// The distinct `role`-neighbours of `n` that have `c` (Pellet `EdgeList.getFilteredNeighbors`).
@@ -1203,14 +1271,11 @@ impl Graph {
         role: RoleExpr,
         c: TermId,
     ) -> Vec<NodeId> {
-        let mut found: Vec<NodeId> = Vec::new();
-        for e in self.r_successor_edges(roles, n, role) {
-            let y = self.edge(e).to;
-            if self.node(y).has_type(c) && !found.contains(&y) {
-                found.push(y);
-            }
-        }
-        found
+        let found = self
+            .r_successor_edges(roles, n, role)
+            .map(|e| self.edge(e).to)
+            .filter(|&y| self.node(y).has_type(c));
+        distinct(found.collect())
     }
 
     /// The distinct `role`-successors of `n` that have `c`, as [`Graph::r_successors_with_type`],
@@ -1338,6 +1403,8 @@ impl Graph {
 
     /// Whether `n` has `min` pairwise different `role`-neighbours with type `c` (Pellet
     /// `hasDistinctRNeighborsForMin`); with `only_nominals`, only nominal neighbours count.
+    /// `Err` if `control` says to stop, as the search is quadratic.
+    #[allow(clippy::too_many_arguments)]
     pub fn has_distinct_r_neighbors_for_min(
         &self,
         roles: &impl RoleHierarchy,
@@ -1346,19 +1413,21 @@ impl Graph {
         min: u32,
         c: TermId,
         only_nominals: bool,
-    ) -> bool {
+        control: Option<&Control>,
+    ) -> Result<bool, Interruption> {
         let neighbors = self.r_neighbors(roles, n, role);
         let candidates: Vec<NodeId> = neighbors
             .into_iter()
             .filter(|&y| self.node(y).has_type(c) && (!only_nominals || self.node(y).is_nominal()))
             .collect();
-        self.has_pairwise_different(&candidates, min as usize)
+        self.has_pairwise_different(&candidates, min as usize, control)
     }
 
     /// The dependency set explaining that `n` has `max` or more pairwise different
     /// `role`-neighbours with type `c`, or `None` if it does not (Pellet
     /// `hasDistinctRNeighborsForMax`, without the role explanations): the union of the edges
-    /// and of the neighbours' dependency sets for `c`.
+    /// and of the neighbours' dependency sets for `c`. `Err` as in
+    /// [`Graph::has_distinct_r_neighbors_for_min`].
     pub fn distinct_r_neighbors_for_max(
         &self,
         roles: &impl RoleHierarchy,
@@ -1366,15 +1435,18 @@ impl Graph {
         role: RoleExpr,
         max: u32,
         c: TermId,
-    ) -> Option<DepSet> {
+        control: Option<&Control>,
+    ) -> Result<Option<DepSet>, Interruption> {
         let edges: Vec<EdgeId> = self.r_neighbor_edges(roles, n, role).collect();
         let candidates: Vec<NodeId> = edges
             .iter()
             .map(|&e| self.edge(e).neighbor(n).expect("incident edge"))
             .filter(|&y| self.node(y).has_type(c))
             .collect();
-        if edges.len() < max as usize || !self.has_pairwise_different(&candidates, max as usize) {
-            return None;
+        if edges.len() < max as usize
+            || !self.has_pairwise_different(&candidates, max as usize, control)?
+        {
+            return Ok(None);
         }
         let mut ds = DepSet::empty();
         for &e in &edges {
@@ -1386,24 +1458,37 @@ impl Graph {
                 ds = ds.union(d);
             }
         }
-        Some(ds)
+        Ok(Some(ds))
     }
 
     /// Greedy grouping of `nodes` into sets of pairwise different nodes, true once a set has
     /// `n` members (the shared loop of Pellet's two `hasDistinctRNeighborsFor...`).
-    fn has_pairwise_different(&self, nodes: &[NodeId], n: usize) -> bool {
+    fn has_pairwise_different(
+        &self,
+        nodes: &[NodeId],
+        n: usize,
+        control: Option<&Control>,
+    ) -> Result<bool, Interruption> {
         if n <= 1 {
-            return n == 0 || !nodes.is_empty();
+            return Ok(n == 0 || !nodes.is_empty());
         }
         let mut sets: Vec<Vec<NodeId>> = Vec::new();
+        let mut ticker = Ticker::default();
         for &y in nodes {
+            if let Some(control) = control {
+                ticker.tick(control)?;
+            }
             let mut added = false;
-            for set in &mut sets {
-                if set.iter().all(|&z| self.is_different(y, z)) {
-                    set.push(y);
-                    added = true;
-                    if set.len() >= n {
-                        return true;
+            // A node different from none joins no set; there can be very many such sets.
+            if self.may_differ(y) {
+                let mut differences = self.differences_of(y);
+                for set in &mut sets {
+                    if set.iter().all(|&z| differences.is_different(z)) {
+                        set.push(y);
+                        added = true;
+                        if set.len() >= n {
+                            return Ok(true);
+                        }
                     }
                 }
             }
@@ -1411,7 +1496,7 @@ impl Graph {
                 sets.push(vec![y]);
             }
         }
-        false
+        Ok(false)
     }
 
     // ----- undo -----
@@ -1477,6 +1562,26 @@ impl Graph {
             }
         }
     }
+}
+
+/// `nodes` without the later occurrences of a node.
+fn distinct(mut nodes: Vec<NodeId>) -> Vec<NodeId> {
+    /// The most nodes for which looking through those kept beats hashing them.
+    const FEW: usize = 32;
+    if nodes.len() <= FEW {
+        let mut kept = 0;
+        for i in 0..nodes.len() {
+            if !nodes[..kept].contains(&nodes[i]) {
+                nodes[kept] = nodes[i];
+                kept += 1;
+            }
+        }
+        nodes.truncate(kept);
+    } else {
+        let mut seen = HashSet::default();
+        nodes.retain(|&n| seen.insert(n));
+    }
+    nodes
 }
 
 #[cfg(test)]
@@ -1784,6 +1889,56 @@ mod tests {
     }
 
     #[test]
+    fn walking_the_differences_of_a_node_answers_as_looking_each_up_does() {
+        let f = fixture();
+        let mut g = Graph::new();
+        let n: Vec<NodeId> = (0..60)
+            .map(|_| g.add_fresh_individual(&f.terms, None, DepSet::independent()))
+            .collect();
+        let group = g.add_difference_group(ds(&[1]));
+        for &m in &n[..4] {
+            g.join_difference_group(m, group);
+        }
+        for i in [1, 5, 6, 7, 30, 59] {
+            g.set_different(n[0], n[i], ds(&[i as u32]));
+        }
+        // Near, far, backwards, repeated and past the end.
+        for i in [0, 1, 1, 2, 7, 6, 59, 3, 30, 31, 5, 58, 59, 59, 1] {
+            let mut differences = g.differences_of(n[0]);
+            let mut walked = g.differences_of(n[0]);
+            for &other in &[n[i], n[(i + 25) % 60], n[i]] {
+                assert_eq!(
+                    walked.asserted(other),
+                    g.asserted_difference(n[0], other),
+                    "{other:?}"
+                );
+            }
+            assert_eq!(differences.is_different(n[i]), g.is_different(n[0], n[i]));
+        }
+        let mut walked = g.differences_of(n[0]);
+        let found: Vec<NodeId> = n
+            .iter()
+            .copied()
+            .filter(|&m| walked.is_different(m))
+            .collect();
+        assert_eq!(found, [1, 2, 3, 5, 6, 7, 30, 59].map(|i| n[i]));
+    }
+
+    #[test]
+    fn distinct_nodes_keep_the_order_of_their_first_occurrence() {
+        for len in [0, 5, 32, 33, 200] {
+            let nodes: Vec<NodeId> = (0..len).map(|i| NodeId((i * 7) % 11)).collect();
+            let mut expected: Vec<NodeId> = Vec::new();
+            for &n in &nodes {
+                if !expected.contains(&n) {
+                    expected.push(n);
+                }
+            }
+            assert_eq!(distinct(nodes), expected, "{len}");
+        }
+    }
+
+    #[test]
     fn differences_can_be_inherited() {
         let f = fixture();
         let mut g = Graph::new();
@@ -1850,8 +2005,10 @@ mod tests {
                 y
             })
             .collect();
-        let has =
-            |g: &Graph, n, c| g.has_distinct_r_neighbors_for_min(&NoHierarchy, x, R, n, c, false);
+        let has = |g: &Graph, n, c| {
+            let found = g.has_distinct_r_neighbors_for_min(&NoHierarchy, x, R, n, c, false, None);
+            found.expect("nothing to stop it")
+        };
         assert!(has(&g, 1, f.terms.top()));
         assert!(has(&g, 1, f.a));
         assert!(!has(&g, 1, f.b));
@@ -1862,13 +2019,14 @@ mod tests {
         g.set_different(ys[2], ys[0], DepSet::independent());
         g.set_different(ys[2], ys[1], DepSet::independent());
         assert!(has(&g, 3, f.a));
-        assert!(!g.has_distinct_r_neighbors_for_min(&NoHierarchy, x, R, 1, f.a, true));
+        let nominals = g.has_distinct_r_neighbors_for_min(&NoHierarchy, x, R, 1, f.a, true, None);
+        assert_eq!(nominals, Ok(false));
 
-        let ds3 = g.distinct_r_neighbors_for_max(&NoHierarchy, x, R, 3, f.a);
-        assert_eq!(ds3, Some(ds(&[1, 2, 3])));
+        let ds3 = g.distinct_r_neighbors_for_max(&NoHierarchy, x, R, 3, f.a, None);
+        assert_eq!(ds3, Ok(Some(ds(&[1, 2, 3]))));
         assert_eq!(
-            g.distinct_r_neighbors_for_max(&NoHierarchy, x, R, 4, f.a),
-            None
+            g.distinct_r_neighbors_for_max(&NoHierarchy, x, R, 4, f.a, None),
+            Ok(None)
         );
     }
 

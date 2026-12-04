@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use crate::datatypes::DatatypeReasoner;
 use crate::expressivity::Expressivity;
 use crate::kb::rbox::RoleBox;
-use crate::options::{Control, Ticker};
+use crate::options::{Control, Interruption, Ticker};
 use crate::reasoner::Unsupported;
 use crate::tableau::blocking::Blocking;
 use crate::tableau::branch::{Branch, DisjunctStats};
@@ -395,10 +395,21 @@ impl<'a> Completion<'a> {
         let Err(why) = ticker.tick(control) else {
             return false;
         };
+        self.interrupt(node, why);
+        true
+    }
+
+    /// Stop the run at `node` because of `why`: the graph is closed and [`Self::complete`] says
+    /// so.
+    pub(in crate::tableau) fn interrupt(&mut self, node: NodeId, why: Interruption) {
         self.failure = Some(why.into());
         self.graph
             .set_clash(Clash::unexplained(node, DepSet::independent()));
-        true
+    }
+
+    /// What says when to stop, if anything does.
+    pub(in crate::tableau) fn control(&self) -> Option<&'a Control> {
+        self.control
     }
 
     /// Whether the graph has a clash (Pellet `abox.isClosed`).

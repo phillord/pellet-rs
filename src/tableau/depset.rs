@@ -21,6 +21,8 @@
 //! Pellet also stamps each set with the branch counter at the time the fact was added. That is
 //! not kept: the undo trail replaces the stamp (see `docs/architecture.md`, section 12).
 
+use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 /// Marks an axiom id in the slice; branch numbers stay below it.
@@ -194,6 +196,36 @@ impl DepSet {
     }
 }
 
+/// The union of many sets of which most are one another's clones, as those of the differences
+/// among the successors of a minimum are: a clone of a set already added costs a look-up.
+#[derive(Debug, Default)]
+pub struct DepSetUnion {
+    union: DepSet,
+    /// The sets added, by address; each is held so that its address stays its own.
+    added: FxHashMap<*const u32, DepSet>,
+    last: Option<*const u32>,
+}
+
+impl DepSetUnion {
+    pub fn add(&mut self, ds: &DepSet) {
+        let Some(shared) = &ds.0 else {
+            return;
+        };
+        let address = shared.as_ptr();
+        if self.last.replace(address) == Some(address) {
+            return;
+        }
+        if let Entry::Vacant(entry) = self.added.entry(address) {
+            entry.insert(ds.clone());
+            self.union = self.union.union(ds);
+        }
+    }
+
+    pub fn finish(self) -> DepSet {
+        self.union
+    }
+}
+
 impl FromIterator<u32> for DepSet {
     fn from_iter<I: IntoIterator<Item = u32>>(iter: I) -> Self {
         let mut v: Vec<u32> = iter.into_iter().collect();
@@ -213,6 +245,21 @@ mod tests {
 
     fn ds(v: &[u32]) -> DepSet {
         v.iter().copied().collect()
+    }
+
+    #[test]
+    fn a_union_of_many_sets_is_the_union_of_each_in_turn() {
+        let (a, b) = (ds(&[1, 3]), ds(&[2, 3]));
+        let mut union = DepSetUnion::default();
+        assert_eq!(DepSetUnion::default().finish(), DepSet::empty());
+        for set in [&a, &a.clone(), &DepSet::empty(), &b, &a, &ds(&[4]), &b] {
+            union.add(set);
+        }
+        // Sets dropped once added: a new one at the same address must still count.
+        for branch in 5..9 {
+            union.add(&ds(&[branch]));
+        }
+        assert_eq!(union.finish(), ds(&[1, 2, 3, 4, 5, 6, 7, 8]));
     }
 
     #[test]
