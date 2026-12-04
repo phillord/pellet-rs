@@ -34,7 +34,7 @@ use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::NodeId;
 use crate::tbox::unfolder::Unfolder;
-use crate::terms::{IndividualId, RoleExpr, TermId, Terms};
+use crate::terms::{IndividualId, RoleExpr, Term, TermId, Terms};
 
 /// An atom with the terms its tests and assertions need, all interned before the test.
 #[derive(Clone, Copy, Debug)]
@@ -548,6 +548,15 @@ impl Completion<'_> {
             open.into_iter().map(Alternative::NotBody).collect();
         if rule.head.is_some() {
             alternatives.push(Alternative::Head);
+            // A key over data values that no assertion gives: merging first finds a model at
+            // once where individuals may be the same, whereas taking values away from one
+            // after another is a search for one.
+            if alternatives
+                .iter()
+                .any(|a| matches!(a, Alternative::NotBody(i) if self.is_data_value(&rule.body[*i])))
+            {
+                alternatives.rotate_right(1);
+            }
         }
         if let [Alternative::NotBody(i)] = alternatives[..] {
             self.assert_atom(&rule.body[i], binding, true, &ds);
@@ -558,6 +567,13 @@ impl Completion<'_> {
         self.open_branch(|number, mark| {
             Branch::rule(number, mark, node, (index, binding, alternatives), ds)
         });
+    }
+
+    /// Whether the atom is `some(p, value)` over a data property.
+    fn is_data_value(&self, atom: &CompiledAtom) -> bool {
+        matches!(atom, CompiledAtom::Class { pos, .. }
+            if matches!(*self.terms.get(*pos), Term::Some(_, filler)
+                if matches!(self.terms.get(filler), Term::DataValue(_))))
     }
 
     /// A node to attach a clash of the instance to: the first argument of its first atom.

@@ -756,64 +756,85 @@ impl<A: ForIRI> Loader<A> {
 
     /// The rules of a key with data properties, once the whole ontology is loaded: the key rule
     /// for each combination of the values two individuals may have in common. Those are the
-    /// values asserted of two individuals, and the literals named by the data ranges
-    /// ([`Self::forcible_literals`]), which an individual may have without an assertion
-    /// (`DataHasValue`, `DataOneOf`). A rule's `some(p, value)` atom is a complex class, so the
-    /// tableau decides it for every pair of individuals that may have the value, asserted or
+    /// values asserted of two individuals, the literals named by the data ranges, which an
+    /// individual may have without an assertion (`DataHasValue`, `DataOneOf`), and the values
+    /// of the small finite ranges those ranges combine into (`[>= 0, <= 0]`, `xsd:boolean`;
+    /// [`DatatypeReasoner::few_values`]). A rule's `some(p, value)` atom is a complex class, so
+    /// the tableau decides it for every pair of individuals that may have the value, asserted or
     /// not (`Completion::does_without_data_value` drops the others).
-    /// A value that only a facet or a finite datatype forces (`[>= 0, <= 0]`, three
-    /// individuals over `xsd:boolean`) gets no rule. Literals are compared by value (TASK-222),
-    /// so `"1"^^xsd:int`, `"01"^^xsd:integer` and `"1.0"^^xsd:decimal` are one value (Pellet
-    /// takes the last as another, docs/deviations.md).
+    /// Literals are compared by value (TASK-222), so `"1"^^xsd:int`, `"01"^^xsd:integer` and
+    /// `"1.0"^^xsd:decimal` are one value (Pellet takes the last as another,
+    /// docs/deviations.md).
     fn expand_data_key(&mut self, key: &Key) {
-        // The candidate values for each data property.
-        let candidates: Vec<Vec<TermId>> = key
-            .data_roles
-            .iter()
-            .map(|&role| {
-                // A value over a sub-property is a value over the key's property.
-                let below = self.reachable_roles(HashSet::from([role]), false);
-                // Keyed by value, so `"1"^^xsd:int` and `"1"^^xsd:integer` are one value; the
-                // first term seen stands for it. With each, who it is asserted of.
-                let mut holders: HashMap<Value, (TermId, HashSet<IndividualId>)> = HashMap::new();
-                for a in self.kb.abox.iter() {
-                    if let Assertion::Data {
-                        role: r,
-                        from,
-                        value,
-                    } = a
-                    {
-                        if below.contains(r) {
-                            let key = self.literal_value(*value);
-                            holders
-                                .entry(key)
-                                .or_insert_with(|| (*value, HashSet::new()))
-                                .1
-                                .insert(*from);
-                        }
+        // The candidate values for each data property, first without those of the finite ranges.
+        let mut named = Vec::with_capacity(key.data_roles.len());
+        let mut all = Vec::with_capacity(key.data_roles.len());
+        for &role in &key.data_roles {
+            // A value over a sub-property is a value over the key's property.
+            let below = self.reachable_roles(HashSet::from([role]), false);
+            // Keyed by value, so `"1"^^xsd:int` and `"1"^^xsd:integer` are one value; the
+            // first term seen stands for it. With each, who it is asserted of.
+            let mut holders: HashMap<Value, (TermId, HashSet<IndividualId>)> = HashMap::new();
+            for a in self.kb.abox.iter() {
+                if let Assertion::Data {
+                    role: r,
+                    from,
+                    value,
+                } = a
+                {
+                    if below.contains(r) {
+                        let key = self.literal_value(*value);
+                        holders
+                            .entry(key)
+                            .or_insert_with(|| (*value, HashSet::new()))
+                            .1
+                            .insert(*from);
                     }
                 }
-                let mut forcible = HashSet::new();
-                for term in self.forcible_literals(below) {
-                    let value = self.literal_value(term);
-                    holders
-                        .entry(value.clone())
-                        .or_insert_with(|| (term, HashSet::new()));
-                    forcible.insert(value);
-                }
+            }
+            let (literals, ranges) = self.forcible_ranges(below);
+            let mut forcible = HashSet::new();
+            for term in literals {
+                let value = self.literal_value(term);
+                holders
+                    .entry(value.clone())
+                    .or_insert_with(|| (term, HashSet::new()));
+                forcible.insert(value);
+            }
+            let sorted = |holders: &HashMap<Value, (TermId, HashSet<IndividualId>)>,
+                          forcible: &HashSet<Value>| {
                 let mut values: Vec<TermId> = holders
-                    .into_iter()
+                    .iter()
                     .filter(|(value, (_, from))| from.len() > 1 || forcible.contains(value))
-                    .map(|(_, (term, _))| term)
+                    .map(|(_, &(term, _))| term)
                     .collect();
                 values.sort();
                 values
-            })
-            .collect();
+            };
+            named.push(sorted(&holders, &forcible));
+            for literal in self.kb.datatypes.few_values(&ranges) {
+                let term = self.kb.terms.data_value(literal);
+                let value = self.literal_value(term);
+                holders
+                    .entry(value.clone())
+                    .or_insert_with(|| (term, HashSet::new()));
+                forcible.insert(value);
+            }
+            all.push(sorted(&holders, &forcible));
+        }
         // Saturating: sixteen properties of sixteen values each are already 2^64.
-        let combinations = candidates
-            .iter()
-            .fold(1usize, |product, v| product.saturating_mul(v.len()));
+        let count = |candidates: &[Vec<TermId>]| {
+            candidates
+                .iter()
+                .fold(1usize, |product, v| product.saturating_mul(v.len()))
+        };
+        // The values of finite ranges are left out rather than have the key declined.
+        let candidates = if count(&all) <= MAX_KEY_COMBINATIONS {
+            all
+        } else {
+            named
+        };
+        let combinations = count(&candidates);
         if combinations > MAX_KEY_COMBINATIONS {
             return self.decline_rule(format!(
                 "a key over data properties with {combinations} candidate value combinations (more than {MAX_KEY_COMBINATIONS})"
@@ -843,10 +864,11 @@ impl<A: ForIRI> Loader<A> {
         }
     }
 
-    /// The literal terms of the data ranges on the properties connected to `roles` in the
-    /// hierarchy, upwards or downwards (a functional super-property makes the values of two of
-    /// its sub-properties one), and of the datatype definitions.
-    fn forcible_literals(&self, roles: HashSet<RoleExpr>) -> Vec<TermId> {
+    /// The literal terms and the datatypes and restrictions of the data ranges on the
+    /// properties connected to `roles` in the hierarchy, upwards or downwards (a functional
+    /// super-property makes the values of two of its sub-properties one), and of the datatype
+    /// definitions.
+    fn forcible_ranges(&self, roles: HashSet<RoleExpr>) -> (Vec<TermId>, Vec<DataExpr>) {
         let connected = self.reachable_roles(roles, true);
         let mut pending: Vec<TermId> = self
             .restricting_ranges
@@ -855,15 +877,23 @@ impl<A: ForIRI> Loader<A> {
             .map(|&(_, range)| range)
             .collect();
         let mut literals = Vec::new();
+        let mut ranges = Vec::new();
         while let Some(t) = pending.pop() {
             match self.kb.terms.get(t) {
                 Term::DataValue(_) => literals.push(t),
+                Term::Datatype(_) | Term::RestrictedDatatype(..) => ranges.push(t),
                 Term::Not(operand) => pending.push(*operand),
                 Term::And(operands) | Term::Or(operands) => pending.extend(operands.iter()),
                 _ => {}
             }
         }
-        literals
+        ranges.sort();
+        ranges.dedup();
+        let ranges = ranges
+            .into_iter()
+            .map(|t| DataExpr::from_term(&self.kb.terms, t).expect("a data range term"))
+            .collect();
+        (literals, ranges)
     }
 
     /// `roles` and every role below one of them in the hierarchy (told sub-role and equivalence

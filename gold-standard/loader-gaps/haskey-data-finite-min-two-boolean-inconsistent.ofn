@@ -1,0 +1,11 @@
+# TASK-269: both booleans, forced by a cardinality. Pellet says consistent.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Ontology(<http://example.org/gap>
+HasKey(owl:Thing () (:p))
+ClassAssertion(DataMinCardinality(2 :p xsd:boolean) :a)
+DataPropertyAssertion(:p :b "true"^^xsd:boolean)
+DifferentIndividuals(:a :b)
+)

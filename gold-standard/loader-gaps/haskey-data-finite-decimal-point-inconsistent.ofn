@@ -1,0 +1,11 @@
+# TASK-269: a decimal point range. Pellet says consistent.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Ontology(<http://example.org/gap>
+HasKey(owl:Thing () (:p))
+ClassAssertion(DataSomeValuesFrom(:p DatatypeRestriction(xsd:decimal xsd:minInclusive "0.5"^^xsd:decimal xsd:maxInclusive "0.5"^^xsd:decimal)) :a)
+ClassAssertion(DataSomeValuesFrom(:p DatatypeRestriction(xsd:decimal xsd:minInclusive "0.5"^^xsd:decimal xsd:maxInclusive "0.5"^^xsd:decimal)) :b)
+DifferentIndividuals(:a :b)
+)

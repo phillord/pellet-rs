@@ -1,0 +1,15 @@
+# TASK-269: forced values behind disjunctions, backtracking.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Ontology(<http://example.org/gap>
+HasKey(owl:Thing () (:p))
+ClassAssertion(ObjectUnionOf(DataSomeValuesFrom(:p xsd:boolean) :C) :a)
+ClassAssertion(ObjectUnionOf(DataSomeValuesFrom(:p xsd:boolean) :C) :b)
+ClassAssertion(ObjectUnionOf(DataSomeValuesFrom(:p xsd:boolean) :C) :c)
+ClassAssertion(ObjectComplementOf(:C) :a)
+ClassAssertion(ObjectComplementOf(:C) :b)
+ClassAssertion(ObjectComplementOf(:C) :c)
+DifferentIndividuals(:a :b :c)
+)

@@ -1,0 +1,12 @@
+# TASK-269: nonNegativeInteger and nonPositiveInteger leave 0. Pellet agrees.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Ontology(<http://example.org/gap>
+HasKey(owl:Thing () (:p))
+DataPropertyRange(:p xsd:nonNegativeInteger)
+ClassAssertion(DataSomeValuesFrom(:p xsd:nonPositiveInteger) :a)
+ClassAssertion(DataSomeValuesFrom(:p xsd:nonPositiveInteger) :b)
+DifferentIndividuals(:a :b)
+)

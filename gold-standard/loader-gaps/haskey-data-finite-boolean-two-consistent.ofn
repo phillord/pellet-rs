@@ -1,0 +1,11 @@
+# TASK-269: two values for two individuals.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Ontology(<http://example.org/gap>
+HasKey(owl:Thing () (:p))
+ClassAssertion(DataSomeValuesFrom(:p xsd:boolean) :a)
+ClassAssertion(DataSomeValuesFrom(:p xsd:boolean) :b)
+DifferentIndividuals(:a :b)
+)

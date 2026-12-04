@@ -856,5 +856,6 @@ fn search(adjacent: &[Vec<usize>], domains: Vec<BTreeSet<usize>>, done: &mut Vec
     false
 }
 
+mod few;
 #[cfg(test)]
 mod tests;

@@ -1,0 +1,11 @@
+# TASK-269: an instant has a value for each time zone.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Ontology(<http://example.org/gap>
+HasKey(owl:Thing () (:p))
+ClassAssertion(DataSomeValuesFrom(:p DatatypeRestriction(xsd:dateTime xsd:minInclusive "2000-01-01T00:00:00Z"^^xsd:dateTime xsd:maxInclusive "2000-01-01T00:00:00Z"^^xsd:dateTime)) :a)
+ClassAssertion(DataSomeValuesFrom(:p DatatypeRestriction(xsd:dateTime xsd:minInclusive "2000-01-01T00:00:00Z"^^xsd:dateTime xsd:maxInclusive "2000-01-01T00:00:00Z"^^xsd:dateTime)) :b)
+DifferentIndividuals(:a :b)
+)

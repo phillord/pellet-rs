@@ -1,0 +1,11 @@
+# TASK-269: one value asserted, the other forced. Pellet says consistent.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Ontology(<http://example.org/gap>
+HasKey(owl:Thing () (:p))
+DataPropertyAssertion(:p :a "0"^^xsd:integer)
+ClassAssertion(DataSomeValuesFrom(:p DatatypeRestriction(xsd:integer xsd:minInclusive "0"^^xsd:integer xsd:maxInclusive "0"^^xsd:integer)) :b)
+DifferentIndividuals(:a :b)
+)
