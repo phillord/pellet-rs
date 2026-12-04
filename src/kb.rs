@@ -881,6 +881,25 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         extra: &[(IndividualId, TermId)],
     ) -> Result<(bool, Option<Graph>), Unsupported> {
+        self.with_abox_test(extra, |terms, test, carried, control| {
+            session::run_graph(terms, test, carried, None, Some(control))
+        })
+    }
+
+    /// A clash-free completed graph of the ABox, none if it is inconsistent; the later tests
+    /// start from it (see [`session::completed_abox`]).
+    fn completed_abox(&mut self) -> Result<Option<Graph>, Unsupported> {
+        self.with_abox_test(&[], |terms, test, carried, control| {
+            session::completed_abox(terms, test, carried, Some(control))
+        })
+    }
+
+    /// `run` the consistency test of the ABox with `extra` added.
+    fn with_abox_test<T>(
+        &mut self,
+        extra: &[(IndividualId, TermId)],
+        run: impl FnOnce(&mut Terms, Test<'_>, &mut session::Carried, &Control) -> T,
+    ) -> T {
         let _timer = crate::prof::time(crate::prof::Phase::AboxRun);
         self.ensure_prepared();
         let ex = self.expressivity_for(extra.first().map(|&(_, c)| c));
@@ -903,13 +922,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             concept: None,
             individuals: Some(&individuals),
         };
-        session::run_graph(
-            &mut self.terms,
-            test,
-            &mut p.carried,
-            None,
-            Some(&self.control),
-        )
+        run(&mut self.terms, test, &mut p.carried, &self.control)
     }
 
     /// Does the ontology entail the TBox axiom `axiom`? As in Pellet an inconsistent ontology

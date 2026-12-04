@@ -113,6 +113,20 @@ impl Expressivity {
         !self.nominals.is_empty()
     }
 
+    /// The flags without the names: whether there are nominals, but not which individuals they
+    /// are, and not which roles are used inverted. A tableau run depends on no more than this.
+    pub(crate) fn without_names(&self) -> Expressivity {
+        Expressivity {
+            nominals: self
+                .has_nominal()
+                .then_some(IndividualId(0))
+                .into_iter()
+                .collect(),
+            anon_inverses: Default::default(),
+            ..self.clone()
+        }
+    }
+
     /// The flags with `c` taken into account (Pellet `getExpressivityWith`).
     pub fn with_term<A: ForIRI>(&self, kb: &KnowledgeBase<A>, c: TermId) -> Expressivity {
         let mut ex = self.clone();

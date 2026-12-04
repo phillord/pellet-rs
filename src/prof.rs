@@ -106,7 +106,7 @@ pub fn report() -> String {
         DOMAINS_APPLIED_GUARDED.load(Relaxed)
     );
     out += &format!(
-        "tests from an ABox with open branches {}, root made again {}\n",
+        "tests from an ABox with open branches {}, additions made again {}\n",
         OPEN_ABOX_TESTS.load(Relaxed),
         RESEEDS.load(Relaxed)
     );
@@ -154,8 +154,8 @@ pub static OR_BRANCHES: AtomicU64 = AtomicU64::new(0);
 pub static OR_TRIED: AtomicU64 = AtomicU64::new(0);
 pub static OR_FAILED: AtomicU64 = AtomicU64::new(0);
 pub static BACKTRACKS: AtomicU64 = AtomicU64::new(0);
-/// Concept tests that started from a completed ABox with open branches, and how often a backtrack
-/// into one of its branches made the root node again.
+/// Tests that started from a completed ABox with open branches, and how often a backtrack into
+/// one of its branches made what the test adds again.
 pub static OPEN_ABOX_TESTS: AtomicU64 = AtomicU64::new(0);
 pub static RESEEDS: AtomicU64 = AtomicU64::new(0);
 

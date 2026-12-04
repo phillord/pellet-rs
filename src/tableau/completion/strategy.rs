@@ -104,22 +104,30 @@ pub struct Completion<'a> {
     pub(super) data_cardinality: bool,
     /// Why the datatype reasoner could not decide, which ends the run.
     pub(super) failure: Option<Unsupported>,
-    /// The only node to expand first, when the graph is a completed ABox with a node added;
-    /// the sweep for nodes with work finds the others the new node changed.
-    start: Option<NodeId>,
-    /// The concept test started from a completed ABox that still has open branches (see
-    /// [`Completion::from_open_abox`]).
+    /// The only nodes to expand first, when the graph is a completed ABox the test added to;
+    /// the sweep for nodes with work finds the others the addition changed. Empty otherwise.
+    start: Vec<NodeId>,
+    /// The test started from a completed ABox that still has open branches (see
+    /// [`Completion::from_completed_abox`]).
     reseed: Option<Reseed>,
 }
 
-/// A concept test whose root node was added after the branches of the completed ABox it started
-/// from. Backtracking into one of those branches restores a state without the root, which is
-/// then made again.
+/// What a test adds to the completed ABox it starts from.
+pub enum Addition {
+    /// A node of its own for a concept: a satisfiability test.
+    Root(TermId),
+    /// Classes, in negation normal form, of individuals: an instance check.
+    Types(Vec<(IndividualId, TermId)>),
+}
+
+/// A test whose addition was made after the branches of the completed ABox it started from.
+/// Backtracking into one of those branches restores a state without it, so it is made again.
 struct Reseed {
-    concept: TermId,
-    /// How many branches the ABox had: the root is gone after a backtrack to one of them.
+    addition: Addition,
+    /// How many branches are older than the addition: a backtrack to one of them drops it.
     branches: usize,
-    root: NodeId,
+    /// The nodes it was last made at.
+    nodes: Vec<NodeId>,
 }
 
 /// The level above which no fresh nominal is made (see [`Completion::may_make_nominal`]): the
@@ -170,30 +178,56 @@ impl<'a> Completion<'a> {
                 || expressivity.cardinality_d
                 || expressivity.keys,
             failure: None,
-            start: None,
+            start: Vec::new(),
             reseed: None,
         }
     }
 
-    /// Expand `node` first and leave the other nodes, which the graph has completed already, to
-    /// the sweep after it.
-    pub fn starting_from(mut self, node: NodeId) -> Self {
-        self.start = Some(node);
+    /// Start from a completed ABox, which left `branches` open (the graph then keeps its undo
+    /// trail), and make `addition` to it. The search goes on from where the ABox left it,
+    /// expanding the nodes added to first, and a backtrack into one of its branches makes the
+    /// addition again.
+    pub fn from_completed_abox(mut self, branches: Vec<Branch>, addition: Addition) -> Self {
+        if !branches.is_empty() {
+            crate::prof::count(&crate::prof::OPEN_ABOX_TESTS, 1);
+        }
+        let open = branches.len();
+        self.branches = branches;
+        let nodes = self.make_addition(&addition);
+        self.start = nodes.clone();
+        self.reseed = Some(Reseed {
+            addition,
+            branches: open,
+            nodes,
+        });
         self
     }
 
-    /// Start from a completed ABox that left `branches` open (the graph keeps its undo trail),
-    /// for a test of `concept` whose root node `root` was added since. The search goes on from
-    /// where the ABox left it, and a backtrack into one of its branches makes the root again.
-    pub fn from_open_abox(mut self, branches: Vec<Branch>, concept: TermId, root: NodeId) -> Self {
-        crate::prof::count(&crate::prof::OPEN_ABOX_TESTS, 1);
-        self.reseed = Some(Reseed {
-            concept,
-            branches: branches.len(),
-            root,
-        });
-        self.branches = branches;
-        self.starting_from(root)
+    /// Make `addition` to the graph; the nodes it was made at.
+    fn make_addition(&mut self, addition: &Addition) -> Vec<NodeId> {
+        match addition {
+            Addition::Root(concept) => vec![self.seed_root(*concept)],
+            Addition::Types(types) => types
+                .iter()
+                .map(|&(individual, class)| {
+                    let (node, merged) = self.individual_representative(individual);
+                    self.add_type(node, class, DepSet::independent().union(&merged));
+                    node
+                })
+                .collect(),
+        }
+    }
+
+    /// The node that stands for `individual`, and the dependencies of the merges that made it
+    /// so: what holds of the individual holds of the node because of them.
+    pub fn individual_representative(&mut self, individual: IndividualId) -> (NodeId, DepSet) {
+        let nominal = self
+            .terms
+            .find_nominal(individual)
+            .expect("interned before the test");
+        let node = self.individual_node(individual, nominal);
+        let graph = &self.graph;
+        (graph.same(node), graph.merge_dependency(node, true))
     }
 
     /// A node of its own for `concept`, as a concept test starts with.
@@ -209,10 +243,17 @@ impl<'a> Completion<'a> {
         root
     }
 
-    /// The root of the concept test, which a backtrack into the ABox it started from may have
-    /// made again.
+    /// The root of a concept test that started from a completed ABox; a backtrack into the
+    /// ABox's branches may have made it again.
     pub fn reseeded_root(&self) -> Option<NodeId> {
-        self.reseed.as_ref().map(|r| r.root)
+        match &self.reseed {
+            Some(Reseed {
+                addition: Addition::Root(_),
+                nodes,
+                ..
+            }) => nodes.first().copied(),
+            _ => None,
+        }
     }
 
     /// The branches left open, and the graph.
@@ -625,15 +666,15 @@ impl<'a> Completion<'a> {
     }
 
     fn search(&mut self) -> Result<bool, Unsupported> {
-        self.queue = match self.start {
-            Some(node) => VecDeque::from([node]),
-            None => self
-                .graph
+        self.queue = if self.start.is_empty() {
+            self.graph
                 .node_ids()
                 .filter(|&n| {
                     self.graph.node(n).is_individual() && self.graph.node(n).parent().is_none()
                 })
-                .collect(),
+                .collect()
+        } else {
+            self.start.iter().copied().collect()
         };
         // Loading the individuals can already have ended in a clash.
         if self.is_closed() {
@@ -869,17 +910,17 @@ impl<'a> Completion<'a> {
             self.clear_merge_list();
             if self.retry_branch(target - 1) {
                 self.queue = self.branches[target - 1].pending().clone();
-                if self.reseed.as_ref().is_some_and(|r| target <= r.branches) {
-                    // The branch is older than the root: the restore dropped it.
-                    let concept = self.reseed.as_ref().expect("checked").concept;
+                if let Some(mut reseed) = self.reseed.take_if(|r| target <= r.branches) {
+                    // The branch is older than the addition: the restore dropped it.
                     crate::prof::count(&crate::prof::RESEEDS, 1);
-                    let root = self.seed_root(concept);
-                    // The branches up to this one are older than the new root, the later ones
-                    // (the ABox's are dropped) are newer.
-                    let reseed = self.reseed.as_mut().expect("checked");
-                    reseed.root = root;
+                    reseed.nodes = self.make_addition(&reseed.addition);
+                    // The branches up to this one are older than what is now added, the later
+                    // ones (the ABox's are dropped) are newer.
                     reseed.branches = target;
-                    self.queue.push_front(root);
+                    for &node in reseed.nodes.iter().rev() {
+                        self.queue.push_front(node);
+                    }
+                    self.reseed = Some(reseed);
                     if self.is_closed() {
                         continue;
                     }

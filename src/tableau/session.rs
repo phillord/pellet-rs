@@ -15,7 +15,7 @@ use crate::tableau::cache::{key_of, CachedNode, ConceptCache, Safety};
 use crate::tableau::choice::{Choice, Strategy};
 use crate::tableau::completion::caching::Caching;
 use crate::tableau::completion::rule::{all_values, swrl};
-use crate::tableau::completion::strategy::Completion;
+use crate::tableau::completion::strategy::{Addition, Completion};
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::Graph;
 use crate::tbox::tu::Range;
@@ -60,16 +60,18 @@ pub struct Carried {
     /// Pellet copies for a test share `disjBranchStats`, so what one test learns orders the
     /// alternatives of the next. Only the order changes, never an answer.
     pub disjunct_stats: DisjunctStats,
-    /// The completed ABox for each kind of test, to start a concept test from (see
-    /// [`AboxBase`]).
+    /// The completed ABox for each kind of test, to start a concept test or an instance check
+    /// from (see [`AboxBase`]).
     bases: Vec<AboxBase>,
 }
 
-/// The ABox completed once, with no concept, for the tests of one expressivity (Pellet copies
-/// the completed ABox for each satisfiability test). A concept test clones it and adds its own
-/// root node, instead of making every individual a node again.
+/// The ABox completed once, with nothing added, for the tests of one expressivity (Pellet
+/// copies the completed ABox for each satisfiability test and instance check). A test clones it
+/// and adds its own root node or classes, instead of making every individual a node again.
 #[derive(Debug)]
 struct AboxBase {
+    /// Of the tests it is for, [without names](Expressivity::without_names): each instance check
+    /// with a nominal of its own would otherwise complete the ABox again.
     expressivity: Expressivity,
     /// The size of the ABox it was made from: the knowledge base keeps what is prepared when
     /// assertions are added.
@@ -80,8 +82,8 @@ struct AboxBase {
 }
 
 /// A completed ABox with the branches it left open. A test that starts from it carries on the
-/// search, and a clash that backtracks into one of the branches makes the new root node again
-/// (see [`Completion::from_open_abox`]); the graph keeps its undo trail for that.
+/// search, and a clash that backtracks into one of the branches makes the test's addition again
+/// (see [`Completion::from_completed_abox`]); the graph keeps its undo trail for that.
 #[derive(Clone, Debug)]
 struct CompletedAbox {
     graph: Graph,
@@ -93,8 +95,9 @@ impl Carried {
     const MAX_BASES: usize = 8;
 
     fn base_for(&self, ex: &Expressivity, individuals: &Individuals<'_>) -> Option<&AboxBase> {
+        let ex = ex.without_names();
         self.bases.iter().find(|b| {
-            b.expressivity == *ex
+            b.expressivity == ex
                 && b.individuals == individuals.count
                 && b.assertions == individuals.assertions.len()
         })
@@ -113,6 +116,7 @@ pub struct Caches<'a> {
 
 /// The asserted individuals a test starts from (the ABox of the knowledge base): each is a
 /// node, with the classes and roles asserted of it, the same and different ones.
+#[derive(Clone, Copy)]
 pub struct Individuals<'a> {
     /// How many individuals the knowledge base has: each is a node, since an individual named
     /// only in a class expression still is an element every axiom holds for.
@@ -218,13 +222,42 @@ pub(crate) fn run_graph(
         .map(|(satisfiable, graph, _)| (satisfiable, graph))
 }
 
-/// Whether a test of a concept can start from the ABox completed once: the individuals are the
-/// KB's own, with nothing to add and no rules or trace to apply to them.
+/// Whether tests can start from the ABox of `individuals` completed once: there are no rules
+/// or trace to apply to it.
+fn can_complete_once(individuals: &Individuals<'_>) -> bool {
+    individuals.rules.is_empty() && individuals.origins.is_none()
+}
+
+/// Whether `test` starts from the completed ABox: it adds to it either a concept (a root node
+/// of its own) or classes of individuals (an instance check), as Pellet's `ABox.isConsistent`
+/// copies its pseudo-model for both. A consistency check adds nothing, and completes the ABox
+/// itself.
 fn reuses_abox(test: &Test<'_>, individuals: &Individuals<'_>) -> bool {
-    test.concept.is_some()
-        && individuals.extra.is_empty()
-        && individuals.rules.is_empty()
-        && individuals.origins.is_none()
+    can_complete_once(individuals) && test.concept.is_some() == individuals.extra.is_empty()
+}
+
+/// A clash-free completed graph of the ABox, for a consistency `test` (no concept, nothing
+/// added); none if it is inconsistent. It is kept for the tests that start from it, so that
+/// asking for a model first costs them nothing.
+pub(crate) fn completed_abox(
+    terms: &mut Terms,
+    test: Test<'_>,
+    carried: &mut Carried,
+    control: Option<&Control>,
+) -> Result<Option<Graph>, Unsupported> {
+    match test.individuals.filter(|i| can_complete_once(i)) {
+        Some(individuals) => {
+            if let Some(control) = control {
+                control.test_started()?;
+            }
+            let base = abox_base(terms, &test, individuals, carried, control)?;
+            Ok(base.map(|b| b.graph))
+        }
+        None => {
+            let (satisfiable, graph) = run_graph(terms, test, carried, None, control)?;
+            Ok(graph.filter(|_| satisfiable))
+        }
+    }
 }
 
 /// A copy of the ABox completed for `test`, made on first use; none if it cannot be reused.
@@ -238,10 +271,15 @@ fn abox_base(
     if let Some(base) = carried.base_for(test.expressivity, individuals) {
         return Ok(base.completed.clone());
     }
+    let alone = Individuals {
+        extra: &[],
+        ..*individuals
+    };
     let (satisfiable, graph, branches) = run_on(
         terms,
         Test {
             concept: None,
+            individuals: Some(&alone),
             ..*test
         },
         carried,
@@ -259,7 +297,7 @@ fn abox_base(
         carried.bases.remove(0);
     }
     carried.bases.push(AboxBase {
-        expressivity: test.expressivity.clone(),
+        expressivity: test.expressivity.without_names(),
         individuals: individuals.count,
         assertions: individuals.assertions.len(),
         completed: completed.clone(),
@@ -342,18 +380,22 @@ fn run_on(
     if let Some(c) = caches.as_mut() {
         completion = completion.with_caching(Caching::new(&mut *c.cache, c.safety.clone()));
     }
-    let mut root = concept.map(|c| completion.seed_root(c));
-    if let (Some(root), Some(concept)) = (root, concept.filter(|_| from_base)) {
-        completion = if open_branches.is_empty() {
-            completion.starting_from(root)
-        } else {
-            completion.from_open_abox(open_branches, concept, root)
+    let root = if from_base {
+        let addition = match concept {
+            Some(concept) => Addition::Root(concept),
+            None => Addition::Types(classes.iter().map(|&(i, class, _)| (i, class)).collect()),
         };
-    }
-    if let Some(individuals) = test.individuals.filter(|_| !from_base) {
-        completion = completion.with_rules(rules, individuals.count, individuals.existence_whys());
-        load_individuals(&mut completion, individuals, &classes);
-    }
+        completion = completion.from_completed_abox(open_branches, addition);
+        None
+    } else {
+        let root = concept.map(|c| completion.seed_root(c));
+        if let Some(individuals) = test.individuals {
+            completion =
+                completion.with_rules(rules, individuals.count, individuals.existence_whys());
+            load_individuals(&mut completion, individuals, &classes);
+        }
+        root
+    };
     drop(t_setup);
     let t_complete = crate::prof::time(crate::prof::Phase::Complete);
     let satisfiable = completion.complete();
@@ -362,8 +404,8 @@ fn run_on(
     carried.disjunct_stats = completion.take_disjunct_stats();
     let satisfiable = satisfiable?;
     let t_into = crate::prof::time(crate::prof::Phase::IntoGraph);
-    // A backtrack into the ABox's branches may have made the root again.
-    root = completion.reseeded_root().or(root);
+    // The root of a test from a completed ABox, which a backtrack may have made again.
+    let root = completion.reseeded_root().or(root);
     let (graph, branches) = completion.into_parts();
     drop(t_into);
     if let (Some(c), Some(key), Some(root)) = (caches.filter(|c| c.cache_model), key, root) {
@@ -389,7 +431,8 @@ fn intern_complements(terms: &mut Terms) {
 
 /// What the test makes of the asserted individuals before the terms become read-only: their
 /// class assertions in negation normal form, and the terms the nominal and guess rules need.
-/// `load` is false when the individuals are in a graph already, which needs only the latter.
+/// `load` is false when the individuals are in a graph already, which needs only the latter and
+/// the classes the test adds.
 fn prepare_individuals(
     terms: &mut Terms,
     roles: &RoleBox,
@@ -407,18 +450,21 @@ fn prepare_individuals(
             terms.max(1, s, Terms::TOP);
         }
     }
-    let Some(individuals) = individuals.filter(|_| load) else {
+    let Some(individuals) = individuals else {
         return Vec::new();
     };
-    let mut classes: Vec<_> = (individuals.absorbed.iter().enumerate())
-        .map(|(i, &(a, class))| {
-            let why = individuals.absorbed_why.get(i).cloned().unwrap_or_default();
-            (a, class, why)
-        })
-        .collect();
-    for (i, a) in individuals.assertions.iter().enumerate() {
-        if let Assertion::Class { individual, class } = a {
-            classes.push((*individual, terms.nnf(*class), individuals.assertion_why(i)));
+    let mut classes = Vec::new();
+    if load {
+        classes.extend(
+            (individuals.absorbed.iter().enumerate()).map(|(i, &(a, class))| {
+                let why = individuals.absorbed_why.get(i).cloned().unwrap_or_default();
+                (a, class, why)
+            }),
+        );
+        for (i, a) in individuals.assertions.iter().enumerate() {
+            if let Assertion::Class { individual, class } = a {
+                classes.push((*individual, terms.nnf(*class), individuals.assertion_why(i)));
+            }
         }
     }
     for &(individual, class) in individuals.extra {
@@ -438,16 +484,7 @@ fn load_individuals(
     individuals: &Individuals<'_>,
     classes: &[(IndividualId, TermId, DepSet)],
 ) {
-    let terms = c.terms();
-    // The node standing for `i`, and the merges that made it so: what holds of `i` holds of the
-    // node because of them.
-    let node = |c: &mut Completion<'_>, i: IndividualId| {
-        let nominal = terms
-            .find_nominal(i)
-            .expect("interned by `prepare_individuals`");
-        let n = c.individual_node(i, nominal);
-        (c.graph().same(n), c.graph().merge_dependency(n, true))
-    };
+    let node = |c: &mut Completion<'_>, i| c.individual_representative(i);
     // Each assertion depends on its own ontology axiom when tracing, on nothing otherwise.
     let why = |i: usize| DepSet::independent().union(&individuals.assertion_why(i));
     for i in 0..individuals.count {

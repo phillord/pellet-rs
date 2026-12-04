@@ -75,8 +75,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 return Ok(model.clone());
             }
         }
-        let model = match self.abox_tableau(&[]) {
-            Ok((true, Some(graph))) => Some(Arc::new(AboxModel::from_graph(
+        let model = match self.completed_abox() {
+            Ok(Some(graph)) => Some(Arc::new(AboxModel::from_graph(
                 &self.terms,
                 &graph,
                 self.individual_count(),

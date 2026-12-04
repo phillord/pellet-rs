@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{AnnotatedComponent, ArcStr, Build, ForIRI, RcStr, SubClassOf, IRI};
-use horned_owl::model::{ClassExpression, Component};
+use horned_owl::model::{ClassExpression, Component, Individual};
 use horned_owl::ontology::set::SetOntology;
 mod common;
 use common::chain_axioms;
@@ -400,6 +400,43 @@ fn a_concept_test_can_backtrack_into_the_branches_of_the_abox() {
     .unwrap();
     assert!(h.is_consistent());
     assert_eq!(h.unsatisfiable(), set(&["CAB"]).unwrap());
+}
+
+/// Instance checks start from the same completed ABox, adding to its individuals. Here `a` has
+/// at most one `r` value or at most one `s` value, so the ABox merged `b` with `c` or `d` with
+/// `e`: asking that pair to be different backtracks into the branch, where the addition is
+/// made again, and the other questions then meet a merged individual (TASK-282).
+#[test]
+fn an_instance_check_can_backtrack_into_the_branches_of_the_abox() {
+    let ontology = parse::<RcStr>(
+        "ClassAssertion(ObjectUnionOf(ObjectMaxCardinality(1 :r) ObjectMaxCardinality(1 :s)) :a) \
+         ObjectPropertyAssertion(:r :a :b) ObjectPropertyAssertion(:r :a :c) \
+         ObjectPropertyAssertion(:s :a :d) ObjectPropertyAssertion(:s :a :e) \
+         ClassAssertion(ObjectUnionOf(:A :B) :b) ClassAssertion(ObjectUnionOf(:A :B) :d) \
+         DisjointClasses(:A :B) SubClassOf(:A :E) SubClassOf(:B :E)",
+    );
+    // One knowledge base, so the checks share the completed ABox.
+    let mut kb = pellet::kb::load::load(&ontology).kb;
+    let individual = |kb: &mut pellet::kb::KnowledgeBase<RcStr>, name: &str| {
+        kb.individual(&Individual::Named(
+            Build::<RcStr>::new().named_individual(iri::<RcStr>(name).to_string()),
+        ))
+    };
+    let [b, c, d, e] = ["b", "c", "d", "e"].map(|n| individual(&mut kb, n));
+    let [class_a, class_b, class_e] = ["A", "B", "E"].map(|n| {
+        let id = kb.class(&iri(n));
+        kb.terms.class(id)
+    });
+    for _ in 0..2 {
+        for (x, y) in [(b, c), (d, e)] {
+            assert!(!kb.is_same_individual(x, y).unwrap());
+        }
+        for x in [b, d] {
+            assert!(!kb.is_instance_of(x, class_a).unwrap());
+            assert!(!kb.is_instance_of(x, class_b).unwrap());
+            assert!(kb.is_instance_of(x, class_e).unwrap());
+        }
+    }
 }
 
 /// A concept test that starts from the completed ABox gives its new root what the universal
