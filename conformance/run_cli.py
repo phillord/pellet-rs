@@ -95,16 +95,17 @@ def whelk_table(d, t):
 
 
 def check_lib(reasoner, kind, d, t):
-    out = run([LIB[reasoner], d, kind], t).strip().splitlines()[-1]
+    """Returns (passed, what the reasoner says it ignored)."""
+    *notes, out = run([LIB[reasoner], d, kind], t).strip().splitlines()
     if out.startswith("unsupported "):
         raise Unsupported(out[len("unsupported "):])
     if out not in VERDICTS:
         raise RuntimeError("unexpected output: " + out)
-    return VERDICTS[out] == kind
+    return VERDICTS[out] == kind, "; ".join(notes).replace("\t", " ")
 
 
 def check(reasoner, kind, d, concl, t):
-    """Returns True if the verdict matches what the test expects."""
+    """Returns (whether the verdict matches what the test expects, detail for the results)."""
     if reasoner in LIB:
         return check_lib(reasoner, kind, d, t)
     if reasoner == "rustdl":
@@ -115,12 +116,12 @@ def check(reasoner, kind, d, concl, t):
         consistent = (THING, NOTHING) not in table
         entails = lambda a, b: a == b or b == THING or a == NOTHING or (a, b) in table
     if kind in ("consistency", "inconsistency"):
-        return consistent == (kind == "consistency")
+        return consistent == (kind == "consistency"), ""
     if concl == "OTHER":
         raise Unsupported("conclusion beyond named-class subsumption")
     entailed = not consistent or all(
         entails(*p.split("<")) for p in concl.split(";") if p)
-    return entailed == (kind == "entailment")
+    return entailed == (kind == "entailment"), ""
 
 
 def main():
@@ -144,7 +145,7 @@ def main():
                 result, detail = "PARSE_ERROR", row["export"]
             else:
                 try:
-                    ok = check(reasoner, row["kind"], os.path.join(exp, row["dir"]), row["concl"], timeout)
+                    ok, detail = check(reasoner, row["kind"], os.path.join(exp, row["dir"]), row["concl"], timeout)
                     result = "PASS" if ok else "FAIL"
                 except Unsupported as e:
                     result, detail = "UNSUPPORTED", str(e)

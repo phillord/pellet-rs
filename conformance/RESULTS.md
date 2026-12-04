@@ -31,11 +31,13 @@ runs the consistency check of each entailment test).
   thin command-line adapter can do, not verdicts on the reasoners: for those see the next bullet.
 - **rustdl and whelk-rs through their library APIs** (`rustdl-lib`, `whelk-lib`; TASK-81, run
   2026-12-04 on the same commits; `README.md` describes the adapters): rustdl passes **206 of 271**
-  (CLI 142), whelk-rs **125** (CLI 86). Every test the CLI runs passed still passes.
-  - rustdl-lib: 59 wrong answers, 4 unsupported (anonymous individuals in the conclusion), 1
-    timeout, 1 memory limit (3 GiB per test). Its inconsistency score is the CLI's (56 of 98); the
+  (CLI 142), whelk-rs **127** (CLI 86). Rerun 2026-12-04 by TASK-278, which taught the whelk
+  adapter to ask `C ⊑ ¬D` as `C ⊓ D ⊑ ⊥` (125 before); the failures are triaged by cause in
+  [../docs/reports/lib-adapter-triage.md](../docs/reports/lib-adapter-triage.md). Every test the CLI runs passed still passes.
+  - rustdl-lib: 59 wrong answers, 4 unsupported (anonymous individuals in the conclusion), 2
+    timeouts (one of them, `Consistent-but-all-unsat`, sometimes hits the 3 GiB memory limit instead). Its inconsistency score is the CLI's (56 of 98); the
     gain is in entailment (3 to 57 of 79) and non-entailment (1 to 8 of 9).
-  - whelk-lib: 122 wrong answers, 24 unsupported. It is an EL reasoner: 52 of 66 on the EL profile
+  - whelk-lib: 120 wrong answers, 24 unsupported. It is an EL reasoner: 52 of 66 on the EL profile
     (CLI 26, ELK 49). It says "consistent" for 94 of the 98 inconsistency tests, and its 85 of 85
     consistency passes carry no weight for the same reason.
   - Neither gives a wrong "inconsistent" or "entailed" in the main scope. Outside it both fail the
@@ -58,8 +60,8 @@ runs the consistency check of each entailment test).
 | elk | 271 | 123 | 146 | 0 | 2 | 0 | 0 | 0 | 9 |
 | rustdl | 271 | 142 | 41 | 82 | 4 | 0 | 0 | 2 | 219 |
 | whelk | 271 | 86 | 99 | 82 | 4 | 0 | 0 | 0 | 0 |
-| rustdl-lib | 271 | 206 | 59 | 4 | 0 | 1 | 1 | 0 | 276 |
-| whelk-lib | 271 | 125 | 122 | 24 | 0 | 0 | 0 | 0 | 1 |
+| rustdl-lib | 271 | 206 | 59 | 4 | 0 | 2 | 0 | 0 | 300 |
+| whelk-lib | 271 | 127 | 120 | 24 | 0 | 0 | 0 | 0 | 1 |
 
 ### By profile (main scope; a test counts in every profile it satisfies; pass / total)
 
@@ -73,7 +75,7 @@ runs the consistency check of each entailment test).
 | rustdl | 33 / 66 | 27 / 45 | 38 / 71 | 99 / 182 |
 | whelk | 26 / 66 | 22 / 45 | 26 / 71 | 57 / 182 |
 | rustdl-lib | 57 / 66 | 41 / 45 | 60 / 71 | 133 / 182 |
-| whelk-lib | 52 / 66 | 37 / 45 | 44 / 71 | 69 / 182 |
+| whelk-lib | 52 / 66 | 37 / 45 | 46 / 71 | 69 / 182 |
 
 ### By test kind (main scope; pass / total)
 
@@ -87,7 +89,7 @@ runs the consistency check of each entailment test).
 | rustdl | 82 / 85 | 56 / 98 | 3 / 79 | 1 / 9 |
 | whelk | 82 / 85 | 1 / 98 | 2 / 79 | 1 / 9 |
 | rustdl-lib | 85 / 85 | 56 / 98 | 57 / 79 | 8 / 9 |
-| whelk-lib | 85 / 85 | 4 / 98 | 30 / 79 | 6 / 9 |
+| whelk-lib | 85 / 85 | 4 / 98 | 32 / 79 | 6 / 9 |
 
 ### Outside the main scope (extra credit, no status, not DL), all tests that were run
 
@@ -205,11 +207,11 @@ runs the consistency check of each entailment test).
 
 **rustdl-lib** (65)
 
-65 non-passing tests, too many to list here (59 FAIL, 1 MEMORY_LIMIT, 1 TIMEOUT, 4 UNSUPPORTED); see `results/rustdl-lib.tsv`.
+65 non-passing tests, too many to list here (59 FAIL, 2 TIMEOUT, 4 UNSUPPORTED); see `results/rustdl-lib.tsv`.
 
 **whelk-lib** (146)
 
-146 non-passing tests, too many to list here (122 FAIL, 24 UNSUPPORTED); see `results/whelk-lib.tsv`.
+144 non-passing tests, too many to list here (120 FAIL, 24 UNSUPPORTED); see `results/whelk-lib.tsv`.
 
 ## Pellet failures and decisions (follow Pellet, or follow the test)
 

@@ -12,8 +12,8 @@ use horned_owl::model::{
     ObjectPropertyExpression as OPE, RcStr,
 };
 use owl_dl_reasoner::{
-    ReasonError, class_expression_entailed_subclass, class_expression_instances, is_consistent,
-    is_instance_of, is_subclass_of,
+    ReasonError, class_expression_entailed_subclass, class_expression_instances, dropped_axioms,
+    is_consistent, is_instance_of, is_subclass_of,
     justify::{Entailment, entails},
 };
 
@@ -105,6 +105,16 @@ fn value(onto: &Ontology, p: &OPE<RcStr>, a: &str, b: &str) -> Result<Answer, St
 impl Engine for Rustdl {
     fn new(premise: Ontology) -> Self {
         Rustdl(premise)
+    }
+
+    fn left_out(&self) -> Option<String> {
+        let dropped = dropped_axioms(&self.0).ok().filter(|d| !d.is_empty())?;
+        let kinds: Vec<String> = dropped
+            .by_kind()
+            .iter()
+            .map(|(kind, n)| format!("{kind} x{n}"))
+            .collect();
+        Some(kinds.join(", "))
     }
 
     fn consistent(&self) -> Result<bool, String> {

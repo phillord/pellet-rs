@@ -2,8 +2,9 @@
 //! conclusion's axioms to [`Goal`]s, and turning an [`Engine`]'s answers into the test verdict.
 //!
 //! An adapter is run as `adapter TEST_DIR KIND` (a directory of `data/export/`, and the test kind
-//! of the manifest) and prints one line: `consistent`, `inconsistent`, `entailed`,
-//! `not-entailed` or `unsupported REASON`. A load or reasoner error goes to stderr (exit 1).
+//! of the manifest) and prints the verdict as its last line: `consistent`, `inconsistent`,
+//! `entailed`, `not-entailed` or `unsupported REASON`. A line `left-out WHAT` comes first if the
+//! reasoner says it ignored part of the premise. A load or reasoner error goes to stderr (exit 1).
 
 use std::{fs::File, io::BufReader, path::Path, process::ExitCode};
 
@@ -58,6 +59,10 @@ impl From<bool> for Answer {
 
 pub trait Engine {
     fn new(premise: Ontology) -> Self;
+    /// What of the premise the reasoner says it ignored, if it says.
+    fn left_out(&self) -> Option<String> {
+        None
+    }
     fn consistent(&self) -> Result<bool, String>;
     /// Whether the (consistent) premise entails `goal`.
     fn holds(&self, goal: &Goal) -> Result<Answer, String>;
@@ -276,6 +281,9 @@ fn entailment<E: Engine>(engine: &E, conclusion: &Ontology) -> Result<Answer, St
 
 fn verdict<E: Engine>(dir: &Path, kind: &str) -> Result<String, String> {
     let engine = E::new(load(&dir.join("premise.ofn"))?);
+    if let Some(what) = engine.left_out() {
+        println!("left-out {what}");
+    }
     let consistent = engine.consistent()?;
     Ok(match kind {
         "consistency" | "inconsistency" => if consistent {

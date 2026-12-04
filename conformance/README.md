@@ -56,12 +56,16 @@ conclusion), so that these reasoners are not limited to what their command lines
   the verdict. `rustdl/`, `whelk/`: how each reasoner answers a goal.
 - rustdl: its own entry points where it has one (`is_consistent`, `is_subclass_of`,
   `class_expression_entailed_subclass`, `is_instance_of`, `class_expression_instances`,
-  `justify::entails`), otherwise the usual refutation by `is_consistent`.
+  `justify::entails`), otherwise the usual refutation by `is_consistent`. The premise axioms it
+  reports as dropped (`dropped_axioms`) go into the `detail` column of the results.
 - whelk-rs: everything is a subsumption between probe classes, individuals as nominals;
   inconsistency is an unsatisfiable individual or `owl:Thing`. Data, negative and property
-  disjointness goals, and expressions its `convert_expression` rejects, are `UNSUPPORTED`. whelk
+  disjointness goals, and expressions its `convert_expression` rejects, are `UNSUPPORTED`. A
+  subsumption below a complement, `C ⊑ ¬D`, is also asked as `C ⊓ D ⊑ ⊥`. whelk
   drops premise axioms it cannot translate without saying so, so its consistency and
   non-entailment passes are not evidence of completeness.
+- The failures are triaged by cause in
+  [../docs/reports/lib-adapter-triage.md](../docs/reports/lib-adapter-triage.md).
 - Both: anonymous individuals, `HasKey`, `DatatypeDefinition` and rules in a conclusion are
   `UNSUPPORTED`.
 - pellet-rs does not depend on any of this. Each adapter is its own cargo workspace with its own

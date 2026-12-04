@@ -118,6 +118,14 @@ impl Engine for Whelk {
                 ));
             }
         };
+        // whelk derives little from a complement, but `C ⊑ ¬D` is also `C ⊓ D ⊑ ⊥`, which it
+        // can often answer. Both forms are sound, so either saying yes settles it.
+        if let CE::ObjectComplementOf(negated) = &sup {
+            let refuted = self.subclass(both(sub.clone(), (**negated).clone()), nothing())?;
+            if let Answer::Yes = refuted {
+                return Ok(refuted);
+            }
+        }
         self.subclass(sub, sup)
     }
 }
