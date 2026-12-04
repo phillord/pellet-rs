@@ -36,12 +36,14 @@ anything bigger in the queue below.
     `--with-big` appends the `nightly` profile's large set (GO, EFO, GALEN, NCIT, FTC, TCO; stages `bench`,
     240, and `compare`, 40; per job `--job-timeout` 900 s, 10G for GO and 6G otherwise, `--mem` overrides). Without
     `--ids`, that is the whole set; `--ids corpus/FAO` runs a small one. The queue belongs to the
-    `nightly` profile and is not run by `overnight`.
-    Budgets are ceilings: with every option the defaults add up to 390 min, more than the 360 min deadline
-    (`--deadline-min`), which cuts what runs last (`compare`) if the earlier stages use their budgets. Everything is a flag:
-    `--budget conformance=..,w3c=..,roundtrip=..,bioportal=..,w3c-extra=..,random=..,bench=..`,
+    `nightly` profile and is not run by `overnight`. `--with-big` ends with `chain-dr` (60; see "Role chains
+    with domains and ranges").
+    Budgets are ceilings: with every option the defaults add up to 480 min, more than the 360 min deadline
+    (`--deadline-min`), which cuts what runs last (`chain-dr`, then `compare`) if the earlier stages use their
+    budgets. Everything is a flag:
+    `--budget conformance=..,w3c=..,roundtrip=..,bioportal=..,w3c-extra=..,random=..,bench=..,compare=..,chain-dr=..`,
     `--w3c-timeout`, `--compare-timeout`, `--conformance-timeout`, `--roundtrip-timeout`, `--roundtrip-classify`, `--roundtrip-classify-budget`, `--bioportal-timeout`,
-    `--w3c-extra-timeout` (per case, seconds), `--job-timeout`.
+    `--w3c-extra-timeout` (per case, seconds), `--job-timeout`, `--chain-dr-timeout`, `--chain-dr-ids`.
     The whole night, one command: `bench/nightly.sh --profile overnight --w3c-extra --with-big`.
     The Pellet gold standard (`corpus/data/gold-standard`, `conformance/data`) is read from the cache,
     never regenerated. `--dry-run` prints the plan without building or running anything.
@@ -123,6 +125,31 @@ The `bench` stage times whelk-rs and ELK as tools `whelk-rs` and `elk` (history 
 checksum). ELK's wall time includes the JVM start and the TSV writing; its heap is the job's cap less
 2 GB. whelk-rs reads RDF/XML, so a missing `corpus/data/bench-corpus/owl/<name>.owl` is made by a `robot`
 job in front of it (its time is not whelk-rs's); delete the file if the source ontology changes.
+
+## Role chains with domains and ranges (TASK-237)
+
+`kb::chain_implied` (TASK-169) adds general axioms for the domains and ranges of the edges a role chain
+implies; a general axiom holds of every node, so they can be costly. The `chain-dr` stage (`overnight
+--with-big`) times them on the 40 of the 112 BioPortal ontologies over 8 MB that spell both a property chain
+and a domain or range (`bench/chain_dr.json`, written by `bench/select_chain_dr.py`, a text search; the sizes
+are of the uncompressed download). Per ontology:
+
+- a `robot` job converts the ontology-corpus download (`ONT_CORPUS`) to
+  `corpus/data/bench-corpus/chain-dr/<name>.ofn`, once (10G; imports are fetched by ROBOT, so a dead one
+  fails the conversion);
+- `chain-dr/<name>`: `pellet-rs classify` with `PELLET_PROF=1`, which reports `chain-implied axioms: N`;
+- `chain-dr/<name>-no-implied`: the same with `PELLET_NO_CHAIN_IMPLIED=1` (the answers may then be
+  incomplete). Skipped when it would be the same run: no such axiom, or an EL ontology that never reached the
+  tableau.
+
+The report's "With and without chain_implied" table has the count, both times and whether the answers agree.
+Neither a failure nor a difference between the two is a gate (a checksum that changes from one night to the
+next is, as for any pellet-rs job). Each classification has `--chain-dr-timeout` (300 s) and 6G; a pair starts
+only with both limits left. Cost: at most the stage budget (`--budget chain-dr=60`, minutes; `0` runs nothing).
+All 40 at the limit would be about 400 min plus conversions, so the ontologies run longest ago come first
+(never run: smallest first) and the set is covered over several nights; the real times are not yet measured.
+`--chain-dr-ids CARO,ENVO` restricts the set. A first look by hand:
+`bench/nightly.sh --profile overnight --with-big --budget conformance=0,w3c=0,roundtrip=0,bioportal=0,bench=0,compare=0,chain-dr=240`.
 
 ## Asking for a one-off check from a task
 

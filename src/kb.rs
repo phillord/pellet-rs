@@ -152,6 +152,10 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// How many absorbed domains over named classes make them lazy (see
     /// [`KnowledgeBase::LAZY_DOMAINS_MIN`]).
     pub lazy_domains_min: usize,
+    /// Whether the domains and ranges of chain-implied edges are added as general axioms. Off
+    /// (environment variable `PELLET_NO_CHAIN_IMPLIED`) the answers can be incomplete: it is for
+    /// measuring what the axioms cost (TASK-237).
+    pub chain_implied: bool,
 }
 
 /// What the tableau needs besides the terms, built from the axioms once per KB state.
@@ -209,6 +213,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(Self::LAZY_DOMAINS_MIN),
+            chain_implied: std::env::var_os("PELLET_NO_CHAIN_IMPLIED").is_none(),
         }
     }
 
@@ -466,7 +471,14 @@ impl<A: ForIRI> KnowledgeBase<A> {
             let tracing = self.tracing();
             // The domains and ranges of chain-implied edges, as general axioms (see
             // `chain_implied`). Each rests on role axioms only, so a trace names all of them.
-            let implied = chain_implied::axioms(&mut self.terms, &simple);
+            let implied = if self.chain_implied {
+                chain_implied::axioms(&mut self.terms, &simple)
+            } else {
+                Vec::new()
+            };
+            if crate::prof::is_on() {
+                eprintln!("chain-implied axioms: {}", implied.len());
+            }
             let mut with_implied = None;
             let mut why = Origins::whys(
                 &self.origins.tbox,
@@ -1139,6 +1151,27 @@ mod tests {
         let prepared = kb.prepared.as_ref().expect("prepared");
         assert!(prepared.roles.domains(r).is_empty());
         assert_eq!(prepared.unfolder.general_len(), 1);
+    }
+
+    /// Without [`KnowledgeBase::chain_implied`] the domain of `s` does not reach the ends of
+    /// the chain `r o r <= s` (TASK-237 times what the switch costs).
+    #[test]
+    fn chain_implied_axioms_can_be_switched_off() {
+        let (mut kb, [a, b, c]) = abc();
+        let r = RoleExpr::Named(kb.role(&Build::<ArcStr>::new().iri("http://e.org/r")));
+        let s = RoleExpr::Named(kb.role(&Build::<ArcStr>::new().iri("http://e.org/s")));
+        kb.rbox.add(RoleAxiom::SubRoleChain {
+            chain: vec![r, r],
+            sup: s,
+        });
+        kb.rbox.add(RoleAxiom::Domain { role: s, class: c });
+        let r_b = kb.terms.some(r, b);
+        let r_r_b = kb.terms.some(r, r_b);
+        kb.tbox.add(Axiom::SubClassOf { sub: a, sup: r_r_b });
+        assert_eq!(kb.is_subclass_of(a, c), Ok(true));
+        kb.chain_implied = false;
+        kb.prepared = None;
+        assert_eq!(kb.is_subclass_of(a, c), Ok(false));
     }
 
     /// A domain `some(r, B) subClassOf C` waits for `B` to arrive at a neighbour instead of going

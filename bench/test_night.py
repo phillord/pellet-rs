@@ -149,6 +149,43 @@ class NightTests(unittest.TestCase):
         self.assertFalse(job.gate)
         self.assertEqual(job.argv[4:6], ["merge:8:2000", "merge:12:2000"])
 
+    def test_chain_dr_jobs(self):
+        import tempfile
+        from unittest import mock
+        class A: pass
+        a = A()
+        a.chain_dr_timeout, a.chain_dr_ids = 100, "CARO,ENVO"
+        with tempfile.TemporaryDirectory() as data, mock.patch.object(night.rb, "DATA", data), \
+                mock.patch.dict(night.rb.BINS, {"pellet-rs": os.devnull}), \
+                mock.patch.object(night.os.path, "exists", lambda p: not p.endswith(".ofn")), \
+                mock.patch.object(night.shutil, "which", lambda _: "/bin/robot"):
+            # CARO and ENVO are in the file; the one run longest ago (here never) comes first.
+            history = [dict(job="chain-dr/CARO", tool="pellet-rs", status="ok", date="d1")]
+            jobs = night.chain_dr_jobs(a, history)
+        self.assertEqual([(j.tool, j.name) for j in jobs[:3]],
+                         [("robot", "chain-dr/ENVO"), ("pellet-rs", "chain-dr/ENVO"),
+                          ("pellet-rs", "chain-dr/ENVO-no-implied")])
+        self.assertEqual(jobs[4].name, "chain-dr/CARO")
+        _, on, off = jobs[:3]
+        self.assertEqual((on.min_s, off.min_s, off.env["PELLET_NO_CHAIN_IMPLIED"]), (200, 100, "1"))
+        self.assertIsNone(off.skip_when())  # not yet run
+        with tempfile.NamedTemporaryFile("w", suffix=".err") as f:
+            on.result = dict(status="ok", err=f.name)
+            self.assertIn("tableau not used", off.skip_when())
+            f.write("chain-implied axioms: 3\n")
+            f.flush()
+            self.assertIsNone(off.skip_when())
+            f.write("chain-implied axioms: 0\n")
+            f.flush()
+            self.assertIn("no chain-implied", off.skip_when())
+        row = lambda job, wall, cs, note="": dict(stage="chain-dr", tool="pellet-rs", job=job, status="ok",
+                                                   wall_s=wall, checksum=cs, note=note)
+        table = night.chain_dr_table([row("chain-dr/X", "9", "a", "1 MB implied=3"),
+                                      row("chain-dr/X-no-implied", "4", "b")])
+        self.assertEqual(table[-1], "| chain-dr/X | 3 | ok 9 | ok 4 | DIFFER |")
+        self.assertEqual(night.order_disagreements(
+            [row("chain-dr/X", "9", "a"), row("chain-dr/X-no-implied", "4", "b")]), [])
+
     def test_w3c_extra_is_one_process_per_case(self):
         import tempfile
         rows = ["id\tkind\tstatus\tprofiles\tdir\tconcl\texport",

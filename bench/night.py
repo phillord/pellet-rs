@@ -13,7 +13,8 @@ Profiles (what to run; the machinery is shared):
   overnight  TASK-77/202: conformance (tests/conformance.rs: EL corpus, wg, whelk), stage 1 (W3C test),
              roundtrip (tests/roundtrip.rs: write and re-read every corpus ontology in ofn/owx/rdf, compare
              axioms; classify the original and the written copies and compare, within a classification budget), stage 2 (BioPortal test); optionally --w3c-extra (null-status and
-             EXTRACREDIT W3C cases, not a gate) and --with-big (the nightly profile's large ontologies).
+             EXTRACREDIT W3C cases, not a gate) and --with-big (the nightly profile's large ontologies, then
+             `chain-dr`: the BioPortal ontologies over 8 MB with role chains and domains/ranges, TASK-237).
              Result counts are compared with BASELINES and with the previous run, and regressions flagged.
 
 Every job runs alone, under `systemd-run --user --scope -p MemoryMax=NG -p MemorySwapMax=0`, with a
@@ -44,19 +45,28 @@ COMPARE_SCRIPT = os.path.join(ROOT, "conformance/diff_reasoners.py")
 COMPARE_IDS = BENCH_IDS[:4]
 COMPARE_REFERENCE, COMPARE_REASONERS = "elk", "pellet-rs,whelk"
 COMPARE_MEM_GB = 10  # the reasoners run in turn, but the reference answer stays in python beside them
+# TASK-237: the ontologies of bench/select_chain_dr.py, classified with and without chain_implied.
+CHAIN_DR_FILE = os.path.join(ROOT, "bench/chain_dr.json")
+CHAIN_DR_CONVERT_MEM_GB = 10  # robot on a document of over 100 MB
+NO_IMPLIED = "-no-implied"  # not " [..]": the answers may differ, so this is no order of the same job
+IMPLIED_LINE = re.compile(r"^chain-implied axioms: (\d+)", re.M)
 BIG_MEM_GB = {"bench/GO": 10}  # Standing instruction 7: 10G for GO, 6G otherwise
 DEFAULT_MEM_GB = 6
 
 
 class Job:
     def __init__(self, name, tool, stage, argv, env=None, mem_gb=DEFAULT_MEM_GB, timeout=900,
-                 hash_stdout=False, note="", cwd=ROOT, skip=None, gate=True, discard_stdout=False, convert=None):
+                 hash_stdout=False, note="", cwd=ROOT, skip=None, gate=True, discard_stdout=False, convert=None,
+                 min_s=0, skip_when=None):
         self.name, self.tool, self.stage, self.argv = name, tool, stage, argv
         self.env, self.mem_gb, self.timeout = env or {}, mem_gb, timeout
         self.hash_stdout, self.note, self.cwd, self.skip = hash_stdout, note, cwd, skip
         self.gate = gate  # False: a failure is reported but does not make the run exit 1
         self.discard_stdout = discard_stdout or hash_stdout  # classification output of a big ontology is large
         self.convert = convert  # (source, target): a ROBOT conversion the job needs that is not there yet
+        self.min_s = min_s  # not started with less than this left (default --min-job-s)
+        self.skip_when = skip_when  # () -> a reason not to run, asked when the job's turn comes
+        self.result = None  # run_job's, once run
 
 
 # ---------------------------------------------------------------- machine state
@@ -224,14 +234,14 @@ def bench_job(entries, with_imports, entry_id, tool, stage, timeout, mem_gb=None
                note=note, skip=skip)
 
 
-def convert_job(job, source, target):
+def convert_job(job, source, target, mem_gb=None):
     """The ROBOT conversion of `source` to `target` that `job` needs, run (and capped) as its own job so that
     its time is not the reasoner's. Written to a side file first: a killed run leaves no truncated input."""
     fmt = os.path.splitext(target)[1][1:]
     part = f"{target}.part.{fmt}"
     script = '[ -e "$3" ] || { mkdir -p "$(dirname "$3")" && "$0" convert --input "$1" --output "$2" && mv "$2" "$3"; }'
     return Job(job.name, "robot", job.stage, ["bash", "-c", script, dr.BIN["robot"], source, part, target],
-               java_env(job.mem_gb), job.mem_gb, job.timeout, note=f"{fmt} input for {job.tool}")
+               java_env(mem_gb or job.mem_gb), mem_gb or job.mem_gb, job.timeout, note=f"{fmt} input for {job.tool}")
 
 
 def with_conversions(jobs):
@@ -269,6 +279,97 @@ def nightly_stages(args, entries, with_imports):
     return [("queue", args.budgets.get("queue", 60), queue_jobs(args, entries, with_imports)),
             ("bench", args.budgets.get("bench", 240), with_conversions(jobs)),
             ("compare", args.budgets.get("compare", 40), compared)]
+
+
+def chain_implied_count(err_text):
+    """The number of chain-implied axioms a `PELLET_PROF` run reported last, or None: it never prepared the
+    tableau (an EL ontology is saturated), or stopped before."""
+    found = IMPLIED_LINE.findall(err_text)
+    return int(found[-1]) if found else None
+
+
+def read_implied(result):
+    try:
+        return chain_implied_count(open(result["err"], errors="replace").read())
+    except OSError:
+        return None
+
+
+def without_would_repeat(with_job):
+    """Why the run without chain_implied would be the same run as `with_job`, or None."""
+    res = with_job.result
+    if res is None:
+        return None
+    n = read_implied(res)
+    if n == 0 or (n is None and res["status"] == "ok"):
+        return "no chain-implied axioms: the same run" if n == 0 else "tableau not used: the same run"
+    return None
+
+
+def chain_dr_jobs(args, history):
+    """TASK-237: each ontology of CHAIN_DR_FILE classified by pellet-rs with chain_implied and then without it
+    (PELLET_NO_CHAIN_IMPLIED), from a ROBOT conversion to OFN of the ontology-corpus download. The ones run
+    longest ago come first (never run: smallest first), so a stage budget too small for all of them covers
+    the set over several nights."""
+    corpus = os.path.join(os.environ.get("ONT_CORPUS", os.path.expanduser("~/src/rust/ontology-corpus")), "corpus")
+    with open(CHAIN_DR_FILE) as f:
+        entries = json.load(f)["entries"]
+    if args.chain_dr_ids:
+        wanted = args.chain_dr_ids.split(",")
+        entries = [e for e in entries if e["name"] in wanted]
+    last = {r["job"]: r["date"] for r in history if r["tool"] == "pellet-rs" and r["status"] != "skipped"}
+    entries.sort(key=lambda e: (last.get(f"chain-dr/{e['name']}", ""), e["mb"]))
+    timeout, jobs = args.chain_dr_timeout, []
+    for e in entries:
+        name = f"chain-dr/{e['name']}"
+        source = os.path.join(corpus, e["name"] + ".gz")  # robot reads gzip
+        path = os.path.join(rb.DATA, "bench-corpus/chain-dr", e["name"] + ".ofn")
+        skip, convert = None, None
+        if not os.path.exists(rb.BINS["pellet-rs"]):
+            skip = f"no binary {rb.BINS['pellet-rs']}"
+        elif not os.path.exists(path):
+            if not os.path.exists(source):
+                skip = f"no data {source}"
+            elif not shutil.which(dr.BIN["robot"]):
+                skip = "no robot to convert the input"
+            else:
+                convert = (source, path)
+
+        def job(job_name, env, **kw):
+            return Job(job_name, "pellet-rs", "chain-dr", rb.command("pellet-rs", path, timeout),
+                       {"PELLET_PROF": "1", **env}, DEFAULT_MEM_GB, timeout, hash_stdout=True,
+                       note=f"{e['mb']} MB", skip=skip, **kw)
+
+        # Both runs of a pair have their whole time limit, or neither starts: a cut run measures nothing.
+        on = job(name, {}, min_s=2 * timeout)
+        off = job(name + NO_IMPLIED, {"PELLET_NO_CHAIN_IMPLIED": "1"}, min_s=timeout,
+                  skip_when=lambda on=on: without_would_repeat(on))
+        if convert:
+            conv = convert_job(on, *convert, mem_gb=CHAIN_DR_CONVERT_MEM_GB)
+            conv.timeout = max(timeout, 600)
+            jobs.append(conv)
+        jobs += [on, off]
+    return jobs
+
+
+def chain_dr_table(rows):
+    """Time with and without chain_implied per ontology of the `chain-dr` stage, or [] if none ran."""
+    ours = {r["job"]: r for r in rows if r["stage"] == "chain-dr" and r["tool"] == "pellet-rs"}
+    out = []
+    for name, on in ours.items():
+        if name.endswith(NO_IMPLIED) or on["status"] == "skipped":
+            continue
+        off = ours.get(name + NO_IMPLIED, {"status": "skipped", "wall_s": 0, "checksum": "-"})
+        implied = re.search(r"implied=(\S+)", on["note"])
+        both = on["status"] == off["status"] == "ok"
+        answers = ("same" if on["checksum"] == off["checksum"] else "DIFFER") if both else "-"
+        without = "-" if off["status"] == "skipped" else f"{off['status']} {off['wall_s']}"
+        out.append(f"| {name} | {implied.group(1) if implied else '-'} | {on['status']} {on['wall_s']} | "
+                   f"{without} | {answers} |")
+    if not out:
+        return []
+    return ["| ontology | chain-implied axioms | with: status wall s | without: status wall s | answers |",
+            "|---|---|---|---|---|"] + out
 
 
 def cargo_job(stage, test, env, mem_gb, timeout, filters=(), gate=True, note="", name=None):
@@ -362,6 +463,9 @@ def overnight_stages(args, entries, with_imports):
         stages.append(("random", wb("random", 30), [random_job(args, secs("random", 30))]))
     if args.with_big:
         stages += nightly_stages(args, entries, with_imports)[1:]  # bench and compare; the queue is nightly's
+        # Last: it takes what the others leave of the deadline.
+        history = read_history(os.path.join(args.dir, "history.tsv"))
+        stages.append(("chain-dr", wb("chain-dr", 60), chain_dr_jobs(args, history)))
     return stages
 
 
@@ -635,6 +739,9 @@ def write_report(path, meta, stages, rows, log, checks):
     jt = java_table(rows)
     if jt:
         out += ["", "## Java Pellet timing", "", *jt]
+    ct = chain_dr_table(rows)
+    if ct:
+        out += ["", "## With and without chain_implied", "", *ct]
     flagged = [r for r in rows if any(f in r["change"] for f in ("CHANGED", "slower"))]
     out += ["", "## Changes since the last run", ""]
     out += [f"- **{r['change']}**: {r['tool']} {r['job']}" for r in flagged] or ["- none"]
@@ -711,7 +818,8 @@ def execute(args):
     meta = dict(stamp=stamp, profile=args.profile, rev=rev, host=socket.gethostname(),
                 deadline_min=args.deadline_min, rundir=args.rundir,
                 start_state=start_state,
-                caps="MemoryMax per job (6G, GO and compare 10G, stage tests 8-10G, build 8G), MemorySwapMax=0")
+                caps="MemoryMax per job (6G; GO, compare and chain-dr conversions 10G; stage tests 8-10G; build 8G), "
+                     "MemorySwapMax=0")
     for name, budget, jobs in stages:
         stage_end = min(time.time() + budget * 60, deadline)
         used0, ran, note = time.time(), 0, ""
@@ -719,14 +827,16 @@ def execute(args):
             row = dict(date=stamp, profile=args.profile, rev=rev, stage=name, job=job.name, tool=job.tool,
                        note=job.note)
             remaining = min(stage_end, deadline) - time.time()
-            if job.skip or remaining < args.min_job_s:
-                why = job.skip or ("global deadline" if time.time() >= deadline - args.min_job_s else "stage budget")
+            why = job.skip or (job.skip_when() if job.skip_when else None)
+            need = max(args.min_job_s, job.min_s)
+            if why or remaining < need:
+                note = note or ("" if why else "budget exhausted")
+                why = why or ("global deadline" if deadline - time.time() <= need else "stage budget")
                 row.update(status="skipped", wall_s=0, user_s=0, max_rss_mb=0, checksum="-", change="-",
                            note=f"{job.note} {why}".strip())
-                note = note or ("budget exhausted" if not job.skip else "")
             else:
                 print(f"[{name}] {job.tool} {job.name} (timeout {min(job.timeout, remaining):.0f}s)", flush=True)
-                res = run_job(job, min(job.timeout, remaining), args.rundir)
+                res = job.result = run_job(job, min(job.timeout, remaining), args.rundir)
                 ran += 1
                 row.update(status=res["status"], wall_s=f"{res['wall']:.2f}", user_s=f"{res['user']:.2f}",
                            max_rss_mb=f"{res['rss']:.0f}", checksum=res["checksum"],
@@ -735,6 +845,9 @@ def execute(args):
                 if job.tool == JAVA and res["status"] == "ok":
                     row["status"], jnote = parse_java_line(open(res["out"]).read())
                     row["note"] = f"{row['note']} {jnote}".strip()
+                if name == "chain-dr" and job.tool == "pellet-rs":
+                    n = read_implied(res)
+                    row["note"] += f" implied={'-' if n is None else n}"
                 if "CHANGED" in row["change"] or (job.tool in ("cargo", "shell") and res["status"] != "ok" and job.gate):
                     bad = True
                 if job.tool in ("cargo", "shell", COMPARE):
@@ -782,7 +895,7 @@ def main():
     r = sub.choices["run"]
     r.add_argument("--profile", choices=PROFILES, default="nightly")
     r.add_argument("--deadline-min", type=float, default=None, help="global deadline (default 300 nightly, 360 overnight)")
-    r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 or conformance=30,w3c=10,roundtrip=15,bioportal=15,w3c-extra=25,random=30,compare=40")
+    r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 or conformance=30,w3c=10,roundtrip=15,bioportal=15,w3c-extra=25,random=30,compare=40,chain-dr=60")
     r.add_argument("--tools", default="pellet-rs,whelk-rs,elk", help="comma list of pellet-rs,whelk-rs,elk,hermit-rs,rustdl,pellet-java "
                    "(Java Pellet in docker: a timing column in the report, no gold standard needed)")
     r.add_argument("--orders", default="", help="comma list of fixed operand orders (desc,asc) for pellet-rs: one "
@@ -808,7 +921,9 @@ def main():
     r.add_argument("--w3c-extra-timeout", type=int, default=10, help="per case of --w3c-extra, seconds")
     r.add_argument("--random", action="store_true", help="overnight: also the random cross-check against Java Pellet (stage `random`, 30 min, not a gate; TASK-209)")
     r.add_argument("--random-specs", default=RANDOM_DEFAULT, help="MODE:SIZE:COUNT,... for --random (random_alc.py modes)")
-    r.add_argument("--with-big", action="store_true", help="overnight: also the large-ontology bench and compare stages (budgets `bench`, `compare`)")
+    r.add_argument("--with-big", action="store_true", help="overnight: also the large-ontology bench, compare and chain-dr stages (budgets `bench`, `compare`, `chain-dr`)")
+    r.add_argument("--chain-dr-timeout", type=int, default=300, help="per classification in the chain-dr stage, seconds")
+    r.add_argument("--chain-dr-ids", default="", help="comma list of names of bench/chain_dr.json to run (default all)")
     r.add_argument("--build", action="store_true", help="build the release binary and test binaries after the busy check")
     r.add_argument("--build-timeout", type=int, default=2400, help="per build command, seconds")
     r.add_argument("--bioportal-timeout", type=int, default=60)
