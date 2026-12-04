@@ -36,11 +36,23 @@ pub enum Assertion {
 #[derive(Clone, Debug, Default)]
 pub struct Assertions {
     assertions: Vec<Assertion>,
+    /// Whether some assertion is more than a class or a difference.
+    linked: bool,
 }
 
 impl Assertions {
     pub fn add(&mut self, assertion: Assertion) {
+        self.linked |= matches!(
+            assertion,
+            Assertion::Role { .. } | Assertion::Data { .. } | Assertion::Same(..)
+        );
         self.assertions.push(assertion);
+    }
+
+    /// Whether a role, data or `SameIndividual` assertion ties individuals to each other or to
+    /// values. Without one each individual is on its own (nominals and rules aside).
+    pub fn links_individuals(&self) -> bool {
+        self.linked
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Assertion> {

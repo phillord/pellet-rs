@@ -5,7 +5,7 @@
 //! so everything downstream is independent of the IRI representation `A`.
 //! [`load`] fills it from a horned-owl ontology.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 use std::sync::Arc;
 
@@ -185,6 +185,19 @@ pub(crate) struct Prepared {
     expressivity: Option<Expressivity>,
     /// A model of the ABox, once asked for (see [`model::AboxModel`]).
     abox_model: Option<(usize, Option<Arc<model::AboxModel>>)>,
+    /// What [`KnowledgeBase::unlinked_abox`] found.
+    unlinked: Option<Arc<UnlinkedAbox>>,
+}
+
+/// An ABox whose individuals are unrelated, and whether it is consistent.
+#[derive(Debug)]
+struct UnlinkedAbox {
+    /// Number of assertions this was built from.
+    stamp: usize,
+    /// The classes asserted of each individual that has some.
+    classes: BTreeMap<u32, Vec<TermId>>,
+    /// Whether `Top` and each individual's classes are satisfiable.
+    consistent: bool,
 }
 
 impl<A: ForIRI> Default for KnowledgeBase<A> {
@@ -620,6 +633,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 cache: ConceptCache::default(),
                 expressivity: None,
                 abox_model: None,
+                unlinked: None,
             });
         }
     }
@@ -843,14 +857,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// Whether a consistency check with the classes `asserted` added needs the tableau over the whole
     /// ABox, and not a satisfiability check for each individual.
     fn needs_abox_tableau(&self, asserted: &[TermId]) -> bool {
-        let linked = self.abox.iter().any(|a| {
-            matches!(
-                a,
-                Assertion::Role { .. } | Assertion::Data { .. } | Assertion::Same(..)
-            )
-        });
         // A nominal in the assertion ties its individual to the one it names.
-        linked
+        self.abox.links_individuals()
             || self.tracing()
             || self.has_nominal_expressions
             || asserted.iter().any(|&c| self.terms.mentions_nominal(c))
@@ -867,29 +875,66 @@ impl<A: ForIRI> KnowledgeBase<A> {
         if self.needs_abox_tableau(&extra.iter().map(|&(_, c)| c).collect::<Vec<_>>()) {
             return self.is_consistent_tableau(&extra);
         }
-        let mut types: HashMap<IndividualId, Vec<TermId>> = HashMap::new();
-        for a in self.abox.iter() {
-            if let Assertion::Class { individual, class } = a {
-                types.entry(*individual).or_default().push(*class);
-            }
-        }
-        for (individual, class) in extra {
-            types.entry(individual).or_default().push(class);
-        }
-        let top = self.terms.top();
-        if !self.is_satisfiable(top)? {
+        let unlinked = self.unlinked_abox()?;
+        if !unlinked.consistent {
             return Ok(false);
         }
-        // Sorted so the order of the checks does not depend on hashing.
-        let mut types: Vec<_> = types.into_iter().collect();
-        types.sort_by_key(|(i, _)| i.0);
-        for (_, classes) in types {
+        // Only the individuals of `extra` can lose their model by it.
+        let mut types: BTreeMap<u32, Vec<TermId>> = BTreeMap::new();
+        for (individual, class) in extra {
+            types
+                .entry(individual.0)
+                .or_insert_with(|| {
+                    let asserted = unlinked.classes.get(&individual.0);
+                    asserted.cloned().unwrap_or_default()
+                })
+                .push(class);
+        }
+        self.all_satisfiable(types.into_values())
+    }
+
+    /// Whether the conjunction of each of `classes` is satisfiable, taken in turn.
+    fn all_satisfiable(
+        &mut self,
+        classes: impl IntoIterator<Item = Vec<TermId>>,
+    ) -> Result<bool, Unsupported> {
+        for classes in classes {
             let conjunction = self.terms.and(classes);
             if !self.is_satisfiable(conjunction)? {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    /// [`UnlinkedAbox`] for the axioms as they stand, checked once for what is prepared: a test
+    /// of one individual must not cost a test of every one.
+    fn unlinked_abox(&mut self) -> Result<Arc<UnlinkedAbox>, Unsupported> {
+        self.ensure_prepared();
+        let stamp = self.abox.len();
+        let known = self.prepared.as_ref().and_then(|p| p.unlinked.as_ref());
+        if let Some(known) = known.filter(|u| u.stamp == stamp) {
+            return Ok(known.clone());
+        }
+        // Ordered, so the order of the checks does not depend on hashing.
+        let mut classes: BTreeMap<u32, Vec<TermId>> = BTreeMap::new();
+        for a in self.abox.iter() {
+            if let Assertion::Class { individual, class } = a {
+                classes.entry(individual.0).or_default().push(*class);
+            }
+        }
+        let top = self.terms.top();
+        let consistent =
+            self.is_satisfiable(top)? && self.all_satisfiable(classes.values().cloned())?;
+        let unlinked = Arc::new(UnlinkedAbox {
+            stamp,
+            classes,
+            consistent,
+        });
+        if let Some(p) = self.prepared.as_mut() {
+            p.unlinked = Some(unlinked.clone());
+        }
+        Ok(unlinked)
     }
 
     /// The consistency check by the tableau, starting from every asserted individual.
@@ -1153,6 +1198,37 @@ mod tests {
     }
 
     /// A KB with classes `A`, `B`, `C` and the axiom `A subClassOf B`.
+    /// What is kept of an unlinked ABox is for its assertions as they are, and an instance test
+    /// adds to the classes of the individual it asks about, not to those of the others.
+    #[test]
+    fn an_unlinked_abox_is_checked_again_when_it_grows() {
+        let (mut kb, [a, b, c]) = abc();
+        let build = Build::<ArcStr>::new();
+        let [i, j] = ["i", "j"]
+            .map(|n| kb.individual(&Individual::Named(build.named_individual(format!("e:{n}")))));
+        kb.abox.add(Assertion::Class {
+            individual: i,
+            class: a,
+        });
+        assert!(kb.is_consistent().unwrap());
+        assert!(kb.is_instance_of(i, b).unwrap());
+        assert!(!kb.is_instance_of(j, b).unwrap());
+        let not_b = kb.terms.not(b);
+        let c_or_not_b = kb.terms.or([c, not_b]);
+        assert!(!kb.is_instance_of(i, c).unwrap());
+        kb.abox.add(Assertion::Class {
+            individual: i,
+            class: c_or_not_b,
+        });
+        assert!(kb.is_instance_of(i, c).unwrap());
+        kb.abox.add(Assertion::Class {
+            individual: i,
+            class: not_b,
+        });
+        assert!(!kb.is_consistent().unwrap());
+        assert!(kb.is_instance_of(j, c).unwrap());
+    }
+
     fn abc() -> (KnowledgeBase<ArcStr>, [TermId; 3]) {
         let b = Build::<ArcStr>::new();
         let mut kb = KnowledgeBase::new();

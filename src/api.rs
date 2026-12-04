@@ -447,12 +447,17 @@ impl<A: ForIRI> ClassHierarchy<A> {
     /// order, and it counts anonymous individuals, which are not realised here).
     pub fn to_realized_tree(&self) -> Option<String> {
         let t = self.taxonomy.as_ref()?;
-        let annotate = |class: &TermId| {
-            let direct = self.instances(&self.names[class], true).unwrap_or_default();
-            if direct.is_empty() {
-                String::new()
-            } else {
-                let names: Vec<_> = direct.iter().map(|i| i.to_string()).collect();
+        // Each individual's direct types once, not once for each class.
+        let mut direct: HashMap<IRI<A>, BTreeSet<&IRI<A>>> = HashMap::new();
+        for i in self.individuals.keys() {
+            for class in self.types(i, true).unwrap_or_default() {
+                direct.entry(class).or_default().insert(i);
+            }
+        }
+        let annotate = |class: &TermId| match direct.get(&self.names[class]) {
+            None => String::new(),
+            Some(instances) => {
+                let names: Vec<_> = instances.iter().map(|i| i.to_string()).collect();
                 format!(" - ({})", names.join(", "))
             }
         };
