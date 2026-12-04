@@ -9,7 +9,8 @@ import csv, collections, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 D = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "results")
-ORDER = ["pellet", "hermit", "factpp", "jfact", "elk", "rustdl", "whelk"]
+ORDER = ["pellet", "hermit", "factpp", "jfact", "elk", "rustdl", "whelk",
+         "rustdl-lib", "whelk-lib"]
 COLS = ["PASS", "FAIL", "UNSUPPORTED", "PARSE_ERROR", "TIMEOUT", "MEMORY_LIMIT", "ERROR"]
 
 
@@ -81,7 +82,7 @@ print("### Non-passing tests in the main scope\n")
 for r, v in data.items():
     bad = [x for x in v if in_main(x) and x["result"] != "PASS"]
     print("**%s** (%d)\n" % (r, len(bad)))
-    if r in ("elk", "rustdl", "whelk") and len(bad) > 40:
+    if r in ("elk", "rustdl", "whelk", "rustdl-lib", "whelk-lib") and len(bad) > 40:
         by = collections.Counter(x["result"] for x in bad)
         print("%d non-passing tests, too many to list here (%s); see `results/%s.tsv`.\n"
               % (len(bad), ", ".join("%d %s" % (n, k) for k, n in sorted(by.items())), r))

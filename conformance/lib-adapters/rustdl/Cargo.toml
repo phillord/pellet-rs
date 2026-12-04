@@ -1,0 +1,24 @@
+# Conformance adapter over rustdl's library API. A workspace of its own: pellet-rs does not
+# depend on it. Build with ../build.sh.
+[package]
+name = "adapter-rustdl"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace]
+
+[dependencies]
+adapter-common = { path = "../common" }
+horned-owl = { version = "1.4", default-features = false }
+owl-dl-reasoner = { path = "../reasoners/rustdl/crates/owl-dl-reasoner" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# The same patch as rustdl's own workspace (a dependency's patches do not apply from outside),
+# so that rustdl is measured as it builds there. Confined to this adapter.
+[patch.crates-io]
+horned-owl = { git = "https://github.com/micheldumontier/horned-owl", rev = "b188edaf7c92600918f0524962d928097ecd6b4d" }

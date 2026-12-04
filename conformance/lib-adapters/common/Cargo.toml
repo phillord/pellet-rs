@@ -1,0 +1,10 @@
+[package]
+name = "adapter-common"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+# The version both reasoners use; each adapter workspace resolves it on its own.
+horned-owl = { version = "1.4", default-features = false }

@@ -22,6 +22,7 @@ of the build in `docs/gold-standard.md`), so no reasoner output is ever used as 
 | `run_factpp.sh factpp\|jfact [TIMEOUT_MS] [ID_SUBSTR]` | FaCT++ / JFact through their OWL API 4.3.1 binding on host JDK 11 (needs `gold-standard/factpp/build.sh`): same `WgRun`, one JVM per test, run serially, 3 GB cgroup cap; a quick JVM death is `MEMORY_LIMIT` |
 | `export.sh` | `java/WgExport.java`: DIRECT-semantics premises/conclusions as `.ofn` + `.owl` in `data/export/`, `manifest.tsv`; then `export_failed.py` and `gold-standard/ToFunctional.java` recover the premises the OWL API cannot export (WebOnt-miscellaneous-001, -002, -202, -203; their manifest rows say `recovered:ofn`; one more, `FS2RDF-equivalent-classes-3-annotation-ar`, has no status and stays failed) |
 | `run_cli.py rustdl\|whelk [TIMEOUT_S] [ID_SUBSTR]` | drives the `rustdl` and `whelk` binaries (build with `cargo build --release`, in `rustdl/` with `-p owl-dl-cli`, and `whelk-rs/master/`) over the export; one process per test with a timeout (default 30 s) |
+| `lib-adapters/build.sh`, then `run_cli.py rustdl-lib\|whelk-lib` | the same two reasoners through their library APIs (below) |
 | hermit-rs | `cargo test --release --test owl_wg_conformance -- --nocapture` in `hermit-rs/` (its own harness; per-test timeout 15 s in child processes; writes the gitignored `tests/owl_wg/results.txt`, copied to `results/hermit-rs.txt`) |
 | `report.py [results]` | the tables in RESULTS.md |
 
@@ -35,12 +36,42 @@ be loaded), `TIMEOUT`, `MEMORY_LIMIT`, `ERROR`, `OUT_OF_SCOPE` (no DIRECT semant
 ```
 conformance/fetch.sh && conformance/export.sh
 for r in pellet hermit elk; do conformance/run_java.sh $r; done
-for r in rustdl whelk; do conformance/run_cli.py $r; done
+conformance/lib-adapters/build.sh
+for r in rustdl whelk rustdl-lib whelk-lib; do conformance/run_cli.py $r; done
 for r in factpp jfact; do conformance/run_factpp.sh $r; done
 cp data/results/*.tsv data/results/*.wall results/ && conformance/report.py results
 ```
 
 About 25 minutes wall-clock in total, dominated by timeouts (HermiT 10 min, Pellet 4, rustdl 4).
+
+## Library-API adapters for rustdl and whelk-rs (TASK-81)
+
+`lib-adapters/` holds two small binaries that link the local clones `rustdl/` and `whelk-rs/master/`
+and answer one test each (consistency of the premise, or whether it entails every axiom of the
+conclusion), so that these reasoners are not limited to what their command lines can ask.
+`run_cli.py` runs each test in its own process, capped at 30 s and a 3 GiB data segment
+(`MEMORY_LIMIT`); cap the whole run too (`systemd-run`, 4 GB).
+
+- `common/`: loading (`premise.ofn`, `conclusion.ofn`), lowering of conclusion axioms to goals,
+  the verdict. `rustdl/`, `whelk/`: how each reasoner answers a goal.
+- rustdl: its own entry points where it has one (`is_consistent`, `is_subclass_of`,
+  `class_expression_entailed_subclass`, `is_instance_of`, `class_expression_instances`,
+  `justify::entails`), otherwise the usual refutation by `is_consistent`.
+- whelk-rs: everything is a subsumption between probe classes, individuals as nominals;
+  inconsistency is an unsatisfiable individual or `owl:Thing`. Data, negative and property
+  disjointness goals, and expressions its `convert_expression` rejects, are `UNSUPPORTED`. whelk
+  drops premise axioms it cannot translate without saying so, so its consistency and
+  non-entailment passes are not evidence of completeness.
+- Both: anonymous individuals, `HasKey`, `DatatypeDefinition` and rules in a conclusion are
+  `UNSUPPORTED`.
+- pellet-rs does not depend on any of this. Each adapter is its own cargo workspace with its own
+  lock file (seeded from the reasoner's); the rustdl one repeats rustdl's `[patch]` of horned-owl.
+  `build.sh` makes the gitignored symlink `lib-adapters/reasoners` through which the manifests
+  reach the clones, which are only read. Delete `lib-adapters/*/target` afterwards.
+- Licences (checked 2026-12-04 for linking into these AGPL-3.0 binaries): rustdl MIT OR
+  Apache-2.0, whelk-rs MIT (its `LICENSE`; no `license` field in the manifest); dependencies are
+  permissive, LGPL-3.0 (horned-owl, pretty_rdf) or MPL-2.0+ (im, bitmaps, sized-chunks), all
+  compatible. No code was copied from either.
 
 ## Stage 1 gate for pellet-rs (TASK-75)
 

@@ -1,0 +1,15 @@
+# Conformance adapter over whelk-rs's library API. A workspace of its own: pellet-rs does not
+# depend on it. Build with ../build.sh.
+[package]
+name = "adapter-whelk"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace]
+
+[dependencies]
+adapter-common = { path = "../common" }
+horned-owl = { version = "1.4", default-features = false }
+whelk = { path = "../reasoners/whelk-rs/master" }
