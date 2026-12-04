@@ -734,14 +734,15 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// The rules Pellet ignores too (a `SameIndividual` atom in the body, a head variable not in
     /// the body), as warnings. The knowledge base answers without them, as Pellet does.
     pub fn ignored_rule_warnings(&self) -> Vec<LoadWarning> {
-        self.rules
-            .ignored()
-            .iter()
-            .map(|why| LoadWarning {
-                kind: ComponentKind::Rule,
-                message: format!("rule ignored: {why}"),
-            })
-            .collect()
+        rule_warnings("rule ignored", self.rules.ignored())
+    }
+
+    /// [`Self::ignored_rule_warnings`] and a warning for the rules left out for their number
+    /// ([`crate::rules::Rules::incomplete`]), without which an answer may miss something.
+    pub fn rule_warnings(&self) -> Vec<LoadWarning> {
+        let mut warnings = self.ignored_rule_warnings();
+        warnings.extend(rule_warnings("incomplete", self.rules.incomplete()));
+        warnings
     }
 
     /// `Err` if a rule was declined at load time (an atom Pellet supports and the port does not):
@@ -1167,6 +1168,17 @@ impl<A: ForIRI> KnowledgeBase<A> {
     pub fn individual_count(&self) -> usize {
         self.individuals.keys.len()
     }
+}
+
+/// A warning for each reason, `what` happened to a rule first.
+fn rule_warnings(what: &str, reasons: &[String]) -> Vec<LoadWarning> {
+    reasons
+        .iter()
+        .map(|why| LoadWarning {
+            kind: ComponentKind::Rule,
+            message: format!("{what}: {why}"),
+        })
+        .collect()
 }
 
 #[cfg(test)]

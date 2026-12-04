@@ -60,7 +60,7 @@ pub fn axiom_report<A: ForIRI, O: Ontology<A>>(ontology: &O) -> AxiomReport {
     let Loaded { kb, warnings } = load(ontology);
     let mut report = AxiomReport {
         unsupported: warnings,
-        warnings: kb.ignored_rule_warnings(),
+        warnings: kb.rule_warnings(),
         ..Default::default()
     };
     for ac in ontology.iter() {
@@ -162,7 +162,7 @@ fn classify_kb<A: ForIRI, O: Ontology<A>>(
         names,
         thing,
         nothing,
-        warnings: kb.ignored_rule_warnings(),
+        warnings: kb.rule_warnings(),
     };
     Ok((kb, hierarchy))
 }

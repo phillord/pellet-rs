@@ -830,7 +830,8 @@ impl<A: ForIRI> Loader<A> {
                 .fold(1usize, |product, v| product.saturating_mul(v.len()))
         };
         // The values of finite ranges are left out rather than have the key declined.
-        let candidates = if count(&all) <= MAX_KEY_COMBINATIONS {
+        let with_finite = count(&all);
+        let candidates = if with_finite <= MAX_KEY_COMBINATIONS {
             all
         } else {
             named
@@ -839,6 +840,11 @@ impl<A: ForIRI> Loader<A> {
         if combinations > MAX_KEY_COMBINATIONS {
             return self.decline_rule(format!(
                 "a key over data properties with {combinations} candidate value combinations (more than {MAX_KEY_COMBINATIONS})"
+            ));
+        }
+        if with_finite > MAX_KEY_COMBINATIONS {
+            self.kb.rules.add_incomplete(format!(
+                "a key over data properties leaves out the values of finite ranges, which make {with_finite} candidate value combinations (more than {MAX_KEY_COMBINATIONS}): individuals those ranges force to share a value are not found"
             ));
         }
         let mut chosen: Vec<Vec<TermId>> = vec![Vec::new()];

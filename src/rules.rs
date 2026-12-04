@@ -71,6 +71,7 @@ pub struct Rules {
     usable: Vec<Rule>,
     unsupported: Vec<String>,
     ignored: Vec<String>,
+    incomplete: Vec<String>,
 }
 
 impl Rules {
@@ -88,6 +89,12 @@ impl Rules {
         self.ignored.push(reason);
     }
 
+    /// Record rules left out to keep their number down, so an answer may miss what they
+    /// would find, and why.
+    pub fn add_incomplete(&mut self, reason: String) {
+        self.incomplete.push(reason);
+    }
+
     /// The rules the engine applies.
     pub fn usable(&self) -> &[Rule] {
         &self.usable
@@ -101,6 +108,11 @@ impl Rules {
     /// Why each rule Pellet ignores was (the answers are the same as Pellet's by construction).
     pub fn ignored(&self) -> &[String] {
         &self.ignored
+    }
+
+    /// What was left out of the rules the engine applies.
+    pub fn incomplete(&self) -> &[String] {
+        &self.incomplete
     }
 
     /// Whether the knowledge base has no rule at all, usable or declined (not counting the

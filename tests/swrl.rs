@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::RcStr;
+use pellet::axiom_report;
 use pellet::reasoner::{GoldStandardAdapter, Ontology, Reasoner};
 
 fn dir(name: &str) -> PathBuf {
@@ -257,4 +258,25 @@ fn a_key_with_too_many_value_combinations_is_declined() {
             .is_err_and(|e| e.0.contains("candidate value combinations")),
         "{result:?}"
     );
+}
+
+/// Fourteen boolean keys make 2^14 combinations of values no assertion gives: they are left out,
+/// with a warning, and the ontology is still answered (TASK-288).
+#[test]
+fn finite_key_values_left_out_for_their_number_are_a_warning() {
+    let ranges: String = (0..14)
+        .map(|p| format!("DataPropertyRange(:d{p} <http://www.w3.org/2001/XMLSchema#boolean>) "))
+        .collect();
+    let keys: String = (0..14).map(|p| format!(":d{p} ")).collect();
+    let o = parse_body(&format!(
+        "{ranges} HasKey(:A () ({keys})) ClassAssertion(:A :a)"
+    ));
+    let warnings = axiom_report(&o).warnings;
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.message.contains("16384 candidate value combinations")),
+        "{warnings:?}"
+    );
+    assert_eq!(GoldStandardAdapter::default().is_consistent(&o), Ok(true));
 }
