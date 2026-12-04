@@ -17,6 +17,11 @@ const MAX_CHAR: u32 = 0x10FFFF;
 /// More states than this in an automaton (or a regular expression's NFA) and the pattern is
 /// declined.
 const MAX_STATES: usize = 50_000;
+/// More characters than this to walk, or states and edges times characters, to count the words
+/// of an automaton and it is declined.
+const MAX_COUNT_STEPS: u64 = 1_000_000;
+const MAX_COUNT_WORK: u64 = 1 << 31;
+const TOO_MANY_STATES: PatternError = PatternError::Unsupported("a pattern with too many states");
 /// More NFA states than this in all the subsets of a determinisation and the pattern is
 /// declined: `(a?){n}` has about n states, each a set of about n.
 const MAX_SUBSET_STATES: usize = 4_000_000;
@@ -507,7 +512,7 @@ struct Nfa {
 impl Nfa {
     fn state(&mut self) -> Result<usize> {
         if self.edges.len() >= MAX_STATES {
-            return Err(PatternError::Unsupported("a pattern with too many states"));
+            return Err(TOO_MANY_STATES);
         }
         self.edges.push(Vec::new());
         self.eps.push(Vec::new());
@@ -620,7 +625,7 @@ impl Nfa {
                 if id == next {
                     held += target.len();
                     if subsets.len() >= MAX_STATES || held > MAX_SUBSET_STATES {
-                        return Err(PatternError::Unsupported("a pattern with too many states"));
+                        return Err(TOO_MANY_STATES);
                     }
                     subsets.push(target);
                 }
@@ -717,8 +722,8 @@ impl Dfa {
     }
 
     /// The automaton of the words for which `accepts(a, b)` holds of whether each of the two
-    /// takes them.
-    pub fn product(&self, other: &Dfa, accepts: impl Fn(bool, bool) -> bool) -> Dfa {
+    /// takes them. Declined if it would have too many states.
+    pub fn product(&self, other: &Dfa, accepts: impl Fn(bool, bool) -> bool) -> Result<Dfa> {
         let mut ids: HashMap<(u32, u32), u32> = HashMap::from([((0, 0), 0)]);
         let mut pairs = vec![(0u32, 0u32)];
         let mut trans: Vec<Vec<(CharSet, u32)>> = Vec::new();
@@ -734,6 +739,9 @@ impl Dfa {
                     let next = u32::try_from(ids.len()).expect("few states");
                     let id = *ids.entry((*ta, *tb)).or_insert(next);
                     if id == next {
+                        if pairs.len() >= MAX_STATES {
+                            return Err(TOO_MANY_STATES);
+                        }
                         pairs.push((*ta, *tb));
                     }
                     let slot = row.entry(id).or_default();
@@ -748,7 +756,7 @@ impl Dfa {
             .iter()
             .map(|&(a, b)| accepts(self.accept[a as usize], other.accept[b as usize]))
             .collect();
-        Dfa { trans, accept }
+        Ok(Dfa { trans, accept })
     }
 
     /// The states from which some accepting state can be reached.
@@ -806,15 +814,15 @@ impl Dfa {
         true
     }
 
-    /// How many words have between `lo` and `hi` characters.
-    pub fn count(&self, lo: u64, hi: u64) -> Count {
+    /// How many words have between `lo` and `hi` characters. Declined if that takes too long.
+    pub fn count(&self, lo: u64, hi: u64) -> Result<Count> {
         let live = self.live();
         if !live[0] {
-            return Count::Finite(0);
+            return Ok(Count::Finite(0));
         }
         let finite = self.is_finite_with(&live);
         if hi == INF && !finite {
-            return Count::Infinite;
+            return Ok(Count::Infinite);
         }
         let states = self.trans.len() as u64;
         // A finite language has no word of `states` characters or more.
@@ -826,6 +834,12 @@ impl Dfa {
             Some(end) if end < top => (end, true),
             _ => (top, false),
         };
+        let size: usize = self.trans.iter().map(|row| 1 + row.len()).sum();
+        if run_to > MAX_COUNT_STEPS || run_to.saturating_mul(size as u64) > MAX_COUNT_WORK {
+            return Err(PatternError::Unsupported(
+                "counting the words of a pattern at such a length",
+            ));
+        }
         let edges: Vec<Vec<(u128, usize)>> = self
             .trans
             .iter()
@@ -846,7 +860,7 @@ impl Dfa {
                     .map(|s| ways[s])
                     .sum::<u128>();
                 if total >= CAP {
-                    return Count::Finite(CAP);
+                    return Ok(Count::Finite(CAP));
                 }
             }
             if n >= run_to {
@@ -861,13 +875,20 @@ impl Dfa {
             ways = next;
             n += 1;
         }
-        Count::Finite(if cut { CAP } else { total })
+        Ok(Count::Finite(if cut { CAP } else { total }))
     }
 
-    /// The words of `lo..=hi` characters, in order, of a language with finitely many.
+    /// The words of `lo..=hi` characters, shortest first and then in order, where there are
+    /// finitely many of them.
     pub fn words(self: &Arc<Self>, lo: u64, hi: u64) -> impl Iterator<Item = String> {
         let dfa = self.clone();
-        let hi = hi.min(self.trans.len() as u64);
+        // A finite language has no word of as many characters as the automaton has states; the
+        // words of an infinite one up to a length can be longer.
+        let hi = if self.is_finite_with(&self.live()) {
+            hi.min(self.trans.len() as u64)
+        } else {
+            hi
+        };
         (lo..=hi).flat_map(move |n| Words::new(dfa.clone(), n as usize))
     }
 }
@@ -949,7 +970,7 @@ mod tests {
     }
 
     fn count(p: &str, lo: u64, hi: u64) -> Count {
-        dfa(p).count(lo, hi)
+        dfa(p).count(lo, hi).unwrap()
     }
 
     #[test]
@@ -1057,11 +1078,11 @@ mod tests {
     fn boolean_operations() {
         let ab = dfa("a(b|c)");
         let any_b = dfa(".*b.*");
-        let both = ab.product(&any_b, |x, y| x && y);
+        let both = ab.product(&any_b, |x, y| x && y).unwrap();
         assert!(both.accepts("ab") && !both.accepts("ac"));
         let not_ab = ab.complement();
         assert!(!not_ab.accepts("ab") && not_ab.accepts("") && not_ab.accepts("abc"));
-        let either = ab.product(&any_b, |x, y| x || y);
+        let either = ab.product(&any_b, |x, y| x || y).unwrap();
         assert!(either.accepts("ac") && either.accepts("xbx") && !either.accepts("xyz"));
         assert!(Dfa::constant(true).accepts("anything") && !Dfa::constant(false).accepts(""));
     }
@@ -1080,10 +1101,10 @@ mod tests {
         assert_eq!(count(".", 0, INF), Count::Finite(0x110000 - 0x800 - 2));
         assert_eq!(count("a{1000}", 0, INF), Count::Finite(1));
         assert_eq!(count("[^a]{10}", 0, INF), Count::Finite(CAP));
-        let none = dfa("a").product(&dfa("b"), |x, y| x && y);
-        assert_eq!(none.count(0, INF), Count::Finite(0));
+        let none = dfa("a").product(&dfa("b"), |x, y| x && y).unwrap();
+        assert_eq!(none.count(0, INF), Ok(Count::Finite(0)));
         // A finite language of the complement's complement.
-        assert_eq!(dfa("ab?").complement().count(0, INF), Count::Infinite);
+        assert_eq!(dfa("ab?").complement().count(0, INF), Ok(Count::Infinite));
     }
 
     #[test]
@@ -1094,6 +1115,8 @@ mod tests {
         assert_eq!(all("[ab]{0,2}", 2, 2), ["aa", "ab", "ba", "bb"]);
         assert_eq!(all("", 0, INF), [""]);
         assert!(all("a(b|c)", 3, 4).is_empty());
+        // Words longer than the automaton of an infinite language has states.
+        assert_eq!(all("a*", 9, 9), ["aaaaaaaaa"]);
         assert!(all("a", 0, INF).iter().all(|w| dfa("a").accepts(w)));
     }
 }

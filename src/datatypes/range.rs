@@ -17,6 +17,11 @@ pub trait Restricted: Debug + Send + Sync {
     /// The primitive datatype this range is a subset of.
     fn primitive(&self) -> DatatypeId;
     fn contains(&self, value: &Value) -> bool;
+    /// Whether the questions about how many values there are can be answered. The reasoner asks
+    /// of every range it makes before it asks those.
+    fn check(&self) -> Result<(), DatatypeError> {
+        Ok(())
+    }
     /// Whether the range has at least `n` values.
     fn contains_at_least(&self, n: usize) -> bool;
     fn is_empty(&self) -> bool {
@@ -74,6 +79,16 @@ impl Range {
         } else {
             Range::Enumeration(vs)
         }
+    }
+
+    /// The range, if its restricted parts can be counted ([`Restricted::check`]).
+    pub fn checked(self) -> Result<Range, DatatypeError> {
+        match &self {
+            Range::Restricted(r) => r.check()?,
+            Range::Union { ranges, .. } => ranges.iter().try_for_each(|r| r.check())?,
+            _ => {}
+        }
+        Ok(self)
     }
 
     pub fn contains(&self, value: &Value) -> bool {

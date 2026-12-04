@@ -1539,3 +1539,40 @@ fn the_top_data_property_relates_everything_to_every_literal() {
         "A"
     ));
 }
+
+fn string_pattern(pattern: &str) -> String {
+    format!("DatatypeRestriction(xsd:string xsd:pattern \"{pattern}\")")
+}
+
+/// Automata whose product is too big are declined, not built (TASK-267).
+#[test]
+fn patterns_with_a_huge_product_are_declined() {
+    let ranges: String = ["(a{997})*", "(a{991})*", "(a{983})*"]
+        .map(string_pattern)
+        .join(" ");
+    assert!(declined(&format!(
+        "ClassAssertion(DataSomeValuesFrom(:p DataIntersectionOf({ranges})) :a)"
+    )));
+}
+
+/// Counting the words of a pattern at a length that takes too many steps is declined (TASK-267).
+#[test]
+fn patterns_at_huge_lengths_are_declined() {
+    let range = "DatatypeRestriction(xsd:string xsd:pattern \"a*\" \
+                 xsd:minLength \"2000000000\"^^xsd:integer xsd:maxLength \"2000000001\"^^xsd:integer)";
+    assert!(declined(&format!(
+        "ClassAssertion(DataSomeValuesFrom(:p {range}) :a)"
+    )));
+}
+
+/// The one string of 100 characters that matches `a*` is listed, so two properties that must
+/// differ cannot both have it (TASK-267: no string longer than the automaton was listed).
+#[test]
+fn the_values_of_a_pattern_longer_than_its_automaton_are_listed() {
+    let range =
+        "DatatypeRestriction(xsd:string xsd:pattern \"a*\" xsd:length \"100\"^^xsd:integer)";
+    let one = format!("ClassAssertion(DataSomeValuesFrom(:p {range}) :a)");
+    let two = format!("{one} ClassAssertion(DataSomeValuesFrom(:q {range}) :a)");
+    assert!(consistent(&two));
+    assert!(!consistent(&format!("DisjointDataProperties(:p :q) {two}")));
+}

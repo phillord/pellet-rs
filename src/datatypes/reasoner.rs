@@ -371,7 +371,7 @@ impl DatatypeReasoner {
                         })?;
                     range = range.apply_facet(&f.iri, &value)?;
                 }
-                Ok(Range::Restricted(range))
+                Range::Restricted(range).checked()
             }
             DataExpr::Not(x) => Ok(Range::Negated(Box::new(self.range(x, active)?))),
             DataExpr::Value(l) => Ok(Range::Enumeration(vec![self.value(l)?])),
@@ -403,7 +403,7 @@ impl DatatypeReasoner {
                     }
                     ranges.push(r);
                 }
-                self.intersect_all(&ranges)
+                self.intersect_all(&ranges).checked()?
             }
             e => self.atom_range(e)?,
         };
@@ -521,11 +521,11 @@ impl DatatypeReasoner {
                 disjuncts.push(r);
             }
         }
-        Ok(if disjuncts.is_empty() {
-            Range::Empty
+        if disjuncts.is_empty() {
+            Ok(Range::Empty)
         } else {
-            Self::disjunction(disjuncts)
-        })
+            Self::disjunction(disjuncts).checked()
+        }
     }
 
     /// Whether at least `n` values are in all the ranges (Pellet `containsAtLeast`).
@@ -645,7 +645,7 @@ impl DatatypeReasoner {
                 if drs.is_empty() {
                     return Ok(false);
                 }
-                normalized.push(Self::disjunction(drs));
+                normalized.push(Self::disjunction(drs).checked()?);
             }
         }
 

@@ -530,14 +530,18 @@ impl StringSet {
         }
     }
 
-    fn combine(self, other: StringSet, op: fn(bool, bool) -> bool) -> StringSet {
+    fn combine(
+        self,
+        other: StringSet,
+        op: fn(bool, bool) -> bool,
+    ) -> Result<StringSet, PatternError> {
         let constant = |s: &StringSet| match s {
             StringSet::Every => Some(true),
             StringSet::Nothing => Some(false),
             StringSet::Dfa(_) => None,
         };
-        match (&self, &other) {
-            (StringSet::Dfa(a), StringSet::Dfa(b)) => StringSet::Dfa(Arc::new(a.product(b, op))),
+        Ok(match (&self, &other) {
+            (StringSet::Dfa(a), StringSet::Dfa(b)) => StringSet::Dfa(Arc::new(a.product(b, op)?)),
             (StringSet::Dfa(d), c) | (c, StringSet::Dfa(d)) => {
                 let c = constant(c).expect("not an automaton");
                 match (op(c, true), op(c, false)) {
@@ -557,14 +561,14 @@ impl StringSet {
                     StringSet::Nothing
                 }
             }
-        }
+        })
     }
 
-    fn and(self, other: StringSet) -> StringSet {
+    fn and(self, other: StringSet) -> Result<StringSet, PatternError> {
         self.combine(other, |a, b| a && b)
     }
 
-    fn or(self, other: StringSet) -> StringSet {
+    fn or(self, other: StringSet) -> Result<StringSet, PatternError> {
         self.combine(other, |a, b| a || b)
     }
 }
@@ -607,14 +611,23 @@ impl Set {
 
     /// The strings that the literals of a class and length have, in the set: all, none or those
     /// of an automaton (what the patterns in the set leave).
-    fn strings(&self, class: Class, len: (u64, u64)) -> StringSet {
-        match self {
+    fn strings(&self, class: Class, len: (u64, u64)) -> Result<StringSet, PatternError> {
+        Ok(match self {
             Set::Pattern(dfa) => StringSet::Dfa(dfa.clone()),
-            Set::And(a, b) => a.strings(class, len).and(b.strings(class, len)),
-            Set::Or(a, b) => a.strings(class, len).or(b.strings(class, len)),
-            Set::Not(a) => a.strings(class, len).not(),
+            Set::And(a, b) => a.strings(class, len)?.and(b.strings(class, len)?)?,
+            Set::Or(a, b) => a.strings(class, len)?.or(b.strings(class, len)?)?,
+            Set::Not(a) => a.strings(class, len)?.not(),
             leaf if leaf.holds(class, len, None) => StringSet::Every,
             _ => StringSet::Nothing,
+        })
+    }
+
+    fn has_pattern(&self) -> bool {
+        match self {
+            Set::Pattern(_) => true,
+            Set::And(a, b) | Set::Or(a, b) => a.has_pattern() || b.has_pattern(),
+            Set::Not(a) => a.has_pattern(),
+            _ => false,
         }
     }
 
@@ -668,6 +681,15 @@ impl Set {
     }
 }
 
+/// The error for a pattern beyond what is implemented. Combining and counting automata gives no
+/// other kind, since they parse nothing.
+fn unsupported_pattern(error: PatternError) -> DatatypeError {
+    match error {
+        PatternError::Unsupported(what) => DatatypeError::Unsupported(what),
+        PatternError::Syntax => unreachable!("only parsing finds a syntax error"),
+    }
+}
+
 /// The strings of a level with `lo..=hi` characters, by trying them all.
 fn level_strings(level: Level, lo: u64, hi: u64) -> impl Iterator<Item = String> {
     // Only the strings of an `xsd:language` use fewer characters.
@@ -713,35 +735,41 @@ impl TextRange {
 
     /// How many untagged strings of a cell are in the set, or whether there are any tagged
     /// ones: a string of every length has infinitely many tags to go with it.
-    fn cell_count(&self, class: Class, (lo, hi): (u64, u64)) -> Count {
-        let strings = self.set.strings(class, (lo, hi));
-        match (class, strings) {
+    fn cell_count(&self, class: Class, (lo, hi): (u64, u64)) -> Result<Count, PatternError> {
+        let strings = self.set.strings(class, (lo, hi))?;
+        Ok(match (class, strings) {
             (_, StringSet::Nothing) => Count::Finite(0),
             (Class::Untagged(level), StringSet::Every) => {
                 level_cells(level).count(&LengthSet::between(lo, hi))
             }
             (Class::Untagged(level), StringSet::Dfa(d)) => {
-                level_dfa(level).product(&d, |a, b| a && b).count(lo, hi)
+                level_dfa(level).product(&d, |a, b| a && b)?.count(lo, hi)?
             }
             (Class::Tagged(_), StringSet::Every) => Count::Infinite,
-            (Class::Tagged(_), StringSet::Dfa(d)) => match d.count(lo, hi) {
+            (Class::Tagged(_), StringSet::Dfa(d)) => match d.count(lo, hi)? {
                 Count::Finite(0) => Count::Finite(0),
                 _ => Count::Infinite,
             },
-        }
+        })
     }
 
-    /// How many values the range has. Excluded values never use up tagged literals.
-    fn count(&self) -> Count {
+    /// How many values the range has, or why its patterns are declined. Excluded values never
+    /// use up tagged literals.
+    fn try_count(&self) -> Result<Count, PatternError> {
         let mut total = Count::Finite(0);
         for (class, piece) in self.set.cells() {
-            total = total.plus(self.cell_count(class, piece));
+            total = total.plus(self.cell_count(class, piece)?);
             if total == Count::Infinite {
-                return total;
+                return Ok(total);
             }
         }
         let inside = self.excluded.iter().filter(|v| self.set.holds_value(v));
-        total.less(inside.count())
+        Ok(total.less(inside.count()))
+    }
+
+    /// [`Self::try_count`] of a range that [`Restricted::check`] has accepted.
+    fn count(&self) -> Count {
+        self.try_count().expect("checked when the range was made")
     }
 }
 
@@ -752,6 +780,14 @@ impl Restricted for TextRange {
 
     fn contains(&self, value: &Value) -> bool {
         self.set.holds_value(value) && !self.excluded.contains(value)
+    }
+
+    fn check(&self) -> Result<(), DatatypeError> {
+        // Only patterns can make counting too big a job.
+        if !self.set.has_pattern() {
+            return Ok(());
+        }
+        self.try_count().map(drop).map_err(unsupported_pattern)
     }
 
     fn contains_at_least(&self, n: usize) -> bool {
@@ -779,11 +815,13 @@ impl Restricted for TextRange {
                 // A tagged literal in a finite range would have made it infinite.
                 continue;
             };
-            match self.set.strings(class, (lo, hi)) {
+            let strings = self.set.strings(class, (lo, hi));
+            match strings.expect("checked when the range was made") {
                 StringSet::Nothing => {}
                 StringSet::Every => cells.push(Box::new(level_strings(level, lo, hi))),
                 StringSet::Dfa(d) => {
-                    let words = Arc::new(level_dfa(level).product(&d, |a, b| a && b));
+                    let words = level_dfa(level).product(&d, |a, b| a && b);
+                    let words = Arc::new(words.expect("checked when the range was made"));
                     cells.push(Box::new(words.words(lo, hi)));
                 }
             }
@@ -819,7 +857,7 @@ impl Restricted for TextRange {
                 return match Dfa::parse(lexical) {
                     Ok(dfa) => Ok(self.restricted_by(Set::Pattern(Arc::new(dfa)))),
                     Err(PatternError::Syntax) => Err(invalid()),
-                    Err(PatternError::Unsupported(what)) => Err(DatatypeError::Unsupported(what)),
+                    Err(e) => Err(unsupported_pattern(e)),
                 };
             }
             Some(_) => return Err(invalid()),
@@ -936,7 +974,7 @@ mod tests {
             for n in 0..=4 {
                 assert_eq!(
                     level_dfa(l).count(n, n),
-                    Count::Finite(level_count(l, n)),
+                    Ok(Count::Finite(level_count(l, n))),
                     "level {l}, {n} characters"
                 );
             }
