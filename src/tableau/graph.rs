@@ -838,7 +838,21 @@ impl Graph {
         ds: DepSet,
     ) -> Option<EdgeId> {
         assert!(self.node(from).is_individual(), "edge from a literal");
-        if self.has_r_successor_node(roles, from, role, to) {
+        let (source, target) = (self.node(from), self.node(to));
+        // The duplicate may be looked for from either end while neither is out of use (a merge
+        // and a prune take an edge off one end only): take the shorter list, as a node can have
+        // very many successors.
+        let from_target = target.inn.len() < source.out.len()
+            && !source.is_pruned()
+            && !target.is_pruned()
+            && !target.is_merged();
+        let duplicate = if from_target {
+            self.r_predecessor_edges(roles, to, role)
+                .any(|e| self.edge(e).from == from)
+        } else {
+            self.has_r_successor_node(roles, from, role, to)
+        };
+        if duplicate {
             return None;
         }
         assert!(
