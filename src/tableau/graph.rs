@@ -503,6 +503,8 @@ pub struct Graph {
     edges: Vec<Edge>,
     groups: Vec<DifferenceGroup>,
     named: HashMap<IndividualId, NodeId>,
+    /// The literal nodes of each value, in creation order.
+    valued: HashMap<Value, Vec<NodeId>>,
     clash: Option<Clash>,
     trail: Vec<Undo>,
     /// Counts every change that can alter what blocking sees (not a rule cursor), and every
@@ -602,6 +604,12 @@ impl Graph {
         self.named.get(&name).copied()
     }
 
+    /// The first live literal node with `value`.
+    pub fn literal_of(&self, value: &Value) -> Option<NodeId> {
+        let nodes = self.valued.get(value)?;
+        nodes.iter().copied().find(|&n| self.node(n).is_live())
+    }
+
     fn node_mut(&mut self, n: NodeId) -> &mut Node {
         &mut self.nodes[n.0 as usize]
     }
@@ -646,6 +654,9 @@ impl Graph {
         if let Some(name) = node.name {
             let old = self.named.insert(name, id);
             assert!(old.is_none(), "adding a node twice");
+        }
+        if let Some(value) = node.value() {
+            self.valued.entry(value.clone()).or_default().push(id);
         }
         self.nodes.push(node);
         self.record(Undo::NewNode);
@@ -1370,6 +1381,13 @@ impl Graph {
                 let node = self.nodes.pop().expect("node to undo");
                 if let Some(name) = node.name {
                     self.named.remove(&name);
+                }
+                if let Some(value) = node.value() {
+                    let nodes = self.valued.get_mut(value).expect("indexed");
+                    nodes.pop();
+                    if nodes.is_empty() {
+                        self.valued.remove(value);
+                    }
                 }
             }
             Undo::AddType(n, c, bucket) => self.node_mut(n).label.pop(c, bucket),

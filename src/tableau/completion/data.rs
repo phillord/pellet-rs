@@ -75,10 +75,7 @@ impl<'a> Completion<'a> {
                 return None;
             }
         };
-        let found = self.graph.node_ids().find(|&n| {
-            let node = self.graph.node(n);
-            node.is_live() && node.value() == Some(&v)
-        });
+        let found = self.graph.literal_of(&v);
         if found.is_some() {
             return found;
         }
