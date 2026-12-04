@@ -38,7 +38,7 @@ anything bigger in the queue below.
     `--ids`, that is the whole set; `--ids corpus/FAO` runs a small one. The queue belongs to the
     `nightly` profile and is not run by `overnight`. `--with-big` ends with `chain-dr` (60; see "Role chains
     with domains and ranges").
-    Budgets are ceilings: with every option the defaults add up to 480 min, more than the 360 min deadline
+    Budgets are ceilings: with every option the defaults add up to 450 min, more than the 360 min deadline
     (`--deadline-min`), which cuts what runs last (`chain-dr`, then `compare`) if the earlier stages use their
     budgets. Everything is a flag:
     `--budget conformance=..,w3c=..,roundtrip=..,bioportal=..,w3c-extra=..,random=..,bench=..,compare=..,chain-dr=..`,
