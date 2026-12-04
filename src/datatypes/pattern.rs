@@ -8,7 +8,7 @@
 //! of each state partition all characters. Unicode categories (`\p{L}`) come from the tables of
 //! `regex-syntax` (MIT OR Apache-2.0); the rest is written here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use super::length::{Count, CAP, INF};
@@ -761,23 +761,35 @@ impl Dfa {
 
     /// The states from which some accepting state can be reached.
     fn live(&self) -> Vec<bool> {
+        self.distance_to_accept()
+            .iter()
+            .map(|&d| d != usize::MAX)
+            .collect()
+    }
+
+    /// For each state, the fewest characters to an accepting state; `usize::MAX` if none.
+    fn distance_to_accept(&self) -> Vec<usize> {
         let mut back: Vec<Vec<usize>> = vec![Vec::new(); self.trans.len()];
         for (s, row) in self.trans.iter().enumerate() {
             for &(_, t) in row {
                 back[t as usize].push(s);
             }
         }
-        let mut live = self.accept.clone();
-        let mut stack: Vec<usize> = (0..live.len()).filter(|&s| live[s]).collect();
-        while let Some(s) = stack.pop() {
+        let mut distance: Vec<usize> = self
+            .accept
+            .iter()
+            .map(|&a| if a { 0 } else { usize::MAX })
+            .collect();
+        let mut queue: VecDeque<usize> = (0..distance.len()).filter(|&s| self.accept[s]).collect();
+        while let Some(s) = queue.pop_front() {
             for &p in &back[s] {
-                if !live[p] {
-                    live[p] = true;
-                    stack.push(p);
+                if distance[p] == usize::MAX {
+                    distance[p] = distance[s] + 1;
+                    queue.push_back(p);
                 }
             }
         }
-        live
+        distance
     }
 
     /// Whether the language has finitely many words: no cycle through live states.
@@ -889,40 +901,72 @@ impl Dfa {
         } else {
             hi
         };
-        (lo..=hi).flat_map(move |n| Words::new(dfa.clone(), n as usize))
+        let nearest: Arc<[usize]> = self.distance_to_accept().into();
+        (lo..=hi).flat_map(move |n| Words::new(dfa.clone(), nearest.clone(), n as usize))
     }
 }
 
 /// The words of one length of an automaton, found by walking it.
 struct Words {
     dfa: Arc<Dfa>,
+    /// [`Dfa::distance_to_accept`].
+    nearest: Arc<[usize]>,
     n: usize,
-    /// `can[k][s]`: an accepting state is `k` characters from state `s`.
-    can: Vec<Vec<bool>>,
-    /// Per depth: the state and the next edge and character to try.
-    stack: Vec<(u32, usize, u64)>,
+    /// The states found to have no word of a number of characters: `(state, characters)`.
+    /// Only what the walk meets, as a table of all would grow with states times characters.
+    dead: HashSet<(u32, usize)>,
+    stack: Vec<Frame>,
     word: Vec<char>,
 }
 
-impl Words {
-    fn new(dfa: Arc<Dfa>, n: usize) -> Words {
-        let mut can = vec![dfa.accept.clone()];
-        for k in 1..=n {
-            let prev = &can[k - 1];
-            let row = dfa
-                .trans
-                .iter()
-                .map(|edges| edges.iter().any(|&(_, t)| prev[t as usize]))
-                .collect();
-            can.push(row);
+/// One depth of the walk of [`Words`].
+struct Frame {
+    state: u32,
+    /// The next edge, and the next of its characters, to try.
+    edge: usize,
+    char: u64,
+    /// Whether some word went through here.
+    found: bool,
+}
+
+impl Frame {
+    fn new(state: u32) -> Frame {
+        Frame {
+            state,
+            edge: 0,
+            char: 0,
+            found: false,
         }
-        let stack = if can[n][0] { vec![(0, 0, 0)] } else { vec![] };
+    }
+}
+
+impl Words {
+    fn new(dfa: Arc<Dfa>, nearest: Arc<[usize]>, n: usize) -> Words {
+        let stack = if nearest[0] <= n {
+            vec![Frame::new(0)]
+        } else {
+            vec![]
+        };
         Words {
             dfa,
+            nearest,
             n,
-            can,
+            dead: HashSet::new(),
             stack,
             word: Vec::new(),
+        }
+    }
+
+    /// Leave the deepest frame: its state is dead here if no word went through it.
+    fn pop(&mut self) {
+        let Some(frame) = self.stack.pop() else {
+            return;
+        };
+        self.word.pop();
+        if !frame.found {
+            self.dead.insert((frame.state, self.n - self.stack.len()));
+        } else if let Some(parent) = self.stack.last_mut() {
+            parent.found = true;
         }
     }
 }
@@ -933,26 +977,34 @@ impl Iterator for Words {
     fn next(&mut self) -> Option<String> {
         loop {
             let depth = self.stack.len().checked_sub(1)?;
+            let frame = &mut self.stack[depth];
             if depth == self.n {
-                let word = self.word.iter().collect();
-                self.stack.pop();
-                self.word.pop();
-                return Some(word);
+                let accepted = self.dfa.accept[frame.state as usize];
+                frame.found = accepted;
+                let word = accepted.then(|| self.word.iter().collect());
+                self.pop();
+                if word.is_some() {
+                    return word;
+                }
+                continue;
             }
-            let (state, ti, ci) = self.stack[depth];
-            let Some((set, target)) = self.dfa.trans[state as usize].get(ti) else {
-                self.stack.pop();
-                self.word.pop();
+            let Some((set, target)) = self.dfa.trans[frame.state as usize].get(frame.edge) else {
+                self.pop();
                 continue;
             };
-            if ci >= set.count() || !self.can[self.n - depth - 1][*target as usize] {
-                self.stack[depth].1 += 1;
-                self.stack[depth].2 = 0;
+            let left = self.n - depth - 1;
+            if frame.char >= set.count()
+                || self.nearest[*target as usize] > left
+                || self.dead.contains(&(*target, left))
+            {
+                frame.edge += 1;
+                frame.char = 0;
                 continue;
             }
-            self.stack[depth].2 += 1;
-            self.word.push(set.nth(ci).expect("within the set"));
-            self.stack.push((*target, 0, 0));
+            self.word.push(set.nth(frame.char).expect("within the set"));
+            frame.char += 1;
+            let target = *target;
+            self.stack.push(Frame::new(target));
         }
     }
 }
