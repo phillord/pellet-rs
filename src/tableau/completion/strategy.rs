@@ -441,7 +441,9 @@ impl<'a> Completion<'a> {
             for &conjunct in conjuncts.iter() {
                 self.on_new_type(node, conjunct);
             }
-        } else {
+        } else if self.graph.node(node).is_live() {
+            // A self restriction among the earlier conjuncts can have merged the node away; the
+            // node it went into got every concept of it, and these rules ran there.
             all_values::on_new_type(self, node, concept);
             self.apply_lazy_domains(node, concept);
             role_properties::on_new_type(self, node, concept);

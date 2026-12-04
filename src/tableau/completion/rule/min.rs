@@ -72,12 +72,15 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
         };
         c.add_edge(x, role, y, ds.clone());
         // A functional role merges the new node into the neighbour it already has.
-        let (succ, ds) = if c.graph().node(y).is_pruned() {
-            let merge_ds = c.graph().merge_dependency(y, true);
-            (c.graph().same(y), ds.union(&merge_ds))
-        } else {
-            (y, ds.clone())
-        };
+        let (succ, merge_ds) = c.merge_representative(y);
+        // Or it merges `x` into another node, which prunes the new node with it, unmerged: the
+        // minimum is on the node `x` went into, which gets its successors there. Pellet's
+        // `MinRule` adds the type regardless, and throws.
+        if c.graph().node(succ).is_pruned() {
+            debug_assert!(c.is_closed() || !c.graph().node(x).is_live());
+            return;
+        }
+        let ds = ds.union(&merge_ds);
         c.add_type(succ, filler, ds.clone());
         // A node that no merge has touched can be the same as no other, so it can join the
         // group; any other is made different from each node, to find the clashes.

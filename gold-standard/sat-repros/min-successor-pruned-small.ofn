@@ -1,0 +1,13 @@
+# TASK-293. The edge to the new successor merges :b into :a, which prunes the successor.
+# Consistent (Pellet agrees).
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:B))
+Declaration(ObjectProperty(:t))
+Declaration(NamedIndividual(:a))
+Declaration(NamedIndividual(:b))
+ObjectPropertyAssertion(:t :b :a)
+ObjectPropertyAssertion(:t :b :b)
+ClassAssertion(ObjectIntersectionOf(ObjectMaxCardinality(1 :t) ObjectMinCardinality(1 :t :B)) :b)
+)

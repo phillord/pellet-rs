@@ -1,0 +1,22 @@
+# TASK-293. The p-successor of :a is its f-successor (p below f, both functional); with Self(g) that
+# successor is :a itself (g functional, above the inverse of f), so :a p :a against irreflexivity.
+# Inconsistent. Pellet 2.4 says consistent.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:D))
+Declaration(Class(:E))
+Declaration(ObjectProperty(:f))
+Declaration(ObjectProperty(:g))
+Declaration(ObjectProperty(:p))
+Declaration(NamedIndividual(:a))
+SubObjectPropertyOf(:p :f)
+FunctionalObjectProperty(:p)
+FunctionalObjectProperty(:f)
+FunctionalObjectProperty(:g)
+SubObjectPropertyOf(ObjectInverseOf(:f) :g)
+IrreflexiveObjectProperty(:p)
+ClassAssertion(ObjectSomeValuesFrom(:f :D) :a)
+ClassAssertion(:E :a)
+SubClassOf(:E ObjectSomeValuesFrom(:p ObjectHasSelf(:g)))
+)

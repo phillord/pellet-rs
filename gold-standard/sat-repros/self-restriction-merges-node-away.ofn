@@ -1,0 +1,13 @@
+# TASK-293. The first self restriction merges :a into :b before the second is looked at.
+# Consistent. Pellet 2.4 throws "Adding edge to a pruned node".
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(ObjectProperty(:r))
+Declaration(ObjectProperty(:s))
+Declaration(NamedIndividual(:a))
+Declaration(NamedIndividual(:b))
+FunctionalObjectProperty(:s)
+ObjectPropertyAssertion(:s :a :b)
+ClassAssertion(ObjectIntersectionOf(ObjectHasSelf(:r) ObjectHasSelf(:s)) :a)
+)

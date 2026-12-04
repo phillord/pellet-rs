@@ -50,12 +50,9 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
     }
     // `some(r, {o})`: the neighbour is the node of `o` itself, not a new one.
     if let Term::Nominal(individual) = *c.terms().get(filler) {
-        let mut y = c.individual_node(individual, filler);
-        if c.graph().node(y).is_merged() {
-            ds = ds.union(&c.graph().merge_dependency(y, true));
-            y = c.graph().same(y);
-        }
-        c.add_edge(x, role, y, ds);
+        let y = c.individual_node(individual, filler);
+        let (y, merge_ds) = c.merge_representative(y);
+        c.add_edge(x, role, y, ds.union(&merge_ds));
         return;
     }
     let mut reused = None;
@@ -84,6 +81,14 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
         None => (c.add_fresh_individual(x, ds.clone()), ds),
     };
     c.add_type(y, filler, ds.clone());
+    // A self restriction in the filler merges at once, which can take away `x` (the restriction
+    // goes with it) or a reused `y` (Pellet adds the edge to the pruned node, where no rule sees
+    // it).
+    if !c.graph().node(x).is_live() {
+        return;
+    }
+    let (y, merge_ds) = c.merge_representative(y);
+    let ds = ds.union(&merge_ds);
     // The edge to the concept root, which a reused neighbour can be, goes from the root, so that
     // the tree keeps its direction (no edge from a node to its parent).
     if c.graph().node(x).is_blockable() && c.graph().node(y).is_concept_root() {

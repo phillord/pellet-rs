@@ -7,6 +7,8 @@
 //! A nominal with two blockable predecessors over a functional role gets a fresh nominal
 //! neighbour instead (Pellet's guess in `applyFunctionalMaxRule`).
 
+use rustc_hash::FxHashSet as HashSet;
+
 use crate::options::Ticker;
 use crate::tableau::branch::Branch;
 use crate::tableau::clash::{Clash, ClashKind};
@@ -290,7 +292,11 @@ fn merge_neighbors(
     if edges.len() <= 1 {
         return;
     }
-    let neighbors = c.graph().r_neighbors_with_type(c.roles(), x, role, filler);
+    let neighbors: HashSet<NodeId> = c
+        .graph()
+        .r_neighbors_with_type(c.roles(), x, role, filler)
+        .into_iter()
+        .collect();
     if neighbors.len() <= 1 {
         return;
     }

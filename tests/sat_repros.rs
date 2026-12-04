@@ -1472,3 +1472,20 @@ fn a_finished_graph_is_not_expanded_for_ever() {
         }
     }
 }
+
+/// TASK-293. A rule can merge the node it is working on away: the min rule, by the edge to a new
+/// successor (which is then pruned, unmerged), and a self restriction, at once. Each of these
+/// panicked or lost an edge. Pellet agrees where it answers; it throws on
+/// `self-restriction-merges-node-away` and wrongly finds the last consistent.
+#[test]
+fn rules_that_merge_their_own_node_away() {
+    for (file, expected) in [
+        ("min-successor-pruned.ofn", false),
+        ("min-successor-pruned-small.ofn", true),
+        ("min-successor-pruned-grouped.ofn", false),
+        ("self-restriction-merges-node-away.ofn", true),
+        ("self-restriction-merges-reused-successor.ofn", false),
+    ] {
+        assert_eq!(consistent(file), expected, "{file}");
+    }
+}
