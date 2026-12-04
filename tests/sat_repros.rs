@@ -1393,6 +1393,18 @@ fn an_ancestor_given_work_from_below_is_expanded_while_the_tree_grows() {
     assert_eq!(unsat_classes_of(kb), ["A0"]);
 }
 
+/// TASK-266: the successors of `A` over `r` and `s`, both below the functional `t`, are one node,
+/// which the parent reaches over `r` and over `s`. The cache safety check looked at one of the
+/// two edges only, so with a model of `D` cached the `all(s-, B)` of `D` was never sent up
+/// and `A` came out satisfiable.
+#[test]
+fn cache_checks_every_edge_from_the_parent() {
+    let mut kb = load_kb("cache-edges-both-roles-of-the-parent.ofn");
+    let (a, d) = (repro_class(&mut kb, "A"), repro_class(&mut kb, "D"));
+    assert!(kb.is_satisfiable(d).unwrap());
+    assert!(!kb.is_satisfiable(a).unwrap());
+}
+
 /// A `some(d, "2")` at every node of a chain of `r`-successors (an exact cardinality with a data
 /// value filler, an inverse functional role to make blocking pairwise) kept every node from being
 /// blocked, since Block4 looked for the data value among the concepts of the blocker's literal

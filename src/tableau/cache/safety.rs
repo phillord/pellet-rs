@@ -64,14 +64,14 @@ impl Safety {
     }
 }
 
-/// `CacheSafetyDynamic.isSafe`: the cached model of `key` is checked against the edge to the parent
-/// of `x`, whatever its role. Pellet skips the check unless the edge role or a super-role is
-/// the inverse of a role that is used with an inverse; but a sub-role of the edge role used
-/// with an inverse reaches the parent as well (`r0 <= r2 <= r1`, `r1` inverse functional: the
-/// child's `r0`-inverse neighbour and its parent are both `r1`-neighbours and must be one), so
-/// the check is made for every edge (`gold-standard/sat-repros/cache-subsumption-differs-shiq.ofn`,
-/// TASK-174). A concept without a model is no use here, as it says nothing of what the node
-/// sends up.
+/// `CacheSafetyDynamic.isSafe`: the cached model of `key` is checked against the edges to the
+/// parent of `x`, whatever their roles. Pellet skips the check unless the edge role or a
+/// super-role is the inverse of a role that is used with an inverse; but a sub-role of the edge
+/// role used with an inverse reaches the parent as well (`r0 <= r2 <= r1`, `r1` inverse
+/// functional: the child's `r0`-inverse neighbour and its parent are both `r1`-neighbours and
+/// must be one), so the check is made for every edge
+/// (`gold-standard/sat-repros/cache-subsumption-differs-shiq.ofn`, TASK-174). A concept without
+/// a model is no use here, as it says nothing of what the node sends up.
 fn is_safe_with_inverses(
     cache: &ConceptCache,
     terms: &Terms,
@@ -80,10 +80,14 @@ fn is_safe_with_inverses(
     x: NodeId,
     key: &[TermId],
 ) -> bool {
-    let Some((role, parent)) = parent_edge(graph, roles, x) else {
+    let Some(parent) = cacheable_parent(graph, x) else {
         return false;
     };
-    if !parent_is_safe(terms, roles, graph, role, parent) {
+    // Merged successors leave the parent more than one role to the node, in either direction;
+    // each of them is a way up (Pellet checks the most specific edge from the parent only,
+    // `gold-standard/sat-repros/cache-edges-both-roles-of-the-parent.ofn`, TASK-266).
+    let up = || graph.roles_from_parent(x, parent);
+    if !up().all(|role| parent_is_safe(terms, roles, graph, role, parent)) {
         return false;
     }
     let nodes = cached_nodes(cache, key);
@@ -94,7 +98,7 @@ fn is_safe_with_inverses(
         match node {
             CachedNode::Bottom => return true,
             CachedNode::Model(m) => {
-                if !model_is_safe(terms, roles, graph, parent, role.inverse(), m) {
+                if !up().all(|role| model_is_safe(terms, roles, graph, parent, role.inverse(), m)) {
                     return false;
                 }
             }
@@ -104,18 +108,16 @@ fn is_safe_with_inverses(
     true
 }
 
-/// The edge from the parent of `x` to it with the most specific role, and the parent
-/// (`getParentEdge`).
-fn parent_edge(graph: &Graph, roles: &RoleBox, x: NodeId) -> Option<(RoleExpr, NodeId)> {
+/// The parent of `x`, if it has an edge to `x`: a node that only has edges to its parent is
+/// expanded whatever the cache says (`getParentEdge`).
+fn cacheable_parent(graph: &Graph, x: NodeId) -> Option<NodeId> {
     let parent = graph.node(x).parent()?;
-    let mut found: Option<RoleExpr> = None;
-    for &e in graph.node(x).in_edges() {
-        let e = graph.edge(e);
-        if e.from == parent && found.is_none_or(|r| roles.is_sub_role_of(e.role, r)) {
-            found = Some(e.role);
-        }
-    }
-    found.map(|r| (r, parent))
+    graph
+        .node(x)
+        .in_edges()
+        .iter()
+        .any(|&e| graph.edge(e).from == parent)
+        .then_some(parent)
 }
 
 /// `isParentSafe`: the new edge cannot make the parent break a functionality or a maximum.
