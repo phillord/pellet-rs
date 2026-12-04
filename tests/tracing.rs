@@ -521,13 +521,13 @@ fn sub_ontology(ontology: &Ontology, trace: &Trace) -> Ontology {
     sub
 }
 
+/// Whether an ontology has the contradiction a trace is for. A test that does not finish is an
+/// error, not a "no": the trace of FuncInv 10856 was taken to miss an axiom so (TASK-266).
+type Holds<'a> = dyn Fn(&Ontology) -> Result<bool, Unsupported> + 'a;
+
 /// The size of a subset of the trace's axioms that is minimal for `holds`: shrunk by deletion,
 /// then checked: the whole set entails, and no axiom can be left out.
-fn minimal_size(
-    ontology: &Ontology,
-    trace: &Trace,
-    holds: &dyn Fn(&Ontology) -> bool,
-) -> Result<usize, Failure> {
+fn minimal_size(ontology: &Ontology, trace: &Trace, holds: &Holds) -> Result<usize, Failure> {
     let components = source_order(ontology);
     let build = |ids: &[u32]| {
         let mut sub = Ontology::new();
@@ -541,19 +541,19 @@ fn minimal_size(
     while i < kept.len() {
         let mut without = kept.clone();
         without.remove(i);
-        if holds(&build(&without)) {
+        if holds(&build(&without))? {
             kept = without;
         } else {
             i += 1;
         }
     }
-    if !holds(&build(&kept)) {
+    if !holds(&build(&kept))? {
         return Err("the shrunk trace does not entail it".into());
     }
     for i in 0..kept.len() {
         let mut without = kept.clone();
         without.remove(i);
-        if holds(&build(&without)) {
+        if holds(&build(&without))? {
             return Err(format!("axiom {} of {kept:?} is not needed", kept[i]).into());
         }
     }
@@ -632,10 +632,7 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
             return Ok(());
         }
     };
-    let mut check = |trace: Option<Trace>,
-                     what: &str,
-                     holds: &dyn Fn(&Ontology) -> bool|
-     -> Result<(), Failure> {
+    let mut check = |trace: Option<Trace>, what: &str, holds: &Holds| -> Result<(), Failure> {
         let Some(trace) = trace else {
             return Err(format!("{what}: holds but the tracing run found no clash").into());
         };
@@ -646,7 +643,7 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
             return Ok(());
         }
         let sub = sub_ontology(&ontology, &trace);
-        match holds(&sub) {
+        match holds(&sub)? {
             true => {
                 if std::env::var_os("TRACING_MINIMAL").is_some() {
                     stats.minimal_sizes += minimal_size(&ontology, &trace, holds)?;
@@ -678,7 +675,7 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
     if !consistent {
         let trace = traced.trace_inconsistent()?;
         check(trace, "inconsistency", &|sub| {
-            !kb_without_caches(sub).is_consistent().unwrap_or(true)
+            Ok(!kb_without_caches(sub).is_consistent()?)
         })?;
     }
     for (i, name) in names.iter().enumerate() {
@@ -697,7 +694,7 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
                 let t = class_term(&mut k, &name);
                 // Where the test starts from the individuals (nominals about), an inconsistent
                 // ABox is what closes it.
-                !k.is_satisfiable(t).unwrap_or(true) || !k.is_consistent().unwrap_or(true)
+                Ok(!k.is_satisfiable(t)? || !k.is_consistent()?)
             })?;
         }
         for (j, other) in names.iter().enumerate() {
@@ -718,7 +715,7 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
                 check(trace, &format!("{name} below {other}"), &|s| {
                     let mut k = kb_without_caches(s);
                     let (x, y) = (class_term(&mut k, &a), class_term(&mut k, &b));
-                    k.is_subclass_of(x, y).unwrap_or(false) || !k.is_consistent().unwrap_or(true)
+                    Ok(k.is_subclass_of(x, y)? || !k.is_consistent()?)
                 })?;
             }
         }
@@ -727,13 +724,13 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
 }
 
 /// Ontologies known to fail (a wrong answer, or a trace that misses an axiom; `TRACING_ONLY=n` runs
-/// one; see TASK-254, TASK-260): skipped. None now. FuncInv 327 and 5767 (traces that missed an axiom),
-/// 601 (a wrong answer) and 6680 (a panic) were a blocking node that did not see its edge to the
-/// parent, a merge into a descendant, and a stale merge list (`gold-standard/sat-repros/funcinv-*`;
-/// 5767 was a guess that left the inverse role axiom out of its dependency set). Still open, beyond the
-/// default 500 (`TRACING_RANDOM=15000`, TASK-260): FuncInv 10856 and 14459 (a trace misses an axiom, also
-/// before TASK-260; 10856 misses `InverseFunctionalObjectProperty(r0)`), and the cases that time out
-/// (`TRACING_LIST`): 604, 2820, 6680, 7132, 8473, 8634, 8911, 10981, 13260, 13267 (1887 and 2514 no longer do).
+/// one; see TASK-254, TASK-260, TASK-266): skipped. None now. FuncInv 327 and 5767 (traces that missed
+/// an axiom), 601 and 14459 (wrong answers) and 6680 (a panic) were a blocking node that did not see its
+/// edge to the parent, a merge into a descendant, a guess with no neighbour to guess about and a stale
+/// merge list (`gold-standard/sat-repros/funcinv-*`; 5767 was a guess that left the inverse role axiom
+/// out of its dependency set, and 10856 a check that ran out of time). Beyond the default 500
+/// (`TRACING_RANDOM=15000`, TASK-266) these time out and are skipped (`TRACING_LIST`): FuncInv 2820,
+/// 6680, 8473, 8634, 10797, 10981 and 13260, and one more in its consistency check.
 const KNOWN_OPEN: [(Mode, u64); 0] = [];
 
 fn run(mode: Mode, seed: u64, count: u64, axioms: u64) -> Stats {

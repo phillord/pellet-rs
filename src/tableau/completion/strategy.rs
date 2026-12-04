@@ -803,7 +803,7 @@ impl<'a> Completion<'a> {
         };
         let waiting = ancestors
             .take(reach)
-            .filter(|&a| !self.graph.node(a).is_pruned() && self.can_apply(a, &PENDING))
+            .filter(|&a| self.can_apply(a, &PENDING))
             .last();
         if let Some(a) = waiting {
             let subtree = self.subtree(a);
