@@ -163,6 +163,8 @@ pub struct KnowledgeBase<A: ForIRI> {
 pub(crate) struct Prepared {
     /// Number of TBox and role axioms this was built from.
     stamp: [usize; 4],
+    /// [`KnowledgeBase::blocking_flags`] when built.
+    blocking_flags: (bool, bool),
     pub(crate) unfolder: Unfolder,
     pub(crate) roles: RoleBox,
     pub(crate) ranges: Vec<Range>,
@@ -453,6 +455,15 @@ impl<A: ForIRI> KnowledgeBase<A> {
         forced
     }
 
+    /// Whether some restriction is over an inverse role, and whether there is a number
+    /// restriction: with both (double blocking) there are no lazy domains.
+    fn blocking_flags(&self) -> (bool, bool) {
+        (
+            self.terms.has_inverse_roles(),
+            self.terms.number_restrictions().0,
+        )
+    }
+
     /// The unfolding TBox and role box for the axioms as they stand, built once and reused until
     /// the axiom counts or the roles change (both only grow; a query can name a new role, which
     /// may be a data role).
@@ -463,7 +474,13 @@ impl<A: ForIRI> KnowledgeBase<A> {
             self.role_count(),
             self.data_roles.len(),
         ];
-        if self.prepared.as_ref().is_none_or(|p| p.stamp != stamp) {
+        // A query can also bring the first inverse role or number restriction, with which the
+        // lazy domains are not safe.
+        let flags = self.blocking_flags();
+        let stale = |p: &Prepared| {
+            p.stamp != stamp || p.roles.has_lazy_domains() && p.blocking_flags != flags
+        };
+        if self.prepared.as_ref().is_none_or(stale) {
             // Role absorption (Pellet `TgBox.absorbRole`): a general axiom `some(r, ..) and rest
             // subClassOf Nothing` becomes a domain of `r`, applied to every edge below `r`,
             // unless `r` has a complex sub-role.
@@ -514,9 +531,9 @@ impl<A: ForIRI> KnowledgeBase<A> {
             // `r` edge: GO has thousands of them. Not with inverse roles and number
             // restrictions together (double blocking): a node that gets the filler late can then
             // keep a branch from ending (random `gci` ontology 067 of seed 11).
-            let inverse = self.terms.has_inverse_roles()
-                || role_axioms.iter().any(crate::expressivity::has_inverse);
-            let numbers = self.terms.number_restrictions().0
+            let (inverse, numbers) = self.blocking_flags();
+            let inverse = inverse || role_axioms.iter().any(crate::expressivity::has_inverse);
+            let numbers = numbers
                 || role_axioms
                     .iter()
                     .any(|a| matches!(a, RoleAxiom::Functional(_)));
@@ -587,6 +604,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             }
             self.prepared = Some(Prepared {
                 stamp,
+                blocking_flags: self.blocking_flags(),
                 unfolder,
                 roles,
                 ranges: absorbed.ranges,
@@ -1222,6 +1240,37 @@ mod tests {
         let roles = &kb.prepared.as_ref().expect("prepared").roles;
         assert!(!roles.has_lazy_domains());
         assert_eq!(roles.eager_domains(r), roles.domains(r));
+    }
+
+    /// The lazy domains are built for the terms there are; a query that brings the first inverse
+    /// role to a KB with number restrictions has them rebuilt as the disjunctions.
+    #[test]
+    fn a_query_with_an_inverse_role_and_numbers_drops_the_lazy_domains() {
+        let (mut kb, [a, b, c]) = abc();
+        let r = RoleExpr::Named(kb.role(&Build::<ArcStr>::new().iri("http://e.org/r")));
+        kb.lazy_domains_min = 1;
+        let some_b = kb.terms.some(r, b);
+        let two = kb.terms.min(2, r, b);
+        kb.tbox.add(Axiom::SubClassOf {
+            sub: some_b,
+            sup: c,
+        });
+        kb.tbox.add(Axiom::SubClassOf { sub: a, sup: two });
+        kb.ensure_prepared();
+        assert!(kb
+            .prepared
+            .as_ref()
+            .expect("prepared")
+            .roles
+            .has_lazy_domains());
+        kb.terms.some(r.inverse(), a);
+        kb.ensure_prepared();
+        assert!(!kb
+            .prepared
+            .as_ref()
+            .expect("prepared")
+            .roles
+            .has_lazy_domains());
     }
 
     /// What the lazy domain gives: a node with an `r` successor in `B` (which the label shows

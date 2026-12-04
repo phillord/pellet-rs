@@ -686,11 +686,13 @@ impl<A: ForIRI> PelletReasoner<A> {
     }
 
     /// The classification and knowledge base, brought up to date, with the clock of
-    /// [`Options::timeout`] restarted for the query that follows.
+    /// [`Options::timeout`] restarted for the query that follows. The knowledge base has the
+    /// reasoner's options ([`Self::set_options`] drops it), and keeps what earlier queries
+    /// prepared: the completed ABox, the concept cache.
     fn abox(&mut self) -> Result<Abox<'_, A>, Unsupported> {
         self.hierarchy()?;
         let kb = self.kb.as_mut().expect("set with the hierarchy");
-        kb.set_options(self.options.clone());
+        kb.restart_clock();
         Ok(Abox {
             hierarchy: self.hierarchy.as_ref().expect("just made"),
             kb,

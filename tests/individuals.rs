@@ -470,3 +470,25 @@ fn nominal_cardinality_repro_is_consistent() {
     .unwrap();
     assert!(PelletReasoner::new(ontology).is_consistent().unwrap());
 }
+
+/// A query leaves what is prepared alone: a number restriction in one, over a transitive role,
+/// does not make the role simple for the queries after it.
+#[test]
+fn a_query_does_not_change_the_answers_to_later_ones() {
+    let mut r = reasoner(
+        "TransitiveObjectProperty(:r) ObjectPropertyAssertion(:r :a :b) \
+         ObjectPropertyAssertion(:r :b :c)",
+    );
+    let ask = |r: &mut PelletReasoner<RcStr>| {
+        r.has_property_value(&iri("a"), &property("r"), &iri("c"))
+            .unwrap()
+    };
+    assert_eq!(ask(&mut r), Some(true));
+    let max = ClassExpression::ObjectMaxCardinality {
+        n: 5,
+        ope: property("r"),
+        bce: Box::new(class(THING)),
+    };
+    r.instances(&max, false).unwrap();
+    assert_eq!(ask(&mut r), Some(true));
+}
