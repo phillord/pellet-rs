@@ -492,3 +492,34 @@ fn a_query_does_not_change_the_answers_to_later_ones() {
     r.instances(&max, false).unwrap();
     assert_eq!(ask(&mut r), Some(true));
 }
+
+/// What is prepared again after a query (a new role in a later one), or for the first time by
+/// one, takes the roles that must be simple from the ontology, not from the queries (TASK-287).
+#[test]
+fn a_restriction_in_a_query_does_not_count_when_preparing_again() {
+    let body = "TransitiveObjectProperty(:r) ObjectPropertyAssertion(:r :a :b) \
+                ObjectPropertyAssertion(:r :b :c)";
+    let max = ClassExpression::ObjectMaxCardinality {
+        n: 5,
+        ope: property("r"),
+        bce: Box::new(class(THING)),
+    };
+    let new_role = ClassExpression::ObjectSomeValuesFrom {
+        ope: property("new"),
+        bce: Box::new(class(THING)),
+    };
+    let ask = |r: &mut PelletReasoner<RcStr>| {
+        r.has_property_value(&iri("a"), &property("r"), &iri("c"))
+            .unwrap()
+    };
+    // The restriction comes with the first query.
+    let mut r = reasoner(body);
+    r.instances(&max, false).unwrap();
+    assert_eq!(ask(&mut r), Some(true), "first query");
+    // And a later query that names a new role has it all built again.
+    let mut r = reasoner(body);
+    assert_eq!(ask(&mut r), Some(true));
+    r.instances(&max, false).unwrap();
+    r.instances(&new_role, false).unwrap();
+    assert_eq!(ask(&mut r), Some(true), "rebuilt");
+}

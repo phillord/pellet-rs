@@ -199,6 +199,7 @@ fn load_controlled<A: ForIRI, O: Ontology<A>>(
         loader.expand_data_key(&key);
         loader.kb.record_origins(before, source);
     }
+    loader.kb.loaded_terms = Some(loader.kb.terms.len());
     Ok(Loaded {
         kb: loader.kb,
         warnings: loader.warnings,

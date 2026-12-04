@@ -266,10 +266,10 @@ impl Terms {
             .any(|t| matches!(t, Term::Some(RoleExpr::Named(p), _) if *p == r))
     }
 
-    /// The roles of the number restrictions and `ObjectHasSelf` restrictions: ones that must be
-    /// simple in OWL 2 DL.
-    pub fn restricted_roles(&self) -> impl Iterator<Item = RoleId> + '_ {
-        self.terms.iter().filter_map(|t| match t {
+    /// The roles of the number restrictions and `ObjectHasSelf` restrictions among the first
+    /// `count` terms: ones that must be simple in OWL 2 DL.
+    pub fn restricted_roles(&self, count: usize) -> impl Iterator<Item = RoleId> + '_ {
+        self.terms.iter().take(count).filter_map(|t| match t {
             Term::Min(_, r, _) | Term::Max(_, r, _) | Term::SelfRestriction(r) => Some(r.role()),
             _ => None,
         })

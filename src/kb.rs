@@ -145,6 +145,9 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// subsumption when the cached models decide it. On by default; off when the ontology has
     /// nominals, which the caches do not cover.
     pub(crate) control: Control,
+    /// How many terms the loaded ontology has; those after them come from queries. `None` for a
+    /// knowledge base put together by hand, whose terms all count as its own.
+    pub(crate) loaded_terms: Option<usize>,
     classes: Interner<IRI<A>>,
     roles: Interner<IRI<A>>,
     individuals: Interner<Individual<A>>,
@@ -207,6 +210,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             top_in_use: false,
             origins: Origins::default(),
             control: Control::default(),
+            loaded_terms: None,
             classes: Interner::default(),
             roles: Interner::default(),
             individuals: Interner::default(),
@@ -433,9 +437,11 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// The object roles Pellet forces to be simple: those of number restrictions and
     /// `ObjectHasSelf` and of functional, inverse-functional, irreflexive, asymmetric and disjoint
     /// axioms (`PelletVisitor.addSimpleProperty`), and every sub-role of one
-    /// (`RBox.prepare`, second pass). `axioms` gives the sub-role hierarchy.
+    /// (`RBox.prepare`, second pass). `axioms` gives the sub-role hierarchy. As in Pellet, only
+    /// the restrictions of the ontology count, not those of a query.
     pub fn forced_simple_roles(&self, axioms: &RoleAxioms) -> BTreeSet<RoleId> {
-        let mut forced: BTreeSet<RoleId> = self.terms.restricted_roles().collect();
+        let loaded = self.loaded_terms.unwrap_or(self.terms.len());
+        let mut forced: BTreeSet<RoleId> = self.terms.restricted_roles(loaded).collect();
         for axiom in axioms.iter() {
             match axiom {
                 RoleAxiom::Functional(r) | RoleAxiom::Irreflexive(r) | RoleAxiom::Asymmetric(r) => {
