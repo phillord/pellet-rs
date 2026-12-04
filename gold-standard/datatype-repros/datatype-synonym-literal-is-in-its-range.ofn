@@ -1,0 +1,12 @@
+# TASK-284: :t is a synonym of xsd:integer, so "3"^^:t is the integer 3 and is in :t. Consistent;
+# Pellet takes the literal for one of an unknown datatype, in no range, and says inconsistent.
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Datatype(:t))
+Declaration(DataProperty(:p))
+DatatypeDefinition(:t xsd:integer)
+DataPropertyRange(:p :t)
+DataPropertyAssertion(:p :a "3"^^:t)
+)

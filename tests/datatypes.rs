@@ -1087,6 +1087,11 @@ fn where_pellet_is_wrong() {
     // Not a Pellet error, though once taken for one: 12:00Z and 14:00+02:00 are one instant
     // but two values, so excluding the one leaves the other (TASK-288).
     assert!(!repro_unsat("zoned-datetime-complement-ignored", "A"));
+    // A literal of a synonym of `xsd:integer` is in the synonym; Pellet says it is in no range
+    // and finds the ontology inconsistent (TASK-284).
+    assert!(GoldStandardAdapter::default()
+        .is_consistent(&repro("datatype-synonym-literal-is-in-its-range"))
+        .unwrap());
     // Pellet's complement of a duration removes nothing, and A is satisfiable there.
     assert!(repro_unsat("duration-complement-ignored", "A"));
     // A deviation, not a defect: xsd:token collapses white space, so "a  b" is "a b" and not the
@@ -1299,6 +1304,49 @@ fn defined_datatypes_are_the_ranges_they_name() {
     assert!(declined(
         "DatatypeDefinition(xsd:integer xsd:string) SubClassOf(:A DataSomeValuesFrom(:p xsd:integer))"
     ));
+}
+
+#[test]
+fn literals_of_a_defined_datatype_are_literals_of_its_base() {
+    let three = "DataPropertyAssertion(:p :i \"3\"^^:t)";
+    let from = |base: &str, min: i32| {
+        format!("DatatypeRestriction({base} xsd:minInclusive \"{min}\"^^xsd:integer)")
+    };
+    // A restriction of an integer or decimal type, nested too, and a synonym of one. The value
+    // is the number: one value with the integer 3, and not a string.
+    for definition in [
+        format!("DatatypeDefinition(:t {})", from("xsd:integer", 0)),
+        format!("DatatypeDefinition(:t {})", from("xsd:decimal", 0)),
+        format!(
+            "DatatypeDefinition(:u {}) DatatypeDefinition(:t {})",
+            from("xsd:integer", 0),
+            from(":u", 1)
+        ),
+        "DatatypeDefinition(:t xsd:integer)".to_string(),
+        "DatatypeDefinition(:t :u) DatatypeDefinition(:u xsd:byte)".to_string(),
+    ] {
+        let body = format!("{definition} {three} FunctionalDataProperty(:p)");
+        assert!(consistent(&format!(
+            "{body} DataPropertyAssertion(:p :i \"3\"^^xsd:integer) DataPropertyRange(:p :t)"
+        )));
+        assert!(!consistent(&format!(
+            "{body} DataPropertyAssertion(:p :i \"4\"^^xsd:integer)"
+        )));
+        assert!(!consistent(&format!(
+            "{body} DataPropertyRange(:p xsd:string)"
+        )));
+    }
+    // A literal outside the definition is ill typed, so declined as any other.
+    for definition in [from("xsd:integer", 5), from("xsd:byte", -300)] {
+        let value = if definition.contains("byte") {
+            "300"
+        } else {
+            "3"
+        };
+        assert!(declined(&format!(
+            "DatatypeDefinition(:t {definition}) DataPropertyAssertion(:p :i \"{value}\"^^:t)"
+        )));
+    }
 }
 
 /// Whether a range has exactly `n` values, by `DataMinCardinality`: `n` is met and one more is not.

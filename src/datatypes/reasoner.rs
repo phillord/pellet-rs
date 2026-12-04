@@ -250,26 +250,39 @@ impl DatatypeReasoner {
     // ---- values ----
 
     /// The value of a literal (Pellet `getValue`).
+    ///
+    /// A literal of a datatype defined as another datatype, or as a restriction of one, is
+    /// read as a literal of that datatype and must be in the defined range. Pellet does so for
+    /// a restriction (`NamedDatatype`); a plain synonym it takes for an unknown datatype, whose
+    /// literals are in no range, not even the one the synonym names (a deviation).
     pub fn value(&self, literal: &Literal) -> Result<Value, DatatypeError> {
         let id = literal.datatype;
         match self.entry(id) {
             Entry::Core(dt) => dt.value(literal),
             Entry::Defined(def) => {
-                if let Range::Restricted(range) = self.range(def, &mut vec![id])? {
-                    let Entry::Core(dt) = self.entry(range.primitive()) else {
-                        unreachable!("the primitive datatype of a range is a core datatype")
-                    };
-                    let value = dt.value(literal)?;
-                    return if range.contains(&value) {
-                        Ok(value)
-                    } else {
+                // This is also where a cyclic definition is found, so the recursion below ends.
+                let range = self.range(def, &mut vec![id])?;
+                let (
+                    Range::Restricted(range),
+                    DataExpr::Named(base) | DataExpr::Restricted(base, _),
+                ) = (range, def)
+                else {
+                    return self.undefined_value(literal);
+                };
+                let value = self.value(&Literal {
+                    datatype: *base,
+                    ..literal.clone()
+                });
+                match value {
+                    Ok(value) if range.contains(&value) => Ok(value),
+                    Ok(_) | Err(DatatypeError::InvalidLiteral { .. }) => {
                         Err(DatatypeError::InvalidLiteral {
                             datatype: id,
                             lexical: literal.lexical.clone(),
                         })
-                    };
+                    }
+                    Err(e) => Err(e),
                 }
-                self.undefined_value(literal)
             }
             Entry::Top | Entry::Declared => self.undefined_value(literal),
         }
