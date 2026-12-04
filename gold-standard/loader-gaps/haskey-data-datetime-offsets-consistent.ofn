@@ -1,0 +1,11 @@
+# TASK-288: one instant at two offsets is two key values, as in Pellet.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Ontology(<http://example.org/gap>
+HasKey(owl:Thing () (:p))
+DataPropertyAssertion(:p :a "2000-01-01T00:00:00Z"^^xsd:dateTime)
+DataPropertyAssertion(:p :b "2000-01-01T01:00:00+01:00"^^xsd:dateTime)
+DifferentIndividuals(:a :b)
+)

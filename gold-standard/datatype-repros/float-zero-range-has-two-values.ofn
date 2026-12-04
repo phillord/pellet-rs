@@ -1,0 +1,8 @@
+# TASK-288: [0.0, 0.0] holds -0.0 and +0.0. Consistent; Pellet says inconsistent.
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+ClassAssertion(DataMinCardinality(2 :p DatatypeRestriction(xsd:float xsd:minInclusive "0.0"^^xsd:float xsd:maxInclusive "0.0"^^xsd:float)) :a)
+)

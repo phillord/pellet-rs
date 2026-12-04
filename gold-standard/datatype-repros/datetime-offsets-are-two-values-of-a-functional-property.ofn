@@ -1,0 +1,10 @@
+# TASK-288: equal but not identical (OWL 2 4.7). Inconsistent; Pellet says consistent.
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+FunctionalDataProperty(:p)
+DataPropertyAssertion(:p :a "2000-01-01T00:00:00Z"^^xsd:dateTime)
+DataPropertyAssertion(:p :a "2000-01-01T01:00:00+01:00"^^xsd:dateTime)
+)

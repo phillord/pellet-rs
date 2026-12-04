@@ -1,0 +1,8 @@
+# TASK-288: an instant has a value for each offset. Consistent, as in Pellet.
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+ClassAssertion(DataMinCardinality(2 :p DatatypeRestriction(xsd:dateTime xsd:minInclusive "2000-01-01T00:00:00Z"^^xsd:dateTime xsd:maxInclusive "2000-01-01T00:00:00Z"^^xsd:dateTime)) :a)
+)

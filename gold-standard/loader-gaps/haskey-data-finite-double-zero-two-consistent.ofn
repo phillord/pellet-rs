@@ -1,0 +1,11 @@
+# TASK-288: two individuals can take a zero each.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Ontology(<http://example.org/gap>
+HasKey(owl:Thing () (:p))
+ClassAssertion(DataSomeValuesFrom(:p DatatypeRestriction(xsd:double xsd:minInclusive "-0.0"^^xsd:double xsd:maxInclusive "-0.0"^^xsd:double)) :a)
+ClassAssertion(DataSomeValuesFrom(:p DatatypeRestriction(xsd:double xsd:minInclusive "-0.0"^^xsd:double xsd:maxInclusive "-0.0"^^xsd:double)) :b)
+DifferentIndividuals(:a :b)
+)

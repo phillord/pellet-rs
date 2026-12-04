@@ -5,6 +5,9 @@
 //! Java's `Double.compareTo` gives (the order Pellet uses): `-INF`, the negative numbers, `-0`,
 //! `+0`, the positive numbers, `+INF`, with `-0` and `+0` two values, and `NaN` one value
 //! outside the order that a facet removes (XSD 1.1: NaN is incomparable with every float).
+//! The facets compare by equality, in which the two zeros are one number (OWL 2 4.2): a bound
+//! at either zero takes in both of them or neither, so `[0.0, 0.0]` has two values. Pellet
+//! compares in the total order instead (docs/deviations.md).
 //!
 //! The finite values are numbered by *ordinal*: consecutive integers in the order, `-0` being
 //! `-1` and `+0` being `0`, so a range is a set of integers (an [`IntervalSet`]) plus a flag for
@@ -259,11 +262,16 @@ impl Restricted for FloatRange {
         if double != (self.width == Width::Double) {
             return Err(invalid());
         }
-        let Some(ordinal) = self.width.ordinal_of(bits) else {
+        let Some(mut ordinal) = self.width.ordinal_of(bits) else {
             // A bound that is `NaN`: no number is above or below it.
             facet_interval(facet, &Number::from_int(0)).ok_or_else(invalid)?;
             return Ok(self.with(IntervalSet::empty(true), false));
         };
+        // The two zeros are equal, so the bound is the one at the end the facet needs.
+        if bits & !self.width.sign() == 0 {
+            let lowest = facet.ends_with("minInclusive") || facet.ends_with("maxExclusive");
+            ordinal = if lowest { -1 } else { 0 };
+        }
         let cut = facet_interval(facet, &Number::from_int(ordinal)).ok_or_else(invalid)?;
         let cut = cut.intersect(&self.width.domain());
         Ok(self.with(self.numbers.intersect_interval(&cut), false))
@@ -378,11 +386,6 @@ mod tests {
     fn facets_follow_the_ieee_order_and_remove_nan() {
         let all = ty(Width::Double).range();
         let positive = facet(&all, "minExclusive", &double("0"));
-        assert!(!positive.contains(&double("0")));
-        assert!(
-            !positive.contains(&double("-0")),
-            "-0 is below +0 in the order"
-        );
         assert!(positive.contains(&double("INF")));
         assert!(!positive.contains(&double("NaN")));
         // The next double above 0 is the smallest subnormal.
@@ -391,8 +394,6 @@ mod tests {
             bits: 1,
         };
         assert!(positive.contains(&tiny));
-        let non_negative = facet(&all, "minInclusive", &double("0"));
-        assert!(non_negative.contains(&double("0")) && !non_negative.contains(&double("-0")));
         // Nothing is above +INF, below -INF or compares with NaN.
         assert!(facet(&all, "minExclusive", &double("INF")).is_empty());
         assert!(facet(&all, "maxExclusive", &double("-INF")).is_empty());
@@ -403,6 +404,27 @@ mod tests {
         assert!(all
             .apply_facet(&format!("{XSD}minInclusive"), &float("1"))
             .is_err());
+    }
+
+    #[test]
+    fn facets_take_the_two_zeros_as_equal() {
+        let all = ty(Width::Double).range();
+        for bound in ["0", "-0"] {
+            for zero in ["0", "-0"] {
+                let has = |name| facet(&all, name, &double(bound)).contains(&double(zero));
+                assert!(has("minInclusive") && has("maxInclusive"), "{bound} {zero}");
+                assert!(
+                    !has("minExclusive") && !has("maxExclusive"),
+                    "{bound} {zero}"
+                );
+            }
+            let point = facet(
+                &facet(&all, "minInclusive", &double(bound)),
+                "maxInclusive",
+                &double(bound),
+            );
+            assert_eq!(point.size(), 2, "{bound}");
+        }
     }
 
     #[test]

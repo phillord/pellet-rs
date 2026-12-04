@@ -10,12 +10,19 @@
 //! +14:00), so a range is two sets of points, one for each, and a bound on one cuts the other
 //! fourteen hours inside it.
 //!
+//! Values at one instant with different time zones are equal but not identical (XSD 1.1, OWL 2
+//! 4.7): facets compare instants, while counting, enumerations and the identity of values keep
+//! them apart. So an instant of a dense kind stands for one value in each of the [`WINDOW`]
+//! offsets ([`OffsetSet`]). Pellet takes them apart when they are asserted but one value in a
+//! functional property (docs/deviations.md).
+//!
 //! `xsd:dateTime` and `xsd:time` have fractional seconds, so their points are dense. The others
 //! are discrete, which Pellet does not see (it takes every kind to be dense, so a range strictly
 //! between two adjacent dates is not empty there): a [`Lattice`] numbers the points of a kind and
 //! a zone by consecutive integers, and a range is a discrete set of those ordinals.
 
 use std::any::Any;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use num_bigint::BigInt;
@@ -43,6 +50,9 @@ const DAYS_TO_2000: i64 = 10957;
 /// The number of minutes of the time zones, -14:00 to +14:00 inclusive: the values of one
 /// period with a zone (see [`Lattice`]).
 const WINDOW: i64 = 2 * 14 * 60 + 1;
+
+/// The largest offset of a time zone, in minutes.
+const MAX_OFFSET: i64 = WINDOW / 2;
 
 /// Which fields a date or time datatype has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -196,8 +206,28 @@ impl Lattice {
         }
     }
 
-    /// The point with the given ordinal as a value.
-    fn moment(self, primitive: DatatypeId, ordinal: Number) -> Value {
+    /// The offsets, in minutes, that tell apart the values at one point: those of the time
+    /// zones for a dense kind with one. Elsewhere the point is the value (offset 0).
+    fn offsets(self) -> std::ops::RangeInclusive<i64> {
+        if self.zoned && self.kind.dense() {
+            -MAX_OFFSET..=MAX_OFFSET
+        } else {
+            0..=0
+        }
+    }
+
+    /// The points `set`, at every offset.
+    fn at_every_offset(self, set: IntervalSet) -> OffsetSet {
+        let offsets = self.offsets();
+        OffsetSet {
+            offsets: (offsets.end() - offsets.start() + 1) as usize,
+            common: set,
+            own: BTreeMap::new(),
+        }
+    }
+
+    /// The point with the given ordinal and offset as a value.
+    fn moment(self, primitive: DatatypeId, ordinal: Number, offset: i64) -> Value {
         let seconds = if self.kind.dense() {
             ordinal.clone()
         } else {
@@ -208,6 +238,7 @@ impl Lattice {
             seconds,
             ordinal,
             zoned: self.zoned,
+            offset,
         })
     }
 
@@ -284,15 +315,24 @@ impl Lattice {
     }
 }
 
-/// A point of the time line: seconds (UTC if the value has a zone), whether it has one and its
-/// ordinal in the [`Lattice`] of its kind and zone (the seconds for a dense kind). The kind is
-/// the primitive datatype.
+/// A value: seconds on the time line (UTC if the value has a zone), whether it has one, its
+/// ordinal in the [`Lattice`] of its kind and zone (the seconds for a dense kind) and what else
+/// tells it from the other values there ([`Lattice::offsets`]). The kind is the primitive
+/// datatype.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Moment {
     kind: DatatypeId,
     seconds: Number,
     ordinal: Number,
     zoned: bool,
+    offset: i64,
+}
+
+impl Moment {
+    /// Whether the value has a time zone.
+    pub(super) fn is_zoned(&self) -> bool {
+        self.zoned
+    }
 }
 
 /// A value read from a lexical form.
@@ -300,6 +340,7 @@ struct Point {
     seconds: Number,
     ordinal: Number,
     zoned: bool,
+    offset: i64,
 }
 
 impl Point {
@@ -309,6 +350,7 @@ impl Point {
             seconds: self.seconds,
             ordinal: self.ordinal,
             zoned: self.zoned,
+            offset: self.offset,
         }
     }
 }
@@ -346,12 +388,12 @@ impl Datatype for TimeType {
         Arc::new(TimeRange {
             primitive: self.primitive,
             kind: self.kind,
-            zoned: lattice(true).all(),
-            unzoned: if self.zoned_only {
+            zoned: lattice(true).at_every_offset(lattice(true).all()),
+            unzoned: lattice(false).at_every_offset(if self.zoned_only {
                 lattice(false).none()
             } else {
                 lattice(false).all()
-            },
+            }),
         })
     }
 }
@@ -460,6 +502,9 @@ fn parse(kind: Kind, lexical: &str) -> Option<Point> {
         seconds: total,
         ordinal,
         zoned: zone.is_some(),
+        offset: zone
+            .filter(|_| kind.dense())
+            .map_or(0, |offset| offset as i64 / 60),
     })
 }
 
@@ -558,13 +603,98 @@ fn days_from_civil(year: &BigInt, month: u32, day: u32) -> BigInt {
 
 // ---- ranges ----
 
-/// A set of points of one kind: those with a time zone and those without.
+/// A set of the values with or without a time zone: points of the time line (ordinals), each
+/// with one value per offset of [`Lattice::offsets`]. Facets treat the offsets alike, so most
+/// have the `common` set; an offset has its `own` where values have been taken away or put
+/// together one by one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OffsetSet {
+    /// How many offsets there are.
+    offsets: usize,
+    common: IntervalSet,
+    /// The sets that differ from `common`, by offset.
+    own: BTreeMap<i64, IntervalSet>,
+}
+
+impl OffsetSet {
+    fn at(&self, offset: i64) -> &IntervalSet {
+        self.own.get(&offset).unwrap_or(&self.common)
+    }
+
+    fn contains(&self, ordinal: &Number, offset: i64) -> bool {
+        self.at(offset).contains(ordinal)
+    }
+
+    /// The set operation `f` offset by offset.
+    fn zip(
+        &self,
+        other: &OffsetSet,
+        f: impl Fn(&IntervalSet, &IntervalSet) -> IntervalSet,
+    ) -> OffsetSet {
+        let common = f(&self.common, &other.common);
+        let own = self
+            .own
+            .keys()
+            .chain(other.own.keys())
+            .map(|&o| (o, f(self.at(o), other.at(o))))
+            .filter(|(_, set)| *set != common)
+            .collect();
+        OffsetSet {
+            offsets: self.offsets,
+            common,
+            own,
+        }
+    }
+
+    fn intersect_interval(&self, cut: &Interval) -> OffsetSet {
+        let common = self.common.intersect_interval(cut);
+        let own = self
+            .own
+            .iter()
+            .map(|(&o, set)| (o, set.intersect_interval(cut)))
+            .filter(|(_, set)| *set != common)
+            .collect();
+        OffsetSet {
+            offsets: self.offsets,
+            common,
+            own,
+        }
+    }
+
+    /// Take away one value.
+    fn remove(&mut self, ordinal: &Number, offset: i64) {
+        let set = self.at(offset).without(ordinal);
+        if self.offsets == 1 {
+            self.common = set;
+        } else if set == self.common {
+            self.own.remove(&offset);
+        } else {
+            self.own.insert(offset, set);
+        }
+    }
+
+    /// The number of values, `None` if infinitely many.
+    fn count(&self) -> Option<BigInt> {
+        let alike = self.offsets - self.own.len();
+        let mut total = if alike == 0 {
+            BigInt::from(0)
+        } else {
+            self.common.count()? * alike
+        };
+        for set in self.own.values() {
+            total += set.count()?;
+        }
+        Some(total)
+    }
+}
+
+/// A set of values of one kind: those with a time zone and those without.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TimeRange {
     primitive: DatatypeId,
     kind: Kind,
-    zoned: IntervalSet,
-    unzoned: IntervalSet,
+    zoned: OffsetSet,
+    unzoned: OffsetSet,
 }
 
 /// Where the points of the other kind of zone have to be to be surely inside the interval: the
@@ -583,7 +713,7 @@ fn zone_shrink(cut: &Interval) -> Interval {
 }
 
 impl TimeRange {
-    fn with(&self, zoned: IntervalSet, unzoned: IntervalSet) -> Arc<dyn Restricted> {
+    fn with(&self, zoned: OffsetSet, unzoned: OffsetSet) -> Arc<dyn Restricted> {
         Arc::new(TimeRange {
             primitive: self.primitive,
             kind: self.kind,
@@ -599,7 +729,7 @@ impl TimeRange {
         }
     }
 
-    fn set(&self, zoned: bool) -> &IntervalSet {
+    fn set(&self, zoned: bool) -> &OffsetSet {
         if zoned {
             &self.zoned
         } else {
@@ -607,7 +737,7 @@ impl TimeRange {
         }
     }
 
-    /// The number of points, `None` if infinitely many.
+    /// The number of values, `None` if infinitely many.
     fn count(&self) -> Option<BigInt> {
         Some(self.zoned.count()? + self.unzoned.count()?)
     }
@@ -620,7 +750,9 @@ impl Restricted for TimeRange {
 
     fn contains(&self, value: &Value) -> bool {
         match value {
-            Value::Time(m) => m.kind == self.primitive && self.set(m.zoned).contains(&m.ordinal),
+            Value::Time(m) => {
+                m.kind == self.primitive && self.set(m.zoned).contains(&m.ordinal, m.offset)
+            }
             _ => false,
         }
     }
@@ -644,9 +776,13 @@ impl Restricted for TimeRange {
 
     fn values(&self) -> Box<dyn Iterator<Item = Value>> {
         let (primitive, kind) = (self.primitive, self.kind);
-        let moments = move |set: &IntervalSet, zoned: bool| {
-            let lattice = Lattice { kind, zoned };
-            set.numbers().map(move |n| lattice.moment(primitive, n))
+        let moments = move |set: &OffsetSet, zoned: bool| {
+            let (lattice, set) = (Lattice { kind, zoned }, set.clone());
+            lattice.offsets().flat_map(move |offset| {
+                set.at(offset)
+                    .numbers()
+                    .map(move |n| lattice.moment(primitive, n, offset))
+            })
         };
         Box::new(moments(&self.zoned, true).chain(moments(&self.unzoned, false)))
     }
@@ -682,9 +818,10 @@ impl Restricted for TimeRange {
 
     fn intersect(&self, other: &dyn Restricted, negated: bool) -> Arc<dyn Restricted> {
         let o = same_type::<Self>(other);
+        let restrict = |a: &IntervalSet, b: &IntervalSet| a.restrict(b, negated);
         self.with(
-            self.zoned.restrict(&o.zoned, negated),
-            self.unzoned.restrict(&o.unzoned, negated),
+            self.zoned.zip(&o.zoned, restrict),
+            self.unzoned.zip(&o.unzoned, restrict),
         )
     }
 
@@ -694,7 +831,7 @@ impl Restricted for TimeRange {
             if let Value::Time(m) = v {
                 if m.kind == self.primitive {
                     let set = if m.zoned { &mut zoned } else { &mut unzoned };
-                    *set = set.without(&m.ordinal);
+                    set.remove(&m.ordinal, m.offset);
                 }
             }
         }
@@ -703,7 +840,10 @@ impl Restricted for TimeRange {
 
     fn union(&self, other: &dyn Restricted) -> Arc<dyn Restricted> {
         let o = same_type::<Self>(other);
-        self.with(self.zoned.union(&o.zoned), self.unzoned.union(&o.unzoned))
+        self.with(
+            self.zoned.zip(&o.zoned, IntervalSet::union),
+            self.unzoned.zip(&o.unzoned, IntervalSet::union),
+        )
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -786,7 +926,9 @@ mod tests {
         let one = moment(Kind::DateTime, "2000-01-01T00:00:00Z");
         let same = moment(Kind::DateTime, "2000-01-01T00:00:00");
         assert_ne!(one, same);
-        assert_eq!(one, moment(Kind::DateTime, "2000-01-01T05:00:00+05:00"));
+        // The same instant, but not the same value (OWL 2 4.7).
+        assert_ne!(one, moment(Kind::DateTime, "2000-01-01T05:00:00+05:00"));
+        assert_eq!(one, moment(Kind::DateTime, "2000-01-01T00:00:00+00:00"));
     }
 
     #[test]
@@ -811,10 +953,28 @@ mod tests {
         let pt = |r: Arc<dyn Restricted>, f: &str| r.apply_facet(&format!("{XSD}{f}"), &p).unwrap();
         let one = pt(pt(range(), "minInclusive"), "maxInclusive");
         assert!(one.contains(&p) && one.is_finite());
-        // The unzoned values 14 hours either side of a zoned point: none, the cut is empty
-        // there, and the zoned point itself is the only value.
-        assert_eq!(one.size(), 1);
-        assert!(!one.exclude(std::slice::from_ref(&p)).contains_at_least(1));
+        // No unzoned value is inside, the cut is empty there; the instant has a value for each
+        // offset from -14:00 to +14:00.
+        assert_eq!(one.size(), 1681);
+        let q = moment(Kind::DateTime, "2000-01-01T01:00:00+01:00");
+        assert!(one.contains(&q));
+        let rest = one.exclude(std::slice::from_ref(&p));
+        assert!(!rest.contains(&p) && rest.contains(&q));
+        assert_eq!(rest.size(), 1680);
+        assert_eq!(rest.values().count(), 1680);
+        // Taking away and putting together value by value.
+        let only_p = one.intersect(&*rest, true);
+        assert_eq!(only_p.values().collect::<Vec<_>>(), vec![p.clone()]);
+        assert!(only_p.exclude(std::slice::from_ref(&p)).is_empty());
+        assert_eq!(rest.union(&*only_p).size(), 1681);
+        assert!(rest.intersect(&*only_p, false).is_empty());
+        let all_but_one = range().intersect(&*only_p, true);
+        assert!(!all_but_one.contains(&p) && all_but_one.contains(&q));
+        assert!(!all_but_one.is_finite());
+        // Without an offset an instant is one value.
+        let u = moment(Kind::DateTime, "2000-01-01T00:00:00");
+        let pt = |r: Arc<dyn Restricted>, f: &str| r.apply_facet(&format!("{XSD}{f}"), &u).unwrap();
+        assert_eq!(pt(pt(range(), "minInclusive"), "maxInclusive").size(), 1);
     }
 
     fn range_of(kind: Kind) -> Arc<dyn Restricted> {

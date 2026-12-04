@@ -1,0 +1,9 @@
+# TASK-288: +0.0 is not greater than -0.0. Inconsistent; Pellet says consistent.
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+DataPropertyRange(:p DatatypeRestriction(xsd:float xsd:minExclusive "-0.0"^^xsd:float))
+DataPropertyAssertion(:p :a "0.0"^^xsd:float)
+)

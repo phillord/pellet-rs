@@ -877,14 +877,24 @@ fn dates_and_times() {
         &both("2000-01-02T00:00:00Z", "2000-01-01T00:00:00Z"),
         "A"
     ));
-    // The same moment in two zones is one value.
-    assert!(unsat(
-        &format!(
-            "SubClassOf(:A DataHasValue(:p {})) DataPropertyRange(:p DataComplementOf(DataOneOf({})))",
-            dt("2000-01-01T12:00:00Z"),
-            dt("2000-01-01T14:00:00+02:00")
-        ),
-        "A"
+    // The same moment in two zones is two values (OWL 2 4.7), however `Z` is written.
+    let other_than = |a: &str, b: &str| {
+        unsat(
+            &format!(
+                "SubClassOf(:A DataHasValue(:p {})) DataPropertyRange(:p DataComplementOf(DataOneOf({})))",
+                dt(a),
+                dt(b)
+            ),
+            "A",
+        )
+    };
+    assert!(!other_than(
+        "2000-01-01T12:00:00Z",
+        "2000-01-01T14:00:00+02:00"
+    ));
+    assert!(other_than(
+        "2000-01-01T12:00:00Z",
+        "2000-01-01T12:00:00+00:00"
     ));
     // Without a zone it is another value.
     assert!(!unsat(
@@ -1025,6 +1035,28 @@ fn repro_unsat(file: &str, class: &str) -> bool {
         .unwrap()
 }
 
+/// OWL 2 4.2 and 4.7: values that are equal but not identical. The facets compare by equality;
+/// counting and identity keep them apart. HermiT agrees; Pellet's answers are in the comments.
+#[test]
+fn value_spaces_where_pellet_counts_otherwise() {
+    let consistent = |file: &str| {
+        GoldStandardAdapter::default()
+            .is_consistent(&repro(file))
+            .unwrap()
+    };
+    // Pellet compares the bounds in the total order, with -0.0 below 0.0, so it has one value
+    // in [0.0, 0.0] and -0.0 outside [0.0, INF].
+    assert!(consistent("float-zero-range-has-two-values"));
+    assert!(consistent("double-negative-zero-is-not-below-zero"));
+    assert!(!consistent("float-zero-is-not-above-negative-zero"));
+    // Pellet takes one instant written with two offsets as one value of a functional property.
+    assert!(!consistent(
+        "datetime-offsets-are-two-values-of-a-functional-property"
+    ));
+    // As Pellet: two values at one instant.
+    assert!(consistent("datetime-instant-has-two-values"));
+}
+
 #[test]
 fn where_pellet_is_wrong() {
     // Pellet merges the literals "a" and -2 of a functional property, as values of different
@@ -1052,16 +1084,16 @@ fn where_pellet_is_wrong() {
     assert!(!repro_unsat("nmtoken-intersections-are-empty", "A"));
     // Two unzoned bounds less than 28 hours apart: Pellet throws a NullPointerException.
     assert!(!repro_unsat("unzoned-datetime-range-throws", "A"));
-    // Pellet cannot exclude a value with a time zone ("not supported", logged) and finds A
-    // satisfiable; 12:00Z is 14:00+02:00.
-    assert!(repro_unsat("zoned-datetime-complement-ignored", "A"));
+    // Not a Pellet error, though once taken for one: 12:00Z and 14:00+02:00 are one instant
+    // but two values, so excluding the one leaves the other (TASK-288).
+    assert!(!repro_unsat("zoned-datetime-complement-ignored", "A"));
     // Pellet's complement of a duration removes nothing, and A is satisfiable there.
     assert!(repro_unsat("duration-complement-ignored", "A"));
     // A deviation, not a defect: xsd:token collapses white space, so "a  b" is "a b" and not the
     // string "a  b". Pellet takes the lexical form as it is and finds A satisfiable.
     assert!(repro_unsat("token-value-keeps-its-white-space", "A"));
     // Signed zeros (deviation, see architecture.md 15.4): `0.0` and `-0.0` are two values here,
-    // ordered `-0.0 < 0.0`. Pellet finds C0 satisfiable for a functional property with both
+    // equal for the facets (`value_spaces_where_pellet_counts_otherwise`). Pellet finds C0 satisfiable for a functional property with both
     // (it merges them), and finds the double C0 unsatisfiable but the float C1 satisfiable
     // for two values out of `{0.0, -0.0}`.
     assert!(repro_unsat("signed-zeros-merge-on-functional", "C0"));

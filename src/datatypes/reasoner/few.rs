@@ -67,21 +67,13 @@ impl DatatypeReasoner {
     }
 
     /// A literal with the value `value`: one written for it, or else a facet value of `atoms`
-    /// (a non-integer number is only listed when a facet names it).
+    /// (a non-integer number or a time is only listed when a facet names it).
     ///
-    /// Dates, times and float zeros are not listed: the ranges here count one value in a time
-    /// point or in `[0.0, 0.0]` where OWL 2 has one for each time zone and for each zero, so a
-    /// key would merge individuals that can differ.
+    /// Dates and times with a time zone are not listed: a date at one instant is one value here
+    /// even where XSD has one for each way of writing it with an offset, so a key could merge
+    /// individuals that can differ.
     fn literal_of(&self, value: &Value, atoms: &[DataExpr]) -> Option<Literal> {
-        let zero = match value {
-            Value::Float {
-                double: false,
-                bits,
-            } => f32::from_bits(*bits as u32) == 0.0,
-            Value::Float { double: true, bits } => f64::from_bits(*bits) == 0.0,
-            _ => false,
-        };
-        if zero || matches!(value, Value::Time(_)) {
+        if matches!(value, Value::Time(m) if m.is_zoned()) {
             return None;
         }
         let has_value = |l: &Literal| self.value(l).is_ok_and(|v| v == *value);
@@ -207,19 +199,30 @@ mod tests {
     }
 
     #[test]
-    fn times_and_float_zeros_are_not_listed() {
+    fn both_float_zeros_are_listed() {
         let r = DatatypeReasoner::new();
-        let zeros = [
-            bound(&r, "float", "minInclusive", "0"),
-            bound(&r, "float", "maxInclusive", "0"),
-        ];
-        assert!(listed(&r, &zeros).is_empty());
-        let time = "2000-01-01T00:00:00Z";
-        let instant = [
-            bound(&r, "dateTime", "minInclusive", time),
-            bound(&r, "dateTime", "maxInclusive", time),
-        ];
-        assert!(listed(&r, &instant).is_empty());
+        for datatype in ["float", "double"] {
+            let zeros = [
+                bound(&r, datatype, "minInclusive", "0"),
+                bound(&r, datatype, "maxInclusive", "0"),
+            ];
+            assert_eq!(listed(&r, &zeros), ["-0e0", "0e0"], "{datatype}");
+        }
+    }
+
+    #[test]
+    fn a_time_is_listed_only_without_a_zone() {
+        let r = DatatypeReasoner::new();
+        let instant = |time| {
+            [
+                bound(&r, "dateTime", "minInclusive", time),
+                bound(&r, "dateTime", "maxInclusive", time),
+            ]
+        };
+        // A value for every offset.
+        assert!(listed(&r, &instant("2000-01-01T00:00:00Z")).is_empty());
+        let local = "2000-01-01T00:00:00";
+        assert_eq!(listed(&r, &instant(local)), [local]);
     }
 
     #[test]

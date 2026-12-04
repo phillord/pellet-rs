@@ -1,3 +1,4 @@
+# Consistent, A satisfiable, as in Pellet: the two literals are different values (TASK-288).
 Prefix(:=<http://example.org/t#>)
 Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
 Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
