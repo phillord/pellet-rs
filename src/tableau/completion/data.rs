@@ -204,19 +204,22 @@ fn satisfiability(c: &mut Completion<'_>, x: NodeId) {
     for e in &data_edges {
         ds = ds.union(&e.ds);
         pending.push(e.to);
+        let disjoint = c.roles().disjoint_roles(e.role);
+        if disjoint.is_empty() {
+            continue;
+        }
         for f in &data_edges {
-            if c.roles().disjoint_roles(e.role).contains(&f.role) {
+            if disjoint.contains(&f.role) {
                 ds = ds.union(&c.roles().why_disjoint(e.role, f.role));
                 ne.entry(e.to).or_default().insert(f.to);
             }
         }
     }
-    let mut nodes: Vec<NodeId> = Vec::new();
+    let mut nodes: BTreeSet<NodeId> = BTreeSet::new();
     while let Some(l) = pending.pop() {
-        if nodes.contains(&l) {
+        if !nodes.insert(l) {
             continue;
         }
-        nodes.push(l);
         for (other, difference) in graph.differents(l) {
             if graph.node(other).is_literal() {
                 pending.push(other);
@@ -230,8 +233,8 @@ fn satisfiability(c: &mut Completion<'_>, x: NodeId) {
     if ne.is_empty() {
         return;
     }
-    nodes.sort();
-    let index = |n: NodeId| nodes.iter().position(|&m| m == n);
+    let nodes: Vec<NodeId> = nodes.into_iter().collect();
+    let index = |n: NodeId| nodes.binary_search(&n).ok();
     let mut data_nodes = Vec::with_capacity(nodes.len());
     for &n in &nodes {
         let (types, type_ds) = c.literal_ranges(n);
