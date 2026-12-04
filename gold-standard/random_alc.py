@@ -59,6 +59,12 @@ datatypes of the integer family (1 as xsd:int, xsd:integer, xsd:byte, "01"), Cla
 axioms, so that keys fire only when the literals are compared by value; files datakey-NNN. Decimals are left
 out: Pellet takes "1.0"^^xsd:decimal, "1"^^xsd:decimal and "1"^^xsd:integer as different key values (BigDecimal equality), we
 take them as one value (docs/deviations.md, datatype-repros/key-decimal-*.ofn).
+With `finkey` (TASK-288) the ontologies are HasKey axioms over two data properties and individuals i0..i3, mostly
+different, each given values from ranges of at most four: xsd:boolean, short integer intervals (also as two derived
+types or with a complement), float and double ranges at the zeros, DataOneOf, and zoned dateTime instants (a value
+per offset), so that keys fire because the individuals cannot all differ; files finkey-NNN. Pellet misses most of
+these, so ask HermiT about the differences (hermit_check.py). Left out: unzoned dateTime and length ranges, on which
+Pellet throws.
 With `data` (TASK-70) the `func` mode also has the data properties d0 and d1 and individuals i0..i2:
 DataSomeValuesFrom, DataAllValuesFrom, DataHasValue and data cardinalities over data ranges (integers,
 decimals, bytes, facet restrictions, DataOneOf and the Boolean
@@ -82,7 +88,7 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv", "finkey"), mode
 merge = mode == "merge"
 nom = mode in ("shoiq", "merge", "anon", "funcinv")
 shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "anon", "forced", "merge", "gcii", "degen", "degend")
@@ -403,10 +409,10 @@ def cls(depth):
 
 def write(n, axioms):
     decls = ["Declaration(Class(:C%d))" % i for i in range(5)]
-    if nom or data:
-        decls += ["Declaration(NamedIndividual(:i%d))" % i for i in range(3)]
+    if nom or data or mode == "finkey":
+        decls += ["Declaration(NamedIndividual(:i%d))" % i for i in range(4 if mode == "finkey" else 3)]
     decls += ["Declaration(ObjectProperty(:r%d))" % i for i in range(nroles)]
-    if data:
+    if data or mode == "finkey":
         decls += ["Declaration(DataProperty(:d%d))" % i for i in range(2)]
     with open(os.path.join(out, "%s-%03d.ofn" % (mode, n)), "w") as f:
         f.write("Prefix(:=<http://example.org/t#>)\nPrefix(xsd:=<%s>)\nPrefix(owl:=<http://www.w3.org/2002/07/owl#>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nOntology(<http://example.org/t%d>\n" % (XSD, n))
@@ -522,8 +528,107 @@ def datakey_axioms():
     return axioms
 
 
+def interval(datatype, low, high):
+    return 'DatatypeRestriction(%s xsd:minInclusive "%s"^^%s xsd:maxInclusive "%s"^^%s)' % (
+        datatype, low, datatype, high, datatype)
+
+
+# TASK-288: family -> (its datatype, literals). The datetime literals are two instants, one at two offsets.
+FINITE = {
+    "boolean": ("xsd:boolean", ["true", "false"]),
+    "integer": ("xsd:integer", ["0", "1", "2", "3"]),
+    "float": ("xsd:float", ["0.0", "-0.0", "1.0"]),
+    "double": ("xsd:double", ["0.0", "-0.0", "1.0"]),
+    "dateTime": ("xsd:dateTime", ["2000-01-01T00:00:00Z", "2000-01-01T01:00:00+01:00", "2000-01-02T00:00:00Z"]),
+}
+
+
+def finite_literal(family):
+    datatype, forms = FINITE[family]
+    return '"%s"^^%s' % (rng.choice(forms), datatype)
+
+
+def finite_range(family):
+    """A range of the family with few values (a dateTime instant has one for each offset)."""
+    datatype, forms = FINITE[family]
+    if rng.randrange(5) == 0:
+        return "DataOneOf(%s)" % " ".join(sorted(set(finite_literal(family) for _ in range(rng.randrange(1, 4)))))
+    if family == "boolean":
+        if rng.randrange(4) == 0:
+            return "DataIntersectionOf(xsd:boolean DataComplementOf(DataOneOf(%s)))" % finite_literal(family)
+        return datatype
+    if family == "integer":
+        low = rng.randrange(3)
+        high = low + rng.choice([0, 0, 1, 1, 2, 3])
+        k = rng.randrange(6)
+        if k == 0:
+            return "DataIntersectionOf(xsd:nonNegativeInteger xsd:nonPositiveInteger)"
+        if k == 1:
+            return ('DataIntersectionOf(DatatypeRestriction(xsd:integer xsd:minInclusive "%d"^^xsd:integer) '
+                    'DataComplementOf(DatatypeRestriction(xsd:integer xsd:minExclusive "%d"^^xsd:integer)))') % (low, high)
+        return interval(datatype, low, high)
+    if family == "dateTime":
+        form = rng.choice(forms)
+        return interval(datatype, form, form)
+    low, high = rng.choice([("0.0", "0.0"), ("-0.0", "-0.0"), ("-0.0", "0.0"), ("1.0", "1.0")])
+    return interval(datatype, low, high)
+
+
+def finkey_ontology():
+    """TASK-288: one ontology of the `finkey` mode, as a list of axioms."""
+    families = rng.sample(sorted(FINITE), rng.choice([1, 1, 1, 2]))
+    individuals = [":i%d" % i for i in range(4)]
+
+    def family():
+        return rng.choice(families)
+
+    def restriction():
+        k = rng.randrange(10)
+        p = ":d0" if rng.randrange(4) else ":d1"
+        if k < 5:
+            return "DataSomeValuesFrom(%s %s)" % (p, finite_range(family()))
+        if k == 5:
+            return "DataHasValue(%s %s)" % (p, finite_literal(family()))
+        if k == 6:
+            return "DataMinCardinality(2 %s %s)" % (p, finite_range(family()))
+        if k == 7:
+            return "DataAllValuesFrom(%s %s)" % (p, finite_range(family()))
+        if k == 8:
+            return "ObjectUnionOf(DataSomeValuesFrom(%s %s) :C%d)" % (p, finite_range(family()), rng.randrange(2))
+        return ":C%d" % rng.randrange(2)
+
+    key = "HasKey(%s () (%s))" % (rng.choice(["owl:Thing", "owl:Thing", ":C0"]), rng.choice([":d0", ":d0", ":d0 :d1"]))
+    axioms = [key]
+    shared = restriction()
+    for i in individuals[:rng.randrange(2, 5)]:
+        axioms.append("ClassAssertion(%s %s)" % (shared if rng.randrange(2) else restriction(), i))
+        if rng.randrange(3) == 0:
+            axioms.append("ClassAssertion(%s %s)" % (restriction(), i))
+    if rng.randrange(4):
+        axioms.append("DifferentIndividuals(%s)" % " ".join(individuals[:rng.choice([2, 3, 3, 4])]))
+    for _ in range(rng.randrange(0, 4)):
+        k = rng.randrange(6)
+        p = ":d%d" % rng.randrange(2)
+        if k == 0:
+            axioms.append("DataPropertyRange(%s %s)" % (p, finite_range(family())))
+        elif k == 1:
+            axioms.append("FunctionalDataProperty(%s)" % p)
+        elif k == 2:
+            axioms.append("SubDataPropertyOf(:d1 :d0)")
+        elif k == 3:
+            axioms.append("DataPropertyAssertion(%s %s %s)" % (p, rng.choice(individuals), finite_literal(family())))
+        elif k == 4:
+            axioms.append("NegativeDataPropertyAssertion(%s %s %s)" % (p, rng.choice(individuals), finite_literal(family())))
+        else:
+            axioms.append("SubClassOf(:C%d %s)" % (rng.randrange(2), restriction()))
+    return axioms
+
+
 for n in range(count):
     axioms = []
+    if mode == "finkey":
+        write(n, finkey_ontology())
+        continue
     if mode == "funcinv":
         write(n, funcinv_ontology())
         continue
