@@ -51,7 +51,8 @@ With `datak` (TASK-234) the `data` mode uses the date kinds (date, gYear, gYearM
 xsd:anyURI, xsd:duration, xsd:hexBinary and xsd:base64Binary: two of them per ontology, as named ranges, DataOneOf,
 min/max facets (date kinds, including zones) and the Boolean combinations; files datak-NNN. Pellet throws on a
 `date` range and has no binary types, and HermiT refuses what is outside the OWL 2 datatype map, so differences
-are expected (docs/deviations.md). Left out: the literal "--01Z"^^xsd:gMonth, which Pellet takes
+are expected (docs/deviations.md), also where a zoned literal is exactly fourteen hours from an unzoned bound
+("--02-14:00" against "--02"; TASK-284). Left out: the literal "--01Z"^^xsd:gMonth, which Pellet takes
 to be ill typed (docs/deviations.md).
 With `datakey` (TASK-222) the `data` mode also has HasKey axioms over the data properties (and sometimes
 an object property), and DataPropertyAssertion axioms whose literals are one value spelled in different

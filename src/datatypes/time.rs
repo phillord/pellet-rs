@@ -698,12 +698,14 @@ struct TimeRange {
 }
 
 /// Where the points of the other kind of zone have to be to be surely inside the interval: the
-/// bounds move inwards by the largest time zone offset (Pellet `zoneShrink`).
+/// bounds move inwards by the largest time zone offset (Pellet `zoneShrink`) and are open. XSD
+/// orders a zoned and an unzoned time only when they are more than that apart, so one exactly
+/// that far from a bound is not at it, not even at an inclusive bound (Pellet takes it in).
 fn zone_shrink(cut: &Interval) -> Interval {
     let shift = |b: &Option<Bound>, by: i64| {
         b.as_ref().map(|b| Bound {
             value: b.value.add(&Number::from(by)),
-            closed: b.closed,
+            closed: false,
         })
     };
     Interval {
@@ -1051,9 +1053,9 @@ mod tests {
             size(between(Date, ("2000-01-01Z", true), ("2000-01-02Z", true))),
             1441
         );
-        // The two years and the zoned years at the very ends of their windows: 2000-14:00 is
-        // fourteen hours after the start of 2000, and 2001+14:00 as many before 2001.
-        assert_eq!(size(between(GYear, ("2000", true), ("2001", true))), 4);
+        // The two years only: 2000-14:00 is just fourteen hours after the start of 2000, so it
+        // is not ordered with 2000, and nor is 2001+14:00 with 2001.
+        assert_eq!(size(between(GYear, ("2000", true), ("2001", true))), 2);
         // The window of a year is the 1681 minutes from +14:00 to -14:00; between 2000Z and
         // 2001Z are the later half of the window of 2000 and the earlier half of that of 2001.
         assert_eq!(
@@ -1138,7 +1140,7 @@ mod tests {
         assert!(parse(Date, &format!("{big}-02-28")).is_some());
         assert!(!between(GYear, (big, false), (next, false)).contains_at_least(1));
         assert!(between(GYear, (big, false), (next, true)).contains_at_least(1));
-        assert_eq!(between(GYear, (big, true), (next, true)).size(), 4);
+        assert_eq!(between(GYear, (big, true), (next, true)).size(), 2);
         // Leap years: 2400, and a big one.
         assert!(parse(Date, "2400-02-29").is_some());
         assert!(parse(Date, "123456789012345678901234567200-02-29").is_some());

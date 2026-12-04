@@ -1092,6 +1092,12 @@ fn where_pellet_is_wrong() {
     assert!(GoldStandardAdapter::default()
         .is_consistent(&repro("datatype-synonym-literal-is-in-its-range"))
         .unwrap());
+    // Exactly fourteen hours from an unzoned bound, a zoned time is not ordered with it, so not
+    // at an inclusive bound; Pellet takes it in (TASK-284).
+    let boundary = "datetime-fourteen-hours-from-an-unzoned-bound";
+    assert!(repro_unsat(boundary, "C0"));
+    assert!(repro_unsat(boundary, "C1"));
+    assert!(!repro_unsat(boundary, "C2"));
     // Pellet's complement of a duration removes nothing, and A is satisfiable there.
     assert!(repro_unsat("duration-complement-ignored", "A"));
     // A deviation, not a defect: xsd:token collapses white space, so "a  b" is "a b" and not the
@@ -1373,13 +1379,13 @@ fn the_discrete_date_kinds_have_countable_ranges() {
     // Adjacent years have nothing between them, but a year does; no zone, and the zoned ones.
     assert!(unsat(&some(&range("2000", "2001", false)), "A"));
     assert!(!unsat(&some(&range("2000", "2002", false)), "A"));
-    assert!(has_exactly(&range("2000", "2001", true), 4));
+    assert!(has_exactly(&range("2000", "2001", true), 2));
     // The zoned years at the ends of the windows, 2000-14:00 and 2001+14:00, and nothing else.
     assert!(has_exactly(&range("2000-14:00", "2001+14:00", true), 2));
-    // Months: the two, and the last of the zoned window of --03 and the first of that of --04.
+    // Months: the two; no zoned month is more than fourteen hours inside the bounds.
     assert!(has_exactly(
         "DatatypeRestriction(xsd:gMonth xsd:minInclusive \"--03\"^^xsd:gMonth xsd:maxInclusive \"--04\"^^xsd:gMonth)",
-        4
+        2
     ));
     assert!(has_exactly(
         "DatatypeRestriction(xsd:gDay xsd:minInclusive \"---01\"^^xsd:gDay xsd:maxInclusive \"---02\"^^xsd:gDay)",
@@ -1438,7 +1444,7 @@ fn defined_datatypes_over_the_new_types() {
     // A restriction of the discrete kinds, and a union with a complement.
     assert!(defined(
         "DatatypeDefinition(:d DatatypeRestriction(xsd:gYear xsd:minInclusive \"2000\"^^xsd:gYear xsd:maxInclusive \"2001\"^^xsd:gYear))",
-        4
+        2
     ));
     assert!(defined(
         "DatatypeDefinition(:e DatatypeRestriction(xsd:date xsd:minInclusive \"2000-01-01\"^^xsd:date xsd:maxInclusive \"2000-01-02\"^^xsd:date)) \

@@ -1,0 +1,18 @@
+# TASK-284: XSD orders a zoned and an unzoned dateTime only when they are more than fourteen hours
+# apart, so 14:00Z is not >= the unzoned 00:00 of that day (nor is 10:00Z the day before <= it).
+# C0 and C1 are unsatisfiable, C2 is not. HermiT agrees; Pellet finds all three satisfiable.
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:C0))
+Declaration(Class(:C1))
+Declaration(Class(:C2))
+Declaration(DataProperty(:from))
+Declaration(DataProperty(:to))
+DataPropertyRange(:from DatatypeRestriction(xsd:dateTime xsd:minInclusive "2000-01-02T00:00:00"^^xsd:dateTime))
+DataPropertyRange(:to DatatypeRestriction(xsd:dateTime xsd:maxInclusive "2000-01-02T00:00:00"^^xsd:dateTime))
+SubClassOf(:C0 DataHasValue(:from "2000-01-02T14:00:00Z"^^xsd:dateTime))
+SubClassOf(:C1 DataHasValue(:to "2000-01-01T10:00:00Z"^^xsd:dateTime))
+SubClassOf(:C2 DataHasValue(:from "2000-01-02T14:00:01Z"^^xsd:dateTime))
+)
