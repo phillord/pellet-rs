@@ -314,6 +314,7 @@ impl<A: ForIRI> ClassHierarchy<A> {
 
     /// The named individuals among `ids`.
     fn named(&self, ids: Vec<IndividualId>) -> BTreeSet<IRI<A>> {
+        let ids: HashSet<_> = ids.into_iter().collect();
         self.individuals
             .iter()
             .filter(|(_, id)| ids.contains(id))

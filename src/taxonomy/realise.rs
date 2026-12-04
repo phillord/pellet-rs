@@ -11,7 +11,7 @@
 //! test (Pellet's `getObviousTypes`, which also reads the completed ABox; only the asserted
 //! ones are used here).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use horned_owl::model::{ForIRI, Individual};
 
@@ -35,6 +35,12 @@ pub fn realise<A: ForIRI>(
         .filter(|(_, i)| matches!(i, Individual::Named(_)))
         .map(|(id, _)| id)
         .collect();
+    let mut asserted: HashMap<IndividualId, Vec<TermId>> = HashMap::new();
+    for a in kb.abox.iter() {
+        if let Assertion::Class { individual, class } = a {
+            asserted.entry(*individual).or_default().push(*class);
+        }
+    }
     let mut types = Types::new();
     for individual in named {
         let same = identities.same_as(individual);
@@ -42,8 +48,12 @@ pub fn realise<A: ForIRI>(
         let found = match same.iter().find_map(|s| types.get(s)) {
             Some(found) => found.clone(),
             None => {
-                let group: Vec<_> = same.iter().copied().chain([individual]).collect();
-                types_of(kb, taxonomy, individual, &told_types(kb, taxonomy, &group))?
+                let classes = same
+                    .iter()
+                    .chain([&individual])
+                    .filter_map(|i| asserted.get(i))
+                    .flatten();
+                types_of(kb, taxonomy, individual, &told_types(taxonomy, classes))?
             }
         };
         types.insert(individual, found);
@@ -51,22 +61,15 @@ pub fn realise<A: ForIRI>(
     Ok(types)
 }
 
-/// The nodes of the named classes asserted of any of `group` (individuals asserted the same),
-/// and of everything above them. An asserted class that is unsatisfiable is left out: the
+/// The nodes of the named classes among `asserted` (the classes asserted of individuals asserted
+/// the same), and of everything above them. An asserted class that is unsatisfiable is left out: the
 /// ontology is consistent, so nothing can be asserted to be in it.
-fn told_types<A: ForIRI>(
-    kb: &KnowledgeBase<A>,
+fn told_types<'a>(
     taxonomy: &Taxonomy<TermId>,
-    group: &[IndividualId],
+    asserted: impl Iterator<Item = &'a TermId>,
 ) -> HashSet<NodeId> {
     let mut told = HashSet::from([taxonomy.top()]);
-    for a in kb.abox.iter() {
-        let Assertion::Class { individual, class } = a else {
-            continue;
-        };
-        if !group.contains(individual) {
-            continue;
-        }
+    for class in asserted {
         if let Some(n) = taxonomy.node_of(class).filter(|&n| n != taxonomy.bottom()) {
             told.insert(n);
             told.extend(taxonomy.supers(class, false));

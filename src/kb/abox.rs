@@ -1,7 +1,7 @@
 //! Asserted individual axioms (Pellet `ABox`, assertions only; the tableau's
 //! node and edge graph is DL-phase work).
 
-use rustc_hash::FxHashSet as HashSet;
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::terms::{IndividualId, RoleExpr, TermId};
 
@@ -68,6 +68,8 @@ impl Assertions {
 pub struct Identities {
     /// Representative of each individual's same-as set.
     representative: Vec<u32>,
+    /// The members, in order, of each same-as set of more than one, by representative.
+    sets: HashMap<u32, Vec<IndividualId>>,
     /// Pairs of representatives asserted different, smaller first.
     different: HashSet<(u32, u32)>,
 }
@@ -94,6 +96,13 @@ impl Identities {
         for i in 0..individual_count as u32 {
             representative[i as usize] = find(&mut representative, i);
         }
+        let mut sets: HashMap<u32, Vec<IndividualId>> = HashMap::default();
+        for (i, &r) in representative.iter().enumerate() {
+            if r != i as u32 {
+                let set = sets.entry(r).or_insert_with(|| vec![IndividualId(r)]);
+                set.push(IndividualId(i as u32));
+            }
+        }
         let mut different = HashSet::default();
         for a in assertions.iter() {
             if let Assertion::Different(members) = a {
@@ -107,6 +116,7 @@ impl Identities {
         }
         Identities {
             representative,
+            sets,
             different,
         }
     }
@@ -120,9 +130,12 @@ impl Identities {
     /// The individuals the same as `i`, not including it.
     pub fn same_as(&self, i: IndividualId) -> Vec<IndividualId> {
         let r = self.representative[i.0 as usize];
-        (0..self.representative.len() as u32)
-            .filter(|&j| j != i.0 && self.representative[j as usize] == r)
-            .map(IndividualId)
+        self.sets
+            .get(&r)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&j| j != i)
             .collect()
     }
 
