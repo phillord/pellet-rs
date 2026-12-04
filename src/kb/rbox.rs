@@ -126,6 +126,8 @@ pub struct RoleBox {
     lazy_domains: LazyDomains,
     /// `owl:topObjectProperty`, when the ontology mentions it.
     top: Option<RoleId>,
+    /// Which named roles are universal: `owl:topObjectProperty` and the roles above it.
+    universal: Vec<bool>,
     /// Which named roles are data properties, whose neighbours are literals.
     data: Vec<bool>,
     /// Why the closure says what it does, for [`RoleBox::why_sub`] and the other `why_*`
@@ -395,6 +397,7 @@ impl RoleBox {
             eager_domains: None,
             lazy_domains: LazyDomains::default(),
             top: None,
+            universal: Vec::new(),
             data: Vec::new(),
             trace: None,
         };
@@ -432,6 +435,15 @@ impl RoleBox {
     /// Record which role is `owl:topObjectProperty`, so the tableau can tell it from the rest.
     pub fn with_top(mut self, top: Option<RoleId>) -> Self {
         self.top = top;
+        self.universal = vec![false; self.role_count()];
+        if let Some(top) = top {
+            let above = Self::get(&self.supers, RoleExpr::Named(top));
+            for r in above.iter().map(|r| r.role()).chain([top]) {
+                if let Some(u) = self.universal.get_mut(r.0 as usize) {
+                    *u = true;
+                }
+            }
+        }
         self
     }
 
@@ -451,9 +463,14 @@ impl RoleBox {
         self.data.get(r.role().0 as usize).copied().unwrap_or(false)
     }
 
-    /// Whether `r` is the top object property or its inverse (which is the same relation).
+    /// Whether `r` relates every pair: the top object property, a role above it
+    /// (`SubObjectPropertyOf(owl:topObjectProperty r)`), or the inverse of either (which is the
+    /// same relation).
     pub fn is_top(&self, r: RoleExpr) -> bool {
-        self.top == Some(r.role())
+        self.universal
+            .get(r.role().0 as usize)
+            .copied()
+            .unwrap_or(false)
     }
 
     /// Whether the ontology has the top object property.

@@ -194,6 +194,13 @@ fn a_timeout_or_interrupt_stops_the_search() {
     let e = explain(&o, &sub("A", "C"), options).unwrap_err();
     assert_eq!(e.interruption(), Some(Interruption::TimedOut));
 
+    // Too long for the clock to hold: no deadline.
+    let options = Options {
+        timeout: Some(Duration::MAX),
+        ..Options::default()
+    };
+    assert!(explain(&o, &sub("A", "C"), options).unwrap().is_some());
+
     let options = Options::default();
     options.interrupt.cancel();
     let e = explain_all(&o, &sub("A", "C"), None, options).unwrap_err();
@@ -224,6 +231,18 @@ fn black_box() -> Options {
     Options {
         glass_box: false,
         ..Options::default()
+    }
+}
+
+/// TASK-275. What holds of every ontology needs no axiom, however the search gets there.
+#[test]
+fn a_tautology_is_explained_by_no_axioms() {
+    let o = parse("SubClassOf(:A :B) SubClassOf(:B :C) SubClassOf(:C ObjectUnionOf(:A :B))");
+    for options in [Options::default(), black_box()] {
+        let j = explain(&o, &sub("A", "A"), options.clone()).unwrap();
+        assert_eq!(j, Some(Justification::new()), "{options:?}");
+        let all = explain_all(&o, &sub("A", "A"), None, options).unwrap();
+        assert_eq!(all.justifications, [Justification::new()]);
     }
 }
 

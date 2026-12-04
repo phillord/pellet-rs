@@ -252,9 +252,13 @@ impl Control {
 
     /// Start the clock and zero the counters, for a new call.
     pub fn start(&self) {
-        let deadline = self.options.timeout.map_or(NO_DEADLINE, |t| {
-            let at = Instant::now() + t - epoch();
-            u64::try_from(at.as_nanos()).unwrap_or(NO_DEADLINE - 1)
+        // A timeout beyond what the clock can hold is none.
+        let at = self
+            .options
+            .timeout
+            .and_then(|t| Instant::now().checked_add(t));
+        let deadline = at.map_or(NO_DEADLINE, |at| {
+            u64::try_from((at - epoch()).as_nanos()).unwrap_or(NO_DEADLINE - 1)
         });
         self.deadline.store(deadline, Ordering::Relaxed);
         self.progress.reset();

@@ -289,7 +289,7 @@ impl Restricted for FloatRange {
             }
             match self.width.ordinal_of(bits) {
                 Some(ordinal) => numbers = numbers.without(&Number::from_int(ordinal)),
-                // Pellet's `exclude` never removes `NaN`.
+                // Unlike Pellet, whose `exclude` never removes `NaN`.
                 None => nan = false,
             }
         }

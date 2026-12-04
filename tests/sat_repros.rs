@@ -444,6 +444,31 @@ fn a_top_role_in_a_restriction_or_domain_is_classified_correctly() {
     assert!(subs.contains(&("Thing".into(), "Z".into())));
 }
 
+/// TASK-275. A role above `owl:topObjectProperty` relates every pair too, and so does what a
+/// chain through the top role reaches: `some(r, B) subClassOf X` with `top <= r` makes every
+/// class that reaches a `B` (here `B` and `E`) an `X`, and `r o top <= t` gives `A` a
+/// `t`-edge to its `C`. Pellet calls `E` and `A` unsatisfiable (one element related to itself by
+/// every role, in every class, is a model), so these are deviations, on purpose.
+#[test]
+fn a_role_above_the_top_role_or_a_chain_through_it_is_not_missed() {
+    let (unsat, subs) = el_classification("pellet-top-super-role.ofn");
+    assert!(unsat.is_empty(), "{unsat:?}");
+    assert!(subs.contains(&("B".into(), "X".into())));
+    assert!(subs.contains(&("E".into(), "X".into())));
+    let (unsat, subs) = el_classification("pellet-top-super-role-chain.ofn");
+    assert!(unsat.is_empty(), "{unsat:?}");
+    assert!(subs.contains(&("A".into(), "X".into())));
+    // The tableau alone, which an ontology outside EL gets.
+    for (file, sub) in [
+        ("pellet-top-super-role.ofn", "E"),
+        ("pellet-top-super-role-chain.ofn", "A"),
+    ] {
+        let mut kb = load_kb(file);
+        let (sub, x) = (repro_class(&mut kb, sub), repro_class(&mut kb, "X"));
+        assert!(kb.is_subclass_of(sub, x).unwrap(), "{file}");
+    }
+}
+
 /// TASK-156. Pellet's EL classifier overflows its stack (error with no message) on a range that
 /// has an existential over its own role: it rewrites `some(r, C)` to `some(r, range and C)`
 /// again and again. Ours terminates. Pellet defect; 25 of 300 random EL ontologies showed it.

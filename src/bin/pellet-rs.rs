@@ -4,7 +4,7 @@
 //! says whether the ontology has a model, `pellet-rs individuals FILE --instances CLASS` (or `--types`, `--values`, `--same-as`, ...)
 //! asks about individuals, `pellet-rs expressivity FILE` prints its DL name,
 //! `pellet-rs explain FILE --subclass A B` prints a minimal set of axioms that entail it. EL ontologies
-//! are classified with the EL classifier, the rest with the tableau (no datatypes yet); what neither handles is declined, not answered.
+//! are classified with the EL classifier, the rest with the tableau; what neither handles is declined, not answered.
 //!
 //! Exit codes: 0 success, 1 usage, file or parse error, 2 ontology neither classifier handles,
 //! 3 `classify`, `realize` or `individuals` (except `--tsv`) on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
@@ -37,10 +37,7 @@ use pellet::{
 };
 
 #[derive(Parser)]
-#[command(
-    version,
-    about = "A Rust port of the Pellet OWL reasoner (EL, and DL without individuals or datatypes)"
-)]
+#[command(version, about = "A Rust port of the Pellet OWL reasoner")]
 struct Cli {
     #[command(subcommand)]
     command: Command,

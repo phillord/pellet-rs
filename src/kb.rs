@@ -339,6 +339,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// (see [`Self::built_in_role_axioms`]).
     pub fn prepare_roles(&self) -> RoleBox {
         RoleBox::prepare(&self.built_in_role_axioms(), self.role_count())
+            .with_top(self.role_named(TOP_OBJECT_PROPERTY))
             .with_data_roles(&self.all_data_roles())
     }
 

@@ -241,11 +241,13 @@ impl<A: ForIRI> ClassHierarchy<A> {
     /// Is `sub SubClassOf sup` entailed, for named classes? Classes absent
     /// from the ontology are unconstrained (below only `owl:Thing` and themselves).
     pub fn is_subclass_of(&self, sub: &IRI<A>, sup: &IRI<A>) -> bool {
+        let like = |a: &IRI<A>, b: &IRI<A>| self.equivalents(a).is_some_and(|s| s.contains(b));
         sub == sup
             || *sup == self.thing
+            || like(&self.thing, sup)
             || self.is_unsatisfiable(sub)
             || self.subsumers(sub, false).is_some_and(|s| s.contains(sup))
-            || self.equivalents(sub).is_some_and(|s| s.contains(sup))
+            || like(sub, sup)
     }
 
     /// The strict superclasses of `class`, or only the direct ones. `None`

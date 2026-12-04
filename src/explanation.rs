@@ -163,42 +163,25 @@ impl<A: ForIRI> Explainer<A> {
         let build = Build::<A>::new();
         let target = ClassExpression::Class(build.class(TARGET));
         let target_sup = ClassExpression::Class(build.class(TARGET_SUP));
-        let el = match entailment {
-            Entailment::Inconsistent => ElTarget {
-                extra: vec![],
-                individual: None,
-                sup_bottom: true,
-                inconsistent: true,
-            },
-            Entailment::Unsatisfiable(c) => ElTarget {
-                extra: vec![equivalent(target.clone(), c.clone())],
-                individual: None,
-                sup_bottom: true,
-                inconsistent: false,
-            },
-            Entailment::SubClassOf { sub, sup } => ElTarget {
-                extra: vec![
-                    equivalent(target.clone(), sub.clone()),
-                    equivalent(target_sup, sup.clone()),
-                ],
-                individual: None,
-                sup_bottom: false,
-                inconsistent: false,
-            },
-            Entailment::ClassAssertion { individual, class } => ElTarget {
-                extra: vec![equivalent(target_sup, class.clone())],
-                individual: Some(individual.clone()),
-                sup_bottom: false,
-                inconsistent: false,
-            },
+        // The question as the tableau gets it (what every test ontology gets, whether the
+        // target is a class, and its symbols) and as the EL saturation does.
+        let el = |extra, individual, sup_bottom| ElTarget {
+            extra,
+            individual,
+            sup_bottom,
+            inconsistent: false,
         };
-        let (extra, target_class, target_signature) = match entailment {
-            Entailment::Inconsistent => (vec![], false, HashSet::new()),
-            Entailment::Unsatisfiable(c) => (
-                vec![equivalent(target, c.clone())],
-                true,
-                class_signature(c),
-            ),
+        let (extra, target_class, target_signature, el) = match entailment {
+            Entailment::Inconsistent => {
+                let mut el = el(vec![], None, true);
+                el.inconsistent = true;
+                (vec![], false, HashSet::new(), el)
+            }
+            Entailment::Unsatisfiable(c) => {
+                let definition = equivalent(target, c.clone());
+                let el = el(vec![definition.clone()], None, true);
+                (vec![definition], true, class_signature(c), el)
+            }
             Entailment::SubClassOf { sub, sup } => {
                 let counterexample = ClassExpression::ObjectIntersectionOf(vec![
                     sub.clone(),
@@ -206,7 +189,12 @@ impl<A: ForIRI> Explainer<A> {
                 ]);
                 let mut signature = class_signature(sub);
                 signature.extend(class_signature(sup));
-                (vec![equivalent(target, counterexample)], true, signature)
+                let sides = vec![
+                    equivalent(target.clone(), sub.clone()),
+                    equivalent(target_sup, sup.clone()),
+                ];
+                let extra = vec![equivalent(target, counterexample)];
+                (extra, true, signature, el(sides, None, false))
             }
             Entailment::ClassAssertion { individual, class } => {
                 let mut signature = class_signature(class);
@@ -215,10 +203,12 @@ impl<A: ForIRI> Explainer<A> {
                     ce: ClassExpression::ObjectComplementOf(Box::new(class.clone())),
                     i: individual.clone(),
                 });
-                (vec![assertion.into()], false, signature)
+                let sup = vec![equivalent(target_sup, class.clone())];
+                let el = el(sup, Some(individual.clone()), false);
+                (vec![assertion.into()], false, signature, el)
             }
         };
-        let deadline = options.timeout.map(|t| Instant::now() + t);
+        let deadline = options.timeout.and_then(|t| Instant::now().checked_add(t));
         Ok(Explainer {
             axioms,
             signatures,
@@ -419,6 +409,10 @@ impl<A: ForIRI> Explainer<A> {
     /// A justification within `entailing`, a set that entails the target.
     fn shrink(&self, entailing: &[usize]) -> Result<Vec<usize>, Unsupported> {
         let mut justification = Vec::new();
+        // QuickXplain takes it that no axioms at all do not entail the target.
+        if entailing.is_empty() || self.entailed(&[])? {
+            return Ok(justification);
+        }
         self.contract(&mut Vec::new(), false, entailing, &mut justification)?;
         justification.sort_unstable();
         Ok(justification)

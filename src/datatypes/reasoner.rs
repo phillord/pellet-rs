@@ -514,9 +514,17 @@ impl DatatypeReasoner {
 
     /// The range of the conjunction of the data ranges, or [`Range::Empty`].
     fn conjunction_range(&self, ranges: &[DataExpr]) -> Result<Range, DatatypeError> {
+        self.union_range(&self.dnf(ranges)?)
+    }
+
+    /// The range of a disjunction of conjunctions, or [`Range::Empty`].
+    fn union_range(&self, dnf: &[DataExpr]) -> Result<Range, DatatypeError> {
         let mut disjuncts = Vec::new();
-        for d in self.dnf(ranges)? {
-            let r = self.normalize(&d)?;
+        for d in dnf {
+            let r = self.normalize(d)?;
+            if matches!(r, Range::Trivial) {
+                return Ok(Range::Trivial);
+            }
             if !r.is_empty() {
                 disjuncts.push(r);
             }
@@ -631,21 +639,11 @@ impl DatatypeReasoner {
                 }
                 normalized.push(Range::Trivial);
             } else {
-                let mut drs = Vec::new();
-                for d in &dnfs[i] {
-                    let r = self.normalize(d)?;
-                    if matches!(r, Range::Trivial) {
-                        drs = vec![Range::Trivial];
-                        break;
-                    }
-                    if !r.is_empty() {
-                        drs.push(r);
-                    }
-                }
-                if drs.is_empty() {
+                let range = self.union_range(&dnfs[i])?;
+                if matches!(range, Range::Empty) {
                     return Ok(false);
                 }
-                normalized.push(Self::disjunction(drs).checked()?);
+                normalized.push(range);
             }
         }
 

@@ -451,3 +451,12 @@ fn a_new_data_property_in_a_query_prepares_the_knowledge_base_again() {
     let term = class_term(&mut kb, &none).unwrap();
     assert!(!kb.is_satisfiable(term).unwrap());
 }
+
+/// TASK-275. A class the ontology does not have is still below what is equivalent to `Thing`.
+#[test]
+fn everything_is_below_a_class_equivalent_to_thing() {
+    let o = parse::<RcStr>("EquivalentClasses(<http://www.w3.org/2002/07/owl#Thing> :X)");
+    let h = classify(&o).unwrap();
+    assert!(h.is_subclass_of(&iri("Nope"), &iri(THING)));
+    assert!(h.is_subclass_of(&iri("Nope"), &iri("X")));
+}

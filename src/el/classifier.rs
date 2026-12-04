@@ -37,15 +37,17 @@ pub enum Classified {
     Taxonomy(Taxonomy<TermId>, Types),
 }
 
-/// Refuse the uses of `owl:topObjectProperty` the saturation cannot decide: the role in an
+/// Refuse the uses of `owl:topObjectProperty` the saturation cannot decide: the role, or a role
+/// above it (which then relates every pair too), in a role chain or in an
 /// existential restriction (`some(top, C)` holds everywhere once `C` has an instance, a global
 /// fact the saturation does not track) and a domain on it. Pellet's EL classifier answers these
 /// wrongly (found with the gold standard, TASK-110: `A SubClassOf some(r, B)`, `B SubClassOf C`,
 /// `some(top, C) SubClassOf X` makes `A` unsatisfiable, and a domain on `top` is not passed on to
 /// sub-roles), so we do not reproduce it: [`is_el`] is false for these and the tableau, which is
 /// right (HermiT agrees), classifies them. A deviation from Pellet, TASK-113 (`docs/deviations.md`).
-/// Being a super-role of the other roles, and having a range, are handled.
-fn check_top_role<A: ForIRI>(kb: &KnowledgeBase<A>) -> Result<(), NotEl> {
+/// Being a super-role of the other roles, and having a range, are handled. A chain through a
+/// universal role needs edges between unrelated concepts, which are not made (TASK-275).
+fn check_top_role<A: ForIRI>(kb: &KnowledgeBase<A>, roles: &RoleBox) -> Result<(), NotEl> {
     let Some(top) = kb.role_named(TOP_OBJECT_PROPERTY) else {
         return Ok(());
     };
@@ -53,9 +55,21 @@ fn check_top_role<A: ForIRI>(kb: &KnowledgeBase<A>) -> Result<(), NotEl> {
         .rbox
         .iter()
         .any(|a| matches!(a, RoleAxiom::Domain { role: RoleExpr::Named(r), .. } if *r == top));
-    if top_domain || kb.terms.has_some_over(top) {
+    let some_over_universal = kb
+        .roles()
+        .any(|(r, _)| roles.is_top(RoleExpr::Named(r)) && kb.terms.has_some_over(r));
+    // A chain that gives a universal role says nothing; one through it, to another role, does.
+    let chain_through_universal = roles.role_exprs().any(|sup| {
+        !roles.is_top(sup)
+            && roles
+                .sub_role_chains(sup)
+                .iter()
+                .any(|chain| chain.iter().any(|&r| roles.is_top(r)))
+    });
+    if top_domain || some_over_universal || chain_through_universal {
         return Err(NotEl(
-            "owl:topObjectProperty in a restriction or with a domain is not handled".into(),
+            "owl:topObjectProperty in a restriction, in a chain or with a domain is not handled"
+                .into(),
         ));
     }
     Ok(())
@@ -122,6 +136,18 @@ fn individual_concept<A: ForIRI>(
         .expect("every individual is seeded")
 }
 
+/// `Top` or an individual that `sat` found unsatisfiable, if any: the ontology then has no model.
+fn clash<A: ForIRI>(kb: &mut KnowledgeBase<A>, sat: &Saturation) -> Option<ConceptId> {
+    if sat.is_unsatisfiable(sat.top) {
+        return Some(sat.top);
+    }
+    let individuals: Vec<_> = kb.individuals().map(|(i, _)| i).collect();
+    individuals
+        .into_iter()
+        .map(|i| individual_concept(kb, sat, i))
+        .find(|&c| sat.is_unsatisfiable(c))
+}
+
 /// The named types of each individual in `sat`.
 fn types<A: ForIRI>(kb: &mut KnowledgeBase<A>, sat: &Saturation) -> Types {
     let individuals: Vec<_> = kb.individuals().map(|(i, _)| i).collect();
@@ -145,7 +171,7 @@ fn types<A: ForIRI>(kb: &mut KnowledgeBase<A>, sat: &Saturation) -> Types {
 pub fn is_el<A: ForIRI>(kb: &KnowledgeBase<A>) -> bool {
     let roles = kb.prepare_roles();
     expressivity::el_expressivity(kb, &roles).is_ok()
-        && check_top_role(kb).is_ok()
+        && check_top_role(kb, &roles).is_ok()
         && check_complete(&roles).is_ok()
 }
 
@@ -153,7 +179,7 @@ pub fn is_el<A: ForIRI>(kb: &KnowledgeBase<A>) -> bool {
 pub fn classify<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Result<Classified, ElError> {
     let roles = kb.prepare_roles();
     expressivity::el_expressivity(kb, &roles)?;
-    check_top_role(kb)?;
+    check_top_role(kb, &roles)?;
     check_complete(&roles)?;
     let classes: Vec<_> = kb.classes().map(|(c, _)| c).collect();
     if Identities::new(&kb.abox, kb.individual_count()).is_contradictory() {
@@ -165,12 +191,7 @@ pub fn classify<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Result<Classified, ElEr
         Cow::Owned(abox_axioms(kb, None))
     };
     let sat = saturate(&mut kb.terms, &axioms, &roles, classes, &kb.control)?;
-    let individuals: Vec<_> = kb.individuals().map(|(i, _)| i).collect();
-    let inconsistent = sat.is_unsatisfiable(sat.top)
-        || individuals
-            .iter()
-            .any(|&i| sat.is_unsatisfiable(individual_concept(kb, &sat, i)));
-    if inconsistent {
+    if clash(kb, &sat).is_some() {
         return Ok(Classified::Inconsistent);
     }
     let _t = crate::prof::time(crate::prof::Phase::ElHierarchy);
@@ -234,7 +255,7 @@ pub fn entails<A: ForIRI>(
         kb.prepare_roles()
     };
     expressivity::el_expressivity(kb, &roles)?;
-    check_top_role(kb)?;
+    check_top_role(kb, &roles)?;
     check_complete(&roles)?;
     if Identities::new(&kb.abox, kb.individual_count()).is_contradictory() {
         return Err(NotEl("SameIndividual and DifferentIndividuals clash".into()).into());
@@ -251,12 +272,8 @@ pub fn entails<A: ForIRI>(
     } else {
         saturate(&mut kb.terms, &axioms, &roles, classes, &kb.control)?
     };
-    let individuals: Vec<_> = kb.individuals().map(|(i, _)| i).collect();
     // An inconsistent ontology entails anything: the set is that of the inconsistency.
-    let mut unsatisfiable = vec![sat.top];
-    unsatisfiable.extend(individuals.iter().map(|&i| individual_concept(kb, &sat, i)));
-    let found = unsatisfiable.into_iter().find(|&c| sat.is_unsatisfiable(c));
-    let derived = match (found, goal) {
+    let derived = match (clash(kb, &sat), goal) {
         (Some(c), _) => Some(sat.why_super(c, sat.bottom)),
         (None, Goal::Inconsistent) => None,
         (None, Goal::Subsumed { sub, sup }) => {

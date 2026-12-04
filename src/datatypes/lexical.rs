@@ -232,15 +232,12 @@ impl Restricted for LengthRange {
     fn values(&self) -> Box<dyn Iterator<Item = Value>> {
         assert!(self.is_finite(), "an infinite range is not enumerable");
         let (kind, datatype, excluded) = (self.kind, self.datatype, self.excluded.clone());
-        let lengths: Vec<u64> = self
-            .lengths
-            .intervals()
-            .iter()
-            .flat_map(|&(lo, hi)| lo..=hi)
-            .collect();
+        // Lazily: a range with a huge `maxLength` is finite, with far too many lengths to list.
+        let lengths = self.lengths.intervals().to_vec();
         Box::new(
             lengths
                 .into_iter()
+                .flat_map(|(lo, hi)| lo..=hi)
                 .flat_map(move |n| kind.forms(n))
                 .map(move |form| Value::Canonical {
                     datatype,
@@ -402,7 +399,8 @@ fn hex(bytes: &[u8]) -> String {
 
 /// `xsd:hexBinary`: an even number of hex digits.
 fn hex_bytes(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 || !s.is_ascii() {
+    // The digits are checked here: `from_str_radix` also takes a sign.
+    if s.len() % 2 != 0 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     s.as_bytes()
@@ -482,6 +480,7 @@ mod tests {
         assert!(same(Lexical::HexBinary, "0aFF", "0AFf"));
         assert!(Lexical::HexBinary.canonical("0aF").is_none());
         assert!(Lexical::HexBinary.canonical("0g").is_none());
+        assert!(Lexical::HexBinary.canonical("+F").is_none());
         assert!(Lexical::HexBinary.canonical("").is_some());
         assert!(same(Lexical::Base64Binary, "SGVsbG8=", "SGVs bG8="));
         assert_eq!(

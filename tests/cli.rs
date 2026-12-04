@@ -378,6 +378,12 @@ fn a_timeout_that_has_run_out_exits_4() {
 }
 
 #[test]
+fn a_timeout_longer_than_the_clock_holds_is_none() {
+    let o = run(&["classify", "--timeout", "1e19"], &fixture("el.ofn", EL));
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+}
+
+#[test]
 fn a_bad_timeout_is_a_usage_error_not_a_panic() {
     for bad in ["-1", "NaN", "inf", "1e30", "soon"] {
         let o = run(
