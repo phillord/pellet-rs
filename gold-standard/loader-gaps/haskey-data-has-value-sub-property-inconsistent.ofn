@@ -1,0 +1,12 @@
+# TASK-265: an inferred value of a sub-property of the key property is a key value.
+Prefix(:=<http://example.org/gap#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/gap>
+SubDataPropertyOf(:e :d)
+SubClassOf(:C DataHasValue(:e "0"^^xsd:integer))
+HasKey(owl:Thing () (:d))
+ClassAssertion(:C :a)
+ClassAssertion(:C :b)
+DifferentIndividuals(:a :b)
+)

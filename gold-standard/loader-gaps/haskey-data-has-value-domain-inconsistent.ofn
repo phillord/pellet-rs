@@ -1,0 +1,11 @@
+# TASK-265 (datakey-159): the domain of e gives a and b the key value 0 of d, so they are one.
+Prefix(:=<http://example.org/gap#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/gap>
+DataPropertyDomain(:e DataHasValue(:d "0"^^xsd:integer))
+HasKey(owl:Thing () (:d))
+DataPropertyAssertion(:e :a "1"^^xsd:integer)
+DataPropertyAssertion(:e :b "2"^^xsd:integer)
+NegativeDataPropertyAssertion(:e :b "01"^^xsd:integer)
+)

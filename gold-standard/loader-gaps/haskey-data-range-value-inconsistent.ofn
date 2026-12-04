@@ -1,0 +1,12 @@
+# TASK-265: the forced literal is named by the range of the key property only.
+Prefix(:=<http://example.org/gap#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/gap>
+DataPropertyRange(:d DataOneOf("0"^^xsd:integer))
+SubClassOf(:C DataMinCardinality(1 :d))
+HasKey(owl:Thing () (:d))
+ClassAssertion(:C :a)
+ClassAssertion(:C :b)
+DifferentIndividuals(:a :b)
+)

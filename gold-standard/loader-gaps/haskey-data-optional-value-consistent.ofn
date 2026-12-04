@@ -1,0 +1,11 @@
+# TASK-265: a literal an individual may have but need not does not merge it.
+Prefix(:=<http://example.org/gap#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/gap>
+SubClassOf(:C ObjectUnionOf(DataHasValue(:d "0"^^xsd:integer) :D))
+HasKey(owl:Thing () (:d))
+ClassAssertion(:C :a)
+ClassAssertion(:C :b)
+DifferentIndividuals(:a :b)
+)

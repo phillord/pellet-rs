@@ -105,6 +105,51 @@ impl<'a> Completion<'a> {
         (ranges, ds)
     }
 
+    /// Whether `class` is `some(p, value)` over a data property and the model of the graph can
+    /// do without it at `x`: no `p`-successor has that value, and none is a variable literal
+    /// that may have to take it. A variable literal can avoid a value when it has no ranges, or
+    /// they exclude it, or they hold more values than there are nodes to differ from. Only to be
+    /// asked of a complete graph (as rules are), which has the successors of every existential.
+    pub(super) fn does_without_data_value(&self, x: NodeId, class: TermId) -> bool {
+        let Term::Some(role, filler) = *self.terms.get(class) else {
+            return false;
+        };
+        let Term::DataValue(literal) = self.terms.get(filler) else {
+            return false;
+        };
+        let Ok(value) = self.datatypes().value(literal) else {
+            return false;
+        };
+        if self.graph.node(x).has_type(class) {
+            return false;
+        }
+        !self
+            .graph
+            .r_neighbors(self.roles, x, role)
+            .into_iter()
+            .any(|y| {
+                let y = self.graph.same(y);
+                let node = self.graph.node(y);
+                if node.is_pruned() {
+                    return false;
+                }
+                if let Some(v) = node.value() {
+                    return *v == value;
+                }
+                let (ranges, _) = self.literal_ranges(y);
+                // An error leaves the question to the tableau.
+                !ranges.is_empty()
+                    && self
+                        .datatypes()
+                        .is_satisfiable_with(&ranges, &value)
+                        .unwrap_or(true)
+                    && !self
+                        .datatypes()
+                        .contains_at_least(self.graph.node_ids().count() + 1, &ranges)
+                        .unwrap_or(false)
+            })
+    }
+
     /// A literal got a new data range: clash if no value is in all its ranges and its value
     /// (Pellet `Literal.checkClash`).
     pub(super) fn check_literal(&mut self, n: NodeId) {

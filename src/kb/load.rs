@@ -242,6 +242,9 @@ struct Loader<A: ForIRI> {
     /// until the assertions are all loaded.
     pending_keys: Vec<Key>,
     data_keys: Vec<(u32, Key)>,
+    /// The data ranges in the ontology, each with the property it restricts, or `None` for a
+    /// datatype definition. Their literals are values an individual can be forced to have.
+    restricting_ranges: Vec<(Option<RoleExpr>, TermId)>,
     /// Paces the looks at the control while loading.
     ticker: Ticker,
 }
@@ -303,6 +306,7 @@ impl<A: ForIRI> Loader<A> {
             being_defined: HashSet::new(),
             pending_keys: Vec::new(),
             data_keys: Vec::new(),
+            restricting_ranges: Vec::new(),
             ticker: Ticker::default(),
         }
     }
@@ -348,9 +352,10 @@ impl<A: ForIRI> Loader<A> {
             if !self.being_defined.contains(&id) || self.kb.datatypes.is_defined(id) {
                 continue;
             }
-            let expr = self
-                .data_range_term(&d.range)
-                .and_then(|t| DataExpr::from_term(&self.kb.terms, t).map_err(|e| e.to_string()));
+            let expr = self.data_range_term(&d.range).and_then(|t| {
+                self.restricting_ranges.push((None, t));
+                DataExpr::from_term(&self.kb.terms, t).map_err(|e| e.to_string())
+            });
             match expr {
                 Ok(expr) if expr != DataExpr::Named(id) => {
                     self.kb.datatypes.define(id, expr);
@@ -458,7 +463,10 @@ impl<A: ForIRI> Loader<A> {
             Component::DataPropertyRange(ax) => {
                 let role = self.data_property(&ax.dp);
                 match self.data_range(&ax.dr) {
-                    Ok(class) => self.kb.rbox.add(RoleAxiom::Range { role, class }),
+                    Ok(class) => {
+                        self.restricting_ranges.push((Some(role), class));
+                        self.kb.rbox.add(RoleAxiom::Range { role, class });
+                    }
                     Err(why) => self.warn(kind, format!("axiom skipped: {why}")),
                 }
             }
@@ -742,22 +750,27 @@ impl<A: ForIRI> Loader<A> {
         }
     }
 
-    /// The rules of a key with data properties, once the assertions are loaded: the key rule
-    /// for each combination of values that two individuals have in common. Literals are
-    /// compared by value (TASK-222), so `"1"^^xsd:int`, `"01"^^xsd:integer` and `"1.0"^^xsd:decimal`
-    /// are one value (Pellet takes the last as another, docs/deviations.md), and a value inferred
-    /// rather than asserted is never one (Pellet's rules see the same literals only when the data
-    /// atoms match them in its Rete network).
+    /// The rules of a key with data properties, once the whole ontology is loaded: the key rule
+    /// for each combination of the values two individuals may have in common. Those are the
+    /// values asserted of two individuals, and the literals named by the data ranges
+    /// ([`Self::forcible_literals`]), which an individual may have without an assertion
+    /// (`DataHasValue`, `DataOneOf`). A rule's `some(p, value)` atom is a complex class, so the
+    /// tableau decides it for every pair of individuals that may have the value, asserted or
+    /// not (`Completion::does_without_data_value` drops the others).
+    /// A value that only a facet or a finite datatype forces (`[>= 0, <= 0]`, three
+    /// individuals over `xsd:boolean`) gets no rule. Literals are compared by value (TASK-222),
+    /// so `"1"^^xsd:int`, `"01"^^xsd:integer` and `"1.0"^^xsd:decimal` are one value (Pellet
+    /// takes the last as another, docs/deviations.md).
     fn expand_data_key(&mut self, key: &Key) {
-        // The values several named individuals have for each data property.
-        let shared: Vec<Vec<TermId>> = key
+        // The candidate values for each data property.
+        let candidates: Vec<Vec<TermId>> = key
             .data_roles
             .iter()
             .map(|&role| {
                 // A value over a sub-property is a value over the key's property.
-                let below = self.sub_roles(role);
+                let below = self.reachable_roles(HashSet::from([role]), false);
                 // Keyed by value, so `"1"^^xsd:int` and `"1"^^xsd:integer` are one value; the
-                // first term seen stands for it.
+                // first term seen stands for it. With each, who it is asserted of.
                 let mut holders: HashMap<Value, (TermId, HashSet<IndividualId>)> = HashMap::new();
                 for a in self.kb.abox.iter() {
                     if let Assertion::Data {
@@ -776,23 +789,31 @@ impl<A: ForIRI> Loader<A> {
                         }
                     }
                 }
+                let mut forcible = HashSet::new();
+                for term in self.forcible_literals(below) {
+                    let value = self.literal_value(term);
+                    holders
+                        .entry(value.clone())
+                        .or_insert_with(|| (term, HashSet::new()));
+                    forcible.insert(value);
+                }
                 let mut values: Vec<TermId> = holders
-                    .into_values()
-                    .filter(|(_, from)| from.len() > 1)
-                    .map(|(v, _)| v)
+                    .into_iter()
+                    .filter(|(value, (_, from))| from.len() > 1 || forcible.contains(value))
+                    .map(|(_, (term, _))| term)
                     .collect();
                 values.sort();
                 values
             })
             .collect();
-        let combinations: usize = shared.iter().map(Vec::len).product();
+        let combinations: usize = candidates.iter().map(Vec::len).product();
         if combinations > MAX_KEY_COMBINATIONS {
             return self.decline_rule(format!(
-                "a key over data properties with {combinations} shared value combinations (more than {MAX_KEY_COMBINATIONS})"
+                "a key over data properties with {combinations} candidate value combinations (more than {MAX_KEY_COMBINATIONS})"
             ));
         }
         let mut chosen: Vec<Vec<TermId>> = vec![Vec::new()];
-        for values in &shared {
+        for values in &candidates {
             chosen = chosen
                 .into_iter()
                 .flat_map(|c| {
@@ -818,28 +839,57 @@ impl<A: ForIRI> Loader<A> {
         }
     }
 
-    /// `role` and every role below it in the hierarchy (told sub-role and equivalence axioms).
-    fn sub_roles(&self, role: RoleExpr) -> HashSet<RoleExpr> {
-        let mut below = HashSet::from([role]);
+    /// The literal terms of the data ranges on the properties connected to `roles` in the
+    /// hierarchy, upwards or downwards (a functional super-property makes the values of two of
+    /// its sub-properties one), and of the datatype definitions.
+    fn forcible_literals(&self, roles: HashSet<RoleExpr>) -> Vec<TermId> {
+        let connected = self.reachable_roles(roles, true);
+        let mut pending: Vec<TermId> = self
+            .restricting_ranges
+            .iter()
+            .filter(|(role, _)| role.is_none_or(|r| connected.contains(&r)))
+            .map(|&(_, range)| range)
+            .collect();
+        let mut literals = Vec::new();
+        while let Some(t) = pending.pop() {
+            match self.kb.terms.get(t) {
+                Term::DataValue(_) => literals.push(t),
+                Term::Not(operand) => pending.push(*operand),
+                Term::And(operands) | Term::Or(operands) => pending.extend(operands.iter()),
+                _ => {}
+            }
+        }
+        literals
+    }
+
+    /// `roles` and every role below one of them in the hierarchy (told sub-role and equivalence
+    /// axioms), and with `upwards` every role above too, so the whole connected component.
+    fn reachable_roles(&self, roles: HashSet<RoleExpr>, upwards: bool) -> HashSet<RoleExpr> {
+        let mut reached = roles;
         loop {
-            let size = below.len();
+            let size = reached.len();
             for axiom in self.kb.rbox.iter() {
                 match axiom {
-                    RoleAxiom::SubRole { sub, sup } if below.contains(sup) => {
-                        below.insert(*sub);
+                    RoleAxiom::SubRole { sub, sup } => {
+                        if reached.contains(sup) {
+                            reached.insert(*sub);
+                        }
+                        if upwards && reached.contains(sub) {
+                            reached.insert(*sup);
+                        }
                     }
                     RoleAxiom::EquivalentRoles(a, b) => {
-                        if below.contains(a) {
-                            below.insert(*b);
-                        } else if below.contains(b) {
-                            below.insert(*a);
+                        if reached.contains(a) {
+                            reached.insert(*b);
+                        } else if reached.contains(b) {
+                            reached.insert(*a);
                         }
                     }
                     _ => {}
                 }
             }
-            if below.len() == size {
-                return below;
+            if reached.len() == size {
+                return reached;
             }
         }
     }
@@ -1173,6 +1223,7 @@ impl<A: ForIRI> Loader<A> {
             DataHasValue { dp, l } => {
                 let r = self.data_property(dp);
                 let v = self.data_value(l)?;
+                self.restricting_ranges.push((Some(r), v));
                 self.kb.terms.some(r, v)
             }
         })
@@ -1191,7 +1242,9 @@ impl<A: ForIRI> Loader<A> {
     ) -> Result<(RoleExpr, TermId), String> {
         self.kb.has_data_restrictions = true;
         let range = self.data_range(dr)?;
-        Ok((self.data_property(dp), range))
+        let role = self.data_property(dp);
+        self.restricting_ranges.push((Some(role), range));
+        Ok((role, range))
     }
 
     /// The term of a data range, `Err` if the datatype reasoner cannot evaluate it. Datatypes

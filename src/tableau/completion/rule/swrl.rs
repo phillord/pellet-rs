@@ -418,13 +418,13 @@ impl Completion<'_> {
         }
     }
 
-    /// Whether the graph already says the atom is false at `binding`, so a rule with it in the
-    /// body is satisfied.
+    /// Whether the atom is false at `binding` in the graph, or in the model it stands for, so a
+    /// rule with it in the body is satisfied.
     fn atom_false(&self, atom: &CompiledAtom, binding: &[IndividualId]) -> bool {
         match *atom {
-            CompiledAtom::Class { neg, arg, .. } => {
+            CompiledAtom::Class { pos, neg, arg, .. } => {
                 let n = self.node_of(self.arg(arg, binding));
-                self.graph.node(n).has_type(neg)
+                self.graph.node(n).has_type(neg) || self.does_without_data_value(n, pos)
             }
             CompiledAtom::Role { role, from, to, .. } => {
                 let nx = self.node_of(self.arg(from, binding));

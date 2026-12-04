@@ -1,0 +1,12 @@
+# TASK-265: three different individuals, two possible key values. Pellet says consistent (deviations.md).
+Prefix(:=<http://example.org/gap#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/gap>
+SubClassOf(:C DataSomeValuesFrom(:d DataOneOf("0"^^xsd:integer "1"^^xsd:integer)))
+HasKey(owl:Thing () (:d))
+ClassAssertion(:C :a)
+ClassAssertion(:C :b)
+ClassAssertion(:C :c)
+DifferentIndividuals(:a :b :c)
+)
