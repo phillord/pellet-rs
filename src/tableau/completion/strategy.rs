@@ -484,6 +484,12 @@ impl<'a> Completion<'a> {
         let roles = self.roles;
         let why = |r: RoleExpr, class: TermId| ds.union(&roles.why_domain(r, class));
         let mut types: Vec<(NodeId, TermId, DepSet)> = Vec::new();
+        if crate::prof::is_on() {
+            use crate::prof::{count_type, DOMAINS_APPLIED, DOMAINS_APPLIED_GUARDED};
+            for &d in roles.eager_domains(role) {
+                count_type(&DOMAINS_APPLIED, &DOMAINS_APPLIED_GUARDED, self.terms, d);
+            }
+        }
         types.extend(
             roles
                 .eager_domains(role)

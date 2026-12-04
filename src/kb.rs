@@ -35,6 +35,7 @@ pub mod load;
 mod model;
 mod partition;
 pub mod rbox;
+pub mod stats;
 pub mod trace;
 
 /// Which component of the loaded ontology each axiom of the knowledge base came from (the
@@ -540,11 +541,9 @@ impl<A: ForIRI> KnowledgeBase<A> {
             if let Some(mut eager_axioms) = without_candidates {
                 // A neighbour over a transitive role is no edge (nor one over a chain, or the
                 // top role), so the filler does not arrive at an edge's end.
-                let (lazy, eager): (Vec<_>, Vec<_>) = candidates.into_iter().partition(|d| {
-                    roles.sub_role_chains(d.role).is_empty()
-                        && !roles.has_top()
-                        && !roles.is_data(d.role)
-                });
+                let (lazy, eager): (Vec<_>, Vec<_>) = candidates
+                    .into_iter()
+                    .partition(|d| roles.neighbours_are_edges(d.role));
                 for d in eager {
                     eager_axioms.add(RoleAxiom::Domain {
                         role: d.role,
@@ -558,6 +557,20 @@ impl<A: ForIRI> KnowledgeBase<A> {
             }
             if tracing {
                 roles = roles.with_tracing(&role_axioms, why);
+            }
+            if crate::prof::is_on() {
+                let report = stats::Absorption {
+                    terms: &self.terms,
+                    unfolder: &unfolder,
+                    roles: &roles,
+                    domains: &absorbed.domains,
+                    blocks_lazy: inverse && numbers,
+                }
+                .report(
+                    |c| self.class_iri(c).as_ref().to_string(),
+                    |r| self.roles.keys[r.0 as usize].as_ref().to_string(),
+                );
+                eprint!("{report}");
             }
             self.prepared = Some(Prepared {
                 stamp,

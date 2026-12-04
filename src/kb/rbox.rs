@@ -133,6 +133,27 @@ pub struct RoleBox {
     trace: Option<Box<Trace>>,
 }
 
+/// `(s, X)` if `t` is `all(s, not X)` for a named class `X`: in a disjunction, the disjunct that
+/// holds unless an `s`-neighbour is in `X` (the form absorption gives `some(s, X)` on the left).
+pub fn guard(terms: &Terms, t: TermId) -> Option<(RoleExpr, TermId)> {
+    let Term::All(r, negated) = *terms.get(t) else {
+        return None;
+    };
+    let Term::Not(filler) = *terms.get(negated) else {
+        return None;
+    };
+    matches!(terms.get(filler), Term::Class(_)).then_some((r, filler))
+}
+
+/// The [`guard`]s among the disjuncts of `t`; none if `t` is not a disjunction.
+pub fn guards(terms: &Terms, t: TermId) -> impl Iterator<Item = (RoleExpr, TermId)> + '_ {
+    let operands: &[TermId] = match terms.get(t) {
+        Term::Or(operands) => operands,
+        _ => &[],
+    };
+    operands.iter().filter_map(|&o| guard(terms, o))
+}
+
 /// A domain `or(all(s, not X), Y)` for a named class `X` (from `some(s, X) SubClassOf Y`): it
 /// holds at a node with an `s`-neighbour (an edge below `s`, seen from either end) if the node is
 /// in `Y` or no such neighbour is in `X`.
@@ -154,13 +175,8 @@ impl LazyDomain {
         };
         let [a, b] = **operands else { return None };
         [(a, b), (b, a)].into_iter().find_map(|(all, then)| {
-            let Term::All(r, negated) = *terms.get(all) else {
-                return None;
-            };
-            let Term::Not(filler) = *terms.get(negated) else {
-                return None;
-            };
-            (r == role && matches!(terms.get(filler), Term::Class(_))).then_some(LazyDomain {
+            let (r, filler) = guard(terms, all)?;
+            (r == role).then_some(LazyDomain {
                 role,
                 domain: class,
                 filler,
@@ -443,6 +459,13 @@ impl RoleBox {
     /// Whether the ontology has the top object property.
     pub fn has_top(&self) -> bool {
         self.top.is_some()
+    }
+
+    /// Whether every `r`-neighbour is at the other end of an edge, so that what waits for a
+    /// class at an `r`-neighbour can fire as the class arrives: not over a transitive role or a
+    /// chain, a data role, or with the top role about.
+    pub fn neighbours_are_edges(&self, r: RoleExpr) -> bool {
+        self.sub_role_chains(r).is_empty() && !self.has_top() && !self.is_data(r)
     }
 
     /// Number of named roles this box was prepared for.

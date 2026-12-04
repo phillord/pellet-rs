@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::OnceLock;
 use std::time::Instant;
 
+use crate::terms::{TermId, Terms};
+
 /// Phases timed.
 #[derive(Clone, Copy)]
 pub enum Phase {
@@ -97,6 +99,13 @@ pub fn report() -> String {
         BACKTRACKS.load(Relaxed)
     );
     out += &format!(
+        "unfolding applications {} (guarded disjunctions {}); eager domain applications {} (guarded disjunctions {})\n",
+        UNFOLDED.load(Relaxed),
+        UNFOLDED_GUARDED.load(Relaxed),
+        DOMAINS_APPLIED.load(Relaxed),
+        DOMAINS_APPLIED_GUARDED.load(Relaxed)
+    );
+    out += &format!(
         "tests from an ABox with open branches {}, root made again {}\n",
         OPEN_ABOX_TESTS.load(Relaxed),
         RESEEDS.load(Relaxed)
@@ -149,6 +158,21 @@ pub static BACKTRACKS: AtomicU64 = AtomicU64::new(0);
 /// into one of its branches made the root node again.
 pub static OPEN_ABOX_TESTS: AtomicU64 = AtomicU64::new(0);
 pub static RESEEDS: AtomicU64 = AtomicU64::new(0);
+
+/// Types added by unfolding and by eager role domains (TASK-216), and how many of them are
+/// disjunctions with a guard (`kb::rbox::guards`), which a lazy rule could hold back.
+pub static UNFOLDED: AtomicU64 = AtomicU64::new(0);
+pub static UNFOLDED_GUARDED: AtomicU64 = AtomicU64::new(0);
+pub static DOMAINS_APPLIED: AtomicU64 = AtomicU64::new(0);
+pub static DOMAINS_APPLIED_GUARDED: AtomicU64 = AtomicU64::new(0);
+
+/// Count `concept` in `all`, and in `guarded` if it is a disjunction with a guard.
+pub fn count_type(all: &AtomicU64, guarded: &AtomicU64, terms: &Terms, concept: TermId) {
+    count(all, 1);
+    if crate::kb::rbox::guards(terms, concept).next().is_some() {
+        count(guarded, 1);
+    }
+}
 
 /// Count one event (a relaxed add; the counters are only read when `PELLET_PROF` is set).
 pub fn count(counter: &AtomicU64, n: u64) {

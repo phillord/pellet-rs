@@ -181,6 +181,11 @@ impl TuBox {
         self.unfolding.get(&c).map_or(&[], Vec::as_slice)
     }
 
+    /// Every name or negated name with something to unfold to, in no particular order.
+    pub fn unfoldings(&self) -> impl Iterator<Item = (TermId, &[TermId])> {
+        self.unfolding.iter().map(|(&t, v)| (t, v.as_slice()))
+    }
+
     /// [`TuBox::unfold`] with the axioms behind each term; empty sets unless tracing.
     pub fn unfold_why(&self, c: TermId) -> impl Iterator<Item = (TermId, DepSet)> + '_ {
         let why = self.unfolding_why.get(&c).map_or(&[][..], Vec::as_slice);

@@ -17,17 +17,26 @@ pub fn apply(c: &mut Completion<'_>, node: NodeId) {
     // One buffer for the whole call: most atoms unfold to nothing, and a fresh `Vec` per atom was
     // the top allocation site without caches (TASK-218).
     let mut results = Vec::new();
+    let prof = crate::prof::is_on();
+    let count = |c: &Completion<'_>, result| {
+        if prof {
+            use crate::prof::{count_type, UNFOLDED, UNFOLDED_GUARDED};
+            count_type(&UNFOLDED, &UNFOLDED_GUARDED, c.terms(), result);
+        }
+    };
     while j < c.graph().node(node).label().bucket(Bucket::Atom).len() {
         let label = c.graph().node(node).label();
         let atom = label.bucket(Bucket::Atom)[j];
         let ds = c.graph().node(node).dependency(atom);
         if c.unfolder().is_traced() {
             for (result, why) in c.unfolder().unfold_why(c.terms(), atom) {
+                count(c, result);
                 c.add_type(node, result, ds.union(&why));
             }
         } else {
             results.extend(c.unfolder().unfold(c.terms(), atom));
             for result in results.drain(..) {
+                count(c, result);
                 c.add_type(node, result, ds.clone());
             }
         }

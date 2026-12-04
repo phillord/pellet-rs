@@ -71,6 +71,22 @@ pellet-rs, it holds the phase timers; `--no-prof` turns it off), `queue.txt`, `q
 The corpus data is read from `corpus/data` of the checkout (gitignored; in a worktree set
 `PELLET_DATA`); a missing binary or input makes that job `skipped` with the reason.
 
+### Absorption statistics (TASK-216)
+
+With `PELLET_PROF=1` a classification that goes to the tableau also writes what absorption made of the TBox
+to stderr (`kb::stats`), so for `bench/GO` they are in `runs/<stamp>-<profile>/bench-pellet-rs-bench_GO.err`
+(`--profile overnight --with-big` or `nightly`; no queue entry is needed): `grep -E '^(absorption|unfolding)'`.
+
+- `absorption:` totals; `absorption role R:` per role, the domains absorbed from general axioms (guarded:
+  a disjunction with `all(R, not X)`, `X` named; lazy: waiting for `X`, TASK-188), the guarded
+  disjunctions unfolded from names, negated names and left general, and whether a lazy rule could apply to
+  `R` (every neighbour an edge); `absorption name N role R:` the 20 pairs with the most. These are written
+  when the TBox is prepared, so a timed out or killed job still has them.
+- `unfolding applications ...; eager domain applications ...`: types the run added by each route, and how
+  many were guarded disjunctions. Only in the report at the end of a successful classification.
+
+An EL ontology is saturated without absorption and has no `absorption` lines.
+
 ## Baselines and regressions (TASK-202)
 
 Each stage's summary lines are parsed into counts (`parse_metrics`) and checked (`check_metrics`) against
