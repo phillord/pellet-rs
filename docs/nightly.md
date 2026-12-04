@@ -189,7 +189,9 @@ Line format `ID [tool=..] [timeout=SECS] [mem=GB] [prof=0|1] [extra="CLI args"] 
 manifest ids (`bench/GO`, `corpus/FTC`). Both profiles run the queue, in its own stage budget (first in
 `nightly`, after the gates in `overnight`). A job is started only if its whole `timeout` is left of that
 budget (a `timeout` beyond the budget: the budget less a minute); one that ran, whatever its result, is
-moved to `queue-done.tsv`, and the others stay queued. Repeated requests for one job keep separate output
+moved to `queue-done.tsv`, and the others stay queued. A line no run could use (unknown option or tool, a
+`timeout` that is not whole seconds, unbalanced quotes) is refused by `enqueue`; one written into the file by
+hand is reported as a skipped job and stays queued. Repeated requests for one job keep separate output
 files (`...-2.err`). The next report
 lists them with the task's note. Read the result from the report, `history.tsv` and `runs/`.
 

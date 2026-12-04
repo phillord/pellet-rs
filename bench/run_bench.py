@@ -8,7 +8,7 @@ For every manifest entry whose id starts with one of the prefixes (all if none),
 classify as a child (one at a time, never overlapping other heavy jobs), and prints one TSV row per
 ontology:
   id  bytes  status  wall_s  user_s  max_rss_mb  vs_gold  gold_s
-status: ok | timeout | error(rc) | no-gold-standard | no-input. vs_gold: same | DIFF | - (pellet-rs and elk
+status: ok | ok-no-gold | timeout | error(rc) | no-input. vs_gold: same | DIFF | - (pellet-rs and elk
 only: compared with corpus/data/gold-standard/<id>.tsv as sorted line sets; the other tools print no
 comparable output). gold_s: Pellet's classification time from `<id>.time` (gold-standard/run_corpus.sh;
 JVM and load excluded) or "-". Ontologies that declare imports are loaded with the offline catalog

@@ -11,6 +11,47 @@ class NightTests(unittest.TestCase):
                          ("bench/GO", {"tool": "rustdl", "extra": "--no-caches"}, "TASK-9"))
         self.assertIsNone(night.parse_queue_line("  # only a comment"))
 
+    def test_bad_queue_lines_do_not_stop_a_run(self):
+        import tempfile
+        bad = ['bench/GO timeout=1h', 'bench/GO tool=nope', 'bench/GO extra="--x', 'bench/GO --no-caches',
+               'bench/GO mem=lots']
+        for line in bad:
+            with self.assertRaises(ValueError, msg=line):
+                night.parse_queue_line(line)
+        class A: pass
+        a = A()
+        a.rundir, a.job_timeout = "/x", 900
+        with tempfile.NamedTemporaryFile("w", suffix=".txt") as f:
+            f.write("\n".join(bad + ["bench/GO"]) + "\n")
+            f.flush()
+            a.queue = f.name
+            entries = {"bench/GO": {"id": "bench/GO", "path": "bench-corpus/GO.ofn"}}
+            jobs = night.queue_jobs(a, entries, set(), 60)
+        self.assertEqual([j.skip.startswith("bad queue line") for j in jobs[:len(bad)]], [True] * len(bad))
+        self.assertEqual(jobs[-1].queue_line, "bench/GO")
+
+    def test_enqueue_keeps_extra_arguments_together(self):
+        # what the shell passes for `extra="--no-caches --no-cd"`
+        line = night.queue_line(["bench/GO", "extra=--no-caches --no-cd", "# note"])
+        self.assertEqual(night.parse_queue_line(line)[1], {"extra": "--no-caches --no-cd"})
+        whole = 'bench/GO extra="--a --b" # n'
+        self.assertEqual(night.queue_line([whole]), whole)
+
+    def test_a_repeated_request_leaves_the_queue_once_per_run(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            queue = os.path.join(d, "queue.txt")
+            with open(queue, "w") as f:
+                f.write("a\n# c\na\nb\n")
+            night.consume(queue, ["a"])
+            with open(queue) as f:
+                self.assertEqual(f.read(), "# c\na\nb\n")
+
+    def test_java_timeout_is_inside_the_job_limit(self):
+        self.assertEqual(night.java_timeout(900), "840")
+        for limit in (30, 45.5, 100, 120):
+            self.assertLess(int(night.java_timeout(limit)), limit)
+
     def test_compare(self):
         row = lambda cs, w: dict(tool="pellet-rs", job="bench/GO", status="ok", checksum=cs, wall_s=str(w))
         res = lambda cs, w: dict(status="ok", checksum=cs, wall=w)

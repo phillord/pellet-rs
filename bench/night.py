@@ -29,7 +29,7 @@ a lock so two runs never overlap; only then (with --build) does it build, capped
   queue.txt, queue-done.tsv      one-off requests (see docs/nightly.md)
 Exit status: 0 done (or machine busy), 1 a checksum changed or a stage job failed, 2 usage/setup.
 """
-import argparse, datetime, fcntl, hashlib, json, os, re, shlex, shutil, signal, socket, subprocess, sys, time
+import argparse, collections, datetime, fcntl, hashlib, json, os, re, shlex, shutil, signal, socket, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_bench as rb  # noqa: E402  (command lines, manifests, data location)
@@ -63,6 +63,7 @@ BUDGETS = {
 }
 BIG_MEM_GB = {"bench/GO": 10}  # Standing instruction 7: 10G for GO, 6G otherwise
 DEFAULT_MEM_GB = 6
+QUEUE_KEYS = ("tool", "timeout", "mem", "prof", "extra")
 
 
 class Job:
@@ -129,18 +130,41 @@ def git_rev():
 
 def parse_queue_line(line):
     """`ID [key=value ...] [# note]` -> (id, options, note), or None for blank/comment lines.
-    Keys: tool, timeout (s), mem (GB), prof (0/1), extra (CLI args, quote them)."""
+    Keys: tool, timeout (s), mem (GB), prof (0/1), extra (CLI args, quote them).
+    ValueError for a line no run could use."""
     body, _, note = line.partition("#")
     toks = shlex.split(body)
     if not toks:
         return None
-    opts = dict(t.split("=", 1) for t in toks[1:] if "=" in t)
+    opts = {}
+    for tok in toks[1:]:
+        key, eq, value = tok.partition("=")
+        if not eq or key not in QUEUE_KEYS:
+            raise ValueError(f"unknown option {tok!r} (keys: {', '.join(QUEUE_KEYS)})")
+        opts[key] = value
+    for key in ("timeout", "mem"):
+        if key in opts and not opts[key].isdigit():
+            raise ValueError(f"{key} is not a whole number: {opts[key]!r}")
+    if opts.get("tool", "pellet-rs") not in (*rb.BINS, JAVA, COMPARE):
+        raise ValueError(f"unknown tool {opts['tool']!r}")
+    shlex.split(opts.get("extra", ""))
     return toks[0], opts, note.strip()
 
 
+def queue_line(request):
+    """The queue line for `enqueue`'s arguments, requoting an option value the shell unquoted."""
+    def quoted(arg):
+        key, eq, value = arg.partition("=")
+        spaced = eq and key in QUEUE_KEYS and value[:1] not in ("'", '"') and len(value.split()) > 1
+        return f"{key}={shlex.quote(value)}" if spaced and "#" not in value else arg
+    return " ".join(map(quoted, request))
+
+
 def read_queue(path):
+    """The lines of the queue that ask for something, usable or not."""
     try:
-        return [l.rstrip("\n") for l in open(path) if parse_queue_line(l)]
+        with open(path) as f:
+            return [l.rstrip("\n") for l in f if l.partition("#")[0].strip()]
     except OSError:
         return []
 
@@ -165,13 +189,19 @@ def base_job(name):
     return name.split(" [", 1)[0]
 
 
+def java_timeout(limit):
+    """The time Java Pellet gets in a job limited to `limit` seconds: less than the job, as only the
+    container's own limit stops the container (killing the job stops just the docker client)."""
+    return str(max(int(limit) - 60, int(limit) // 2, 1))
+
+
 def java_job(entries, entry_id, stage, timeout, note=""):
     """Java Pellet's timing of one manifest id (gold-standard/time_pellet.sh, docker, capped by MEM/TIMEOUT)."""
     e = entries.get(entry_id)
     skip = (f"no manifest entry {entry_id}" if e is None else "no docker" if not shutil.which("docker")
             else f"no data {e['path']}" if not os.path.exists(os.path.join(rb.DATA, e["path"])) else None)
     # The JVM runs in the container (its own memory cap); the scope only holds the docker client.
-    return Job(entry_id, JAVA, stage, [JAVA_SCRIPT, entry_id], {"TIMEOUT": str(max(timeout - 60, 60))}, 1,
+    return Job(entry_id, JAVA, stage, [JAVA_SCRIPT, entry_id], {"TIMEOUT": java_timeout(timeout)}, 1,
                timeout, note=note, skip=skip)
 
 
@@ -271,7 +301,11 @@ def queue_jobs(args, entries, with_imports, budget_min):
     for a limit beyond the stage budget, nearly the whole stage): a cut run would be consumed as a timeout."""
     jobs = []
     for line in read_queue(args.queue):
-        entry_id, opts, note = parse_queue_line(line)
+        try:
+            entry_id, opts, note = parse_queue_line(line)
+        except ValueError as e:  # reported and left queued: it must not stop the run
+            jobs.append(Job(" ".join(line.split()), "-", "queue", [], skip=f"bad queue line: {e}"))
+            continue
         job = bench_job(entries, with_imports, entry_id, opts.get("tool", "pellet-rs"), "queue",
                         int(opts.get("timeout", args.job_timeout)),
                         int(opts["mem"]) if "mem" in opts else None,
@@ -798,6 +832,22 @@ def write_report(path, meta, stages, rows, log, checks):
 
 # ---------------------------------------------------------------- run
 
+def consume(queue, ran):
+    """Take the lines `ran` out of the queue file, once each: a request repeated in it stays queued
+    for every time it has not run."""
+    left = collections.Counter(ran)
+    with open(queue) as f:
+        lines = f.read().splitlines()
+    keep = []
+    for line in lines:
+        if left[line]:
+            left[line] -= 1
+        else:
+            keep.append(line)
+    with open(queue, "w") as f:
+        f.write("".join(l + "\n" for l in keep))
+
+
 def execute(args):
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
     os.makedirs(os.path.join(args.dir, "reports"), exist_ok=True)
@@ -865,8 +915,11 @@ def execute(args):
                 row.update(status="skipped", wall_s=0, user_s=0, max_rss_mb=0, checksum="-", change="-",
                            note=f"{job.note} {why}".strip())
             else:
-                print(f"[{name}] {job.tool} {job.name} (timeout {min(job.timeout, remaining):.0f}s)", flush=True)
-                res = job.result = run_job(job, min(job.timeout, remaining), args.rundir)
+                limit = min(job.timeout, remaining)
+                if job.tool == JAVA:
+                    job.env["TIMEOUT"] = java_timeout(limit)
+                print(f"[{name}] {job.tool} {job.name} (timeout {limit:.0f}s)", flush=True)
+                res = job.result = run_job(job, limit, args.rundir)
                 ran += 1
                 row.update(status=res["status"], wall_s=f"{res['wall']:.2f}", user_s=f"{res['user']:.2f}",
                            max_rss_mb=f"{res['rss']:.0f}", checksum=res["checksum"],
@@ -895,9 +948,7 @@ def execute(args):
             for line, row in done_lines:
                 f.write("\t".join([stamp, line, row["status"], str(row["wall_s"]), str(row["max_rss_mb"]),
                                    row["change"], f"{stamp}-{args.profile}.md"]) + "\n")
-        ran_lines = {l for l, _ in done_lines}
-        keep = [l for l in open(args.queue).read().splitlines() if l not in ran_lines]
-        open(args.queue, "w").write("".join(l + "\n" for l in keep))
+        consume(args.queue, [line for line, _ in done_lines])
     bad = bad or bool(order_disagreements(rows))
     meta["used_min"] = (time.time() - t_start) / 60
     checks = check_metrics(found, previous)
@@ -965,8 +1016,11 @@ def main():
     os.makedirs(args.dir, exist_ok=True)
     queue = os.path.join(args.dir, "queue.txt")
     if args.cmd == "enqueue":
-        line = " ".join(args.request)
-        parse_queue_line(line) or sys.exit("empty request")
+        line = queue_line(args.request)
+        try:
+            parse_queue_line(line) or sys.exit("empty request")
+        except ValueError as e:
+            sys.exit(f"bad request: {e}")
         with open(queue, "a") as f:
             f.write(line + "\n")
         print(f"queued in {queue}: {line}")
