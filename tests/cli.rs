@@ -363,6 +363,31 @@ fn expressivity_prints_the_dl_name() {
 }
 
 #[test]
+fn a_closed_standard_output_ends_quietly() {
+    // more output than a pipe holds, so the writing fails however late the reader closes
+    let classes: String = (0..5000)
+        .map(|i| format!("Declaration(Class(:C{i}))\n"))
+        .collect();
+    let file = fixture(
+        "closed.ofn",
+        &format!(
+            "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{classes})\n"
+        ),
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pellet-rs"))
+        .arg("classify")
+        .arg(&file)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+}
+
+#[test]
 fn a_timeout_that_has_run_out_exits_4() {
     let o = run(
         &["classify", "--timeout", "0"],

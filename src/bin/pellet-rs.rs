@@ -8,9 +8,11 @@
 //!
 //! Exit codes: 0 success, 1 usage, file or parse error, 2 ontology neither classifier handles,
 //! 3 `classify`, `realize` or `individuals` (except `--tsv`) on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
-//! `--timeout` or Ctrl-C, 5 `explain` of something the ontology does not entail.
+//! `--timeout` or Ctrl-C, 5 `explain` of something the ontology does not entail. A reader that
+//! closes standard output early (`| head`) ends the run quietly.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -372,6 +374,15 @@ enum Output {
 /// A failure, with the exit code it ends the program with.
 struct Failure(u8, String);
 
+/// Standard output failed. A reader that has gone (a closed pipe) wants no more and is not an
+/// error: exit code 0, which says nothing.
+impl From<io::Error> for Failure {
+    fn from(e: io::Error) -> Self {
+        let code = u8::from(e.kind() != io::ErrorKind::BrokenPipe);
+        Failure(code, format!("cannot write the output: {e}"))
+    }
+}
+
 impl Input {
     fn load(&self) -> Result<Ontology, Failure> {
         // an incomplete RDF parse is declined (2) like a non-EL ontology: no answer is given
@@ -437,15 +448,16 @@ impl Input {
     }
 }
 
-fn run(cli: Cli) -> Result<(), Failure> {
+/// Run the command, writing its answer to `out` (never `print!`, which panics on a closed pipe).
+fn run(cli: Cli, out: &mut impl Write) -> Result<(), Failure> {
     match cli.command {
         Command::Classify { input, format } => {
             let hierarchy = input.classify()?;
             let _t = pellet::prof::time(pellet::prof::Phase::Output);
             match format {
-                Output::Tsv => print!("{}", hierarchy.to_tsv()),
+                Output::Tsv => write!(out, "{}", hierarchy.to_tsv())?,
                 Output::Tree => match hierarchy.to_tree() {
-                    Some(tree) => print!("{tree}"),
+                    Some(tree) => write!(out, "{tree}")?,
                     None => return Err(input.inconsistent_failure()),
                 },
             }
@@ -457,7 +469,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::Realize { input } => {
             let hierarchy = input.classify()?;
             match hierarchy.to_realized_tree() {
-                Some(tree) => print!("{tree}"),
+                Some(tree) => write!(out, "{tree}")?,
                 None => return Err(input.inconsistent_failure()),
             }
         }
@@ -465,11 +477,12 @@ fn run(cli: Cli) -> Result<(), Failure> {
             let (classes, properties) = classify_properties_with(&input.load()?, input.options())
                 .map_err(|e| input.failure(e))?;
             print_warnings(classes.warnings());
-            print!("{}", properties.to_tsv(classes.is_consistent()));
+            write!(out, "{}", properties.to_tsv(classes.is_consistent()))?;
         }
         Command::Consistency { input } => {
             let consistent = input.classify()?.is_consistent();
-            println!("Consistent: {}", if consistent { "Yes" } else { "No" });
+            let answer = if consistent { "Yes" } else { "No" };
+            writeln!(out, "Consistent: {answer}")?;
         }
         Command::Explain {
             input,
@@ -498,7 +511,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
                 ));
             }
             for (n, j) in found.iter().enumerate() {
-                println!("Justification {}:\n{}", n + 1, render(j)?);
+                writeln!(out, "Justification {}:\n{}", n + 1, render(j)?)?;
             }
         }
         Command::Individuals {
@@ -519,11 +532,17 @@ fn run(cli: Cli) -> Result<(), Failure> {
                 .run(&mut reasoner, direct)
                 .map_err(|e| input.failure(e))?;
             match answer {
-                Some(Answer::Flag(b)) => println!("{b}"),
-                Some(Answer::Text(text)) => print!("{text}"),
-                Some(Answer::Names(names)) => names.iter().for_each(|n| println!("{n}")),
+                Some(Answer::Flag(b)) => writeln!(out, "{b}")?,
+                Some(Answer::Text(text)) => write!(out, "{text}")?,
+                Some(Answer::Names(names)) => {
+                    for n in names {
+                        writeln!(out, "{n}")?;
+                    }
+                }
                 Some(Answer::Literals(ls)) => {
-                    ls.iter().for_each(|l| println!("{}", l.as_functional()))
+                    for l in ls {
+                        writeln!(out, "{}", l.as_functional())?;
+                    }
                 }
                 None => {
                     return Err(Failure(
@@ -536,16 +555,16 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::Axioms { input } => {
             let report = axiom_report(&input.load()?);
             for (kind, n) in &report.loaded {
-                println!("loaded\t{}\t{n}", kind_name(*kind));
+                writeln!(out, "loaded\t{}\t{n}", kind_name(*kind))?;
             }
             for (kind, (n, why)) in &report.ignored {
-                println!("ignored\t{}\t{n}\t{why}", kind_name(*kind));
+                writeln!(out, "ignored\t{}\t{n}\t{why}", kind_name(*kind))?;
             }
             for w in &report.warnings {
-                println!("warning\t{}\t{}", kind_name(w.kind), w.message);
+                writeln!(out, "warning\t{}\t{}", kind_name(w.kind), w.message)?;
             }
             for ((kind, message), n) in group(&report.unsupported) {
-                println!("unsupported\t{}\t{n}\t{message}", kind_name(kind));
+                writeln!(out, "unsupported\t{}\t{n}\t{message}", kind_name(kind))?;
             }
         }
         Command::Expressivity { input } => {
@@ -556,9 +575,10 @@ fn run(cli: Cli) -> Result<(), Failure> {
                     w.kind, w.message
                 );
             }
-            println!("Expressivity: {ex}");
+            writeln!(out, "Expressivity: {ex}")?;
         }
     }
+    out.flush()?;
     Ok(())
 }
 
@@ -568,11 +588,11 @@ fn run(cli: Cli) -> Result<(), Failure> {
 static ALLOC: pellet::alloc_profile::Profiler = pellet::alloc_profile::Profiler;
 
 fn main() -> ExitCode {
-    let result = run(Cli::parse());
+    let result = run(Cli::parse(), &mut io::stdout().lock());
     #[cfg(feature = "alloc-profile")]
     pellet::alloc_profile::report_from_env();
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) | Err(Failure(0, _)) => ExitCode::SUCCESS,
         Err(Failure(code, message)) => {
             eprintln!("pellet-rs: {message}");
             ExitCode::from(code)
