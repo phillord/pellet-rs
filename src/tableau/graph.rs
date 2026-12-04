@@ -511,6 +511,8 @@ pub struct Graph {
     /// restore. It is not on the trail: it only ever grows, so a stored value never matches a
     /// later state by accident.
     version: u64,
+    /// How many of those changes set a blocked flag.
+    flag_changes: u64,
     /// Per node, the [`Graph::version`] at which its blocked flag was last brought up to date.
     blocking_checked: Vec<u64>,
 }
@@ -560,6 +562,17 @@ impl Graph {
     /// cursor: unchanged means the graph is as it was.
     pub fn version(&self) -> u64 {
         self.version
+    }
+
+    /// [`Graph::version`] without the setting of blocked flags, which follow from the rest and
+    /// can flip for ever as the same nodes are visited in turn.
+    pub fn content_version(&self) -> u64 {
+        self.version - self.flag_changes
+    }
+
+    /// The blocking condition itself changed: no recorded blocked flag is current any more.
+    pub fn outdate_blocking(&mut self) {
+        self.version += 1;
     }
 
     /// Whether nothing blocking can see has changed since `n`'s blocked flag was last marked
@@ -747,6 +760,7 @@ impl Graph {
             if *b != blocked {
                 let old = std::mem::replace(b, blocked);
                 self.record(Undo::SetBlocked(n, old));
+                self.flag_changes += 1;
             }
         }
     }

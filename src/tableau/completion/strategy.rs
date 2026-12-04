@@ -72,6 +72,11 @@ pub struct Completion<'a> {
     /// The nodes that may need rules applied, the next to expand first (Pellet
     /// `mayNeedExpanding`).
     pub(super) queue: VecDeque<NodeId>,
+    /// The [`Graph::content_version`] after the last node expanded, and how many have been
+    /// expanded since it last moved (see [`Completion::is_going_round`]).
+    quiet: (u64, usize),
+    /// The same for the sweeps for nodes with work (see [`Completion::note_sweep`]).
+    quiet_sweeps: (u64, usize),
     /// Whether a merge is running, and the ones asked for meanwhile (Pellet `merging`,
     /// `mergeList`); see `merge.rs`.
     pub(super) merging: bool,
@@ -157,6 +162,8 @@ impl<'a> Completion<'a> {
             branches: Vec::new(),
             disjunct_stats: DisjunctStats::default(),
             queue: VecDeque::new(),
+            quiet: (0, 0),
+            quiet_sweeps: (0, 0),
             merging: false,
             merge_list: VecDeque::new(),
             caching: None,
@@ -711,6 +718,9 @@ impl<'a> Completion<'a> {
             // Pellet stops here, but a node dropped as blocked, or left behind by a requeued
             // parent, may have work after all (its blocker was itself blocked since).
             self.queue = self.nodes_with_work();
+            if !self.queue.is_empty() {
+                self.note_sweep();
+            }
             if self.queue.is_empty() {
                 data::recheck(self);
                 if self.is_closed() {
@@ -746,6 +756,16 @@ impl<'a> Completion<'a> {
                 self.cache_satisfiable_concepts();
                 return Ok(true);
             }
+        }
+    }
+
+    /// A sweep found nodes with work. If sweep after sweep does while nothing but blocked flags
+    /// changes, the nodes are unblocked when swept and blocked again when expanded, for ever:
+    /// [`Blocking::order_blockers`] ends that.
+    fn note_sweep(&mut self) {
+        if self.is_quiet_for_long(|c| &mut c.quiet_sweeps) {
+            self.blocking.order_blockers();
+            self.graph.outdate_blocking();
         }
     }
 
@@ -828,6 +848,9 @@ impl<'a> Completion<'a> {
             }
         }
         self.queue.pop_front();
+        if self.is_going_round() {
+            return;
+        }
         // Not the parent: an edge to it that is stored from `x` (an inverse role, merged nodes)
         // would queue it again and it would queue `x`, for ever (`sat-repros/slow-shoiq-4512*`).
         let parent = self.graph.node(x).parent();
@@ -845,6 +868,27 @@ impl<'a> Completion<'a> {
             })
             .collect();
         self.queue.extend(successors);
+    }
+
+    /// Called as each node is done with: whether more nodes than the graph has were done with
+    /// since anything in it but blocked flags last changed, so that the queue is feeding itself.
+    /// Edges can lead back up the tree (merged nodes: `sat-repros/funcinv-queue-cycle-*.ofn`),
+    /// and the nodes round such a cycle would queue each other for ever. Queueing no more lets
+    /// the queue run out; [`Completion::nodes_with_work`] then finds any node left behind.
+    fn is_going_round(&mut self) -> bool {
+        self.is_quiet_for_long(|c| &mut c.quiet)
+    }
+
+    /// Count an event in the `(content version, count)` that `counter` picks: whether there
+    /// have been more of them than the graph has nodes since its content last changed.
+    fn is_quiet_for_long(&mut self, counter: fn(&mut Self) -> &mut (u64, usize)) -> bool {
+        let (version, nodes) = (self.graph.content_version(), self.graph.len());
+        let quiet = counter(self);
+        if quiet.0 != version {
+            *quiet = (version, 0);
+        }
+        quiet.1 += 1;
+        quiet.1 > nodes
     }
 
     /// Whether `x` is merged, pruned or blocked, recording the blocked flag.

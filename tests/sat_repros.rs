@@ -1444,3 +1444,31 @@ fn a_data_value_at_each_node_does_not_stop_blocking() {
         Some(true)
     );
 }
+
+/// TASK-270, from the funcinv tracing mode (ontologies 10797 and 13260, cut down): two runs that
+/// went round for ever on a finished graph. In the first an edge from a node to its grandparent
+/// (merged nodes) made three nodes queue each other after expansion. In the second, without the
+/// caches, the sweep for nodes with work found some unblocked that were blocked again when
+/// expanded, and that unblocked others, in turn. Pellet (first file) and HermiT (both) give the
+/// one subsumption.
+#[test]
+fn a_finished_graph_is_not_expanded_for_ever() {
+    for (file, sub, sup) in [
+        ("funcinv-queue-cycle-grandparent.ofn", "A1", "A4"),
+        ("funcinv-blocking-flags-never-settle.ofn", "A1", "A2"),
+    ] {
+        for caching in [true, false] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(subsumptions(file, caching));
+            });
+            let answer = rx.recv_timeout(std::time::Duration::from_secs(20));
+            let iri = |name| format!("http://example.org/t#{name}");
+            assert_eq!(
+                answer,
+                Ok(vec![(iri(sub), iri(sup))]),
+                "{file}, caching {caching}"
+            );
+        }
+    }
+}

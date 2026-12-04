@@ -35,6 +35,9 @@ pub struct Blocking<'a> {
     /// The role box, if it has domains that wait for their filler: a node must not be blocked
     /// by one that is in a class they wait for when it is not.
     lazy: Option<&'a RoleBox>,
+    /// Whether only a node older than the blocked one may block it from outside its ancestors
+    /// (see [`Blocking::order_blockers`]).
+    ordered: bool,
 }
 
 /// The condition on the labels (see [`Blocking`]).
@@ -83,6 +86,7 @@ impl Blocking<'static> {
     pub const SUBSET: Self = Blocking {
         kind: Kind::Subset,
         lazy: None,
+        ordered: false,
     };
 }
 
@@ -91,6 +95,7 @@ impl<'a> Blocking<'a> {
         Blocking {
             kind: Kind::Equality(context),
             lazy: None,
+            ordered: false,
         }
     }
 
@@ -98,6 +103,7 @@ impl<'a> Blocking<'a> {
         Blocking {
             kind: Kind::Double(context),
             lazy: None,
+            ordered: false,
         }
     }
 
@@ -115,6 +121,14 @@ impl<'a> Blocking<'a> {
         };
         blocking.lazy = roles.has_lazy_domains().then_some(roles);
         blocking
+    }
+
+    /// From now on, block from outside the ancestors by older nodes only. Pellet takes any
+    /// unflagged node, so two nodes can each be blocked just while the other is not, and the
+    /// flags then never settle (`sat-repros/funcinv-blocking-flags-never-settle.ofn`). With an
+    /// order they do; it only ever blocks less, so no answer depends on it.
+    pub fn order_blockers(&mut self) {
+        self.ordered = true;
     }
 
     /// Whether a block can be lost as nodes gain concepts, so a node must be looked at again
@@ -209,7 +223,10 @@ impl<'a> Blocking<'a> {
         if blocker == blocked.parent || !seen.insert(blocker) {
             return false;
         }
-        if !graph.node(blocker).is_root() && self.blocks(graph, blocked, blocker) {
+        if !graph.node(blocker).is_root()
+            && !(self.ordered && blocker > blocked.node)
+            && self.blocks(graph, blocked, blocker)
+        {
             return true;
         }
         graph.node(blocker).out_edges().iter().any(|&e| {
