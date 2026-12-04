@@ -11,31 +11,29 @@
 use std::collections::BTreeSet;
 
 use super::rbox::RoleBox;
-use crate::terms::{RoleExpr, RoleId, TermId, Terms};
+use crate::terms::{TermId, Terms};
 
 /// The general axioms `(sub, sup)` that give the domains and ranges of the roles of `roles`
 /// to the ends of chains.
 pub(super) fn axioms(terms: &mut Terms, roles: &RoleBox) -> Vec<(TermId, TermId)> {
     let mut found = BTreeSet::new();
-    for id in 0..roles.role_count() as u32 {
-        for s in [RoleExpr::Named(RoleId(id)), RoleExpr::Inverse(RoleId(id))] {
-            let chains = roles.sub_role_chains(s);
-            let first_outside = chains
-                .iter()
-                .any(|c| c.first().is_some_and(|&r| !roles.is_sub_role_of(r, s)));
-            let last_outside = chains
-                .iter()
-                .any(|c| c.last().is_some_and(|&r| !roles.is_sub_role_of(r, s)));
-            if first_outside {
-                for &domain in roles.domains(s) {
-                    let none = terms.all(s, terms.bottom());
-                    found.insert((terms.top(), terms.or([domain, none])));
-                }
+    for s in roles.role_exprs() {
+        let chains = roles.sub_role_chains(s);
+        let first_outside = chains
+            .iter()
+            .any(|c| c.first().is_some_and(|&r| !roles.is_sub_role_of(r, s)));
+        let last_outside = chains
+            .iter()
+            .any(|c| c.last().is_some_and(|&r| !roles.is_sub_role_of(r, s)));
+        if first_outside {
+            for &domain in roles.domains(s) {
+                let none = terms.all(s, terms.bottom());
+                found.insert((terms.top(), terms.or([domain, none])));
             }
-            if last_outside {
-                for &range in roles.ranges(s) {
-                    found.insert((terms.top(), terms.all(s, range)));
-                }
+        }
+        if last_outside {
+            for &range in roles.ranges(s) {
+                found.insert((terms.top(), terms.all(s, range)));
             }
         }
     }

@@ -25,6 +25,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::length::{length_facet, pieces, Alphabet, Cells, Count, LengthSet, Strings, CAP, XSD};
 use super::pattern::{CharSet, Dfa, PatternError};
+use super::range::{same_type, union_excluded};
 use super::reasoner::Datatype;
 use super::{DatatypeError, Restricted, Value};
 use crate::terms::{DatatypeId, Literal};
@@ -713,13 +714,6 @@ struct TextRange {
 }
 
 impl TextRange {
-    fn of(other: &dyn Restricted) -> &TextRange {
-        other
-            .as_any()
-            .downcast_ref()
-            .expect("ranges of one primitive datatype are of one Rust type")
-    }
-
     fn with_set(&self, set: Set, excluded: HashSet<Value>) -> Arc<dyn Restricted> {
         Arc::new(TextRange {
             set: Arc::new(set),
@@ -874,7 +868,7 @@ impl Restricted for TextRange {
     }
 
     fn intersect(&self, other: &dyn Restricted, negated: bool) -> Arc<dyn Restricted> {
-        let o = Self::of(other);
+        let o = same_type::<Self>(other);
         // Only ranges from `Datatype::range` are negated, and they exclude nothing.
         debug_assert!(!negated || o.excluded.is_empty());
         let theirs = if negated {
@@ -896,14 +890,8 @@ impl Restricted for TextRange {
     }
 
     fn union(&self, other: &dyn Restricted) -> Arc<dyn Restricted> {
-        let o = Self::of(other);
-        let excluded = self
-            .excluded
-            .iter()
-            .chain(&o.excluded)
-            .filter(|v| !self.contains(v) && !o.contains(v))
-            .cloned()
-            .collect();
+        let o = same_type::<Self>(other);
+        let excluded = union_excluded((self, &self.excluded), (o, &o.excluded));
         self.with_set(Set::Or(self.set.clone(), o.set.clone()), excluded)
     }
 

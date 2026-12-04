@@ -6,6 +6,7 @@ use std::any::Any;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use super::range::{same_type, union_excluded};
 use super::{DatatypeError, Restricted, Value};
 use crate::terms::{DatatypeId, Literal};
 
@@ -49,13 +50,6 @@ impl InfiniteRange {
             excluded: HashSet::new(),
         })
     }
-
-    fn of(other: &dyn Restricted) -> &InfiniteRange {
-        other
-            .as_any()
-            .downcast_ref()
-            .expect("ranges of one primitive datatype are of one Rust type")
-    }
 }
 
 impl Restricted for InfiniteRange {
@@ -96,7 +90,7 @@ impl Restricted for InfiniteRange {
     }
 
     fn intersect(&self, other: &dyn Restricted, negated: bool) -> Arc<dyn Restricted> {
-        let o = Self::of(other);
+        let o = same_type::<Self>(other);
         debug_assert!(!negated || o.excluded.is_empty());
         let mut excluded = self.excluded.clone();
         if !negated {
@@ -116,14 +110,8 @@ impl Restricted for InfiniteRange {
     }
 
     fn union(&self, other: &dyn Restricted) -> Arc<dyn Restricted> {
-        let o = Self::of(other);
-        let excluded = self
-            .excluded
-            .iter()
-            .chain(&o.excluded)
-            .filter(|v| !self.contains(v) && !o.contains(v))
-            .cloned()
-            .collect();
+        let o = same_type::<Self>(other);
+        let excluded = union_excluded((self, &self.excluded), (o, &o.excluded));
         Arc::new(InfiniteRange {
             datatype: self.datatype,
             included: self.included || o.included,

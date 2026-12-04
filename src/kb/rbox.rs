@@ -112,6 +112,8 @@ pub struct RoleBox {
     /// inverses of a disjoint pair are disjoint), and down both sides' sub-roles.
     disjoint: Vec<Vec<RoleExpr>>,
     functional: Vec<bool>,
+    /// The roles `functional` holds, in the order of [`RoleBox::role_exprs`].
+    functional_roles: Vec<RoleExpr>,
     /// For a functional role, the most general functional roles above it (itself included).
     functional_supers: Vec<Vec<RoleExpr>>,
     complex: Vec<bool>,
@@ -370,6 +372,7 @@ impl RoleBox {
             asymmetric,
             disjoint,
             functional,
+            functional_roles: Vec::new(),
             functional_supers,
             complex,
             domains,
@@ -379,6 +382,10 @@ impl RoleBox {
             data: Vec::new(),
             trace: None,
         };
+        boxed.functional_roles = boxed
+            .role_exprs()
+            .filter(|&r| boxed.is_functional(r))
+            .collect();
         boxed.entailed_reflexive = boxed.close_reflexive();
         boxed
     }
@@ -441,6 +448,17 @@ impl RoleBox {
     /// Number of named roles this box was prepared for.
     pub fn role_count(&self) -> usize {
         self.subs.len() / 2
+    }
+
+    /// Every role followed by its inverse, in the order of the ids.
+    pub fn role_exprs(&self) -> impl Iterator<Item = RoleExpr> {
+        (0..self.role_count() as u32)
+            .flat_map(|id| [RoleExpr::Named(RoleId(id)), RoleExpr::Inverse(RoleId(id))])
+    }
+
+    /// The functional roles and inverses, in the order of [`Self::role_exprs`].
+    pub fn functional_roles(&self) -> &[RoleExpr] {
+        &self.functional_roles
     }
 
     /// `r` and everything below it, by reflexive transitive closure.

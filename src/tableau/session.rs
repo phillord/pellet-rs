@@ -20,7 +20,7 @@ use crate::tableau::depset::DepSet;
 use crate::tableau::graph::Graph;
 use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
-use crate::terms::{IndividualId, RoleExpr, RoleId, TermId, Terms};
+use crate::terms::{IndividualId, TermId, Terms};
 
 /// Is `concept`, in negation normal form, satisfiable with respect to the TBox, the role box
 /// and the ranges the TBox absorbed?
@@ -402,13 +402,9 @@ fn prepare_individuals(
         if terms.number_restrictions().0 {
             terms.intern_guess_terms();
         }
-        for id in 0..roles.role_count() as u32 {
-            for s in [RoleExpr::Named(RoleId(id)), RoleExpr::Inverse(RoleId(id))] {
-                if roles.is_functional(s) {
-                    terms.min(1, s, Terms::TOP);
-                    terms.max(1, s, Terms::TOP);
-                }
-            }
+        for &s in roles.functional_roles() {
+            terms.min(1, s, Terms::TOP);
+            terms.max(1, s, Terms::TOP);
         }
     }
     let Some(individuals) = individuals.filter(|_| load) else {
@@ -506,7 +502,7 @@ mod tests {
     use crate::kb::abox::Assertions;
     use crate::kb::rbox::RoleAxioms;
     use crate::tbox::Axiom;
-    use crate::terms::{ClassId, IndividualId, Term};
+    use crate::terms::{ClassId, IndividualId, RoleExpr, RoleId, Term};
 
     /// The expressivity that asks for the most careful blocking, right for any test.
     fn worst_case() -> Expressivity {

@@ -19,7 +19,9 @@ use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
 use super::intervals::{Bound, Interval, IntervalSet};
+use super::length::XSD;
 use super::number::{Kind, Number};
+use super::range::same_type;
 use super::reasoner::Datatype;
 use super::{DatatypeError, Restricted, Value};
 use crate::terms::{DatatypeId, Literal};
@@ -28,8 +30,6 @@ pub const OWL_REAL: &str = "http://www.w3.org/2002/07/owl#real";
 pub const OWL_RATIONAL: &str = "http://www.w3.org/2002/07/owl#rational";
 pub const XSD_DECIMAL: &str = "http://www.w3.org/2001/XMLSchema#decimal";
 pub const XSD_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#integer";
-
-const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 
 /// The integer datatypes derived from `xsd:integer`, with the bounds of their value spaces
 /// (local names in the XSD namespace).
@@ -185,13 +185,6 @@ impl RealRange {
         }
     }
 
-    fn of(other: &dyn Restricted) -> &RealRange {
-        other
-            .as_any()
-            .downcast_ref()
-            .expect("ranges of one primitive datatype are of one Rust type")
-    }
-
     fn set(&self, kind: Kind) -> &IntervalSet {
         match kind {
             Kind::Integer => &self.ints,
@@ -275,18 +268,11 @@ impl Restricted for RealRange {
     }
 
     fn intersect(&self, other: &dyn Restricted, negated: bool) -> Arc<dyn Restricted> {
-        let o = Self::of(other);
-        let by = |mine: &IntervalSet, theirs: &IntervalSet| {
-            if negated {
-                mine.difference(theirs)
-            } else {
-                mine.intersect(theirs)
-            }
-        };
+        let o = same_type::<Self>(other);
         self.with(
-            by(&self.ints, &o.ints),
-            by(&self.decs, &o.decs),
-            by(&self.rats, &o.rats),
+            self.ints.restrict(&o.ints, negated),
+            self.decs.restrict(&o.decs, negated),
+            self.rats.restrict(&o.rats, negated),
         )
     }
 
@@ -306,7 +292,7 @@ impl Restricted for RealRange {
     }
 
     fn union(&self, other: &dyn Restricted) -> Arc<dyn Restricted> {
-        let o = Self::of(other);
+        let o = same_type::<Self>(other);
         self.with(
             self.ints.union(&o.ints),
             self.decs.union(&o.decs),

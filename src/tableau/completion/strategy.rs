@@ -556,15 +556,9 @@ impl<'a> Completion<'a> {
         if !self.roles.has_lazy_domains() {
             return false;
         }
-        let n = self.graph.node(x);
-        // The subject of an edge sees the edge's role, the object its inverse.
-        n.in_edges()
-            .iter()
-            .any(|&e| self.roles.has_lazy_domains_over(self.graph.edge(e).role))
-            || n.out_edges().iter().any(|&e| {
-                self.roles
-                    .has_lazy_domains_over(self.graph.edge(e).role.inverse())
-            })
+        self.graph
+            .seen_by_neighbours(x)
+            .any(|(_, _, role)| self.roles.has_lazy_domains_over(role))
     }
 
     /// `node` is now in the named class `filler`: each node with an edge to it that a lazy
@@ -573,26 +567,15 @@ impl<'a> Completion<'a> {
         if !self.roles.is_lazy_filler(filler) {
             return;
         }
-        let n = self.graph.node(node);
         let mut found = Vec::new();
-        // The subject of an edge sees the edge's role, the object its inverse.
-        let edges = n
-            .in_edges()
-            .iter()
-            .map(|&e| (e, false))
-            .chain(n.out_edges().iter().map(|&e| (e, true)));
-        for (e, outgoing) in edges {
-            let edge = self.graph.edge(e);
-            let (subject, role) = if outgoing {
-                (edge.to, edge.role.inverse())
-            } else {
-                (edge.from, edge.role)
-            };
+        for (e, subject, role) in self.graph.seen_by_neighbours(node) {
             if !self.graph.node(subject).is_live() {
                 continue;
             }
             for &(then, domain) in self.roles.lazy_domains(role, filler) {
-                let ds = edge
+                let ds = self
+                    .graph
+                    .edge(e)
                     .ds
                     .union(self.graph.node(node).depends(filler).expect("just added"))
                     .union(&self.roles.why_domain(role, domain));
@@ -721,7 +704,7 @@ impl<'a> Completion<'a> {
                 return false;
             }
             let node = self.graph.node(x);
-            if node.is_pruned() || node.is_merged() {
+            if !node.is_live() {
                 self.queue.pop_front();
                 return false;
             }
@@ -791,7 +774,7 @@ impl<'a> Completion<'a> {
     /// Whether `x` is merged, pruned or blocked, recording the blocked flag.
     fn is_dead_or_blocked(&mut self, x: NodeId) -> bool {
         let n = self.graph.node(x);
-        n.is_pruned() || n.is_merged() || self.blocking.update(&mut self.graph, x)
+        !n.is_live() || self.blocking.update(&mut self.graph, x)
     }
 
     /// With inverse roles a successor can add concepts to its parent: expand the parent again
@@ -804,9 +787,7 @@ impl<'a> Completion<'a> {
     /// at, and the highest with work is expanded again
     /// (`sat-repros/funcinv-ancestor-left-waiting.ofn`).
     fn requeue_ancestor_if_needed(&mut self, x: NodeId) {
-        let ancestors = std::iter::successors(self.graph.node(x).parent(), |&p| {
-            self.graph.node(p).parent()
-        });
+        let ancestors = self.graph.ancestors(x);
         let depth = ancestors.clone().count();
         let reach = if depth % ANCESTOR_CHECK_DEPTH == 0 {
             depth

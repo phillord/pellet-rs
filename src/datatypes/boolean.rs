@@ -3,6 +3,7 @@
 use std::any::Any;
 use std::sync::Arc;
 
+use super::range::same_type;
 use super::reasoner::Datatype;
 use super::{DatatypeError, Restricted, Value};
 use crate::terms::{DatatypeId, Literal};
@@ -49,13 +50,6 @@ impl BooleanRange {
             permit_true,
             permit_false,
         })
-    }
-
-    fn of(other: &dyn Restricted) -> &BooleanRange {
-        other
-            .as_any()
-            .downcast_ref()
-            .expect("ranges of one primitive datatype are of one Rust type")
     }
 }
 
@@ -107,7 +101,7 @@ impl Restricted for BooleanRange {
     // Pellet ignores `negated` here, which makes `boolean and not(boolean)` satisfiable;
     // the complement is taken properly.
     fn intersect(&self, other: &dyn Restricted, negated: bool) -> Arc<dyn Restricted> {
-        let o = Self::of(other);
+        let o = same_type::<Self>(other);
         let (t, f) = if negated {
             (!o.permit_true, !o.permit_false)
         } else {
@@ -129,7 +123,7 @@ impl Restricted for BooleanRange {
     }
 
     fn union(&self, other: &dyn Restricted) -> Arc<dyn Restricted> {
-        let o = Self::of(other);
+        let o = same_type::<Self>(other);
         self.with(
             self.permit_true || o.permit_true,
             self.permit_false || o.permit_false,

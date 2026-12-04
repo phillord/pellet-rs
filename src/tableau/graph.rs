@@ -1149,16 +1149,32 @@ impl Graph {
             .filter(move |&e| self.edge(e).to == to)
     }
 
-    /// Whether `a` is above `n` in the tree of creators (`n`'s parent, its parent's parent, ...).
+    /// The nodes above `n` in the tree of creators: its parent, its parent's parent, ...
+    pub fn ancestors(&self, n: NodeId) -> impl Iterator<Item = NodeId> + Clone + '_ {
+        std::iter::successors(self.node(n).parent(), |&p| self.node(p).parent())
+    }
+
+    /// Whether `a` is above `n` in the tree of creators ([`Self::ancestors`]).
     pub fn is_ancestor(&self, a: NodeId, n: NodeId) -> bool {
-        let mut up = self.node(n).parent();
-        while let Some(p) = up {
-            if p == a {
-                return true;
-            }
-            up = self.node(p).parent();
-        }
-        false
+        self.ancestors(n).any(|p| p == a)
+    }
+
+    /// The edges of `n`, in-edges first, each with the node at the other end and the role by
+    /// which that node is the subject: an in-edge's role as it is, an out-edge's inverted.
+    pub fn seen_by_neighbours(
+        &self,
+        n: NodeId,
+    ) -> impl Iterator<Item = (EdgeId, NodeId, RoleExpr)> + '_ {
+        let node = self.node(n);
+        let into = node.in_edges().iter().map(|&e| {
+            let edge = self.edge(e);
+            (e, edge.from, edge.role)
+        });
+        let out = node.out_edges().iter().map(|&e| {
+            let edge = self.edge(e);
+            (e, edge.to, edge.role.inverse())
+        });
+        into.chain(out)
     }
 
     /// The roles over which `parent` reaches `n`, whichever way the edge between them is stored

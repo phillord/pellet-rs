@@ -2,6 +2,7 @@
 //! `NegatedDataRange`, `UnionDataRange`).
 
 use std::any::Any;
+use std::collections::HashSet;
 use std::fmt::Debug;
 use std::sync::Arc;
 
@@ -44,6 +45,28 @@ pub trait Restricted: Debug + Send + Sync {
     /// The values in this range or in `other`.
     fn union(&self, other: &dyn Restricted) -> Arc<dyn Restricted>;
     fn as_any(&self) -> &dyn Any;
+}
+
+/// `other` as the range type `R`, for [`Restricted::intersect`] and [`Restricted::union`].
+pub(super) fn same_type<R: Restricted + 'static>(other: &dyn Restricted) -> &R {
+    other
+        .as_any()
+        .downcast_ref()
+        .expect("ranges of one primitive datatype are of one Rust type")
+}
+
+/// The values excluded from the union of two ranges that each exclude some: those that neither
+/// holds.
+pub(super) fn union_excluded(
+    (a, a_excluded): (&dyn Restricted, &HashSet<Value>),
+    (b, b_excluded): (&dyn Restricted, &HashSet<Value>),
+) -> HashSet<Value> {
+    a_excluded
+        .iter()
+        .chain(b_excluded)
+        .filter(|v| !a.contains(v) && !b.contains(v))
+        .cloned()
+        .collect()
 }
 
 /// A data range as the reasoner computes with it.

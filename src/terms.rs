@@ -187,6 +187,8 @@ struct Summary {
     number_restriction: bool,
     qualified_number_restriction: bool,
     nominal: bool,
+    /// How many maximum restrictions are in the arena.
+    maxes: usize,
 }
 
 impl Summary {
@@ -205,6 +207,9 @@ impl Summary {
             }
             Term::Nominal(_) => self.nominal = true,
             _ => {}
+        }
+        if matches!(term, Term::Max(..)) {
+            self.maxes += 1;
         }
     }
 }
@@ -487,10 +492,7 @@ impl Terms {
 
     /// How many maximum restrictions are in the arena.
     pub fn max_count(&self) -> usize {
-        self.terms
-            .iter()
-            .filter(|t| matches!(t, Term::Max(..)))
-            .count()
+        self.summary.maxes
     }
 
     /// The roles and filler of every universal restriction (plain or over a chain) among the

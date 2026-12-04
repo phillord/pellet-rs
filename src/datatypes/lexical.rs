@@ -13,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 use super::infinite::InfiniteRange;
 use super::length::{length_facet, Alphabet, Cells, Count, LengthSet, Strings, CAP};
 use super::number::Number;
+use super::range::{same_type, union_excluded};
 use super::reasoner::Datatype;
 use super::{DatatypeError, Restricted, Value};
 use crate::terms::{DatatypeId, Literal};
@@ -180,13 +181,6 @@ struct LengthRange {
 }
 
 impl LengthRange {
-    fn of(other: &dyn Restricted) -> &LengthRange {
-        other
-            .as_any()
-            .downcast_ref()
-            .expect("ranges of one primitive datatype are of one Rust type")
-    }
-
     fn with(&self, lengths: LengthSet, excluded: HashSet<Value>) -> Arc<dyn Restricted> {
         Arc::new(LengthRange {
             lengths,
@@ -270,7 +264,7 @@ impl Restricted for LengthRange {
     }
 
     fn intersect(&self, other: &dyn Restricted, negated: bool) -> Arc<dyn Restricted> {
-        let o = Self::of(other);
+        let o = same_type::<Self>(other);
         debug_assert!(!negated || o.excluded.is_empty());
         let mut excluded = self.excluded.clone();
         let theirs = if negated {
@@ -289,14 +283,8 @@ impl Restricted for LengthRange {
     }
 
     fn union(&self, other: &dyn Restricted) -> Arc<dyn Restricted> {
-        let o = Self::of(other);
-        let excluded = self
-            .excluded
-            .iter()
-            .chain(&o.excluded)
-            .filter(|v| !self.contains(v) && !o.contains(v))
-            .cloned()
-            .collect();
+        let o = same_type::<Self>(other);
+        let excluded = union_excluded((self, &self.excluded), (o, &o.excluded));
         self.with(self.lengths.union(&o.lengths), excluded)
     }
 

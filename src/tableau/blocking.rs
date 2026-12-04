@@ -19,7 +19,7 @@ use crate::kb::rbox::RoleBox;
 use crate::tableau::completion::rule::all_values;
 use crate::tableau::graph::{Graph, NodeId};
 use crate::tableau::label::Bucket;
-use crate::terms::{RoleExpr, RoleId, Term, TermId, Terms};
+use crate::terms::{RoleExpr, Term, TermId, Terms};
 use rustc_hash::FxHashSet as HashSet;
 use std::cell::RefCell;
 
@@ -107,10 +107,7 @@ impl<'a> Blocking<'a> {
     pub fn for_expressivity(expr: &Expressivity, terms: &'a Terms, roles: &'a RoleBox) -> Self {
         let context = Context { terms, roles };
         let mut blocking = if !expr.inverse {
-            Blocking {
-                kind: Kind::Subset,
-                lazy: None,
-            }
+            Blocking::SUBSET
         } else if expr.functionality || expr.cardinality || expr.cardinality_q {
             Blocking::double(context)
         } else {
@@ -293,21 +290,14 @@ impl<'a> Blocking<'a> {
             .types()
             .filter(|&c| roles.is_lazy_filler(c) && !node.has_type(c))
             .all(|c| {
-                // The neighbour sees an out-edge inverted, an in-edge as it is.
-                let out = node
-                    .out_edges()
-                    .iter()
-                    .map(|&e| (graph.edge(e).to, graph.edge(e).role.inverse()));
-                let inn = node
-                    .in_edges()
-                    .iter()
-                    .map(|&e| (graph.edge(e).from, graph.edge(e).role));
-                out.chain(inn).all(|(neighbour, role)| {
-                    roles
-                        .lazy_domains(role, c)
-                        .iter()
-                        .all(|&(then, _)| graph.node(neighbour).has_type(then))
-                })
+                graph
+                    .seen_by_neighbours(blocked.node)
+                    .all(|(_, neighbour, role)| {
+                        roles
+                            .lazy_domains(role, c)
+                            .iter()
+                            .all(|&(then, _)| graph.node(neighbour).has_type(then))
+                    })
             })
     }
 
@@ -408,12 +398,12 @@ fn block2(
 /// it from the role box) but restricts every node all the same. Without them a node could be
 /// blocked by one that has an `s`-successor, though the copy of that blocker would give the
 /// parent a second `s`-neighbour (TASK-252).
-fn blocker_maxes(
-    graph: &Graph,
-    terms: &Terms,
-    roles: &RoleBox,
+fn blocker_maxes<'a>(
+    graph: &'a Graph,
+    terms: &'a Terms,
+    roles: &'a RoleBox,
     blocker: NodeId,
-) -> Vec<(u32, RoleExpr, TermId)> {
+) -> impl Iterator<Item = (u32, RoleExpr, TermId)> + 'a {
     let from_label = graph
         .node(blocker)
         .label()
@@ -425,11 +415,8 @@ fn blocker_maxes(
             };
             (n, s, c)
         });
-    let functional = (0..roles.role_count() as u32)
-        .flat_map(|id| [RoleExpr::Named(RoleId(id)), RoleExpr::Inverse(RoleId(id))])
-        .filter(|&s| roles.is_functional(s))
-        .map(|s| (1, s, Terms::TOP));
-    from_label.chain(functional).collect()
+    let functional = roles.functional_roles().iter().map(|&s| (1, s, Terms::TOP));
+    from_label.chain(functional)
 }
 
 /// Pellet `Block3`: each `max(n, s, C)` at the blocker that the blocked node, as an `s-`
@@ -445,21 +432,19 @@ fn block3(
     blocker: NodeId,
 ) -> bool {
     let parent = graph.node(blocked.parent);
-    blocker_maxes(graph, terms, roles, blocker)
-        .into_iter()
-        .all(|(n, s, c)| {
-            !blocked.is_successor_over(s.inverse())
-                || terms
-                    .find_complement(c)
-                    .is_some_and(|not_c| parent.has_type(not_c))
-                || (parent.has_type(c)
-                    && graph
-                        .r_successors_or_self_with_type(roles, blocker, s, c)
-                        .into_iter()
-                        .filter(|&y| Some(y) != graph.node(blocker).parent())
-                        .count()
-                        < n as usize)
-        })
+    blocker_maxes(graph, terms, roles, blocker).all(|(n, s, c)| {
+        !blocked.is_successor_over(s.inverse())
+            || terms
+                .find_complement(c)
+                .is_some_and(|not_c| parent.has_type(not_c))
+            || (parent.has_type(c)
+                && graph
+                    .r_successors_or_self_with_type(roles, blocker, s, c)
+                    .into_iter()
+                    .filter(|&y| Some(y) != graph.node(blocker).parent())
+                    .count()
+                    < n as usize)
+    })
 }
 
 /// Pellet `Block4`: each `min(m, t, C)` and `some(t, C)` at the blocker has its `C` neighbours
@@ -516,14 +501,12 @@ fn block5(
     blocker: NodeId,
 ) -> bool {
     let parent = graph.node(blocked.parent);
-    blocker_maxes(graph, terms, roles, blocker)
-        .into_iter()
-        .all(|(_, t, c)| {
-            !blocked.is_successor_over(t.inverse())
-                || terms
-                    .find_complement(c)
-                    .is_some_and(|not_c| parent.has_type(not_c))
-        })
+    blocker_maxes(graph, terms, roles, blocker).all(|(_, t, c)| {
+        !blocked.is_successor_over(t.inverse())
+            || terms
+                .find_complement(c)
+                .is_some_and(|not_c| parent.has_type(not_c))
+    })
 }
 
 #[cfg(test)]

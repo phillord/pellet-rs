@@ -68,6 +68,7 @@ impl Origins {
 
 pub const TOP_OBJECT_PROPERTY: &str = "http://www.w3.org/2002/07/owl#topObjectProperty";
 pub const BOTTOM_OBJECT_PROPERTY: &str = "http://www.w3.org/2002/07/owl#bottomObjectProperty";
+pub const TOP_DATA_PROPERTY: &str = "http://www.w3.org/2002/07/owl#topDataProperty";
 pub const BOTTOM_DATA_PROPERTY: &str = "http://www.w3.org/2002/07/owl#bottomDataProperty";
 
 /// Hands out dense `u32` ids to keys, in first-seen order.
@@ -332,7 +333,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// (see [`Self::built_in_role_axioms`]).
     pub fn prepare_roles(&self) -> RoleBox {
         RoleBox::prepare(&self.built_in_role_axioms(), self.role_count())
-            .with_data_roles(self.data_roles.union(&self.declared_data_roles))
+            .with_data_roles(&self.all_data_roles())
     }
 
     /// [`Self::prepare_roles`] that answers the `why_*` queries, each role axiom named by its
@@ -369,7 +370,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         }
         // `owl:bottomDataProperty` is below every data property and relates nothing.
         if let Some(bottom) = self.role_named(BOTTOM_DATA_PROPERTY) {
-            for r in self.data_roles.union(&self.declared_data_roles) {
+            for r in &self.all_data_roles() {
                 if *r != bottom {
                     axioms.add(RoleAxiom::SubRole {
                         sub: RoleExpr::Named(bottom),
@@ -535,7 +536,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             }
             let mut roles = RoleBox::prepare(&role_axioms, self.role_count())
                 .with_top(self.role_named(TOP_OBJECT_PROPERTY))
-                .with_data_roles(self.data_roles.union(&self.declared_data_roles));
+                .with_data_roles(&self.all_data_roles());
             if let Some(mut eager_axioms) = without_candidates {
                 // A neighbour over a transitive role is no edge (nor one over a chain, or the
                 // top role), so the filler does not arrive at an edge's end.

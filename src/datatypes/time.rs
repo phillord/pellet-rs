@@ -24,11 +24,11 @@ use num_traits::{One, ToPrimitive};
 
 use super::intervals::{Bound, Interval, IntervalSet};
 use super::number::Number;
+use super::range::same_type;
+use super::real::facet_interval;
 use super::reasoner::Datatype;
 use super::{DatatypeError, Restricted, Value};
 use crate::terms::{DatatypeId, Literal};
-
-const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 
 /// The largest offset of a time zone, in seconds.
 const FOURTEEN_HOURS: i64 = 14 * 3600;
@@ -567,33 +567,6 @@ struct TimeRange {
     unzoned: IntervalSet,
 }
 
-/// The cut of a facet and its limits as an interval, if the facet bounds a time.
-fn facet_interval(facet: &str, n: &Number) -> Option<Interval> {
-    let bound = |closed| Bound {
-        value: n.clone(),
-        closed,
-    };
-    Some(match facet.strip_prefix(XSD)? {
-        "minInclusive" => Interval {
-            lower: Some(bound(true)),
-            upper: None,
-        },
-        "minExclusive" => Interval {
-            lower: Some(bound(false)),
-            upper: None,
-        },
-        "maxInclusive" => Interval {
-            lower: None,
-            upper: Some(bound(true)),
-        },
-        "maxExclusive" => Interval {
-            lower: None,
-            upper: Some(bound(false)),
-        },
-        _ => return None,
-    })
-}
-
 /// Where the points of the other kind of zone have to be to be surely inside the interval: the
 /// bounds move inwards by the largest time zone offset (Pellet `zoneShrink`).
 fn zone_shrink(cut: &Interval) -> Interval {
@@ -610,13 +583,6 @@ fn zone_shrink(cut: &Interval) -> Interval {
 }
 
 impl TimeRange {
-    fn of(other: &dyn Restricted) -> &TimeRange {
-        other
-            .as_any()
-            .downcast_ref()
-            .expect("ranges of one primitive datatype are of one Rust type")
-    }
-
     fn with(&self, zoned: IntervalSet, unzoned: IntervalSet) -> Arc<dyn Restricted> {
         Arc::new(TimeRange {
             primitive: self.primitive,
@@ -715,15 +681,11 @@ impl Restricted for TimeRange {
     }
 
     fn intersect(&self, other: &dyn Restricted, negated: bool) -> Arc<dyn Restricted> {
-        let o = Self::of(other);
-        let by = |mine: &IntervalSet, theirs: &IntervalSet| {
-            if negated {
-                mine.difference(theirs)
-            } else {
-                mine.intersect(theirs)
-            }
-        };
-        self.with(by(&self.zoned, &o.zoned), by(&self.unzoned, &o.unzoned))
+        let o = same_type::<Self>(other);
+        self.with(
+            self.zoned.restrict(&o.zoned, negated),
+            self.unzoned.restrict(&o.unzoned, negated),
+        )
     }
 
     fn exclude(&self, values: &[Value]) -> Arc<dyn Restricted> {
@@ -740,7 +702,7 @@ impl Restricted for TimeRange {
     }
 
     fn union(&self, other: &dyn Restricted) -> Arc<dyn Restricted> {
-        let o = Self::of(other);
+        let o = same_type::<Self>(other);
         self.with(self.zoned.union(&o.zoned), self.unzoned.union(&o.unzoned))
     }
 
@@ -752,6 +714,7 @@ impl Restricted for TimeRange {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::datatypes::length::XSD;
 
     fn secs(kind: Kind, s: &str) -> Number {
         parse(kind, s).unwrap().seconds

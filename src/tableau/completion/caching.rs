@@ -45,16 +45,16 @@ impl Completion<'_> {
     /// it did, by emptying `x` from the queue (satisfiable) or by a clash (unsatisfiable).
     pub(super) fn expand_from_cache(&mut self, x: NodeId) -> bool {
         let node = self.graph.node(x);
-        if self.caching.is_none() || node.is_pruned() || node.is_merged() {
+        if self.caching.is_none() || !node.is_live() {
             return false;
         }
-        match self.cached_sat(x, true) {
+        let known = self.cached_sat(x, true);
+        self.graph.set_cache_cut(x, known == Some(true));
+        match known {
             Some(true) => {
-                self.graph.set_cache_cut(x, true);
                 self.queue.pop_front();
             }
             Some(false) => {
-                self.graph.set_cache_cut(x, false);
                 let mut key = Vec::new();
                 self.fill_node_key(x, &mut key);
                 let core = self.unsat_core(&key);
@@ -64,10 +64,7 @@ impl Completion<'_> {
                     .fold(DepSet::empty(), |ds, &c| ds.union(&node.dependency(c)));
                 self.graph.set_clash(Clash::unexplained(x, ds));
             }
-            None => {
-                self.graph.set_cache_cut(x, false);
-                return false;
-            }
+            None => return false,
         }
         true
     }

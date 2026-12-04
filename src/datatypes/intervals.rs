@@ -271,6 +271,15 @@ impl IntervalSet {
         Self::from_intervals(self.discrete, gaps)
     }
 
+    /// The numbers also in `other`, or those not in it when `negated`.
+    pub fn restrict(&self, other: &IntervalSet, negated: bool) -> IntervalSet {
+        if negated {
+            self.difference(other)
+        } else {
+            self.intersect(other)
+        }
+    }
+
     pub fn difference(&self, other: &IntervalSet) -> IntervalSet {
         self.intersect(&other.complement())
     }

@@ -21,8 +21,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::abox::Assertion;
 use super::rbox::RoleAxiom;
-use super::{KnowledgeBase, TOP_OBJECT_PROPERTY};
-use crate::datatypes::{DataExpr, Value, RDF_PLAIN_LITERAL, XSD_STRING};
+use super::{KnowledgeBase, TOP_DATA_PROPERTY, TOP_OBJECT_PROPERTY};
+use crate::datatypes::{DataExpr, Value, RDFS_LITERAL, RDF_PLAIN_LITERAL, XSD_STRING};
 use crate::options::{Interruption, Options, Ticker};
 use crate::reasoner::Unsupported;
 use crate::rules::{explain_not_usable, Arg, Atom, Rule};
@@ -30,9 +30,6 @@ use crate::tbox::Axiom;
 use crate::terms::{
     DatatypeId, Facet, IndividualId, Literal, OperandOrder, RoleExpr, Term, TermId,
 };
-
-const RDFS_LITERAL: &str = "http://www.w3.org/2000/01/rdf-schema#Literal";
-const TOP_DATA_PROPERTY: &str = "http://www.w3.org/2002/07/owl#topDataProperty";
 
 /// What the loader does with a kind of component.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,9 +99,10 @@ pub fn coverage(kind: ComponentKind) -> Coverage {
         | DataPropertyDomain
         | DataPropertyRange
         | DataPropertyAssertion
-        | NegativeDataPropertyAssertion => Loaded,
-
-        NegativeObjectPropertyAssertion | HasKey | DatatypeDefinition => Loaded,
+        | NegativeDataPropertyAssertion
+        | NegativeObjectPropertyAssertion
+        | HasKey
+        | DatatypeDefinition => Loaded,
     }
 }
 
@@ -377,6 +375,11 @@ impl<A: ForIRI> Loader<A> {
         }
     }
 
+    /// Warn that an axiom is left out, and why.
+    fn skip(&mut self, kind: ComponentKind, why: String) {
+        self.warn(kind, format!("axiom skipped: {why}"));
+    }
+
     fn component(&mut self, source: u32, ac: &AnnotatedComponent<A>) {
         let before = self.kb.axiom_counts();
         self.load_component(ac);
@@ -437,7 +440,7 @@ impl<A: ForIRI> Loader<A> {
                 match self.top_data_restriction(TopRestriction::All, &ax.dr) {
                     Ok(holds) if holds == self.kb.terms.top() => {}
                     Ok(_) => self.top_data_contradiction(),
-                    Err(why) => self.warn(kind, format!("axiom skipped: {why}")),
+                    Err(why) => self.skip(kind, why),
                 }
             }
             // It relates every individual to every literal: there are two for each.
@@ -446,13 +449,13 @@ impl<A: ForIRI> Loader<A> {
             }
             Component::DataPropertyAssertion(ax) if is_top_data(&ax.dp) => {
                 if let Err(why) = self.data_value(&ax.to) {
-                    self.warn(kind, format!("axiom skipped: {why}"));
+                    self.skip(kind, why);
                 }
             }
             Component::NegativeDataPropertyAssertion(ax) if is_top_data(&ax.dp) => {
                 match self.data_value(&ax.to) {
                     Ok(_) => self.top_data_contradiction(),
-                    Err(why) => self.warn(kind, format!("axiom skipped: {why}")),
+                    Err(why) => self.skip(kind, why),
                 }
             }
             Component::DataPropertyDomain(ax) => {
@@ -468,7 +471,7 @@ impl<A: ForIRI> Loader<A> {
                         self.restricting_ranges.push((Some(role), class));
                         self.kb.rbox.add(RoleAxiom::Range { role, class });
                     }
-                    Err(why) => self.warn(kind, format!("axiom skipped: {why}")),
+                    Err(why) => self.skip(kind, why),
                 }
             }
             Component::DataPropertyAssertion(ax) => {
@@ -476,7 +479,7 @@ impl<A: ForIRI> Loader<A> {
                 let from = self.kb.individual(&ax.from);
                 match self.data_value(&ax.to) {
                     Ok(value) => self.kb.abox.add(Assertion::Data { role, from, value }),
-                    Err(why) => self.warn(kind, format!("axiom skipped: {why}")),
+                    Err(why) => self.skip(kind, why),
                 }
             }
             // `from : not(some(p, {value}))`, as Pellet adds it.
@@ -489,7 +492,7 @@ impl<A: ForIRI> Loader<A> {
                         let class = self.kb.terms.not(has);
                         self.kb.abox.add(Assertion::Class { individual, class });
                     }
-                    Err(why) => self.warn(kind, format!("axiom skipped: {why}")),
+                    Err(why) => self.skip(kind, why),
                 }
             }
             Component::SubAnnotationPropertyOf(_) => self.kb.has_annotation_hierarchy = true,
@@ -1018,7 +1021,7 @@ impl<A: ForIRI> Loader<A> {
             match self.class_expression(ce) {
                 Ok(t) => out.push(t),
                 Err(why) => {
-                    self.warn(kind, format!("axiom skipped: {why}"));
+                    self.skip(kind, why);
                     return None;
                 }
             }

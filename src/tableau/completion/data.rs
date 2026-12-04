@@ -77,7 +77,7 @@ impl<'a> Completion<'a> {
         };
         let found = self.graph.node_ids().find(|&n| {
             let node = self.graph.node(n);
-            !node.is_pruned() && !node.is_merged() && node.value() == Some(&v)
+            node.is_live() && node.value() == Some(&v)
         });
         if found.is_some() {
             return found;

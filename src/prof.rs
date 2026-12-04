@@ -126,7 +126,6 @@ pub fn is_on() -> bool {
 pub static MODELS: AtomicU64 = AtomicU64::new(0);
 pub static MODEL_TYPES: AtomicU64 = AtomicU64::new(0);
 pub static MODEL_EDGES: AtomicU64 = AtomicU64::new(0);
-pub static NODES_MAX: AtomicU64 = AtomicU64::new(0);
 
 /// Counters for the classification builder's subsumption queries (TASK-191).
 pub static QUERIES: AtomicU64 = AtomicU64::new(0);

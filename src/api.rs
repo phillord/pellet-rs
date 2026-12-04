@@ -19,6 +19,7 @@ use horned_owl::model::{
 use horned_owl::model::{MutableOntology, Ontology};
 use horned_owl::ontology::set::SetOntology;
 
+use crate::datatypes::DERIVED_INTEGERS;
 use crate::datatypes::{RDF_PLAIN_LITERAL, XSD_STRING};
 use crate::el::classifier::{self, Classified, Types};
 use crate::explanation::{explain, explain_all, Entailment, Explanations, Justification};
@@ -932,24 +933,11 @@ impl<A: ForIRI> PelletReasoner<A> {
 
 /// Is `iri` `xsd:decimal` or a datatype derived from it (`xsd:integer`, `xsd:byte`, ...)?
 fn is_numeric(iri: &str) -> bool {
-    const NUMERIC: [&str; 14] = [
-        "decimal",
-        "integer",
-        "long",
-        "int",
-        "short",
-        "byte",
-        "nonNegativeInteger",
-        "positiveInteger",
-        "nonPositiveInteger",
-        "negativeInteger",
-        "unsignedLong",
-        "unsignedInt",
-        "unsignedShort",
-        "unsignedByte",
-    ];
     iri.strip_prefix("http://www.w3.org/2001/XMLSchema#")
-        .is_some_and(|local| NUMERIC.contains(&local))
+        .is_some_and(|local| {
+            matches!(local, "decimal" | "integer")
+                || DERIVED_INTEGERS.iter().any(|&(name, ..)| name == local)
+        })
 }
 
 /// A literal of the knowledge base as a horned-owl literal (the inverse of the loader's).

@@ -19,6 +19,7 @@ use num_traits::ToPrimitive;
 
 use super::intervals::{Bound, Interval, IntervalSet};
 use super::number::Number;
+use super::range::same_type;
 use super::real::facet_interval;
 use super::reasoner::Datatype;
 use super::{DatatypeError, Restricted, Value};
@@ -183,13 +184,6 @@ pub(super) struct FloatRange {
 }
 
 impl FloatRange {
-    fn of(other: &dyn Restricted) -> &FloatRange {
-        other
-            .as_any()
-            .downcast_ref()
-            .expect("ranges of one primitive datatype are of one Rust type")
-    }
-
     fn with(&self, numbers: IntervalSet, nan: bool) -> Arc<dyn Restricted> {
         Arc::new(FloatRange {
             numbers,
@@ -276,12 +270,8 @@ impl Restricted for FloatRange {
     }
 
     fn intersect(&self, other: &dyn Restricted, negated: bool) -> Arc<dyn Restricted> {
-        let o = Self::of(other);
-        let numbers = if negated {
-            self.numbers.difference(&o.numbers)
-        } else {
-            self.numbers.intersect(&o.numbers)
-        };
+        let o = same_type::<Self>(other);
+        let numbers = self.numbers.restrict(&o.numbers, negated);
         // Pellet: `NaN` stays if the other has it and it is not negated, or the other lacks it
         // and it is.
         self.with(numbers, self.nan && o.nan != negated)
@@ -307,7 +297,7 @@ impl Restricted for FloatRange {
     }
 
     fn union(&self, other: &dyn Restricted) -> Arc<dyn Restricted> {
-        let o = Self::of(other);
+        let o = same_type::<Self>(other);
         self.with(self.numbers.union(&o.numbers), self.nan || o.nan)
     }
 

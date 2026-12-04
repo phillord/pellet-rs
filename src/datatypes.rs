@@ -43,6 +43,7 @@ mod xml_literal;
 pub use expr::DataExpr;
 pub use number::Number;
 pub use range::{Range, Restricted};
+pub(crate) use real::DERIVED_INTEGERS;
 pub use reasoner::{
     DataNode, Datatype, DatatypeReasoner, RDFS_LITERAL, RDF_PLAIN_LITERAL, RDF_XML_LITERAL,
     XSD_BOOLEAN, XSD_STRING,

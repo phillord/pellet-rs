@@ -11,7 +11,7 @@ use crate::kb::rbox::RoleAxiom::{
     SubRole, SubRoleChain, Transitive,
 };
 use crate::kb::rbox::RoleAxioms;
-use crate::terms::ClassId;
+use crate::terms::{ClassId, RoleExpr, RoleId};
 
 const R: RoleExpr = RoleExpr::Named(RoleId(0));
 const S: RoleExpr = RoleExpr::Named(RoleId(1));

@@ -266,7 +266,7 @@ fn along_edge(c: &mut Completion<'_>, subj: NodeId, pred: RoleExpr, obj: NodeId,
 fn live_individuals<'c>(c: &'c Completion<'_>) -> impl Iterator<Item = NodeId> + 'c {
     c.graph().node_ids().filter(|&n| {
         let node = c.graph().node(n);
-        node.is_individual() && !node.is_pruned() && !node.is_merged()
+        node.is_individual() && node.is_live()
     })
 }
 

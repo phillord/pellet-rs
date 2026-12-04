@@ -25,8 +25,7 @@ use crate::taxonomy::builder::{PoTaxonomyBuilder, Subsumption, SubsumptionOrder,
 use crate::taxonomy::{NodeId, Taxonomy};
 use crate::terms::{RoleExpr, RoleId, TermId};
 
-pub const TOP_DATA_PROPERTY: &str = "http://www.w3.org/2002/07/owl#topDataProperty";
-pub const BOTTOM_DATA_PROPERTY: &str = "http://www.w3.org/2002/07/owl#bottomDataProperty";
+pub use crate::kb::{BOTTOM_DATA_PROPERTY, TOP_DATA_PROPERTY};
 
 /// An element of a property taxonomy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
