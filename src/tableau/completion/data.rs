@@ -186,6 +186,31 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     satisfiability(c, x);
 }
 
+/// The satisfiability rule at every node whose literals have to differ, for a graph that looks
+/// complete. A literal can get a range after its node was last expanded (a rule that negates
+/// `some(p, value)` adds a universal restriction, which makes no work for any rule), and each
+/// literal is then only checked on its own.
+pub(super) fn recheck(c: &mut Completion<'_>) {
+    let nodes: Vec<NodeId> = c.graph().node_ids().collect();
+    for x in nodes {
+        let graph = c.graph();
+        let node = graph.node(x);
+        let constrained = node.is_live()
+            && node.out_edges().iter().any(|&e| {
+                let e = graph.edge(e);
+                c.roles().is_data(e.role)
+                    && (graph.differents(e.to).next().is_some()
+                        || !c.roles().disjoint_roles(e.role).is_empty())
+            });
+        if constrained && !c.is_dead_or_blocked(x) {
+            satisfiability(c, x);
+            if c.is_closed() {
+                return;
+            }
+        }
+    }
+}
+
 /// `DataSatisfiabilityRule`: the literals `x` is related to over data roles, with the pairs
 /// that must differ (literals made different, and those related by disjoint roles), have values
 /// in their ranges.

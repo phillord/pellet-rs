@@ -1,0 +1,10 @@
+# TASK-269: a rule negates a data value after the node was expanded; the two literals must still differ.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/late>
+Declaration(DataProperty(:p))
+Declaration(NamedIndividual(:a))
+ClassAssertion(DataMinCardinality(2 :p xsd:boolean) :a)
+DLSafeRule(Body(ClassAtom(DataHasValue(:p "true"^^xsd:boolean) Variable(<urn:x>))) Head(ClassAtom(owl:Nothing Variable(<urn:x>))))
+)

@@ -711,6 +711,19 @@ impl<'a> Completion<'a> {
             // Pellet stops here, but a node dropped as blocked, or left behind by a requeued
             // parent, may have work after all (its blocker was itself blocked since).
             self.queue = self.nodes_with_work();
+            if self.queue.is_empty() {
+                data::recheck(self);
+                if self.is_closed() {
+                    if let Some(control) = self.control {
+                        control.backtracked();
+                    }
+                    if !self.backtrack() {
+                        return Ok(false);
+                    }
+                    self.graph.clear_clash();
+                    continue;
+                }
+            }
             if self.queue.is_empty() && self.has_swrl_rules() {
                 // The nodes are saturated: the rules may give them more to do (Pellet runs
                 // them whenever a sweep changes nothing).
@@ -835,7 +848,7 @@ impl<'a> Completion<'a> {
     }
 
     /// Whether `x` is merged, pruned or blocked, recording the blocked flag.
-    fn is_dead_or_blocked(&mut self, x: NodeId) -> bool {
+    pub(super) fn is_dead_or_blocked(&mut self, x: NodeId) -> bool {
         let n = self.graph.node(x);
         !n.is_live() || self.blocking.update(&mut self.graph, x)
     }
