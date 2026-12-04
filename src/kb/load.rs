@@ -126,12 +126,17 @@ impl<A: ForIRI> Loaded<A> {
     /// The knowledge base set up with `options`, or [`Unsupported`] if the loader left anything
     /// out.
     pub fn into_kb(self, options: Options) -> Result<KnowledgeBase<A>, Unsupported> {
-        if let Some(w) = self.warnings.first() {
-            return Err(Unsupported::new(format!("{:?}: {}", w.kind, w.message)));
-        }
-        let mut kb = self.kb;
+        let mut kb = self.complete()?;
         kb.set_options(options);
         Ok(kb)
+    }
+
+    /// The knowledge base as loaded, or [`Unsupported`] if the loader left anything out.
+    fn complete(self) -> Result<KnowledgeBase<A>, Unsupported> {
+        match self.warnings.first() {
+            Some(w) => Err(Unsupported::new(format!("{:?}: {}", w.kind, w.message))),
+            None => Ok(self.kb),
+        }
     }
 }
 
@@ -168,11 +173,7 @@ pub fn load_kb<A: ForIRI, O: Ontology<A>>(
     ontology: &O,
     options: &Options,
 ) -> Result<KnowledgeBase<A>, Unsupported> {
-    let loaded = load_controlled(ontology, options.clone())?;
-    if let Some(w) = loaded.warnings.first() {
-        return Err(Unsupported::new(format!("{:?}: {}", w.kind, w.message)));
-    }
-    Ok(loaded.kb)
+    load_controlled(ontology, options.clone())?.complete()
 }
 
 /// [`load_with`] using `options`, which are those of the new knowledge base too.
@@ -806,7 +807,10 @@ impl<A: ForIRI> Loader<A> {
                 values
             })
             .collect();
-        let combinations: usize = candidates.iter().map(Vec::len).product();
+        // Saturating: sixteen properties of sixteen values each are already 2^64.
+        let combinations = candidates
+            .iter()
+            .fold(1usize, |product, v| product.saturating_mul(v.len()));
         if combinations > MAX_KEY_COMBINATIONS {
             return self.decline_rule(format!(
                 "a key over data properties with {combinations} candidate value combinations (more than {MAX_KEY_COMBINATIONS})"
@@ -825,10 +829,7 @@ impl<A: ForIRI> Loader<A> {
                 })
                 .collect();
         }
-        for values in chosen
-            .into_iter()
-            .filter(|c| c.len() == key.data_roles.len())
-        {
+        for values in chosen {
             let has: Vec<TermId> = key
                 .data_roles
                 .iter()

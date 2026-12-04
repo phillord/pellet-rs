@@ -235,3 +235,26 @@ fn a_rule_with_a_constant_in_its_body_makes_individuals_different() {
         Ok(true)
     );
 }
+
+/// 16 data properties with 16 candidate values each are 2^64 combinations, which once wrapped
+/// to none and was then built (TASK-267).
+#[test]
+fn a_key_with_too_many_value_combinations_is_declined() {
+    let values: String = (0..16)
+        .map(|v| format!("\"{v}\"^^<http://www.w3.org/2001/XMLSchema#integer> "))
+        .collect();
+    let ranges: String = (0..16)
+        .map(|p| format!("DataPropertyRange(:d{p} DataOneOf({values})) "))
+        .collect();
+    let keys: String = (0..16).map(|p| format!(":d{p} ")).collect();
+    let o = parse_body(&format!(
+        "{ranges} HasKey(:A () ({keys})) ClassAssertion(:A :a)"
+    ));
+    let result = GoldStandardAdapter::default().is_consistent(&o);
+    assert!(
+        result
+            .as_ref()
+            .is_err_and(|e| e.0.contains("candidate value combinations")),
+        "{result:?}"
+    );
+}
