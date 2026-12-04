@@ -83,6 +83,32 @@ class NightTests(unittest.TestCase):
         jj = night.bench_job(entries, set(), "bench/GO", "pellet-java", "bench", 900)
         self.assertEqual((jj.tool, jj.argv[-1], jj.env["TIMEOUT"]), ("pellet-java", "bench/GO", "840"))
 
+    def test_whelk_conversion_and_compare_jobs(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as data:
+            os.makedirs(os.path.join(data, "bench-corpus"))
+            open(os.path.join(data, "bench-corpus/GO.ofn"), "w").close()
+            entries = {"bench/GO": {"id": "bench/GO", "path": "bench-corpus/GO.ofn"}}
+            bins = {t: os.devnull for t in night.rb.BINS}
+            with mock.patch.object(night.rb, "DATA", data), mock.patch.dict(night.rb.BINS, bins), \
+                    mock.patch.object(night.shutil, "which", lambda _: "/bin/robot"):
+                job = lambda: night.bench_job(entries, set(), "bench/GO", "whelk-rs", "bench", 60)
+                target = os.path.join(data, "bench-corpus/owl/GO.owl")
+                jobs = night.with_conversions([job(), job()])
+                self.assertEqual([j.tool for j in jobs], ["robot", "whelk-rs", "whelk-rs"])
+                self.assertEqual(jobs[0].argv[-1], target)
+                self.assertIn(target, jobs[1].argv)
+                self.assertTrue(jobs[1].discard_stdout and not jobs[1].hash_stdout)
+                os.makedirs(os.path.dirname(target))
+                open(target, "w").close()
+                self.assertEqual([j.tool for j in night.with_conversions([job()])], ["whelk-rs"])
+                c = night.bench_job(entries, set(), "bench/GO", "compare", "queue", 60, rundir=data)
+                self.assertEqual((c.tool, c.gate, c.mem_gb, c.env["ELK_XMX"], c.skip), ("compare", False, 10, "8g", None))
+                self.assertIn("--reference", c.argv)
+        m = night.parse_metrics("compare", ["  pellet-rs  DIFF (3)", "compare GO.ofn pellet-rs: 3 differ"])
+        self.assertEqual(m, {"compare: GO.ofn pellet-rs": {"differ": 3}})
+
     def test_history_summary(self):
         import history_summary as hs
         row = lambda d, w, cs="a", st="ok": dict(date=d, rev="r", tool="pellet-rs", job="bench/GO", status=st,

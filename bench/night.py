@@ -7,7 +7,9 @@
 
 Profiles (what to run; the machinery is shared):
   nightly    the queue first, then the large-ontology bench set (GO, EFO, GALEN, NCIT, TCO, FTC) for
-             each tool in --tools, via bench/run_bench.py's command lines.
+             each tool in --tools (default pellet-rs, whelk-rs, elk), via bench/run_bench.py's command
+             lines; then `compare`: GO, EFO, GALEN, NCIT classified by pellet-rs and whelk-rs and compared
+             with ELK (conformance/diff_reasoners.py --reference elk; Pellet gives no gold standard).
   overnight  TASK-77/202: conformance (tests/conformance.rs: EL corpus, wg, whelk), stage 1 (W3C test),
              roundtrip (tests/roundtrip.rs: write and re-read every corpus ontology in ofn/owx/rdf, compare
              axioms; classify the original and the written copies and compare, within a classification budget), stage 2 (BioPortal test); optionally --w3c-extra (null-status and
@@ -28,6 +30,7 @@ import argparse, datetime, fcntl, hashlib, json, os, re, shlex, shutil, signal, 
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_bench as rb  # noqa: E402  (command lines, manifests, data location)
+dr = rb.dr  # conformance/diff_reasoners.py
 
 ROOT = rb.ROOT
 HEADER = ["date", "profile", "rev", "stage", "job", "tool", "status", "wall_s", "user_s",
@@ -35,17 +38,25 @@ HEADER = ["date", "profile", "rev", "stage", "job", "tool", "status", "wall_s", 
 BENCH_IDS = ["bench/GO", "bench/EFO", "bench/GALEN", "bench/NCIT", "corpus/FTC", "corpus/TCO"]
 JAVA = "pellet-java"  # Java Pellet in docker (gold-standard/time_pellet.sh): a timing column, no gold standard needed
 JAVA_SCRIPT = os.path.join(ROOT, "gold-standard/time_pellet.sh")
+# The pseudo-tool that compares answers on the ontologies Pellet gives no gold standard for (TASK-204).
+COMPARE = "compare"
+COMPARE_SCRIPT = os.path.join(ROOT, "conformance/diff_reasoners.py")
+COMPARE_IDS = BENCH_IDS[:4]
+COMPARE_REFERENCE, COMPARE_REASONERS = "elk", "pellet-rs,whelk"
+COMPARE_MEM_GB = 10  # the reasoners run in turn, but the reference answer stays in python beside them
 BIG_MEM_GB = {"bench/GO": 10}  # Standing instruction 7: 10G for GO, 6G otherwise
 DEFAULT_MEM_GB = 6
 
 
 class Job:
     def __init__(self, name, tool, stage, argv, env=None, mem_gb=DEFAULT_MEM_GB, timeout=900,
-                 hash_stdout=False, note="", cwd=ROOT, skip=None, gate=True):
+                 hash_stdout=False, note="", cwd=ROOT, skip=None, gate=True, discard_stdout=False, convert=None):
         self.name, self.tool, self.stage, self.argv = name, tool, stage, argv
         self.env, self.mem_gb, self.timeout = env or {}, mem_gb, timeout
         self.hash_stdout, self.note, self.cwd, self.skip = hash_stdout, note, cwd, skip
         self.gate = gate  # False: a failure is reported but does not make the run exit 1
+        self.discard_stdout = discard_stdout or hash_stdout  # classification output of a big ontology is large
+        self.convert = convert  # (source, target): a ROBOT conversion the job needs that is not there yet
 
 
 # ---------------------------------------------------------------- machine state
@@ -143,25 +154,63 @@ def java_job(entries, entry_id, stage, timeout, note=""):
                timeout, note=note, skip=skip)
 
 
-def bench_job(entries, with_imports, entry_id, tool, stage, timeout, mem_gb=None, extra=(), prof=True, note="",
-              order=None):
+def heap_gb(mem_gb):
+    """The java heap for a job capped at `mem_gb`."""
+    return max(mem_gb - 2, 1)
+
+
+def java_env(mem_gb):
+    """Heaps for the JVMs diff_reasoners.py and robot start inside a job capped at `mem_gb`."""
+    heap = f"{heap_gb(mem_gb)}g"
+    return {"ELK_XMX": heap, "ROBOT_JAVA_ARGS": f"-Xmx{heap}"}
+
+
+def compare_job(entries, entry_id, stage, timeout, rundir, mem_gb=None, note=""):
+    """pellet-rs and whelk-rs against ELK on one manifest id; `timeout` is per reasoner."""
+    e = entries.get(entry_id)
+    path = os.path.join(rb.DATA, e["path"]) if e else None
+    skip = (f"no manifest entry {entry_id}" if e is None else f"no data {path}" if not os.path.exists(path)
+            else next((f"no binary {rb.BINS[t]}" for t in ("pellet-rs", "whelk-rs", "elk")
+                       if not os.path.exists(rb.BINS[t])), None))
+    argv = [sys.executable, "-I", COMPARE_SCRIPT, "--reference", COMPARE_REFERENCE, "-r", COMPARE_REASONERS,
+            "--fail-on", "", "--timeout", str(timeout), path or entry_id]
+    mem = mem_gb or COMPARE_MEM_GB
+    env = {**java_env(mem), "PELLET_RS": rb.BINS["pellet-rs"], "WHELK": rb.BINS["whelk-rs"],
+           "TMPDIR": rundir}  # conversions of big ontologies: not /tmp, which is RAM
+    # Three reasoners one after the other, and two conversions at most.
+    return Job(entry_id, COMPARE, stage, argv, env, mem, 3 * timeout + 600, note=note or "against ELK; not a gate",
+               skip=skip, gate=False)
+
+
+def bench_job(entries, with_imports, entry_id, tool, stage, timeout, mem_gb=None, extra=(), prof=True,
+              note="", order=None, rundir=None):
     """A classify job for one manifest id, built from run_bench's command lines. `order` ("desc" or "asc")
     fixes pellet-rs's operand order (--operand-order; TASK-201)."""
     if tool == JAVA:
         return java_job(entries, entry_id, stage, timeout, note)
+    if tool == COMPARE:
+        return compare_job(entries, entry_id, stage, timeout, rundir, mem_gb, note)
     e = entries.get(entry_id)
     if e is None:
         return Job(entry_id, tool, stage, [], skip=f"no manifest entry {entry_id}", note=note)
-    path = os.path.join(rb.DATA, e["path"])
+    source = os.path.join(rb.DATA, e["path"])
     name = entry_id.split("/", 1)[1]
-    skip = None
+    path = rb.tool_input(tool, source, name)
+    skip, convert = None, None
     if not os.path.exists(rb.BINS[tool]):
         skip = f"no binary {rb.BINS[tool]}"
+    elif not os.path.exists(source):
+        skip = f"no data {source}"
     elif not os.path.exists(path):
-        skip = f"no data {path}"
-    elif tool == "hermit-rs" and not (path := rb.hermit_input(path, name)):
-        skip = "no ofn/owx input for hermit-rs"
-    argv = rb.command(tool, path, timeout)
+        if tool == "whelk-rs" and shutil.which(dr.BIN["robot"]):
+            convert = (source, path)  # made by `with_conversions`
+        else:
+            skip = f"no {rb.INPUTS[tool][1]} input for {tool}"
+    mem = mem_gb or BIG_MEM_GB.get(entry_id, DEFAULT_MEM_GB)
+    try:
+        argv = rb.command(tool, path, timeout, heap_gb(mem))
+    except dr.Skip as s:
+        argv, skip = [], skip or str(s)
     env = {}
     if tool == "pellet-rs":
         argv += list(extra)
@@ -170,10 +219,30 @@ def bench_job(entries, with_imports, entry_id, tool, stage, timeout, mem_gb=None
         env["PELLET_PROF"] = "1" if prof else ""
         if name in with_imports:
             argv += ["--catalog", os.path.join(rb.DATA, "imports/catalog.xml")]
-    mem = mem_gb or BIG_MEM_GB.get(entry_id, DEFAULT_MEM_GB)
     return Job(with_order(entry_id, order if tool == "pellet-rs" else None), tool, stage, argv, env, mem, timeout,
-               hash_stdout=tool == "pellet-rs",
+               hash_stdout=tool == "pellet-rs", discard_stdout=True, convert=convert,
                note=note, skip=skip)
+
+
+def convert_job(job, source, target):
+    """The ROBOT conversion of `source` to `target` that `job` needs, run (and capped) as its own job so that
+    its time is not the reasoner's. Written to a side file first: a killed run leaves no truncated input."""
+    fmt = os.path.splitext(target)[1][1:]
+    part = f"{target}.part.{fmt}"
+    script = '[ -e "$3" ] || { mkdir -p "$(dirname "$3")" && "$0" convert --input "$1" --output "$2" && mv "$2" "$3"; }'
+    return Job(job.name, "robot", job.stage, ["bash", "-c", script, dr.BIN["robot"], source, part, target],
+               java_env(job.mem_gb), job.mem_gb, job.timeout, note=f"{fmt} input for {job.tool}")
+
+
+def with_conversions(jobs):
+    """`jobs` with each missing input conversion in front of the first job that needs it."""
+    out, planned = [], set()
+    for j in jobs:
+        if j.convert and not j.skip and j.convert[1] not in planned:
+            planned.add(j.convert[1])
+            out.append(convert_job(j, *j.convert))
+        out.append(j)
+    return out
 
 
 def queue_jobs(args, entries, with_imports):
@@ -183,19 +252,23 @@ def queue_jobs(args, entries, with_imports):
         job = bench_job(entries, with_imports, entry_id, opts.get("tool", "pellet-rs"), "queue",
                         int(opts.get("timeout", args.job_timeout)),
                         int(opts["mem"]) if "mem" in opts else None,
-                        shlex.split(opts.get("extra", "")), opts.get("prof", "1") != "0", note or "queued")
+                        shlex.split(opts.get("extra", "")), opts.get("prof", "1") != "0", note or "queued",
+                        rundir=args.rundir)
         job.queue_line = line
         jobs.append(job)
-    return jobs
+    return with_conversions(jobs)
 
 
 def nightly_stages(args, entries, with_imports):
     ids = args.ids or BENCH_IDS
-    jobs = [bench_job(entries, with_imports, i, t, "bench", args.job_timeout, args.mem, prof=not args.no_prof,
-                      order=o)
+    jobs = [bench_job(entries, with_imports, i, t, "bench", args.job_timeout, args.mem,
+                      prof=not args.no_prof, order=o)
             for t in args.tools for i in ids for o in (args.orders if t == "pellet-rs" else [None])]
+    compared = [compare_job(entries, i, "compare", args.compare_timeout, args.rundir, args.mem)
+                for i in args.ids or COMPARE_IDS]
     return [("queue", args.budgets.get("queue", 60), queue_jobs(args, entries, with_imports)),
-            ("bench", args.budgets.get("bench", 240), jobs)]
+            ("bench", args.budgets.get("bench", 240), with_conversions(jobs)),
+            ("compare", args.budgets.get("compare", 40), compared)]
 
 
 def cargo_job(stage, test, env, mem_gb, timeout, filters=(), gate=True, note="", name=None):
@@ -288,7 +361,7 @@ def overnight_stages(args, entries, with_imports):
     if args.random:
         stages.append(("random", wb("random", 30), [random_job(args, secs("random", 30))]))
     if args.with_big:
-        stages += nightly_stages(args, entries, with_imports)[1:]  # the large set; the queue is nightly's
+        stages += nightly_stages(args, entries, with_imports)[1:]  # bench and compare; the queue is nightly's
     return stages
 
 
@@ -339,8 +412,8 @@ def run_job(job, timeout, rundir, systemd=True):
     checksum = "-"
     if status == "ok" and job.hash_stdout:
         checksum = checksum_lines(out_path)
-    if job.hash_stdout:
-        os.remove(out_path)  # classification output of a big ontology is large
+    if job.discard_stdout:
+        os.remove(out_path)
         out_path = None
     try:
         rss_mb = int(open(rss_path).read().split()[-1]) / 1024
@@ -433,7 +506,7 @@ def append_history(path, rows):
             f.write("\t".join(str(r[h]) for h in HEADER) + "\n")
 
 
-SUMMARY_MARKERS = ("test result", "conformance [", "bioportal stage 2", "agree ", "consistency checked",
+SUMMARY_MARKERS = ("compare ", "test result", "conformance [", "bioportal stage 2", "agree ", "consistency checked",
                    "total wall-clock", "roundtrip: ", "per syntax differing", "classification: compared", "regressions", "roundtrip problems",
                    "random ", "Fail\t", "UnexpectedPass\t", "DISAGREE", "FAILED")
 
@@ -472,6 +545,8 @@ METRIC_LINES = [
      [("cls_compared", "info"), ("cls_differ", "info"), ("cls_unchecked", "info"), ("cls_budget", "info")]),
     # TASK-209: one line per mode and size; known deviations make some differences, so only a change counts.
     (re.compile(r"^random (?P<label>\w+ \d+): (\d+) ontologies, (\d+) differ"), [("n", "info"), ("differ", "bad")]),
+    # TASK-204: against ELK, which is incomplete outside EL, so again only a change counts.
+    (re.compile(r"^compare (?P<label>\S+ \S+): (\d+) differ"), [("differ", "bad")]),
 ]
 KINDS = {name: kind for _, fields in METRIC_LINES for name, kind in fields}
 # Expected counts (TASK-202, 2026-11-28; w3c DL 204/0/190 since TASK-222, with the premises of `conformance/export_failed.py`); a key is "<stage>: <label>". Update them when a task changes them
@@ -636,7 +711,7 @@ def execute(args):
     meta = dict(stamp=stamp, profile=args.profile, rev=rev, host=socket.gethostname(),
                 deadline_min=args.deadline_min, rundir=args.rundir,
                 start_state=start_state,
-                caps="MemoryMax per job (6G, GO 10G, stage tests 8-10G, build 8G), MemorySwapMax=0")
+                caps="MemoryMax per job (6G, GO and compare 10G, stage tests 8-10G, build 8G), MemorySwapMax=0")
     for name, budget, jobs in stages:
         stage_end = min(time.time() + budget * 60, deadline)
         used0, ran, note = time.time(), 0, ""
@@ -662,7 +737,7 @@ def execute(args):
                     row["note"] = f"{row['note']} {jnote}".strip()
                 if "CHANGED" in row["change"] or (job.tool in ("cargo", "shell") and res["status"] != "ok" and job.gate):
                     bad = True
-                if job.tool in ("cargo", "shell"):
+                if job.tool in ("cargo", "shell", COMPARE):
                     lines = read_lines([res["out"], res["err"]])
                     add_metrics(found, parse_metrics(name, lines))
                     log += [f"### {name} ({res['status']}, {res['wall'] / 60:.1f} min)", "```"] \
@@ -707,13 +782,14 @@ def main():
     r = sub.choices["run"]
     r.add_argument("--profile", choices=PROFILES, default="nightly")
     r.add_argument("--deadline-min", type=float, default=None, help="global deadline (default 300 nightly, 360 overnight)")
-    r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 or conformance=30,w3c=10,roundtrip=15,bioportal=15,w3c-extra=25,random=30")
-    r.add_argument("--tools", default="pellet-rs", help="comma list of pellet-rs,hermit-rs,rustdl,pellet-java "
+    r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 or conformance=30,w3c=10,roundtrip=15,bioportal=15,w3c-extra=25,random=30,compare=40")
+    r.add_argument("--tools", default="pellet-rs,whelk-rs,elk", help="comma list of pellet-rs,whelk-rs,elk,hermit-rs,rustdl,pellet-java "
                    "(Java Pellet in docker: a timing column in the report, no gold standard needed)")
     r.add_argument("--orders", default="", help="comma list of fixed operand orders (desc,asc) for pellet-rs: one "
                    "job per order, named `ID [order]`; answers must agree across orders (TASK-201)")
     r.add_argument("--ids", nargs="*", help="manifest ids instead of the default large set (e.g. corpus/FAO)")
     r.add_argument("--job-timeout", type=int, default=900, help="per bench job, seconds")
+    r.add_argument("--compare-timeout", type=int, default=600, help="per reasoner in the `compare` stage, seconds")
     r.add_argument("--mem", type=int, default=None, help="MemoryMax GB for every bench job")
     r.add_argument("--no-prof", action="store_true", help="do not set PELLET_PROF=1")
     r.add_argument("--min-free-gb", type=float, default=16)
@@ -732,7 +808,7 @@ def main():
     r.add_argument("--w3c-extra-timeout", type=int, default=10, help="per case of --w3c-extra, seconds")
     r.add_argument("--random", action="store_true", help="overnight: also the random cross-check against Java Pellet (stage `random`, 30 min, not a gate; TASK-209)")
     r.add_argument("--random-specs", default=RANDOM_DEFAULT, help="MODE:SIZE:COUNT,... for --random (random_alc.py modes)")
-    r.add_argument("--with-big", action="store_true", help="overnight: also the large-ontology bench stage (budget `bench`)")
+    r.add_argument("--with-big", action="store_true", help="overnight: also the large-ontology bench and compare stages (budgets `bench`, `compare`)")
     r.add_argument("--build", action="store_true", help="build the release binary and test binaries after the busy check")
     r.add_argument("--build-timeout", type=int, default=2400, help="per build command, seconds")
     r.add_argument("--bioportal-timeout", type=int, default=60)

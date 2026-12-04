@@ -10,7 +10,8 @@ anything bigger in the queue below.
   trips on its own compile load.
 - `bench/night.py` is the shared machinery; `--profile` picks what is run:
   - `nightly` (default): the queue, then GO, EFO, GALEN, NCIT, FTC, TCO for each of `--tools`
-    (`pellet-rs`, optionally `hermit-rs,rustdl`), using `bench/run_bench.py`'s command lines.
+    (default `pellet-rs,whelk-rs,elk`, optionally `hermit-rs,rustdl`), using `bench/run_bench.py`'s command
+    lines, then the `compare` stage (see "Comparisons against ELK").
   - `overnight` (TASK-77, TASK-202), stages and default budgets (minutes; measured: conformance 1.5 min,
     w3c 13 s, roundtrip 2 min, bioportal 1 min uncapped, w3c-extra 75 s with a 10 s case cap):
     `conformance` (`cargo test --release --test conformance pellet_rs_over_the_el_corpus`: EL corpus, wg,
@@ -32,13 +33,14 @@ anything bigger in the queue below.
     a directory with differences is kept under `runs/<stamp>-overnight/random/` (`differing.txt`, `pellet.out`, `rust.out`).
     Not a gate: known deviations (docs/deviations.md) show as differences, so only a change of D from the
     previous run is flagged.
-    `--with-big` appends the `nightly` profile's large set (GO, EFO, GALEN, NCIT, FTC, TCO; stage `bench`,
-    240; per job `--job-timeout` 900 s, 10G for GO and 6G otherwise, `--mem` overrides). Without
+    `--with-big` appends the `nightly` profile's large set (GO, EFO, GALEN, NCIT, FTC, TCO; stages `bench`,
+    240, and `compare`, 40; per job `--job-timeout` 900 s, 10G for GO and 6G otherwise, `--mem` overrides). Without
     `--ids`, that is the whole set; `--ids corpus/FAO` runs a small one. The queue belongs to the
     `nightly` profile and is not run by `overnight`.
-    The default budgets add up to 320 of the 360 min deadline (`--deadline-min`). Everything is a flag:
+    Budgets are ceilings: with every option the defaults add up to 390 min, more than the 360 min deadline
+    (`--deadline-min`), which cuts what runs last (`compare`) if the earlier stages use their budgets. Everything is a flag:
     `--budget conformance=..,w3c=..,roundtrip=..,bioportal=..,w3c-extra=..,random=..,bench=..`,
-    `--w3c-timeout`, `--conformance-timeout`, `--roundtrip-timeout`, `--roundtrip-classify`, `--roundtrip-classify-budget`, `--bioportal-timeout`,
+    `--w3c-timeout`, `--compare-timeout`, `--conformance-timeout`, `--roundtrip-timeout`, `--roundtrip-classify`, `--roundtrip-classify-budget`, `--bioportal-timeout`,
     `--w3c-extra-timeout` (per case, seconds), `--job-timeout`.
     The whole night, one command: `bench/nightly.sh --profile overnight --w3c-extra --with-big`.
     The Pellet gold standard (`corpus/data/gold-standard`, `conformance/data`) is read from the cache,
@@ -88,12 +90,31 @@ more passes) are listed as notes, since they mean the baseline should be updated
 counts" section has the table and the exit status is 1 on a regression. Edit `BASELINES` when a task
 changes the numbers on purpose.
 
+## Comparisons against ELK (TASK-204)
+
+Pellet gives no gold standard for GO, EFO, GALEN or NCIT, so the `compare` stage uses ELK's answer in its
+place: one job per ontology (`--ids` replaces the four), tool `compare`, running
+`conformance/diff_reasoners.py --reference elk -r pellet-rs,whelk` with `--compare-timeout` (600 s) per
+reasoner in one 10G scope. pellet-rs is compared on `consistent`, `unsat`, `sub` and `type` lines, whelk-rs
+on all but `type`. ELK is incomplete outside OWL EL, so differences need not be pellet-rs errors and are not a
+gate; each `compare FILE REASONER: N differ` line is a result count, flagged (and exit status 1) when N
+rises since the previous run. The report's "Output of stage jobs" holds those lines (a reasoner that did
+not answer has its outcome there instead of a count, so no result count); if ELK does not answer the job is
+`error(2)`. The first 10 differences per reasoner are in `runs/<stamp>-<profile>/*compare*.out`; for all of
+them, rerun by hand with `--limit` and `--out`.
+
+The `bench` stage times whelk-rs and ELK as tools `whelk-rs` and `elk` (history rows per tool and id; no
+checksum). ELK's wall time includes the JVM start and the TSV writing; its heap is the job's cap less
+2 GB. whelk-rs reads RDF/XML, so a missing `corpus/data/bench-corpus/owl/<name>.owl` is made by a `robot`
+job in front of it (its time is not whelk-rs's); delete the file if the source ontology changes.
+
 ## Asking for a one-off check from a task
 
 ```
 bench/night.py enqueue bench/EFO tool=pellet-rs timeout=1200 mem=8 extra="--no-caches" "# TASK-123 after change X"
 ```
 
+(`tool=compare` queues a comparison; its `timeout` is per reasoner.)
 Line format `ID [tool=..] [timeout=SECS] [mem=GB] [prof=0|1] [extra="CLI args"] [# note]`; ids are
 manifest ids (`bench/GO`, `corpus/FTC`). Queued jobs run first, in their own stage budget, and
 are moved to `queue-done.tsv` with their result; ones not reached stay queued. The next report

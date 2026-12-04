@@ -1,5 +1,6 @@
 """Tests for diff_reasoners.py with fake reasoner binaries: python3 conformance/test_diff_reasoners.py"""
-import argparse, os, stat, sys, tempfile, unittest
+import argparse, contextlib, io, os, stat, sys, tempfile, unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -162,6 +163,45 @@ class OtherAdapters(Base):
         status, lines = d.check("elk", SMALL_OFN, truth(), ARGS, self.tmp.name, None)
         self.assertEqual(status, "DIFF")
         self.assertIn("unsat: unexpected http://x/A", lines)
+
+
+class Reference(Base):
+    """--reference: another reasoner's answer stands in for the missing gold standard."""
+
+    def run_main(self, elk_body, pellet_body):
+        indiv = os.path.join(os.path.dirname(SMALL_TSV), "indiv.tsv")
+        real = d.elk_command
+        self.addCleanup(setattr, d, "elk_command", real)
+        elk = fake(self.tmp.name, "elk", elk_body % {"tsv": indiv})
+        d.elk_command = lambda: [elk]
+        d.BIN["pellet-rs"] = fake(
+            self.tmp.name, "pellet-rs",
+            'case "$1" in --version) echo "pellet-rs 0.1.0";; *) case "$4" in *small.ofn) cat %s;; *) %s;; esac;; esac\n'
+            % (SMALL_TSV, pellet_body % {"tsv": indiv}))
+        other = os.path.join(self.tmp.name, "big.ofn")
+        open(other, "w").close()
+        out = io.StringIO()
+        argv = ["diff_reasoners.py", "--reference", "elk", "-r", "pellet-rs", "--fail-on", "", other]
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out):
+            rc = d.main()
+        return rc, out.getvalue()
+
+    def test_pellet_rs_types_are_compared_with_the_reference(self):
+        rc, out = self.run_main("cat %(tsv)s\n", "cat %(tsv)s")
+        self.assertIn("compare big.ofn pellet-rs: 0 differ", out)
+        rc, out = self.run_main("cat %(tsv)s\n", "grep -v '^type' %(tsv)s")
+        self.assertEqual(rc, 0)  # --fail-on is empty
+        self.assertIn("compare big.ofn pellet-rs: 6 differ", out)
+        self.assertIn("type: missing", out)
+
+    def test_reasoner_that_does_not_answer_has_a_compare_line_without_a_count(self):
+        _, out = self.run_main("cat %(tsv)s\n", "exit 2")
+        self.assertIn("compare big.ofn pellet-rs: DECLINED", out)
+
+    def test_silent_reference_is_exit_2(self):
+        rc, out = self.run_main("exit 1\n", "cat %(tsv)s")
+        self.assertEqual(rc, 2)
+        self.assertIn("reference elk: ERROR", out)
 
 
 class ExitStatus(Base):

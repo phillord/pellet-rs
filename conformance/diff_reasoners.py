@@ -1,13 +1,13 @@
 #!/usr/bin/env -S python3 -I
 """Differential test: classify ontologies with several reasoners and diff against Pellet.
 
-Pellet (the gold standard TSV, gold-standard/PelletTsv.java) is the ground truth. pellet-rs is the system
+Pellet (the gold standard TSV, gold-standard/PelletTsv.java) is the ground truth (but see --reference). pellet-rs is the system
 under test; whelk-rs, ELK (gold-standard/ElkTsv.java on ROBOT's jar), hermit-rs and rustdl are cross-checks. Every reasoner
 is normalised to the gold standard TSV conventions (full IRIs; lines `consistent`, `unsat`, `sub`,
 `type`; `sub` = all entailed named superclasses incl. equivalents and owl:Thing, for
 satisfiable classes only, never reflexive) and compared section by section. A reasoner is
-only judged on the sections it provides (whelk and hermit-rs give no `type` lines; pellet-rs none yet).
-`type` lines are compared against Pellet only: ELK (gold-standard/ElkTsv.java) is the one cross-check that gives them.
+only judged on the sections it provides: pellet-rs and ELK (gold-standard/ElkTsv.java) give `type` lines,
+whelk and hermit-rs none.
 
 Usage:
   diff_reasoners.py [options] ONTOLOGY...      files; gold standard TSV from --gold-standard-dir/STEM.tsv
@@ -19,11 +19,16 @@ Options:
   --timeout S            per reasoner run (default 120)
   --limit N              mismatch lines shown per reasoner and ontology (default 10)
   --out DIR              also keep each reasoner's normalised TSV as DIR/<stem>.<reasoner>.tsv
-  --fail-on LIST         reasoners whose mismatch gives exit status 1 (default pellet-rs)
+  --fail-on LIST         reasoners whose mismatch gives exit status 1 (default pellet-rs; may be empty)
+  --reference NAME       for ontologies Pellet gives no gold standard for (GO, EFO, GALEN, NCIT): run reasoner
+                         NAME first and compare the others with its answer (files only, not --corpus). Also
+                         prints a line `compare FILE REASONER: N differ` (or the outcome, if it did not
+                         answer) per reasoner, read by bench/night.py. Exit status 2 if NAME does not answer.
 Imports: Pellet's gold standard TSV reads the local import closure (corpus/data/imports/catalog.xml, made by
-corpus/fetch_imports.py). Ontologies that declare imports (corpus/imports.lock.tsv, first_seen_in) are given
+corpus/fetch_imports.py; data directory $PELLET_DATA, default corpus/data). Ontologies that declare imports (corpus/imports.lock.tsv, first_seen_in) are given
 the same closure for every reasoner: pellet-rs gets `--catalog`, and ELK, whelk and
 hermit-rs read a ROBOT merge of the closure (they do not follow imports themselves). rustdl is unavailable.
+ELK's java heap is $ELK_XMX (default 3g).
 Binaries: $PELLET_RS, $WHELK, $ROBOT (also $ROBOT_JAR), $HERMIT override the default locations (see BIN below).
 Default pellet-rs: the newest of target/release/pellet-rs here and in ../main; a warning is
 printed if sources are newer than it. Build with `cargo build --release` in the worktree.
@@ -103,10 +108,10 @@ class Classification:
         self.types, self.vocab = (None if types is None else set(types)), vocab
 
     @staticmethod
-    def from_tsv(text, types=True):
+    def from_tsv(text):
         """Parse gold standard TSV. Raises ValueError unless it has a `consistent` line and every
         non-blank line is a well-formed consistent/unsat/sub/type line."""
-        c = Classification(types=set() if types else None)
+        c = Classification(types=set())
         arity = {"consistent": 2, "unsat": 2, "sub": 3, "type": 3}
         seen = False
         for line in text.splitlines():
@@ -123,7 +128,7 @@ class Classification:
                 c.unsat.add(f[1])
             elif f[0] == "sub":
                 c.sub.add((f[1], f[2]))
-            elif f[0] == "type" and types:
+            elif f[0] == "type":
                 c.types.add((f[1], f[2]))
         if not seen:
             raise ValueError("no `consistent` line")
@@ -137,21 +142,21 @@ class Classification:
             out += ["type\t%s\t%s" % p for p in sorted(self.types or ())]
         return "\n".join(out) + "\n"
 
-    def diff(self, truth):
-        """Lines for what differs from `truth`, judged on the sections self provides.
+    def diff(self, truth, ref="Pellet"):
+        """Lines for what differs from `truth` (the answer of `ref`), judged on the sections both provide.
         If self has a vocabulary, truth's pairs about classes outside it are not expected."""
         out = []
         if self.consistent != truth.consistent:
-            out.append("consistent: got %s, Pellet %s" % (self.consistent, truth.consistent))
+            out.append("consistent: got %s, %s %s" % (self.consistent, ref, truth.consistent))
         if not (self.consistent and truth.consistent):
             return out
         nonflat = [p for p in truth.sub if p[1] != THING]
         if self.empty and (truth.unsat or nonflat):
-            out.append("no output, but Pellet has %d unsat and %d non-owl:Thing sub lines" % (len(truth.unsat), len(nonflat)))
+            out.append("no output, but %s has %d unsat and %d non-owl:Thing sub lines" % (ref, len(truth.unsat), len(nonflat)))
         known = (lambda x: True) if self.vocab is None else (lambda x: x in self.vocab)
         sections = [("unsat", self.unsat, {x for x in truth.unsat if known(x)}),
                     ("sub", self.sub, {p for p in truth.sub if known(p[0]) and known(p[1])})]
-        if self.types is not None:
+        if self.types is not None and truth.types is not None:
             sections.append(("type", self.types, truth.types))
         for name, got, want in sections:
             show = lambda x: x if isinstance(x, str) else " ".join(x)
@@ -232,7 +237,8 @@ def as_format(path, work, wanted, name):
 
 
 IMPORTS_LOCK = os.path.join(REPO, "corpus", "imports.lock.tsv")
-IMPORTS_CATALOG = os.path.join(REPO, "corpus", "data", "imports", "catalog.xml")
+DATA = os.environ.get("PELLET_DATA") or os.path.join(REPO, "corpus", "data")  # gitignored: set it in a worktree
+IMPORTS_CATALOG = os.path.join(DATA, "imports", "catalog.xml")
 
 
 @functools.lru_cache(maxsize=None)
@@ -277,7 +283,7 @@ def pellet_rs_sanity(timeout):
                            % (exe, last_line(v.stdout or v.stderr), BUILD_HINT))
             p = run([exe, "classify", "--format", "tsv", SAMPLE + ".ofn"], timeout, "pellet-rs sample")
             try:
-                got = Classification.from_tsv(p.stdout, types=False)
+                got = Classification.from_tsv(p.stdout)
                 with open(SAMPLE + ".tsv") as f:
                     want = Classification.from_tsv(f.read())
                 bad = p.returncode != 0 or got.diff(want)
@@ -306,7 +312,7 @@ def pellet_rs(path, timeout, work):
     if p.returncode != 0:
         raise Skip("ERROR", last_line(p.stderr))
     try:
-        return Classification.from_tsv(p.stdout, types=False)
+        return Classification.from_tsv(p.stdout)
     except ValueError as e:
         raise Skip("ERROR", "pellet-rs output not recognised: %s" % e)
 
@@ -337,12 +343,18 @@ def whelk(path, timeout, work):
 _elk_classes = {}
 
 
-def elk_command():
+def robot_jar():
+    """$ROBOT_JAR, else robot.jar next to the `robot` script."""
+    robot = shutil.which(BIN["robot"]) or BIN["robot"]
+    return os.environ.get("ROBOT_JAR") or os.path.join(os.path.dirname(os.path.realpath(robot)), "robot.jar")
+
+
+def elk_command(xmx=None):
     """Command prefix that runs gold-standard/ElkTsv.java against the ELK inside ROBOT's jar (compiled once per
-    run into a temporary directory). Raises Skip if there is no jar or no javac."""
+    process into a temporary directory), with java heap `xmx` (default $ELK_XMX, else 3g). Raises Skip if there
+    is no jar or no javac."""
     if "cmd" not in _elk_classes:
-        robot = shutil.which(BIN["robot"]) or BIN["robot"]
-        jar = os.environ.get("ROBOT_JAR") or os.path.join(os.path.dirname(os.path.realpath(robot)), "robot.jar")
+        jar = robot_jar()
         if not os.path.exists(jar):
             raise Skip("UNAVAILABLE", "robot.jar not found at %s (set $ROBOT_JAR)" % jar)
         if shutil.which("javac") is None:
@@ -352,13 +364,14 @@ def elk_command():
         p = run(["javac", "-nowarn", "-cp", jar, "-d", classes, os.path.join(REPO, "gold-standard", "ElkTsv.java")], 300, "javac")
         if p.returncode != 0:
             raise Skip("ERROR", "cannot build ElkTsv: " + last_line(p.stderr))
-        _elk_classes["cmd"] = ["java", "-Xmx3g", "-cp", jar + os.pathsep + classes, "ElkTsv"]
-    return _elk_classes["cmd"]
+        _elk_classes["cmd"] = ["java", "-cp", jar + os.pathsep + classes, "ElkTsv"]
+    java, *rest = _elk_classes["cmd"]
+    return [java, "-Xmx" + (xmx or os.environ.get("ELK_XMX") or "3g"), *rest]
 
 
 def elk(path, timeout, work):
     """ELK through the OWL API (gold-standard/ElkTsv.java, same TSV as the Pellet gold standard). Not `robot reason`,
-    which refuses incoherent ontologies. ELK also gives `type` lines, judged against Pellet's."""
+    which refuses incoherent ontologies. ELK also gives `type` lines."""
     cmd = elk_command()
     path = as_format(path, work, ("owx", "owl", "ofn", "rdf"), "elk")
     p = run(cmd + [path], timeout, "ELK")
@@ -412,7 +425,7 @@ def find_gold_standard(path, gold_standard_dir, entry_id=None):
     return next((c for c in cands if os.path.isfile(c) and c != path), None)
 
 
-ROOTS = {"data": os.path.join(REPO, "corpus", "data"),   # manifest roots; whelk-rs fixtures live in the workspace
+ROOTS = {"data": DATA,   # manifest roots; whelk-rs fixtures live in the workspace
          "whelk": os.environ.get("WHELK_RS_FIXTURES") or os.path.join(ROOT, "whelk-rs/master/src/data/inference-tests")}
 
 
@@ -429,15 +442,23 @@ def corpus_targets(substr, gold_standard_dir):
             yield e["id"], os.path.join(base, e["path"]), gold_standard
 
 
-def check(name, path, truth, args, work, keep):
+def answer(name, path, args, work, keep):
+    """Run adapter `name`: (Classification, None, []) or (None, status, message lines)."""
     try:
         got = ADAPTERS[name](path, args.timeout, work)
     except Skip as s:
-        return s.status, [str(s)] if str(s) else []
+        return None, s.status, [str(s)] if str(s) else []
     if keep:
         with open("%s.%s.tsv" % (keep, name), "w") as f:
             f.write(got.to_tsv())
-    lines = got.diff(truth)
+    return got, None, []
+
+
+def check(name, path, truth, args, work, keep, ref="Pellet"):
+    got, status, lines = answer(name, path, args, work, keep)
+    if got is None:
+        return status, lines
+    lines = got.diff(truth, ref)
     return ("DIFF" if lines else "OK"), lines
 
 
@@ -446,20 +467,25 @@ def main():
     ap.add_argument("ontologies", nargs="*")
     ap.add_argument("--corpus", nargs="?", const="", metavar="ID_SUBSTR")
     ap.add_argument("-r", "--reasoners", default="pellet-rs,whelk")
-    ap.add_argument("--gold-standard-dir", default=os.path.join(REPO, "corpus", "data", "gold-standard"))
+    ap.add_argument("--gold-standard-dir", default=os.path.join(DATA, "gold-standard"))
     ap.add_argument("--timeout", type=float, default=120)
     ap.add_argument("--limit", type=int, default=10)
     ap.add_argument("--out")
     ap.add_argument("--fail-on", default="pellet-rs")
+    ap.add_argument("--reference", metavar="NAME")
     args = ap.parse_args()
-    names = args.reasoners.split(",")
-    bad = [n for n in names + args.fail_on.split(",") if n not in ADAPTERS]
+    ref = args.reference
+    names = [n for n in args.reasoners.split(",") if n != ref]
+    fail_on = [n for n in args.fail_on.split(",") if n]
+    bad = [n for n in names + fail_on + ([ref] if ref else []) if n not in ADAPTERS]
     if bad or (not args.ontologies and args.corpus is None):
         ap.error("unknown reasoner %s" % bad if bad else "give ONTOLOGY files or --corpus")
+    if ref and args.corpus is not None:
+        ap.error("--reference takes ONTOLOGY files, not --corpus")
     targets = []
     for o in args.ontologies:
-        gold_standard = find_gold_standard(o, args.gold_standard_dir)
-        if not gold_standard:
+        gold_standard = None if ref else find_gold_standard(o, args.gold_standard_dir)
+        if not (ref or gold_standard):
             print("%s: no gold standard TSV (looked in %s and beside it); run gold-standard/run.sh" % (o, args.gold_standard_dir),
                   file=sys.stderr)
             return 2
@@ -469,31 +495,42 @@ def main():
     if args.out:
         os.makedirs(args.out, exist_ok=True)
     tally = {n: {} for n in names}
-    failed = False
+    failed = no_reference = False
     for tid, path, gold_standard in targets:
-        try:
-            with open(gold_standard) as f:
-                truth = Classification.from_tsv(f.read())
-        except ValueError as e:
-            print("%s: bad gold standard TSV %s: %s" % (tid, gold_standard, e), file=sys.stderr)
-            return 2
-        print("%s (%d sub, %d unsat)" % (tid, len(truth.sub), len(truth.unsat)))
+        keep = os.path.join(args.out, tid.replace("/", "_")) if args.out else None
         with tempfile.TemporaryDirectory() as work:
+            if ref:
+                truth, status, lines = answer(ref, path, args, work, keep)
+                if truth is None:
+                    print("compare %s reference %s: %s %s" % (tid, ref, status, " ".join(lines)), flush=True)
+                    no_reference = True
+                    continue
+            else:
+                try:
+                    with open(gold_standard) as f:
+                        truth = Classification.from_tsv(f.read())
+                except ValueError as e:
+                    print("%s: bad gold standard TSV %s: %s" % (tid, gold_standard, e), file=sys.stderr)
+                    return 2
+            print("%s (%d sub, %d unsat)" % (tid, len(truth.sub), len(truth.unsat)), flush=True)
             for n in names:
-                keep = os.path.join(args.out, tid.replace("/", "_")) if args.out else None
-                status, lines = check(n, path, truth, args, work, keep)
+                status, lines = check(n, path, truth, args, work, keep, ref or "Pellet")
                 tally[n][status] = tally[n].get(status, 0) + 1
-                failed |= status in ("DIFF", "ERROR", "UNAVAILABLE") and n in args.fail_on.split(",")
+                failed |= status in ("DIFF", "ERROR", "UNAVAILABLE") and n in fail_on
                 print("  %-10s %s%s" % (n, status, " (%d)" % len(lines) if status == "DIFF" else
                                         (": " + lines[0] if lines else "")))
                 for l in lines[:args.limit] if status == "DIFF" else []:
                     print("      " + l)
                 if status == "DIFF" and len(lines) > args.limit:
                     print("      ... and %d more" % (len(lines) - args.limit))
+                if ref:
+                    verdict = "%d differ" % len(lines) if status in ("OK", "DIFF") else " ".join([status, *lines])
+                    print("compare %s %s: %s" % (tid, n, verdict))
+                sys.stdout.flush()  # a killed night job keeps what was answered
     print("\nSummary over %d ontologies" % len(targets))
     for n in names:
         print("  %-10s %s" % (n, ", ".join("%s %d" % kv for kv in sorted(tally[n].items())) or "-"))
-    return 1 if failed else 0
+    return 2 if no_reference else 1 if failed else 0
 
 
 if __name__ == "__main__":

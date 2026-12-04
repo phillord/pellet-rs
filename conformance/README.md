@@ -78,8 +78,10 @@ failure of the corpus runner only: `corpus/known_failures.txt`.)
 `diff_reasoners.py` classifies an ontology with several reasoners, normalises every result to the
 gold standard TSV conventions (`gold-standard/PelletTsv.java`: `consistent`, `unsat`, `sub`, `type`) and reports
 the lines that differ from the Pellet gold standard TSV. Pellet is the ground truth, pellet-rs the system
-under test, the rest are cross-checks. A reasoner is judged only on the sections it provides, so
-`type` lines are compared against Pellet only: ELK (`gold-standard/ElkTsv.java`) is the one cross-check that gives them; pellet-rs, whelk and `hermit -c` give classes only (pellet-rs types wait for realisation, TASK-26).
+under test, the rest are cross-checks. A reasoner is judged only on the sections it provides: pellet-rs and
+ELK (`gold-standard/ElkTsv.java`) give `type` lines, whelk and `hermit -c` classes only. Where Pellet gives no
+gold standard (GO, EFO, GALEN, NCIT), `--reference NAME` compares the others with reasoner NAME instead
+(the night job uses `--reference elk`, docs/nightly.md).
 
 ```
 conformance/diff_reasoners.py -r pellet-rs,whelk gold-standard/samples/small.ofn            # one file, gold-standard/samples/small.tsv

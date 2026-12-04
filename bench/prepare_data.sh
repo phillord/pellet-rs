@@ -9,11 +9,12 @@
 #   NCIT.owl    ThesaurusInferred.owl out of NCIT.gz (a zip; 926 MB; horned-owl reads it completely)
 #   ofn/<name>.ofn  ROBOT conversions for hermit-rs, which reads only .ofn and .owx: NCIT and the EL
 #               corpus ontologies that bench/run_bench.py --tool hermit-rs is asked about (FTC FYPO TCO TTO)
+#   owl/<name>.owl  RDF/XML conversions for whelk-rs: GO GALEN EFO FTC TCO (bench/night.py makes missing ones)
 set -eu
 OC=${ONT_CORPUS:-$HOME/src/rust/ontology-corpus}
 D=$(cd "$(dirname "$0")/../corpus/data" && pwd)/bench-corpus
 export ROBOT_JAVA_ARGS=${ROBOT_JAVA_ARGS:--Xmx18g}
-mkdir -p "$D/ofn"
+mkdir -p "$D/ofn" "$D/owl"
 cd "$D"
 [ -e GO.ofn ] || cp "$OC/bench/docs/GO.ofn" GO.ofn
 if [ ! -e GALEN.ofn ]; then
@@ -29,4 +30,10 @@ fi
 [ -e ofn/NCIT.ofn ] || robot convert --input NCIT.owl --format ofn --output ofn/NCIT.ofn
 for n in FTC FYPO TCO TTO; do
   [ -e "ofn/$n.ofn" ] || robot convert --input "$(ls "$D"/../ontology-corpus/$n.* | head -1)" --format ofn --output "ofn/$n.ofn"
+done
+for n in GO GALEN EFO; do
+  [ -e "owl/$n.owl" ] || robot convert --input "$n.ofn" --format owl --output "owl/$n.owl"
+done
+for n in FTC TCO; do
+  [ -e "owl/$n.owl" ] || robot convert --input "$(ls "$D"/../ontology-corpus/$n.* | head -1)" --format owl --output "owl/$n.owl"
 done
