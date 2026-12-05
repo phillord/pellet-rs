@@ -31,6 +31,8 @@ use crate::terms::{
     DatatypeId, Facet, IndividualId, Literal, OperandOrder, RoleExpr, Term, TermId,
 };
 
+mod top_data;
+
 /// What the loader does with a kind of component.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Coverage {
@@ -214,19 +216,6 @@ pub fn source_order<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Vec<&AnnotatedCo
     components
 }
 
-/// A data restriction over `owl:topDataProperty`.
-#[derive(Clone, Copy)]
-enum TopRestriction {
-    Some,
-    All,
-    Min(u32),
-    Max(u32),
-}
-
-fn is_top_data<A: ForIRI>(dp: &DataProperty<A>) -> bool {
-    dp.0.as_ref() == TOP_DATA_PROPERTY
-}
-
 struct Loader<A: ForIRI> {
     kb: KnowledgeBase<A>,
     warnings: Vec<LoadWarning>,
@@ -394,6 +383,9 @@ impl<A: ForIRI> Loader<A> {
     }
 
     fn load_component(&mut self, ac: &AnnotatedComponent<A>) {
+        if self.top_data_axiom(&ac.component) {
+            return;
+        }
         let kind = ac.component.kind();
         match &ac.component {
             Component::DeclareClass(DeclareClass(c)) => {
@@ -413,11 +405,6 @@ impl<A: ForIRI> Loader<A> {
             // Data properties are roles over unconstrained literals (see `data_role`), so their
             // hierarchy is the object role machinery.
             Component::SubDataPropertyOf(ax) => {
-                // Everything is below the top data property.
-                if ax.sup.0.as_ref() == TOP_DATA_PROPERTY {
-                    self.data_property(&ax.sub);
-                    return;
-                }
                 let (sub, sup) = (self.data_property(&ax.sub), self.data_property(&ax.sup));
                 self.kb.rbox.add(RoleAxiom::SubRole { sub, sup });
             }
@@ -427,36 +414,6 @@ impl<A: ForIRI> Loader<A> {
                     self.kb
                         .rbox
                         .add(RoleAxiom::EquivalentRoles(pair[0], pair[1]));
-                }
-            }
-            // Every individual is in the domain of the top data property.
-            Component::DataPropertyDomain(ax) if is_top_data(&ax.dp) => {
-                if let Some(ts) = self.terms(kind, [&ax.ce]) {
-                    let sub = self.kb.terms.top();
-                    self.kb.tbox.add(Axiom::SubClassOf { sub, sup: ts[0] });
-                    self.kb.has_data_restrictions = true;
-                }
-            }
-            Component::DataPropertyRange(ax) if is_top_data(&ax.dp) => {
-                match self.top_data_restriction(TopRestriction::All, &ax.dr) {
-                    Ok(holds) if holds == self.kb.terms.top() => {}
-                    Ok(_) => self.top_data_contradiction(),
-                    Err(why) => self.skip(kind, why),
-                }
-            }
-            // It relates every individual to every literal: there are two for each.
-            Component::FunctionalDataProperty(p) if is_top_data(&p.0) => {
-                self.top_data_contradiction();
-            }
-            Component::DataPropertyAssertion(ax) if is_top_data(&ax.dp) => {
-                if let Err(why) = self.data_value(&ax.to) {
-                    self.skip(kind, why);
-                }
-            }
-            Component::NegativeDataPropertyAssertion(ax) if is_top_data(&ax.dp) => {
-                match self.data_value(&ax.to) {
-                    Ok(_) => self.top_data_contradiction(),
-                    Err(why) => self.skip(kind, why),
                 }
             }
             Component::DataPropertyDomain(ax) => {
@@ -1078,50 +1035,6 @@ impl<A: ForIRI> Loader<A> {
         }
     }
 
-    /// `owl:topDataProperty` relates every individual to every literal, so a restriction over it
-    /// holds of all individuals or of none, by what the data range has: `some` needs a value,
-    /// `all` needs every literal, `min n` needs `n` values and `max n` at most `n`. (Pellet
-    /// treats it as a plain data property, the super-property of the others, so it finds
-    /// `all(top, xsd:integer)` satisfiable.)
-    fn top_data_restriction(
-        &mut self,
-        which: TopRestriction,
-        dr: &DataRange<A>,
-    ) -> Result<TermId, String> {
-        self.kb.has_data_restrictions = true;
-        let range = self.data_range(dr)?;
-        let expr = DataExpr::from_term(&self.kb.terms, range).map_err(|e| e.to_string())?;
-        let datatypes = &self.kb.datatypes;
-        let err = |e: crate::datatypes::DatatypeError| e.to_string();
-        let holds = match which {
-            TopRestriction::Some => datatypes.is_satisfiable(&[expr]).map_err(err)?,
-            TopRestriction::All => {
-                let not = self.kb.terms.not(range);
-                let not = DataExpr::from_term(&self.kb.terms, not).map_err(err)?;
-                !self.kb.datatypes.is_satisfiable(&[not]).map_err(err)?
-            }
-            TopRestriction::Min(n) => datatypes
-                .contains_at_least(n as usize, &[expr])
-                .map_err(err)?,
-            TopRestriction::Max(n) => !datatypes
-                .contains_at_least(n as usize + 1, &[expr])
-                .map_err(err)?,
-        };
-        Ok(if holds {
-            self.kb.terms.top()
-        } else {
-            self.kb.terms.bottom()
-        })
-    }
-
-    /// An axiom that no individual can satisfy: with `owl:topDataProperty` a functional or
-    /// negative-assertion axiom, or a range that leaves a literal out.
-    fn top_data_contradiction(&mut self) {
-        self.kb.has_data_restrictions = true;
-        let (sub, sup) = (self.kb.terms.top(), self.kb.terms.bottom());
-        self.kb.tbox.add(Axiom::SubClassOf { sub, sup });
-    }
-
     /// The role of a data property used by an axiom (which makes it a data role).
     fn data_property(&mut self, dp: &DataProperty<A>) -> RoleExpr {
         self.top_data_property |= dp.0.as_ref() == TOP_DATA_PROPERTY;
@@ -1159,6 +1072,9 @@ impl<A: ForIRI> Loader<A> {
     /// Translate a class expression; `Err` names the unsupported construct.
     fn class_expression(&mut self, ce: &ClassExpression<A>) -> Result<TermId, String> {
         use ClassExpression::*;
+        if let Some(restriction) = self.top_data_expression(ce)? {
+            return Ok(restriction);
+        }
         Ok(match ce {
             Class(c) if c.is_thing() => self.kb.terms.top(),
             Class(c) if c.is_nothing() => self.kb.terms.bottom(),
@@ -1217,29 +1133,6 @@ impl<A: ForIRI> Loader<A> {
             ObjectExactCardinality { n, ope, bce } => {
                 let (r, f) = (self.role_expr(ope), self.negative_expression(bce)?);
                 self.exact(*n, r, f)
-            }
-            DataMinCardinality { n, dp, dr } if is_top_data(dp) => {
-                self.top_data_restriction(TopRestriction::Min(*n), dr)?
-            }
-            DataMaxCardinality { n, dp, dr } if is_top_data(dp) => {
-                self.top_data_restriction(TopRestriction::Max(*n), dr)?
-            }
-            DataExactCardinality { n, dp, dr } if is_top_data(dp) => {
-                let (min, max) = (
-                    self.top_data_restriction(TopRestriction::Min(*n), dr)?,
-                    self.top_data_restriction(TopRestriction::Max(*n), dr)?,
-                );
-                self.kb.terms.and([min, max])
-            }
-            DataSomeValuesFrom { dp, dr } if is_top_data(dp) => {
-                self.top_data_restriction(TopRestriction::Some, dr)?
-            }
-            DataAllValuesFrom { dp, dr } if is_top_data(dp) => {
-                self.top_data_restriction(TopRestriction::All, dr)?
-            }
-            DataHasValue { dp, l } if is_top_data(dp) => {
-                self.data_value(l)?;
-                self.kb.terms.top()
             }
             DataMinCardinality { n, dp, dr } => {
                 let (r, f) = self.data_role(dp, dr)?;
