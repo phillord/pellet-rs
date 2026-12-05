@@ -335,3 +335,18 @@ fn the_caches_answer_a_subsumption_the_models_decide() {
     let (_, off) = answers(ofn, false);
     assert_eq!(on, off);
 }
+
+#[test]
+fn a_type_set_keeps_its_flags_and_sorts_by_term() {
+    let mut terms = Terms::new();
+    let a = terms.class(ClassId(0));
+    let b = terms.class(ClassId(1));
+    let c = terms.class(ClassId(2));
+    let types = TypeSet::new(vec![(b, false), (a, true)]);
+    assert_eq!(types.iter().collect::<Vec<_>>(), [(a, true), (b, false)]);
+    assert_eq!(types.keys().collect::<Vec<_>>(), [a, b]);
+    assert_eq!(
+        [types.get(a), types.get(b), types.get(c)],
+        [Some(true), Some(false), None]
+    );
+}

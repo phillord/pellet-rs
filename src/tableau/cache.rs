@@ -70,15 +70,26 @@ pub struct CachedEdge {
 /// The types of a cached node: its concepts, sorted, each with whether it holds without
 /// depending on a branch (the merge test asks nothing more of a dependency set). A sorted slice
 /// is much smaller than a hash map holding a dependency set per type. (Interning equal slices
-/// across models saved nothing on the small ontologies measured, TASK-190.)
+/// across models saved nothing on the small ontologies measured, TASK-190.) Each element is one
+/// `u32`, the term id above the independence bit, so that the slice sorts by term: GO caches 78
+/// million types.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TypeSet(Box<[(TermId, bool)]>);
+pub struct TypeSet(Box<[u32]>);
+
+/// The concept of a packed element of a [`TypeSet`] and whether it is independent.
+fn unpack(packed: u32) -> (TermId, bool) {
+    (TermId::from_index(packed >> 1), packed & 1 != 0)
+}
 
 impl TypeSet {
     /// The set of these types, in any order and without repeats.
-    pub fn new(mut types: Vec<(TermId, bool)>) -> Self {
-        types.sort_unstable_by_key(|&(c, _)| c);
-        TypeSet(types.into())
+    pub fn new(types: Vec<(TermId, bool)>) -> Self {
+        let mut packed: Box<[u32]> = types
+            .iter()
+            .map(|&(c, independent)| c.index() << 1 | u32::from(independent))
+            .collect();
+        packed.sort_unstable();
+        TypeSet(packed)
     }
 
     pub fn len(&self) -> usize {
@@ -92,18 +103,18 @@ impl TypeSet {
     /// Whether `c` is a type and, if so, whether it is independent of every branch.
     pub fn get(&self, c: TermId) -> Option<bool> {
         self.0
-            .binary_search_by_key(&c, |&(t, _)| t)
+            .binary_search_by_key(&c.index(), |&p| p >> 1)
             .ok()
-            .map(|i| self.0[i].1)
+            .map(|i| unpack(self.0[i]).1)
     }
 
     /// The types with whether each is independent, in increasing order.
     pub fn iter(&self) -> impl Iterator<Item = (TermId, bool)> + '_ {
-        self.0.iter().copied()
+        self.0.iter().map(|&p| unpack(p))
     }
 
     pub fn keys(&self) -> impl Iterator<Item = TermId> + '_ {
-        self.0.iter().map(|&(c, _)| c)
+        self.iter().map(|(c, _)| c)
     }
 }
 

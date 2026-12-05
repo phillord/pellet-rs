@@ -96,6 +96,11 @@ impl TermId {
     pub(crate) fn index(self) -> u32 {
         self.0
     }
+
+    /// The id at position `index` of the arena: the inverse of [`TermId::index`].
+    pub(crate) fn from_index(index: u32) -> TermId {
+        TermId(index)
+    }
 }
 
 /// The shape of a term; children are [`TermId`]s into the same arena.
@@ -294,7 +299,12 @@ impl Terms {
         if let Some(&id) = self.index.get(&term) {
             return id;
         }
-        let id = TermId(u32::try_from(self.terms.len()).expect("term arena exceeds u32 ids"));
+        // 31 bits: a cached type packs an id with a flag (`tableau::cache::TypeSet`)
+        let id = u32::try_from(self.terms.len())
+            .ok()
+            .filter(|&n| n <= u32::MAX >> 1)
+            .expect("term arena exceeds 31-bit ids");
+        let id = TermId(id);
         self.summary.note(&term);
         self.terms.push(term.clone());
         self.index.insert(term, id);
