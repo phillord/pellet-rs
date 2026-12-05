@@ -575,6 +575,8 @@ pub struct Graph {
     flag_changes: u64,
     /// Per node, the [`Graph::version`] at which its blocked flag was last brought up to date.
     blocking_checked: Vec<u64>,
+    /// The nodes with each concept in their label, once [`Graph::index_types`] was asked for.
+    by_type: Option<HashMap<TermId, Vec<NodeId>>>,
 }
 
 impl Graph {
@@ -648,6 +650,41 @@ impl Graph {
             self.blocking_checked.resize(i + 1, 0);
         }
         self.blocking_checked[i] = self.version;
+    }
+
+    /// Keep, from now on, which nodes have each concept (for [`Graph::nodes_like`]). Not in a
+    /// graph with individuals: each has its own tree, the only one searched for a blocker, and
+    /// the nodes with a concept are spread over them all.
+    pub fn index_types(&mut self) {
+        if self.by_type.is_some() || !self.named.is_empty() {
+            return;
+        }
+        let mut index: HashMap<TermId, Vec<NodeId>> = HashMap::default();
+        for n in self.node_ids() {
+            for c in self.node(n).label.types() {
+                index.entry(c).or_default().push(n);
+            }
+        }
+        self.by_type = Some(index);
+    }
+
+    /// Nodes (in any order, dead ones too) among which is every node that has all the concepts
+    /// of `n`: those with the rarest of them. `None` without [`Graph::index_types`], or if `n`
+    /// has no concept.
+    pub fn nodes_like(&self, n: NodeId) -> Option<&[NodeId]> {
+        let index = self.by_type.as_ref()?;
+        let mut rarest: Option<&Vec<NodeId>> = None;
+        for c in self.node(n).label.types() {
+            let nodes = index.get(&c).expect("indexed");
+            if rarest.is_none_or(|r| nodes.len() < r.len()) {
+                rarest = Some(nodes);
+                // Only `n` and one other: no rarer concept is worth looking for.
+                if nodes.len() <= 2 {
+                    break;
+                }
+            }
+        }
+        rarest.map(Vec::as_slice)
     }
 
     /// Number of nodes.
@@ -852,6 +889,9 @@ impl Graph {
             .find_not(c)
             .and_then(|neg| node.depends(neg).map(|d| (neg, d.union(&ds))));
         self.node_mut(n).label.insert(c, bucket, ds.clone());
+        if let Some(index) = &mut self.by_type {
+            index.entry(c).or_default().push(n);
+        }
         self.record(Undo::AddType(n, c, bucket));
         if let Some((neg, clash_ds)) = clash {
             let positive = if matches!(terms.get(neg), Term::Not(_)) {
@@ -1562,7 +1602,15 @@ impl Graph {
                     }
                 }
             }
-            Undo::AddType(n, c, bucket) => self.node_mut(n).label.pop(c, bucket),
+            Undo::AddType(n, c, bucket) => {
+                self.node_mut(n).label.pop(c, bucket);
+                if let Some(index) = &mut self.by_type {
+                    // Near the end, unless the index was made after the type was added.
+                    let nodes = index.get_mut(&c).expect("indexed");
+                    let at = nodes.iter().rposition(|&m| m == n).expect("indexed");
+                    nodes.swap_remove(at);
+                }
+            }
             Undo::ApplyNext(n, b, old) => self.node_mut(n).apply_next[b as usize] = old,
             Undo::NewEdge => {
                 let edge = self.edges.pop().expect("edge to undo");

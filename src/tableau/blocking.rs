@@ -24,13 +24,17 @@ use rustc_hash::FxHashSet as HashSet;
 use std::cell::{Cell, RefCell};
 
 thread_local! {
-    /// Scratch for [`Blocking::directly_blocked`]'s descendant search.
+    /// Scratch for the visited set of [`Blocking::directly_blocked`]'s searches.
     static SEEN: RefCell<HashSet<NodeId>> = RefCell::new(HashSet::default());
     /// The node that search last found to block, asked first the next time: nodes of one kind
     /// tend to be blocked by the same one. Only a hint, checked in full before it is believed,
     /// so it may be left over from an earlier state or another graph.
     static LAST_BLOCKER: Cell<Option<NodeId>> = const { Cell::new(None) };
 }
+
+/// The size of graph from which the nodes are indexed by their concepts, so that a blocker is
+/// looked for among those that can be one rather than all through the tree.
+const INDEX_FROM: usize = 1000;
 
 /// Which condition lets a node block another (Pellet `BlockingFactory`).
 #[derive(Clone, Copy)]
@@ -162,6 +166,9 @@ impl<'a> Blocking<'a> {
             Some(p) if !graph.node(x).is_root() => self.update(graph, p),
             _ => false,
         };
+        if graph.len() >= INDEX_FROM {
+            graph.index_types();
+        }
         let blocked = self.blocked_given(graph, x, |_| parent_blocked);
         graph.set_blocked(x, blocked);
         graph.mark_blocking_checked(x);
@@ -217,8 +224,26 @@ impl<'a> Blocking<'a> {
         // The visited set is a per-thread scratch set, so its table is not regrown from empty on
         // every call (this search was the top allocation site, TASK-218).
         let mut seen = SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()));
-        seen.clear();
-        let found = self.blocked_by_descendant(graph, &blocked, root, &mut seen);
+        let found = match graph.nodes_like(blocked.node) {
+            // A blocker has every concept of the blocked node (Block1), so the index names all
+            // that can be one; what is left to ask is whether the search would reach it.
+            Some(candidates) => {
+                let found = candidates.iter().copied().find(|&b| {
+                    b != blocked.parent
+                        && (b == root || searches(graph, b))
+                        && self.blocks_from_outside(graph, &blocked, b)
+                        && reached_from(graph, root, blocked.parent, b, &mut seen)
+                });
+                if found.is_some() {
+                    LAST_BLOCKER.set(found);
+                }
+                found.is_some()
+            }
+            None => {
+                seen.clear();
+                self.blocked_by_descendant(graph, &blocked, root, &mut seen)
+            }
+        };
         SEEN.with(|s| *s.borrow_mut() = seen);
         found
     }
@@ -371,6 +396,29 @@ fn searched_down_tree(graph: &Graph, blocked: &Blocked, root: NodeId, mut n: Nod
         }
     }
     root != blocked.parent
+}
+
+/// Whether the downward search from `root`, which does not go into `parent`, reaches `n` (a node
+/// it would go into, or `root` itself): the search read backwards, up the in-edges.
+fn reached_from(
+    graph: &Graph,
+    root: NodeId,
+    parent: NodeId,
+    n: NodeId,
+    seen: &mut HashSet<NodeId>,
+) -> bool {
+    seen.clear();
+    let mut pending = vec![n];
+    while let Some(n) = pending.pop() {
+        if n == root {
+            return true;
+        }
+        if seen.insert(n) {
+            let sources = graph.node(n).in_edges().iter().map(|&e| graph.edge(e).from);
+            pending.extend(sources.filter(|&p| p != parent && (p == root || searches(graph, p))));
+        }
+    }
+    false
 }
 
 /// Whether every edge from `blocker` to a root (a nominal or named individual) other than its
@@ -664,6 +712,30 @@ mod tests {
         let b = child(&mut g, top, &[3]);
         let c = child(&mut g, b, &[1]);
         (g, [a, b, c])
+    }
+
+    /// The index answers as the search does: for the blocker it names, and after the changes
+    /// that take a blocker away (a merge) and bring it back (a restore).
+    #[test]
+    fn the_indexed_blocker_is_the_one_the_search_finds() {
+        let mut t = Terms::new();
+        let (mut g, [a, b, c]) = sibling_blocker(&mut t);
+        g.index_types();
+        assert!(Blocking::SUBSET.is_blocked(&g, c), "blocked by a");
+        let mark = g.mark();
+        assert!(g.set_same(a, b, DepSet::independent()));
+        assert!(!Blocking::SUBSET.is_blocked(&g, c));
+        g.restore(mark);
+        assert!(Blocking::SUBSET.is_blocked(&g, c));
+        // A type added since the index was made is in it, and taken out by a restore.
+        let mark = g.mark();
+        let new = t.class(ClassId(7));
+        g.add_type(&t, &NoHierarchy, c, new, DepSet::independent());
+        assert!(!Blocking::SUBSET.is_blocked(&g, c), "nothing else has 7");
+        g.add_type(&t, &NoHierarchy, a, new, DepSet::independent());
+        assert!(Blocking::SUBSET.is_blocked(&g, c));
+        g.restore(mark);
+        assert_eq!(g.nodes_like(c).map(<[NodeId]>::len), Some(2));
     }
 
     #[test]
