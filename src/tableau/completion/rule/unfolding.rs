@@ -34,7 +34,13 @@ pub fn apply(c: &mut Completion<'_>, node: NodeId) {
                 c.add_type(node, result, ds.union(&why));
             }
         } else {
-            results.extend(c.unfolder().unfold(c.terms(), atom));
+            // Less the disjunctions a lazy rule stands for (there are none when tracing).
+            let lazy = c.roles().lazy_rules().replaced(atom);
+            results.extend(
+                c.unfolder()
+                    .unfold(c.terms(), atom)
+                    .filter(|t| lazy.is_none_or(|replaced| !replaced.contains(t))),
+            );
             for result in results.drain(..) {
                 count(c, result);
                 c.add_type(node, result, ds.clone());

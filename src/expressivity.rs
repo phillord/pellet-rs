@@ -483,6 +483,7 @@ impl Norm {
             ),
             Term::All(r, f) => Norm::All(Some(*r), Box::new(Norm::of(terms, *f))).simplified(),
             Term::AllChain(_, f) => Norm::All(None, Box::new(Norm::of(terms, *f))).simplified(),
+            Term::NeighbourIn(..) => unreachable!("only in labels"),
             // not(all(r, not f))
             Term::Some(r, f) => {
                 Norm::not(Norm::All(Some(*r), Box::new(Norm::of_not(terms, *f))).simplified())

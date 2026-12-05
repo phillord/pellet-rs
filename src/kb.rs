@@ -31,6 +31,7 @@ use rbox::{RoleAxiom, RoleAxioms, RoleBox};
 
 pub mod abox;
 mod chain_implied;
+pub mod lazy;
 pub mod load;
 mod model;
 mod partition;
@@ -153,7 +154,7 @@ pub struct KnowledgeBase<A: ForIRI> {
     roles: Interner<IRI<A>>,
     individuals: Interner<Individual<A>>,
     pub(crate) prepared: Option<Prepared>,
-    /// How many absorbed domains over named classes make them lazy (see
+    /// How many axioms that can be lazy rules make them so (see
     /// [`KnowledgeBase::LAZY_DOMAINS_MIN`]).
     pub lazy_domains_min: usize,
     /// Whether the domains and ranges of chain-implied edges are added as general axioms. Off
@@ -238,10 +239,11 @@ impl<A: ForIRI> KnowledgeBase<A> {
         }
     }
 
-    /// From how many absorbed domains `some(r, X) SubClassOf Y` (with `X` a named class) on, the
-    /// domains wait for `X` instead of going on every node with an `r` edge (TASK-188). Fewer
-    /// are cheap, and the disjunction `or(all(r, not X), Y)` prunes a search earlier: a random
-    /// unsatisfiable ontology of 11 axioms took 5 million backtracks instead of none.
+    /// From how many absorbed domains and unfolded disjunctions with `or(all(r, not X), Y)`
+    /// (with `X` a named class) on, they wait for `X` as lazy rules ([`lazy::LazyRules`]) instead
+    /// of being disjunctions on every node (TASK-188, TASK-276). Fewer are cheap, and the
+    /// disjunction prunes a search earlier: a random unsatisfiable ontology of 11 axioms took 5
+    /// million backtracks instead of none.
     /// [`Self::lazy_domains_min`] overrides it (the random cross-checks of the lazy domains
     /// run with 1).
     pub const LAZY_DOMAINS_MIN: usize = 100;
@@ -504,10 +506,10 @@ impl<A: ForIRI> KnowledgeBase<A> {
             self.data_roles.len(),
         ];
         // A query can also bring the first inverse role or number restriction, with which the
-        // lazy domains are not safe.
+        // lazy rules are not safe.
         let flags = self.blocking_flags();
         let stale = |p: &Prepared| {
-            p.stamp != stamp || p.roles.has_lazy_domains() && p.blocking_flags != flags
+            p.stamp != stamp || !p.roles.lazy_rules().is_empty() && p.blocking_flags != flags
         };
         if self.prepared.as_ref().is_none_or(stale) {
             // Role absorption (Pellet `TgBox.absorbRole`): a general axiom `some(r, ..) and rest
@@ -1145,8 +1147,10 @@ fn rule_warnings(what: &str, reasons: &[String]) -> Vec<LoadWarning> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reasoner::Ontology;
     use crate::tbox::Axiom;
-    use horned_owl::model::{ArcStr, Build};
+    use horned_owl::io::ofn;
+    use horned_owl::model::{ArcStr, Build, RcStr};
 
     #[test]
     fn builds_with_arcstr() {
@@ -1276,7 +1280,7 @@ mod tests {
         // Too few to be lazy.
         kb.ensure_prepared();
         let roles = &kb.prepared.as_ref().expect("prepared").roles;
-        assert!(!roles.has_lazy_domains());
+        assert!(roles.lazy_rules().is_empty());
         assert_eq!(roles.eager_domains(r), roles.domains(r));
         kb.lazy_domains_min = 1;
         kb.prepared = None;
@@ -1284,16 +1288,20 @@ mod tests {
         let roles = &kb.prepared.as_ref().expect("prepared").roles;
         assert_eq!(roles.domains(r).len(), 1);
         assert!(roles.eager_domains(r).is_empty());
-        assert!(roles.has_lazy_domains() && roles.is_lazy_filler(b));
-        assert_eq!(roles.lazy_domains(r, b).len(), 1);
-        assert_eq!(roles.lazy_domains(r, b)[0].0, c);
+        let markers = roles.lazy_rules().gives(r, b).to_vec();
+        assert_eq!(markers.len(), 1);
+        let waiting = roles.lazy_rules().waiting(markers[0]);
+        assert_eq!(
+            (waiting.len(), waiting[0].when, waiting[0].then),
+            (1, None, c)
+        );
 
         // `B` is now defined: the domain applies to every node with an `r` edge.
         let d = kb.terms.not(c);
         kb.tbox.add(Axiom::EquivalentClasses(b, d));
         kb.ensure_prepared();
         let roles = &kb.prepared.as_ref().expect("prepared").roles;
-        assert!(!roles.has_lazy_domains());
+        assert!(roles.lazy_rules().is_empty());
         assert_eq!(roles.eager_domains(r), roles.domains(r));
     }
 
@@ -1312,20 +1320,14 @@ mod tests {
         });
         kb.tbox.add(Axiom::SubClassOf { sub: a, sup: two });
         kb.ensure_prepared();
-        assert!(kb
-            .prepared
-            .as_ref()
-            .expect("prepared")
-            .roles
-            .has_lazy_domains());
+        let lazy = |kb: &KnowledgeBase<ArcStr>| {
+            let prepared = kb.prepared.as_ref().expect("prepared");
+            !prepared.roles.lazy_rules().is_empty()
+        };
+        assert!(lazy(&kb));
         kb.terms.some(r.inverse(), a);
         kb.ensure_prepared();
-        assert!(!kb
-            .prepared
-            .as_ref()
-            .expect("prepared")
-            .roles
-            .has_lazy_domains());
+        assert!(!lazy(&kb));
     }
 
     /// What the lazy domain gives: a node with an `r` successor in `B` (which the label shows
@@ -1362,6 +1364,126 @@ mod tests {
         // `X` is above `B0`, not below it.
         assert_eq!(kb.is_subclass_of(a3, c), Ok(false));
         assert_eq!(kb.is_subclass_of(c, a), Ok(false));
+    }
+
+    /// A guarded disjunction unfolded from a name (`A and some(r, X) subClassOf C`) waits for a
+    /// neighbour in `X` (TASK-276), here at the end of a path of a transitive sub-role `t` of
+    /// `r`: edges below `t` and below its sub-role `s` make the path, an edge below `r` alone
+    /// does not extend it.
+    #[test]
+    fn a_lazy_unfolding_fires_along_a_transitive_sub_role() {
+        let b = Build::<ArcStr>::new();
+        let mut kb = KnowledgeBase::new();
+        kb.lazy_domains_min = 1;
+        let [a, c, x, y, z, w, p, q] = ["A", "C", "X", "Y", "Z", "W", "P", "Q"].map(|n| {
+            let id = kb.class(&b.iri(format!("http://e.org/{n}")));
+            kb.terms.class(id)
+        });
+        let [r, t, s] =
+            ["r", "t", "s"].map(|n| RoleExpr::Named(kb.role(&b.iri(format!("http://e.org/{n}")))));
+        kb.rbox.add(RoleAxiom::SubRole { sub: t, sup: r });
+        kb.rbox.add(RoleAxiom::SubRole { sub: s, sup: t });
+        kb.rbox.add(RoleAxiom::Transitive(t));
+        let some_x = kb.terms.some(r, x);
+        let sub = kb.terms.and([a, some_x]);
+        kb.tbox.add(Axiom::SubClassOf { sub, sup: c });
+        // Y, Z and W are below A: their successors reach X over s then t, over t then r,
+        // and over r then t.
+        for (class, first, second, middle) in [(y, s, t, p), (z, t, r, q)] {
+            let end = kb.terms.some(second, x);
+            let via = kb.terms.some(first, middle);
+            kb.tbox.add(Axiom::SubClassOf {
+                sub: middle,
+                sup: end,
+            });
+            kb.tbox.add(Axiom::SubClassOf { sub: class, sup: a });
+            kb.tbox.add(Axiom::SubClassOf {
+                sub: class,
+                sup: via,
+            });
+        }
+        let end = kb.terms.some(t, x);
+        let via = kb.terms.some(r, end);
+        kb.tbox.add(Axiom::SubClassOf { sub: w, sup: a });
+        kb.tbox.add(Axiom::SubClassOf { sub: w, sup: via });
+        kb.ensure_prepared();
+        let roles = &kb.prepared.as_ref().expect("prepared").roles;
+        assert!(roles.lazy_rules().replaced(a).is_some());
+        for (class, subsumed) in [(y, true), (z, false), (w, false), (a, false)] {
+            assert_eq!(kb.is_subclass_of(class, c), Ok(subsumed));
+        }
+        // Without `A` the marker gives nothing.
+        let via = kb.terms.some(t, x);
+        assert_eq!(kb.is_subclass_of(via, c), Ok(false));
+        let both = kb.terms.and([a, via]);
+        assert_eq!(kb.is_subclass_of(both, c), Ok(true));
+    }
+
+    /// A KB over the classes and roles named in `axioms` (functional syntax), with lazy rules
+    /// whenever there are any.
+    fn lazy_kb(axioms: &str) -> KnowledgeBase<RcStr> {
+        let text = format!(
+            "Prefix(:=<http://e.org/>)\nPrefix(owl:=<http://www.w3.org/2002/07/owl#>)\n\
+             Ontology(<http://e.org/o>\n{axioms}\n)\n"
+        );
+        let (ontology, _): (Ontology, _) =
+            ofn::reader::read(&mut text.as_bytes(), Default::default()).expect("parses");
+        let loaded = load::load(&ontology);
+        assert!(loaded.warnings.is_empty());
+        let mut kb = loaded.kb;
+        kb.lazy_domains_min = 1;
+        kb
+    }
+
+    fn satisfiable_in(kb: &mut KnowledgeBase<RcStr>, name: &str) -> bool {
+        let id = kb.class(&Build::<RcStr>::new().iri(format!("http://e.org/{name}")));
+        let class = kb.terms.class(id);
+        kb.is_satisfiable(class).expect("supported")
+    }
+
+    /// The cached models of two names do not merge when the merged node would fire a rule: its
+    /// condition at one root and its marker at the other, or at a neighbour of one root, which
+    /// gets the marker from a class of the other (TASK-276). `A` has a successor over `q`, which
+    /// nothing waits on, in both names, whose models are made first.
+    #[test]
+    fn cached_models_that_would_fire_a_lazy_rule_do_not_merge() {
+        // The marker and the condition at the two roots.
+        let mut kb = lazy_kb(
+            "SubClassOf(:A ObjectSomeValuesFrom(:q ObjectIntersectionOf(:P :Q)))
+             SubClassOf(:P :B) SubClassOf(:Q ObjectSomeValuesFrom(:r :X))
+             SubClassOf(ObjectIntersectionOf(:B ObjectSomeValuesFrom(:r :X)) :Z) SubClassOf(:Z owl:Nothing)",
+        );
+        assert!(satisfiable_in(&mut kb, "P") && satisfiable_in(&mut kb, "Q"));
+        assert!(!satisfiable_in(&mut kb, "A"));
+        // The successor of `P` waits for what `Q` makes the merged node.
+        let mut kb = lazy_kb(
+            "SubClassOf(:A ObjectSomeValuesFrom(:q ObjectIntersectionOf(:P :Q)))
+             SubClassOf(:P ObjectSomeValuesFrom(:s :B)) SubClassOf(:Q :X)
+             InverseObjectProperties(:s :r)
+             SubClassOf(ObjectIntersectionOf(:B ObjectSomeValuesFrom(:r :X)) :Z) SubClassOf(:Z owl:Nothing)",
+        );
+        assert!(satisfiable_in(&mut kb, "P") && satisfiable_in(&mut kb, "Q"));
+        assert!(!satisfiable_in(&mut kb, "A"));
+    }
+
+    /// A node is not blocked by one whose label would give its parent a marker it lacks
+    /// (TASK-276): the successor in `A` of the `B` node is in `X` only once unfolded, and a node
+    /// in `A` elsewhere in the tree, unfolded already, would block it before that.
+    #[test]
+    fn a_blocker_does_not_hide_a_marker() {
+        // The `A` node elsewhere is not a child of the root, which blocks no other node's child,
+        // and with ordered blockers it is expanded before the younger one is looked at.
+        let axioms = "SubClassOf(:C ObjectSomeValuesFrom(:q :D)) SubClassOf(:D ObjectSomeValuesFrom(:s :A))
+             SubClassOf(:C ObjectSomeValuesFrom(:t ObjectIntersectionOf(:B ObjectSomeValuesFrom(:r :A))))
+             SubClassOf(:A :X)
+             SubClassOf(ObjectIntersectionOf(:B ObjectSomeValuesFrom(:r :X)) :Z) SubClassOf(:Z owl:Nothing)";
+        let mut kb = lazy_kb(axioms);
+        kb.set_options(Options {
+            caching: false,
+            order_blockers: true,
+            ..Default::default()
+        });
+        assert!(!satisfiable_in(&mut kb, "C"));
     }
 
     #[test]

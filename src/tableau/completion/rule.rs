@@ -9,6 +9,7 @@ pub mod all_values;
 pub mod choose;
 pub mod disjunction;
 pub mod guess;
+pub mod lazy;
 pub mod max;
 pub mod min;
 pub mod nominal;

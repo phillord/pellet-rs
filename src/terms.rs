@@ -122,6 +122,10 @@ pub enum Term {
     /// At least two roles (a list of one is [`Term::All`]). Never in an axiom, only derived
     /// by the all-values rule.
     AllChain(Box<[RoleExpr]>, TermId),
+    /// The node has an `r`-neighbour (through a transitive sub-role of `r`, perhaps a far one)
+    /// in the named class: a marker the lazy rules put in labels
+    /// ([`LazyRules`](crate::kb::lazy::LazyRules)). Never in an axiom and never negated.
+    NeighbourIn(RoleExpr, TermId),
     Min(u32, RoleExpr, TermId),
     Max(u32, RoleExpr, TermId),
     /// `ObjectHasSelf`.
@@ -636,6 +640,11 @@ impl Terms {
     /// a restriction it would be a qualified filler no node is ever typed with (so `max(3, r, min(0,
     /// r', Top))` counted nothing and a tree grew for ever, TASK-245), and no choose rule is
     /// on for it, since the expressivity counts it as `Top`.
+    /// The marker [`Term::NeighbourIn`].
+    pub fn neighbour_in(&mut self, r: RoleExpr, class: TermId) -> TermId {
+        self.intern(Term::NeighbourIn(r, class))
+    }
+
     pub fn min(&mut self, n: u32, r: RoleExpr, filler: TermId) -> TermId {
         if n == 0 {
             return Self::TOP;
@@ -720,9 +729,9 @@ impl Terms {
                 false,
             ) => self.intern(Term::Not(t)),
             (Term::Not(inner), p) => self.nnf_polarity(inner, !p),
-            (Term::AllChain(..), true) => t,
-            (Term::AllChain(..), false) => {
-                unreachable!("a chain restriction is derived by the tableau and never negated")
+            (Term::AllChain(..) | Term::NeighbourIn(..), true) => t,
+            (Term::AllChain(..) | Term::NeighbourIn(..), false) => {
+                unreachable!("derived by the tableau and never negated")
             }
             (Term::And(ops), true) | (Term::Or(ops), false) => {
                 let ops: Vec<_> = ops

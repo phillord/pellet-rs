@@ -4,8 +4,7 @@
 //! (transitive, reflexive) are axioms rather than flags on a role object, so
 //! the loader stays a plain translation.
 
-use std::collections::{HashMap, HashSet};
-
+use crate::kb::lazy::LazyRules;
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::RoleHierarchy;
 use crate::terms::{RoleExpr, RoleId, Term, TermId, Terms};
@@ -118,12 +117,12 @@ pub struct RoleBox {
     functional_supers: Vec<Vec<RoleExpr>>,
     complex: Vec<bool>,
     domains: Vec<Vec<TermId>>,
-    /// The domains the tableau applies at once to a node with an edge, when some are applied
-    /// only once the filler arrives instead ([`RoleBox::with_lazy_domains`]).
+    /// The domains the tableau applies at once to a node with an edge, when some are lazy rules
+    /// instead ([`RoleBox::with_lazy_rules`]).
     eager_domains: Option<Vec<Vec<TermId>>>,
-    /// The domains applied when the filler arrives; empty unless
-    /// [`RoleBox::with_lazy_domains`] was called.
-    lazy_domains: LazyDomains,
+    /// What waits for a class at a neighbour; none unless [`RoleBox::with_lazy_rules`] was
+    /// called.
+    lazy: LazyRules,
     /// `owl:topObjectProperty`, when the ontology mentions it.
     top: Option<RoleId>,
     /// Which named roles are universal: `owl:topObjectProperty` and the roles above it.
@@ -154,51 +153,6 @@ pub fn guards(terms: &Terms, t: TermId) -> impl Iterator<Item = (RoleExpr, TermI
         _ => &[],
     };
     operands.iter().filter_map(|&o| guard(terms, o))
-}
-
-/// A domain `or(all(s, not X), Y)` for a named class `X` (from `some(s, X) SubClassOf Y`): it
-/// holds at a node with an `s`-neighbour (an edge below `s`, seen from either end) if the node is
-/// in `Y` or no such neighbour is in `X`.
-#[derive(Clone, Copy, Debug)]
-pub struct LazyDomain {
-    pub role: RoleExpr,
-    /// The whole disjunction, which names the axioms behind it ([`RoleBox::why_domain`]).
-    pub domain: TermId,
-    pub filler: TermId,
-    pub then: TermId,
-}
-
-impl LazyDomain {
-    /// The domain `class` of `role` as a lazy one, if it is `or(all(role, not X), Y)` for a
-    /// named class `X`.
-    pub fn of(terms: &Terms, role: RoleExpr, class: TermId) -> Option<Self> {
-        let Term::Or(operands) = terms.get(class) else {
-            return None;
-        };
-        let [a, b] = **operands else { return None };
-        [(a, b), (b, a)].into_iter().find_map(|(all, then)| {
-            let (r, filler) = guard(terms, all)?;
-            (r == role).then_some(LazyDomain {
-                role,
-                domain: class,
-                filler,
-                then,
-            })
-        })
-    }
-}
-
-/// What a node with an edge over a role gets once a neighbour is in a class, instead of the
-/// disjunction at once: `then` of each [`LazyDomain`] with that filler, whose role is above the
-/// edge's. Sound for a named class, which holds at a node if and only if it is in its label, so
-/// a neighbour without it needs no `all(s, not X)`; the disjunction's two ways out reduce to
-/// `Y` once `X` arrives.
-#[derive(Clone, Debug, Default)]
-struct LazyDomains {
-    /// Per role: filler to the (`then`, whole domain) pairs.
-    by_role: Vec<HashMap<TermId, Vec<(TermId, TermId)>>>,
-    /// The fillers of any.
-    fillers: HashSet<TermId>,
 }
 
 /// Dense index of a role expression: `2 * id` for named, `2 * id + 1` inverse.
@@ -395,7 +349,7 @@ impl RoleBox {
             complex,
             domains,
             eager_domains: None,
-            lazy_domains: LazyDomains::default(),
+            lazy: LazyRules::default(),
             top: None,
             universal: Vec::new(),
             data: Vec::new(),
@@ -478,11 +432,15 @@ impl RoleBox {
         self.top.is_some()
     }
 
-    /// Whether every `r`-neighbour is at the other end of an edge, so that what waits for a
-    /// class at an `r`-neighbour can fire as the class arrives: not over a transitive role or a
-    /// chain, a data role, or with the top role about.
-    pub fn neighbours_are_edges(&self, r: RoleExpr) -> bool {
-        self.sub_role_chains(r).is_empty() && !self.has_top() && !self.is_data(r)
+    /// Whether the `r`-neighbours are the ends of edges below `r` and of paths of edges below a
+    /// transitive sub-role of `r`, so that what waits for a class at one can follow the edges
+    /// ([`LazyRules`]): no other chain, data role, or top role about.
+    pub fn neighbours_follow_edges(&self, r: RoleExpr) -> bool {
+        let transitivity = |chain: &Vec<RoleExpr>| {
+            matches!(chain[..], [a, b]
+                if a == b && self.is_transitive(a) && self.is_sub_role_of(a, r))
+        };
+        self.sub_role_chains(r).iter().all(transitivity) && !self.has_top() && !self.is_data(r)
     }
 
     /// Number of named roles this box was prepared for.
@@ -605,7 +563,7 @@ impl RoleBox {
     }
 
     /// The domains to apply to a node as soon as it has an edge over `r`: [`RoleBox::domains`]
-    /// less the ones [`RoleBox::lazy_domains`] gives.
+    /// less the ones that are lazy rules.
     pub fn eager_domains(&self, r: RoleExpr) -> &[TermId] {
         self.eager_domains
             .as_deref()
@@ -617,52 +575,17 @@ impl RoleBox {
         self.eager_domains(r.inverse())
     }
 
-    /// Make the `lazy` domains apply when the filler arrives instead of at once. `eager` is
-    /// the domains table of a box built without them. The caller guarantees that each has
-    /// the form `or(all(role, not filler), then)` with `filler` a named class.
-    pub fn with_lazy_domains(mut self, eager: &RoleBox, lazy: &[LazyDomain]) -> Self {
-        let mut by_role = vec![HashMap::new(); self.domains.len()];
-        let mut fillers = HashSet::new();
-        for d in lazy {
-            fillers.insert(d.filler);
-            for &sub in self.sub_roles(d.role) {
-                let entry: &mut Vec<_> = by_role[index(sub)].entry(d.filler).or_default();
-                if !entry.contains(&(d.then, d.domain)) {
-                    entry.push((d.then, d.domain));
-                }
-            }
-        }
+    /// Apply `lazy` rules. `eager` is a box built without the domains among them, whose table
+    /// of domains the tableau then applies at once.
+    pub fn with_lazy_rules(mut self, eager: &RoleBox, lazy: LazyRules) -> Self {
         self.eager_domains = Some(eager.domains.clone());
-        self.lazy_domains = LazyDomains { by_role, fillers };
+        self.lazy = lazy;
         self
     }
 
-    /// Whether any domain waits for its filler.
-    pub fn has_lazy_domains(&self) -> bool {
-        !self.lazy_domains.fillers.is_empty()
-    }
-
-    /// Whether some lazy domain waits for `class`.
-    pub fn is_lazy_filler(&self, class: TermId) -> bool {
-        self.lazy_domains.fillers.contains(&class)
-    }
-
-    /// Whether some lazy domain covers a node with an edge over `r`.
-    pub fn has_lazy_domains_over(&self, r: RoleExpr) -> bool {
-        self.lazy_domains
-            .by_role
-            .get(index(r))
-            .is_some_and(|m| !m.is_empty())
-    }
-
-    /// What a node with an edge over `r` gets when a neighbour is in `filler`: the pairs of the
-    /// class and the domain it comes from.
-    pub fn lazy_domains(&self, r: RoleExpr, filler: TermId) -> &[(TermId, TermId)] {
-        self.lazy_domains
-            .by_role
-            .get(index(r))
-            .and_then(|m| m.get(&filler))
-            .map_or(&[], Vec::as_slice)
+    /// What waits for a class at a neighbour.
+    pub fn lazy_rules(&self) -> &LazyRules {
+        &self.lazy
     }
 
     /// Ranges of `r`: the domains of its inverse.

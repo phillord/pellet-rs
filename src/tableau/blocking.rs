@@ -15,6 +15,7 @@
 //! found by the downward search.
 
 use crate::expressivity::Expressivity;
+use crate::kb::lazy::LazyRules;
 use crate::kb::rbox::RoleBox;
 use crate::tableau::completion::rule::all_values;
 use crate::tableau::graph::{Graph, NodeId};
@@ -40,9 +41,9 @@ const INDEX_FROM: usize = 1000;
 #[derive(Clone, Copy)]
 pub struct Blocking<'a> {
     pub kind: Kind<'a>,
-    /// The role box, if it has domains that wait for their filler: a node must not be blocked
-    /// by one that is in a class they wait for when it is not.
-    lazy: Option<&'a RoleBox>,
+    /// The lazy rules, if any: a node must not be blocked by one that would give its
+    /// neighbours markers they lack.
+    lazy: Option<&'a LazyRules>,
     /// Whether only a node older than the blocked one may block it from outside its ancestors
     /// (see [`Blocking::order_blockers`]).
     ordered: bool,
@@ -90,7 +91,7 @@ impl Blocked {
 }
 
 impl Blocking<'static> {
-    /// Subset blocking with no lazy domains.
+    /// Subset blocking with no lazy rules.
     pub const SUBSET: Self = Blocking {
         kind: Kind::Subset,
         lazy: None,
@@ -127,7 +128,8 @@ impl<'a> Blocking<'a> {
         } else {
             Blocking::equality(context)
         };
-        blocking.lazy = roles.has_lazy_domains().then_some(roles);
+        let rules = roles.lazy_rules();
+        blocking.lazy = (!rules.is_empty()).then_some(rules);
         blocking
     }
 
@@ -294,7 +296,7 @@ impl<'a> Blocking<'a> {
         // (`sat-repros/cache-subsumption-differs-shiq23923.ofn`, TASK-255).
         if graph.node(blocker).is_cache_cut()
             || !subset(graph, blocked.node, blocker)
-            || !self.has_lazy_fillers_of(graph, blocked, blocker)
+            || !self.has_markers_of(graph, blocked, blocker)
             || !root_edges_covered(graph, blocked.node, blocker)
         {
             return false;
@@ -328,31 +330,27 @@ impl<'a> Blocking<'a> {
             && theirs_incoming.iter().all(|r| blocked.incoming.contains(r))
     }
 
-    /// Whether the neighbours of the blocked node have what the lazy domains give them for the
-    /// classes of `blocker`. The blocked node stands for a copy of the blocker, so each class a
-    /// lazy domain waits for that the blocker is in and the blocked node is not has to be
-    /// harmless: the neighbour already has what the domain gives. (With the disjunction of the
-    /// domain, the neighbour chose either `not X` for the blocked node, which the blocker cannot
-    /// contradict, or what the domain gives.)
-    fn has_lazy_fillers_of(&self, graph: &Graph, blocked: &Blocked, blocker: NodeId) -> bool {
-        let Some(roles) = self.lazy else {
+    /// Whether the neighbours of the blocked node have the markers that `blocker` would give
+    /// them in its place (see [`LazyRules`]). The blocked node stands for a copy of the blocker,
+    /// whose label may have more than its own: classes some rule waits for, and markers its own
+    /// successors gave it. (The markers of the blocked node are the blocker's too, by Block1.)
+    fn has_markers_of(&self, graph: &Graph, blocked: &Blocked, blocker: NodeId) -> bool {
+        let Some(rules) = self.lazy else {
             return true;
         };
         let node = graph.node(blocked.node);
         graph
-            .node(blocker)
-            .label()
-            .types()
-            .filter(|&c| roles.is_lazy_filler(c) && !node.has_type(c))
-            .all(|c| {
+            .seen_by_neighbours(blocked.node)
+            .filter(|&(_, _, role)| rules.watches(role))
+            .all(|(_, neighbour, role)| {
+                let neighbour = graph.node(neighbour);
                 graph
-                    .seen_by_neighbours(blocked.node)
-                    .all(|(_, neighbour, role)| {
-                        roles
-                            .lazy_domains(role, c)
-                            .iter()
-                            .all(|&(then, _)| graph.node(neighbour).has_type(then))
-                    })
+                    .node(blocker)
+                    .label()
+                    .types()
+                    .filter(|&c| !node.has_type(c))
+                    .flat_map(|c| rules.gives(role, c))
+                    .all(|&marker| neighbour.has_type(marker))
             })
     }
 

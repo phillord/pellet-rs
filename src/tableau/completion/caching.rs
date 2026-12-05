@@ -12,6 +12,7 @@ use rustc_hash::FxHashMap as HashMap;
 use crate::tableau::cache::merge::{is_mergable, Env};
 use crate::tableau::cache::{CachedNode, ConceptCache, Key, Safety};
 use crate::tableau::clash::Clash;
+use crate::tableau::completion::rule::lazy;
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::NodeId;
@@ -126,9 +127,9 @@ impl Completion<'_> {
             roles: self.roles,
             unfolder: self.unfolder,
         };
-        // A node a lazy domain looks at is expanded whatever the cache says (see
-        // `lazy_domain_is_over_edge_of`); an unsatisfiable answer holds anyway.
-        let lazy_edge = self.lazy_domain_is_over_edge_of(x);
+        // A node a marker may cross to or from is expanded whatever the cache says (see
+        // `lazy::may_cross`); an unsatisfiable answer holds anyway.
+        let lazy_edge = lazy::may_cross(&self.graph, self.roles.lazy_rules(), x);
         let caching = self.caching.as_mut()?;
         let Some(sat) = cached_sat_of_concept(caching.cache, env, key) else {
             if record && caching.safety.records_node_concepts() {
@@ -194,7 +195,7 @@ impl Completion<'_> {
         if caching.nodes.is_empty() {
             return;
         }
-        // Not with lazy domains: the clash can then be at a node whose concept is not at fault,
+        // Not with lazy rules: the clash can then be at a node whose concept is not at fault,
         // one that a neighbour's class (arriving after the node was expanded) gave a type, and
         // the cache would call the concept unsatisfiable (random `alc` ontology 228 of seed 14).
         // Still needed after TASK-215: without it a cached run misses an unsatisfiable class
@@ -204,7 +205,7 @@ impl Completion<'_> {
                 own_clash
                     && n.0 as usize >= kept
                     && matches!(caching.safety, Safety::Always)
-                    && !self.roles.has_lazy_domains()
+                    && self.roles.lazy_rules().is_empty()
             })
             .and_then(|n| caching.nodes.get(&n).cloned());
         // A node that survives may have lost types the restore took back, ones added after the

@@ -15,6 +15,7 @@
 
 use rustc_hash::FxHashSet as HashSet;
 
+use crate::kb::lazy::LazyRules;
 use crate::kb::rbox::RoleBox;
 use crate::tableau::cache::{CachedNode, ConceptCache, Model};
 use crate::tableau::completion::rule::all_values::steps;
@@ -145,11 +146,10 @@ pub fn is_mergable(env: Env<'_>, node1: &CachedNode, node2: &CachedNode) -> Bool
         return Bool::Unknown;
     }
 
-    // A domain that waits for its filler (see `RoleBox::lazy_domains`) is not in the label of a
-    // neighbour, so the merged root's new classes can fire it at a neighbour of the other root.
-    if env.roles.has_lazy_domains()
-        && (lazy_domain_clash(env.roles, m1, m2) || lazy_domain_clash(env.roles, m2, m1))
-    {
+    // What a lazy rule gives is in no label until its condition and marker are, so the merged
+    // root can fire rules neither root did.
+    let rules = env.roles.lazy_rules();
+    if !rules.is_empty() && (lazy_clash(rules, m1, m2) || lazy_clash(rules, m2, m1)) {
         return Bool::Unknown;
     }
 
@@ -199,20 +199,36 @@ fn disjoint_role_clash(roles: &RoleBox, root: &Model, other: &Model) -> bool {
     })
 }
 
-/// A neighbour of `root` has a lazy domain over its edge to `root` whose filler is a class of
-/// `other`, which the merged root will be in.
-fn lazy_domain_clash(roles: &RoleBox, root: &Model, other: &Model) -> bool {
+/// A lazy rule that fires on merging the roots: its marker at `root` and its condition at
+/// `other`, or a neighbour of `root` that gets from a class or marker of `other` a marker it
+/// does not get from `root`.
+fn lazy_clash(rules: &LazyRules, root: &Model, other: &Model) -> bool {
+    let has = |c| root.types.get(c).is_some() || other.types.get(c).is_some();
+    let fires = root.types.keys().any(|marker| {
+        rules.waiting(marker).iter().any(|rule| {
+            rule.when
+                .is_some_and(|when| other.types.get(when).is_some() && !has(rule.then))
+        })
+    });
     // The neighbour sees an out-edge of the root inverted, an in-edge as it is.
     let out = root.out_edges.iter().map(|e| e.role.inverse());
     let inn = root.in_edges.iter().map(|e| e.role);
-    out.chain(inn)
-        .filter(|&role| roles.has_lazy_domains_over(role))
-        .any(|role| {
-            other
-                .types
-                .keys()
-                .any(|c| !roles.lazy_domains(role, c).is_empty())
-        })
+    fires
+        || out
+            .chain(inn)
+            .filter(|&role| rules.watches(role))
+            .any(|role| {
+                other
+                    .types
+                    .keys()
+                    .flat_map(|c| rules.gives(role, c))
+                    .any(|marker| {
+                        !root
+                            .types
+                            .keys()
+                            .any(|c| rules.gives(role, c).contains(marker))
+                    })
+            })
 }
 
 /// `all(role, _)` at one root and a neighbour for it at the other (`checkAllValuesClash`).

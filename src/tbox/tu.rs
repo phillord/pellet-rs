@@ -328,6 +328,7 @@ fn collect_names(terms: &Terms, t: TermId, out: &mut HashSet<TermId>) {
         | Term::Datatype(_)
         | Term::DataValue(_)
         | Term::RestrictedDatatype(..) => {}
+        Term::NeighbourIn(..) => unreachable!("only in labels"),
         Term::Not(c)
         | Term::Some(_, c)
         | Term::All(_, c)

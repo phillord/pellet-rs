@@ -21,8 +21,8 @@ use crate::tableau::clash::Clash;
 use crate::tableau::completion::caching::Caching;
 use crate::tableau::completion::data;
 use crate::tableau::completion::rule::{
-    all_values, choose, disjunction, guess, max, min, nominal, role_properties, some_values, swrl,
-    unfolding,
+    all_values, choose, disjunction, guess, lazy, max, min, nominal, role_properties, some_values,
+    swrl, unfolding,
 };
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::{Graph, Mark, NodeId, Restore};
@@ -464,7 +464,7 @@ impl<'a> Completion<'a> {
             // A self restriction among the earlier conjuncts can have merged the node away; the
             // node it went into got every concept of it, and these rules ran there.
             all_values::on_new_type(self, node, concept);
-            self.apply_lazy_domains(node, concept);
+            lazy::on_new_type(self, node, concept);
             role_properties::on_new_type(self, node, concept);
         }
     }
@@ -617,76 +617,14 @@ impl<'a> Completion<'a> {
                 }
             }
         }
-        if roles.has_lazy_domains() {
-            self.lazy_domains_along(from, role, to, ds, &mut types);
-            self.lazy_domains_along(to, role.inverse(), from, ds, &mut types);
+        if !roles.lazy_rules().is_empty() {
+            lazy::along_edge(self, from, role, to, ds, &mut types);
+            lazy::along_edge(self, to, role.inverse(), from, ds, &mut types);
         }
         for (node, class, ds) in types {
             // An earlier type can merge either end away; what it was merged into got the edge.
             if self.graph.node(node).is_live() {
                 self.add_type(node, class, ds);
-            }
-        }
-    }
-
-    /// The classes `subject` gets from the domains that wait for a filler, over the edge to
-    /// `neighbour` (which `subject` sees as `role`): those whose filler `neighbour` is in.
-    fn lazy_domains_along(
-        &self,
-        subject: NodeId,
-        role: RoleExpr,
-        neighbour: NodeId,
-        edge_ds: &DepSet,
-        out: &mut Vec<(NodeId, TermId, DepSet)>,
-    ) {
-        let label = self.graph.node(neighbour).label();
-        for filler in label.types().filter(|&t| self.roles.is_lazy_filler(t)) {
-            for &(then, domain) in self.roles.lazy_domains(role, filler) {
-                let ds = edge_ds
-                    .union(label.depends(filler).expect("in the label"))
-                    .union(&self.roles.why_domain(role, domain));
-                out.push((subject, then, ds));
-            }
-        }
-    }
-
-    /// Whether a lazy domain can fire from `x` or onto it, over an edge it has: a domain that
-    /// waits for its filler needs the label of that neighbour to be complete, which a node left
-    /// unexpanded because the cache knows its concept is not (it has none of what the concept
-    /// entails but does not name).
-    pub(super) fn lazy_domain_is_over_edge_of(&self, x: NodeId) -> bool {
-        if !self.roles.has_lazy_domains() {
-            return false;
-        }
-        self.graph
-            .seen_by_neighbours(x)
-            .any(|(_, _, role)| self.roles.has_lazy_domains_over(role))
-    }
-
-    /// `node` is now in the named class `filler`: each node with an edge to it that a lazy
-    /// domain covers is in the class that domain gives ([`RoleBox::lazy_domains`]).
-    pub(super) fn apply_lazy_domains(&mut self, node: NodeId, filler: TermId) {
-        if !self.roles.is_lazy_filler(filler) {
-            return;
-        }
-        let mut found = Vec::new();
-        for (e, subject, role) in self.graph.seen_by_neighbours(node) {
-            if !self.graph.node(subject).is_live() {
-                continue;
-            }
-            for &(then, domain) in self.roles.lazy_domains(role, filler) {
-                let ds = self
-                    .graph
-                    .edge(e)
-                    .ds
-                    .union(self.graph.node(node).depends(filler).expect("just added"))
-                    .union(&self.roles.why_domain(role, domain));
-                found.push((subject, then, ds));
-            }
-        }
-        for (subject, then, ds) in found {
-            if self.graph.node(subject).is_live() && self.graph.node(node).is_live() {
-                self.add_type(subject, then, ds);
             }
         }
     }

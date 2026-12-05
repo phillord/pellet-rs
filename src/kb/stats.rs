@@ -2,12 +2,12 @@
 //! absorbed domains and the unfolded disjunctions that wait on a neighbour, and the names with
 //! the most of those. A disjunction with a [`guard`](super::rbox::guard) `all(r, not X)` is what
 //! absorption makes of an axiom with `some(r, X)` on the left; a lazy rule would hold it back
-//! until an `r`-neighbour is in `X`, as [`RoleBox::lazy_domains`] does for domains.
+//! until an `r`-neighbour is in `X`, as [`LazyRules`](super::lazy::LazyRules) do.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 
-use super::rbox::{guards, LazyDomain, RoleBox};
+use super::rbox::{guards, RoleBox};
 use crate::tbox::tg::Domain;
 use crate::tbox::unfolder::Unfolder;
 use crate::terms::{ClassId, RoleExpr, RoleId, Term, TermId, Terms};
@@ -90,6 +90,14 @@ impl Absorption<'_> {
                 }
             }
         }
+        let rules = self.roles.lazy_rules();
+        let unfoldings_made_lazy: usize = self
+            .unfolder
+            .tu()
+            .unfoldings()
+            .filter_map(|(key, _)| rules.replaced(key))
+            .map(|replaced| replaced.len())
+            .sum();
         for &t in self.unfolder.tg().uc() {
             for r in self.guard_roles(t).into_keys() {
                 by_role.entry(r).or_default().general += 1;
@@ -100,10 +108,8 @@ impl Absorption<'_> {
             let role = by_role.entry(r).or_default();
             role.domains += 1;
             role.guarded_domains += usize::from(guards(self.terms, class).any(|(s, _)| s == r));
-            let waits = LazyDomain::of(self.terms, r, class).is_some_and(|d| {
-                let fired = self.roles.lazy_domains(r, d.filler);
-                fired.iter().any(|&(_, domain)| domain == class)
-            });
+            let waits = self.roles.domains(r).contains(&class)
+                && !self.roles.eager_domains(r).contains(&class);
             role.lazy_domains += usize::from(waits);
             lazy += usize::from(waits);
         }
@@ -127,8 +133,14 @@ impl Absorption<'_> {
             .map(|(r, counts)| (role_text(r), r, counts))
             .collect();
         by_role.sort_by(|a, b| a.0.cmp(&b.0));
+        if unfoldings_made_lazy > 0 {
+            let _ = writeln!(
+                out,
+                "absorption: unfoldings made lazy {unfoldings_made_lazy}"
+            );
+        }
         for (text, r, c) in &by_role {
-            let eligible = !self.blocks_lazy && self.roles.neighbours_are_edges(*r);
+            let eligible = !self.blocks_lazy && self.roles.neighbours_follow_edges(*r);
             let _ = writeln!(
                 out,
                 "absorption role {text}: domains {} (guarded {}, lazy {}); guarded unfoldings {} on {} names \

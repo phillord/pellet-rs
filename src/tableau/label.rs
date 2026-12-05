@@ -4,7 +4,8 @@
 //! Terms are in negation normal form ([`Terms::nnf`]), so Pellet's `some(R, C)` stored as
 //! `not(all(R, not C))` and `max` stored as `not(min)` are plain `Some` and `Max` terms here.
 //! The bucket decides which rule looks at a concept. A conjunction is kept in the label but in
-//! no bucket (its conjuncts are added separately), and so is the negated self restriction.
+//! no bucket (its conjuncts are added separately), and so are the negated self restriction and
+//! the markers of the lazy rules.
 
 use rustc_hash::FxHashMap as HashMap;
 
@@ -37,7 +38,8 @@ impl Bucket {
         Bucket::Nom,
     ];
 
-    /// The bucket of an NNF concept, or `None` for a conjunction or a negated self restriction.
+    /// The bucket of an NNF concept, or `None` for a conjunction, a negated self restriction or
+    /// a marker.
     pub fn of(terms: &Terms, t: TermId) -> Option<Bucket> {
         match terms.get(t) {
             Term::Top
@@ -50,7 +52,8 @@ impl Bucket {
                 Term::SelfRestriction(_) => None,
                 _ => Some(Bucket::Atom),
             },
-            Term::And(_) => None,
+            // No rule goes over the markers of the lazy rules (they act as they arrive).
+            Term::And(_) | Term::NeighbourIn(..) => None,
             Term::Or(_) => Some(Bucket::Or),
             Term::Some(..) => Some(Bucket::Some),
             Term::All(..) | Term::AllChain(..) => Some(Bucket::All),

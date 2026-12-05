@@ -6,6 +6,8 @@
 //!   unsupported TAB class IRI      (the tableau declines this class)
 //!   sub TAB class IRI TAB class IRI (with SAT_DUMP_SUBS=1: each subsumption between two different
 //!                                    classes, asked after the satisfiability tests, TASK-174)
+//!   type TAB individual TAB class IRI (with SAT_DUMP_TYPES=1: each class each individual is an
+//!                                    instance of, TASK-276)
 //! An ontology the loader could not fully translate prints `skipped` instead, since the
 //! answers would not be about the whole ontology.
 //! Usage: [SAT_DUMP_NO_CACHE=1] cargo run --release --example sat_dump FILE.ofn...
@@ -93,6 +95,22 @@ fn run() {
                 if subs && !interleaved {
                     for (a, a_iri) in &classes {
                         sub_lines(&mut kb, a, a_iri, &mut lines);
+                    }
+                }
+                if std::env::var_os("SAT_DUMP_TYPES").is_some() {
+                    let individuals: Vec<_> = kb
+                        .individuals()
+                        .map(|(i, name)| (i, format!("{name:?}")))
+                        .collect();
+                    for (i, name) in &individuals {
+                        for (id, iri) in &classes {
+                            let term = kb.terms.class(*id);
+                            match kb.is_instance_of(*i, term) {
+                                Ok(true) => lines.push(format!("type\t{name}\t{iri}")),
+                                Ok(false) => {}
+                                Err(_) => lines.push(format!("unsupported\t{name}\t{iri}")),
+                            }
+                        }
                     }
                 }
                 lines.sort();
