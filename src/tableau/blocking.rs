@@ -21,11 +21,15 @@ use crate::tableau::graph::{Graph, NodeId};
 use crate::tableau::label::Bucket;
 use crate::terms::{RoleExpr, Term, TermId, Terms};
 use rustc_hash::FxHashSet as HashSet;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 thread_local! {
     /// Scratch for [`Blocking::directly_blocked`]'s descendant search.
     static SEEN: RefCell<HashSet<NodeId>> = RefCell::new(HashSet::default());
+    /// The node that search last found to block, asked first the next time: nodes of one kind
+    /// tend to be blocked by the same one. Only a hint, checked in full before it is believed,
+    /// so it may be left over from an earlier state or another graph.
+    static LAST_BLOCKER: Cell<Option<NodeId>> = const { Cell::new(None) };
 }
 
 /// Which condition lets a node block another (Pellet `BlockingFactory`).
@@ -201,6 +205,15 @@ impl<'a> Blocking<'a> {
         // node of the tree can block, not only an ancestor. `blocker` is now the root above
         // `top`.
         let root = blocker.unwrap_or(top);
+        // The answer is only whether there is a blocker, so any node the search would reach
+        // and accept settles it without searching.
+        if LAST_BLOCKER.get().is_some_and(|b| {
+            (b.0 as usize) < graph.len()
+                && self.blocks_from_outside(graph, &blocked, b)
+                && searched_down_tree(graph, &blocked, root, b)
+        }) {
+            return true;
+        }
         // The visited set is a per-thread scratch set, so its table is not regrown from empty on
         // every call (this search was the top allocation site, TASK-218).
         let mut seen = SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()));
@@ -224,22 +237,21 @@ impl<'a> Blocking<'a> {
         if blocker == blocked.parent || !seen.insert(blocker) {
             return false;
         }
-        if !graph.node(blocker).is_root()
-            && !(self.ordered && blocker > blocked.node)
-            && self.blocks(graph, blocked, blocker)
-        {
+        if self.blocks_from_outside(graph, blocked, blocker) {
+            LAST_BLOCKER.set(Some(blocker));
             return true;
         }
         graph.node(blocker).out_edges().iter().any(|&e| {
             let child = graph.edge(e).to;
-            let n = graph.node(child);
-            n.is_individual()
-                && !n.is_root()
-                && !n.is_pruned()
-                && !n.is_merged()
-                && !n.is_blocked()
-                && self.blocked_by_descendant(graph, blocked, child, seen)
+            searches(graph, child) && self.blocked_by_descendant(graph, blocked, child, seen)
         })
+    }
+
+    /// Whether a node the downward search has reached blocks.
+    fn blocks_from_outside(&self, graph: &Graph, blocked: &Blocked, blocker: NodeId) -> bool {
+        !graph.node(blocker).is_root()
+            && !(self.ordered && blocker > blocked.node)
+            && self.blocks(graph, blocked, blocker)
     }
 
     /// What equality and double blocking read; `None` for subset blocking.
@@ -335,6 +347,30 @@ impl<'a> Blocking<'a> {
         }
         incoming
     }
+}
+
+/// Whether the downward search goes into `child` over an edge to it.
+fn searches(graph: &Graph, child: NodeId) -> bool {
+    let n = graph.node(child);
+    n.is_individual() && !n.is_root() && !n.is_pruned() && !n.is_merged() && !n.is_blocked()
+}
+
+/// Whether the downward search from `root` reaches `n` by way of `n`'s creators. False says
+/// nothing: there may be another way.
+fn searched_down_tree(graph: &Graph, blocked: &Blocked, root: NodeId, mut n: NodeId) -> bool {
+    while n != root {
+        match graph.node(n).parent() {
+            Some(p)
+                if n != blocked.parent
+                    && searches(graph, n)
+                    && graph.edges_to(p, n).next().is_some() =>
+            {
+                n = p
+            }
+            _ => return false,
+        }
+    }
+    root != blocked.parent
 }
 
 /// Whether every edge from `blocker` to a root (a nominal or named individual) other than its
@@ -658,6 +694,18 @@ mod tests {
         );
         g.restore(mark);
         assert!(Blocking::SUBSET.update(&mut g, c), "undoing the prune");
+    }
+
+    #[test]
+    fn the_last_blocker_is_not_taken_on_trust() {
+        let mut t = Terms::new();
+        let (mut g, [a, _, c]) = sibling_blocker(&mut t);
+        assert!(Blocking::SUBSET.is_blocked(&g, c), "blocked by a");
+        g.set_blocked(a, true);
+        assert!(
+            !Blocking::SUBSET.is_blocked(&g, c),
+            "the search does not reach a node flagged as blocked"
+        );
     }
 
     #[test]
