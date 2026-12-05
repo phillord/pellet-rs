@@ -123,10 +123,11 @@ impl<'a> Blocking<'a> {
         blocking
     }
 
-    /// From now on, block from outside the ancestors by older nodes only. Pellet takes any
-    /// unflagged node, so two nodes can each be blocked just while the other is not, and the
-    /// flags then never settle (`sat-repros/funcinv-blocking-flags-never-settle.ofn`). With an
-    /// order they do; it only ever blocks less, so no answer depends on it.
+    /// From now on, block from outside the ancestors by older nodes only (from the start with
+    /// [`Options::order_blockers`](crate::Options::order_blockers)). Pellet takes any unflagged
+    /// node, so two nodes can each be blocked just while the other is not, and the flags then
+    /// never settle (`sat-repros/funcinv-blocking-flags-never-settle.ofn`). With an order they
+    /// do; it only ever blocks less, so no answer depends on it.
     pub fn order_blockers(&mut self) {
         self.ordered = true;
     }

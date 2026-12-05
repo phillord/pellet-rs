@@ -49,6 +49,10 @@ pub struct Options {
     /// The order of the operands of `and` and `or`, so the order disjunctions are searched in. It
     /// changes times, never answers; a fixed order makes timings repeatable (TASK-201).
     pub operand_order: OperandOrder,
+    /// Only an older node may block one that is not below it, from the start of every run
+    /// (default: only once the blocked flags of a run are seen not to settle). It changes times,
+    /// never answers; whether to have it always is being timed (TASK-289).
+    pub order_blockers: bool,
     /// Give up after this long. The clock starts when a call such as [`crate::classify_with`]
     /// starts, and covers the whole call.
     pub timeout: Option<Duration>,
@@ -67,6 +71,7 @@ impl Default for Options {
             tracing: false,
             glass_box: true,
             operand_order: OperandOrder::default(),
+            order_blockers: false,
             timeout: None,
             interrupt: Interrupt::default(),
             monitor: None,
@@ -83,6 +88,7 @@ impl fmt::Debug for Options {
             .field("tracing", &self.tracing)
             .field("glass_box", &self.glass_box)
             .field("operand_order", &self.operand_order)
+            .field("order_blockers", &self.order_blockers)
             .field("timeout", &self.timeout)
             .field("interrupt", &self.interrupt)
             .field("monitor", &self.monitor.as_ref().map(|_| "..."))

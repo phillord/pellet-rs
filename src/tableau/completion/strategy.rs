@@ -289,6 +289,9 @@ impl<'a> Completion<'a> {
     pub fn with_control(mut self, control: &'a Control) -> Self {
         self.control = Some(control);
         self.data_cardinality &= control.options().full_datatype_reasoning;
+        if control.options().order_blockers {
+            self.blocking.order_blockers();
+        }
         self
     }
 

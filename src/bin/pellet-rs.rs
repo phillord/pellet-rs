@@ -279,6 +279,10 @@ struct Input {
     /// (term id). Answers are the same, times can differ widely; a debugging and timing switch
     #[arg(long, value_name = "ORDER", default_value = "desc")]
     operand_order: OperandOrder,
+    /// Let only older nodes block outside a node's ancestors, from the start. Answers are the
+    /// same, times can differ; a debugging and timing switch
+    #[arg(long)]
+    order_blockers: bool,
     /// Print the progress of the tableau to standard error
     #[arg(long)]
     progress: bool,
@@ -408,6 +412,7 @@ impl Input {
             glass_box: !self.black_box,
             cd_classification: !self.no_cd,
             operand_order: self.operand_order,
+            order_blockers: self.order_blockers,
             timeout: self.timeout,
             interrupt: sigint_interrupt(),
             monitor: self

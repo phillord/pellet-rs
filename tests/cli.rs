@@ -551,3 +551,13 @@ fn ctrl_c_stops_a_running_saturation_with_exit_4() {
     assert!(stderr(&output).contains("cancelled"), "{}", stderr(&output));
     assert!(start.elapsed() < Duration::from_secs(3));
 }
+
+#[test]
+fn ordering_the_blockers_from_the_start_changes_no_answer() {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("gold-standard/sat-repros/funcinv-blocking-flags-never-settle.ofn");
+    let plain = run(&["classify", "--format", "tsv"], &file);
+    let ordered = run(&["classify", "--format", "tsv", "--order-blockers"], &file);
+    assert_eq!(ordered.status.code(), Some(0), "{}", stderr(&ordered));
+    assert_eq!(stdout(&ordered), stdout(&plain));
+}
