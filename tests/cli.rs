@@ -387,6 +387,37 @@ fn a_closed_standard_output_ends_quietly() {
     assert_eq!(stderr(&out), "");
 }
 
+/// A pipe nothing reads, to which every write fails: the input of a process that has ended.
+fn closed_pipe() -> std::process::Stdio {
+    let mut ended = Command::new(env!("CARGO_BIN_EXE_pellet-rs"))
+        .arg("--version")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let input = ended.stdin.take().unwrap();
+    ended.wait().unwrap();
+    input.into()
+}
+
+#[test]
+fn a_closed_standard_error_loses_the_diagnostics_only() {
+    // A failure, which has a message, and a run that reports its progress.
+    for (args, code) in [
+        (["classify", "--timeout=0"], 4),
+        (["classify", "--progress"], 0),
+    ] {
+        let status = Command::new(env!("CARGO_BIN_EXE_pellet-rs"))
+            .args(args)
+            .arg(fixture("non_el.ofn", NON_EL))
+            .stdout(std::process::Stdio::null())
+            .stderr(closed_pipe())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(code), "{args:?}");
+    }
+}
+
 #[test]
 fn a_timeout_that_has_run_out_exits_4() {
     let o = run(

@@ -6,10 +6,15 @@
 //! `pellet-rs explain FILE --subclass A B` prints a minimal set of axioms that entail it. EL ontologies
 //! are classified with the EL classifier, the rest with the tableau; what neither handles is declined, not answered.
 //!
-//! Exit codes: 0 success, 1 usage, file or parse error, 2 ontology neither classifier handles,
+//! Exit codes: 0 success, 1 file, parse or output error (or a query naming what the ontology
+//! lacks), 2 usage error, or an ontology neither classifier handles,
 //! 3 `classify`, `realize` or `individuals` (except `--tsv`) on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
 //! `--timeout` or Ctrl-C, 5 `explain` of something the ontology does not entail. A reader that
-//! closes standard output early (`| head`) ends the run quietly.
+//! closes standard output early (`| head`) ends the run quietly; diagnostics for a closed
+//! standard error are dropped.
+
+// `eprintln!` panics when standard error is closed; use `diagnostic!`.
+#![deny(clippy::print_stderr)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
@@ -288,6 +293,13 @@ struct Input {
     progress: bool,
 }
 
+/// A line on standard error, dropped if it cannot be written: there is nowhere to say so.
+macro_rules! diagnostic {
+    ($($arg:tt)*) => {{
+        let _ = writeln!(io::stderr(), $($arg)*);
+    }};
+}
+
 /// The [`Interrupt`] that Ctrl-C triggers. The handler is installed on first use, which is after
 /// the file is parsed (parsing cannot be stopped, so there Ctrl-C keeps its default effect;
 /// loading it into the knowledge base can, as can everything after); a
@@ -305,7 +317,7 @@ fn sigint_interrupt() -> Interrupt {
                 handle.cancel();
             });
             if let Err(e) = installed {
-                eprintln!("pellet-rs: no Ctrl-C handler: {e}");
+                diagnostic!("pellet-rs: no Ctrl-C handler: {e}");
             }
             interrupt
         })
@@ -337,7 +349,7 @@ fn group(unsupported: &[LoadWarning]) -> BTreeMap<(ComponentKind, &str), usize> 
 /// Each unsupported axiom (kind and reason, with how often) on standard error.
 fn print_unsupported(unsupported: &[LoadWarning]) {
     for ((kind, message), n) in group(unsupported) {
-        eprintln!(
+        diagnostic!(
             "pellet-rs: unsupported: {} (x{n}): {message}",
             kind_name(kind)
         );
@@ -347,7 +359,7 @@ fn print_unsupported(unsupported: &[LoadWarning]) {
 /// Each warning (something ignored on purpose, as Pellet does) on standard error.
 fn print_warnings(warnings: &[LoadWarning]) {
     for w in warnings {
-        eprintln!("pellet-rs: warning: {}: {}", kind_name(w.kind), w.message);
+        diagnostic!("pellet-rs: warning: {}: {}", kind_name(w.kind), w.message);
     }
 }
 
@@ -383,7 +395,7 @@ impl ProgressMonitor for PrintProgress {
             }
             *last = Instant::now();
         }
-        eprintln!(
+        diagnostic!(
             "pellet-rs: {} of {} classes, {} tests, {} expansions, {} backtracks, \
              {} EL pairs, {} EL concepts",
             p.classes_done,
@@ -395,7 +407,7 @@ impl ProgressMonitor for PrintProgress {
             p.el_concepts
         );
         if self.heartbeat.is_some() {
-            eprint!("{}", pellet::prof::report());
+            diagnostic!("{}", pellet::prof::report().trim_end());
         }
     }
 }
@@ -503,7 +515,7 @@ fn run(cli: Cli, out: &mut impl Write) -> Result<(), Failure> {
             // Reported for a run that failed (`--timeout`, say) too.
             let result = classify(&input, format, out);
             if pellet::prof::is_on() {
-                eprint!("{}", pellet::prof::report());
+                diagnostic!("{}", pellet::prof::report().trim_end());
             }
             result?;
         }
@@ -537,7 +549,7 @@ fn run(cli: Cli, out: &mut impl Write) -> Result<(), Failure> {
                 let e = explain_all(&ontology, &entailment, max, input.options())
                     .map_err(|e| input.failure(e))?;
                 if let Some(why) = e.stopped {
-                    eprintln!("pellet-rs: search {why}; there may be more justifications");
+                    diagnostic!("pellet-rs: search {why}; there may be more justifications");
                 }
                 e.justifications
             } else {
@@ -612,9 +624,10 @@ fn run(cli: Cli, out: &mut impl Write) -> Result<(), Failure> {
         Command::Expressivity { input } => {
             let (ex, warnings) = expressivity(&input.load()?);
             for w in warnings {
-                eprintln!(
+                diagnostic!(
                     "pellet-rs: not covered by the expressivity: {:?}: {}",
-                    w.kind, w.message
+                    w.kind,
+                    w.message
                 );
             }
             writeln!(out, "Expressivity: {ex}")?;
@@ -636,7 +649,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) | Err(Failure(0, _)) => ExitCode::SUCCESS,
         Err(Failure(code, message)) => {
-            eprintln!("pellet-rs: {message}");
+            diagnostic!("pellet-rs: {message}");
             ExitCode::from(code)
         }
     }
