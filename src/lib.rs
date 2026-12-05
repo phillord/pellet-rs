@@ -12,6 +12,7 @@ pub mod explanation;
 pub mod expressivity;
 pub mod fsm;
 pub mod imports;
+pub mod inferred;
 pub mod kb;
 pub mod options;
 pub mod prof;
@@ -32,6 +33,7 @@ pub use api::{
     expressivity, AxiomReport, ClassHierarchy, PelletReasoner, Refresh,
 };
 pub use explanation::{explain, explain_all, Entailment, Explanations, Justification};
+pub use inferred::{AxiomGenerator, AxiomSelection};
 pub use options::{Interrupt, Interruption, Options, Progress, ProgressMonitor};
 pub use properties::{PropertyHierarchy, PropertyTaxonomy};
 pub use reasoner::Unsupported;

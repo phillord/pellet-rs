@@ -8,6 +8,10 @@ subsumers; `pellet::classify`, `pellet::PelletReasoner`, and the `pellet-rs clas
 `consistency` commands; `pellet::classify_properties` and `pellet-rs properties` give the property
 hierarchies, inverses, domains and ranges). What neither handles is declined, not answered.
 
+`ClassHierarchy::inferred_axioms` gives what a classification entails (subclass, equivalent
+class and class assertion axioms) as horned-owl axioms to serialise, and `inferred_ontology`
+the same with declarations. No API stability is promised yet.
+
 Layout: library crate `pellet` (`src/`), binary `pellet-rs`, modules mirroring
 the Pellet packages (see `docs/plan.md` and `docs/architecture.md`). Tests,
 the conformance runner and the gold standard are described in `corpus/README.md`,
