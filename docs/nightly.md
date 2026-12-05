@@ -137,6 +137,14 @@ changes the numbers on purpose.
 
 ## Comparisons against ELK (TASK-204)
 
+`GO.ofn` is expected to show `pellet-rs: 14 differ` and `whelk: 0 differ` (TASK-295, GO of 2026-06-15):
+ELK and whelk-rs do not use GO's `InverseObjectProperties(part_of has_part)`. A membrane that is part of an
+organelle is then a membrane part of it, so the organelle is membrane-bounded and the membrane an organelle
+membrane (filopodium, microvillus, thylakoid, postsynaptic membranes and the extrinsic components of
+these). Checked on `robot extract --method BOT` modules, not on all of GO: on that of the 16 classes in
+the 14 pairs, Pellet (the gold standard) and hermit-rs agree with pellet-rs; on that of the membrane
+classes (Pellet does not finish it), pellet-rs without the axiom gives exactly ELK's answer.
+
 Pellet gives no gold standard for GO, EFO, GALEN or NCIT, so the `compare` stage uses ELK's answer in its
 place: one job per ontology (`--ids` replaces the four), tool `compare`, running
 `conformance/diff_reasoners.py --reference elk -r pellet-rs,whelk` with `--compare-timeout` (600 s) per

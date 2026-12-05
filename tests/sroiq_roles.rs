@@ -153,3 +153,33 @@ fn role_characteristic_conclusions_are_decided_by_the_tableau() {
         assert!(!entails(premise, no), "{no}");
     }
 }
+
+/// TASK-295. What GO has that ELK and whelk-rs do not use: a membrane that is part of an
+/// organelle makes that organelle have a membrane part (`InverseObjectProperties`), so the
+/// organelle is membrane-bounded and the membrane an organelle membrane. The three shapes are
+/// those of the 14 GO subsumptions pellet-rs has beyond ELK; Pellet has them too.
+#[test]
+fn a_membrane_part_of_an_organelle_is_an_organelle_membrane_through_the_inverse() {
+    let go = "TransitiveObjectProperty(:partOf) TransitiveObjectProperty(:hasPart) \
+              EquivalentClasses(:Bounded ObjectIntersectionOf(:Organelle ObjectSomeValuesFrom(:hasPart :Membrane))) \
+              EquivalentClasses(:OrganelleMembrane ObjectIntersectionOf(:Membrane ObjectSomeValuesFrom(:partOf :Bounded))) \
+              SubClassOf(:Thylakoid :Organelle) \
+              SubClassOf(:ThylakoidMembrane ObjectIntersectionOf(:Membrane ObjectSomeValuesFrom(:partOf :Thylakoid))) \
+              SubClassOf(:Cytoskeleton :Organelle) \
+              SubClassOf(:Filopodium ObjectSomeValuesFrom(:partOf :Cytoskeleton)) \
+              SubClassOf(:FilopodiumMembrane ObjectIntersectionOf(:Membrane ObjectSomeValuesFrom(:partOf :Filopodium))) \
+              EquivalentClasses(:ExtrinsicOfOrganelle ObjectIntersectionOf(:Extrinsic ObjectSomeValuesFrom(:partOf :OrganelleMembrane))) \
+              EquivalentClasses(:ExtrinsicOfThylakoid ObjectIntersectionOf(:Extrinsic ObjectSomeValuesFrom(:partOf :ThylakoidMembrane)))";
+    let inverse = format!("{go} InverseObjectProperties(:partOf :hasPart)");
+    for conclusion in [
+        "SubClassOf(:ThylakoidMembrane :OrganelleMembrane)",
+        "SubClassOf(:FilopodiumMembrane :OrganelleMembrane)",
+        "SubClassOf(:ExtrinsicOfThylakoid :ExtrinsicOfOrganelle)",
+    ] {
+        assert!(entails(&inverse, conclusion), "{conclusion}");
+        assert!(
+            !entails(go, conclusion),
+            "without the inverse: {conclusion}"
+        );
+    }
+}
