@@ -316,7 +316,7 @@ impl Control {
     /// A node of the tableau is about to be expanded.
     pub fn node_expanding(&self) -> Result<(), Interruption> {
         let expansions = Counters::bump(&self.progress.expansions);
-        if expansions % REPORT_EVERY == 0 {
+        if expansions.is_multiple_of(REPORT_EVERY) {
             self.report();
         }
         self.check()

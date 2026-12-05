@@ -165,7 +165,7 @@ fn index(r: RoleExpr) -> usize {
 
 fn expr(i: usize) -> RoleExpr {
     let id = RoleId((i / 2) as u32);
-    if i % 2 == 0 {
+    if i.is_multiple_of(2) {
         RoleExpr::Named(id)
     } else {
         RoleExpr::Inverse(id)

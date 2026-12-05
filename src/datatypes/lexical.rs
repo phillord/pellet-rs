@@ -405,7 +405,7 @@ fn hex(bytes: &[u8]) -> String {
 /// `xsd:hexBinary`: an even number of hex digits.
 fn hex_bytes(s: &str) -> Option<Vec<u8>> {
     // The digits are checked here: `from_str_radix` also takes a sign.
-    if s.len() % 2 != 0 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !s.len().is_multiple_of(2) || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     s.as_bytes()
@@ -419,7 +419,7 @@ fn hex_bytes(s: &str) -> Option<Vec<u8>> {
 /// so that a value has one lexical form up to spaces.
 fn base64_bytes(s: &str) -> Option<Vec<u8>> {
     let chars: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if chars.len() % 4 != 0 {
+    if !chars.len().is_multiple_of(4) {
         return None;
     }
     let sextet = |b: u8| -> Option<u32> {

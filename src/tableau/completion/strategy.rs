@@ -884,7 +884,7 @@ impl<'a> Completion<'a> {
     fn requeue_ancestor_if_needed(&mut self, x: NodeId) {
         let ancestors = self.graph.ancestors(x);
         let depth = ancestors.clone().count();
-        let reach = if depth % ANCESTOR_CHECK_DEPTH == 0 {
+        let reach = if depth.is_multiple_of(ANCESTOR_CHECK_DEPTH) {
             depth
         } else {
             1
