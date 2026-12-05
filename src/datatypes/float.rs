@@ -102,6 +102,14 @@ impl Width {
         }
     }
 
+    /// The bits of a value of this datatype, `None` for any other value.
+    fn bits_of(self, value: &Value) -> Option<u64> {
+        match *value {
+            Value::Float { double, bits } if double == (self == Width::Double) => Some(bits),
+            _ => None,
+        }
+    }
+
     /// `Some(ordinal)` for a number, `None` for `NaN`.
     fn ordinal_of(self, bits: u64) -> Option<i64> {
         ((bits & !self.sign()) <= self.infinity_bits()).then(|| self.ordinal(bits))
@@ -208,12 +216,9 @@ impl Restricted for FloatRange {
     }
 
     fn contains(&self, value: &Value) -> bool {
-        let &Value::Float { double, bits } = value else {
+        let Some(bits) = self.width.bits_of(value) else {
             return false;
         };
-        if double != (self.width == Width::Double) {
-            return false;
-        }
         match self.width.ordinal_of(bits) {
             Some(ordinal) => self.numbers.contains(&Number::from_int(ordinal)),
             None => self.nan,
@@ -256,12 +261,7 @@ impl Restricted for FloatRange {
         let invalid = || DatatypeError::InvalidFacet {
             facet: facet.into(),
         };
-        let &Value::Float { double, bits } = value else {
-            return Err(invalid());
-        };
-        if double != (self.width == Width::Double) {
-            return Err(invalid());
-        }
+        let bits = self.width.bits_of(value).ok_or_else(invalid)?;
         let Some(mut ordinal) = self.width.ordinal_of(bits) else {
             // A bound that is `NaN`: no number is above or below it.
             facet_interval(facet, &Number::from_int(0)).ok_or_else(invalid)?;
@@ -289,12 +289,9 @@ impl Restricted for FloatRange {
         let mut numbers = self.numbers.clone();
         let mut nan = self.nan;
         for v in values {
-            let &Value::Float { double, bits } = v else {
+            let Some(bits) = self.width.bits_of(v) else {
                 continue;
             };
-            if double != (self.width == Width::Double) {
-                continue;
-            }
             match self.width.ordinal_of(bits) {
                 Some(ordinal) => numbers = numbers.without(&Number::from_int(ordinal)),
                 // Unlike Pellet, whose `exclude` never removes `NaN`.

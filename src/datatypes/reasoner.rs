@@ -92,32 +92,18 @@ impl DatatypeReasoner {
             undefined: UndefinedDatatypeHandling::default(),
         };
         r.add(RDFS_LITERAL, Entry::Top);
-        let plain = DatatypeId(r.entries.len() as u32);
-        r.add(
-            RDF_PLAIN_LITERAL,
-            Entry::Core(Arc::new(PlainText::plain_literal(plain))),
-        );
+        let plain = r.add_core(RDF_PLAIN_LITERAL, PlainText::plain_literal);
         r.add_strings(plain);
-        let boolean = DatatypeId(r.entries.len() as u32);
-        r.add(XSD_BOOLEAN, Entry::Core(Arc::new(XsdBoolean(boolean))));
+        r.add_core(XSD_BOOLEAN, XsdBoolean);
         r.add_numbers();
         r.add_times();
         for (local, width) in [("float", Width::Float), ("double", Width::Double)] {
-            let id = DatatypeId(r.entries.len() as u32);
-            r.add(
-                &format!("{XSD}{local}"),
-                Entry::Core(Arc::new(FloatType { id, width })),
-            );
+            r.add_core(&format!("{XSD}{local}"), |id| FloatType { id, width });
         }
         for (local, kind) in Lexical::ALL {
-            let id = DatatypeId(r.entries.len() as u32);
-            r.add(
-                &format!("{XSD}{local}"),
-                Entry::Core(Arc::new(LexicalType { kind, id })),
-            );
+            r.add_core(&format!("{XSD}{local}"), |id| LexicalType { kind, id });
         }
-        let xml = DatatypeId(r.entries.len() as u32);
-        r.add(RDF_XML_LITERAL, Entry::Core(Arc::new(XmlLiteral(xml))));
+        r.add_core(RDF_XML_LITERAL, XmlLiteral);
         r
     }
 
@@ -125,9 +111,9 @@ impl DatatypeReasoner {
     /// `rdf:PlainLiteral`.
     fn add_strings(&mut self, plain: DatatypeId) {
         for (local, from) in PlainText::DERIVED {
-            let name = DatatypeId(self.entries.len() as u32);
-            let ty = PlainText::derived(plain, name, from);
-            self.add(&format!("{XSD}{local}"), Entry::Core(Arc::new(ty)));
+            self.add_core(&format!("{XSD}{local}"), |name| {
+                PlainText::derived(plain, name, from)
+            });
         }
     }
 
@@ -135,37 +121,32 @@ impl DatatypeReasoner {
     /// subtype of `xsd:dateTime`.
     fn add_times(&mut self) {
         for (local, kind) in Kind::ALL {
-            let id = DatatypeId(self.entries.len() as u32);
-            let ty = TimeType {
+            let time = self.add_core(&format!("{XSD}{local}"), |id| TimeType {
                 kind,
                 primitive: id,
                 name: id,
                 zoned_only: false,
-            };
-            self.add(&format!("{XSD}{local}"), Entry::Core(Arc::new(ty)));
+            });
             if kind == Kind::DateTime {
-                let stamp = TimeType {
+                self.add_core(&format!("{XSD}dateTimeStamp"), |name| TimeType {
                     kind,
-                    primitive: id,
-                    name: DatatypeId(id.0 + 1),
+                    primitive: time,
+                    name,
                     zoned_only: true,
-                };
-                self.add(&format!("{XSD}dateTimeStamp"), Entry::Core(Arc::new(stamp)));
+                });
             }
         }
     }
 
     /// The numeric datatypes, which share the primitive datatype `owl:real`.
     fn add_numbers(&mut self) {
-        let primitive = DatatypeId(self.entries.len() as u32);
+        let primitive = self.next_id();
         let number = |r: &mut Self, iri: &str, shape: Shape| {
-            let name = DatatypeId(r.entries.len() as u32);
-            let ty = NumericType {
+            r.add_core(iri, |name| NumericType {
                 primitive,
                 name,
                 shape,
-            };
-            r.add(iri, Entry::Core(Arc::new(ty)));
+            });
         };
         number(self, real::OWL_REAL, Shape::Real);
         number(self, real::OWL_RATIONAL, Shape::Rational);
@@ -173,11 +154,7 @@ impl DatatypeReasoner {
         number(self, real::XSD_INTEGER, Shape::Integer(None, None));
         for (local, lo, hi) in real::DERIVED_INTEGERS {
             let shape = Shape::Integer(lo.map(BigInt::from), hi.map(BigInt::from));
-            number(
-                self,
-                &format!("http://www.w3.org/2001/XMLSchema#{local}"),
-                shape,
-            );
+            number(self, &format!("{XSD}{local}"), shape);
         }
     }
 
@@ -186,8 +163,23 @@ impl DatatypeReasoner {
         self
     }
 
+    /// The id the next datatype added gets.
+    fn next_id(&self) -> DatatypeId {
+        DatatypeId(self.entries.len() as u32)
+    }
+
+    /// Add the core datatype that `make` builds, given its id.
+    fn add_core<T: Datatype + 'static>(
+        &mut self,
+        iri: &str,
+        make: impl FnOnce(DatatypeId) -> T,
+    ) -> DatatypeId {
+        let datatype = make(self.next_id());
+        self.add(iri, Entry::Core(Arc::new(datatype)))
+    }
+
     fn add(&mut self, iri: &str, entry: Entry) -> DatatypeId {
-        let id = DatatypeId(self.entries.len() as u32);
+        let id = self.next_id();
         self.iris.push(iri.into());
         self.entries.push(entry);
         self.by_iri.insert(iri.into(), id);
