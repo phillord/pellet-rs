@@ -59,7 +59,7 @@ impl Completion<'_> {
     }
 
     /// The node that stands for `n` after merges, with the dependency set of those merges.
-    pub(super) fn merge_representative(&self, n: NodeId) -> (NodeId, DepSet) {
+    pub(crate) fn merge_representative(&self, n: NodeId) -> (NodeId, DepSet) {
         if self.graph().node(n).is_merged() {
             (self.graph().same(n), self.graph().merge_dependency(n, true))
         } else {

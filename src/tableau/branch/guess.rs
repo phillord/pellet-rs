@@ -43,14 +43,20 @@ impl Completion<'_> {
             let mut fresh: Vec<NodeId> = Vec::new();
             for _ in 0..n {
                 // An edge added below can merge `node` away: carry on with what stands for it.
-                let node = self.graph().same(node);
-                let mut y = self.add_fresh_nominal(node, ds.clone());
+                // What is said of a node a merge led to depends on the merge too.
+                let (node, merged) = self.merge_representative(node);
+                let ds = ds.union(&merged);
+                let y = self.add_fresh_nominal(node, ds.clone());
                 self.add_edge(node, role, y, ds.clone());
-                y = self.graph().same(y);
-                self.add_type(y, filler, ds.clone());
-                y = self.graph().same(y);
+                // A functional role or a maximum of one merges the new nominal at once.
+                let (z, merged) = self.merge_representative(y);
+                self.add_type(z, filler, ds.union(&merged));
+                // So can the filler.
+                let (z, merged) = self.merge_representative(y);
+                let ds = ds.union(&merged);
                 for &other in &fresh {
-                    self.graph_mut().set_different(y, other, ds.clone());
+                    let (other, merged) = self.merge_representative(other);
+                    self.graph_mut().set_different(z, other, ds.union(&merged));
                 }
                 fresh.push(y);
             }
@@ -67,5 +73,69 @@ impl Completion<'_> {
         let combined = self.branches()[index].combined_clash.without(number);
         self.graph_mut()
             .set_clash(Clash::unexplained(node, combined));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::expressivity::Expressivity;
+    use crate::kb::rbox::RoleBox;
+    use crate::tableau::branch::Branch;
+    use crate::tableau::completion::strategy::Completion;
+    use crate::tableau::depset::DepSet;
+    use crate::tableau::graph::Graph;
+    use crate::tbox::unfolder::Unfolder;
+    use crate::terms::{ClassId, IndividualId, RoleExpr, RoleId, Terms};
+
+    const R: RoleExpr = RoleExpr::Named(RoleId(0));
+
+    /// A nominal with a neighbour `w`, not a `C`, and at most one `r`-neighbour because of
+    /// branch 5: the nominals of a guess are merged into `w` as they are made, so the clash that
+    /// ends the guess depends on branch 5. Returns its dependencies after guessing `n`.
+    fn guess_into_a_neighbor(n: u32) -> DepSet {
+        let mut terms = Terms::new();
+        let (unfolder, _) = Unfolder::from_axioms(&mut terms, &Default::default(), None);
+        let roles = RoleBox::prepare(&Default::default(), 1);
+        let c_class = terms.class(ClassId(0));
+        let not_c = terms.not(c_class);
+        let (x_nominal, w_nominal) = (
+            terms.nominal(IndividualId(0)),
+            terms.nominal(IndividualId(1)),
+        );
+        let max_one = terms.max(1, R, Terms::TOP);
+        terms.min(n, R, c_class);
+        terms.max(n, R, c_class);
+
+        let mut c = Completion::new(
+            &Expressivity::default(),
+            Graph::new(),
+            &terms,
+            &unfolder,
+            &roles,
+            &[],
+        );
+        let x = c.individual_node(IndividualId(0), x_nominal);
+        let w = c.individual_node(IndividualId(1), w_nominal);
+        c.add_edge(x, R, w, DepSet::independent());
+        if n == 1 {
+            c.add_type(w, not_c, DepSet::independent());
+        }
+        c.add_type(x, max_one, [5].into_iter().collect());
+
+        let open = c.open_branch(|number, mark| {
+            Branch::guess(number, mark, x, (R, n, n, c_class), DepSet::independent())
+        });
+        assert!(!open);
+        c.graph().clash().expect("clash").ds.clone()
+    }
+
+    #[test]
+    fn the_filler_of_a_merged_guess_depends_on_the_merge() {
+        assert!(guess_into_a_neighbor(1).contains(5));
+    }
+
+    #[test]
+    fn the_difference_of_merged_guesses_depends_on_the_merges() {
+        assert!(guess_into_a_neighbor(2).contains(5));
     }
 }
