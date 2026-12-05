@@ -5,9 +5,9 @@
 //!
 //! Pellet's ranges of text never record that a negated restriction removes values; these do.
 //! Pellet throws on every facet of text; here `xsd:length`, `xsd:minLength`, `xsd:maxLength`,
-//! `rdf:langRange` and `xsd:pattern` work. A pattern is an automaton ([`super::pattern`]); a
-//! cell of the literals that a pattern cuts is counted by intersecting the automaton with the
-//! automaton of its string type ([`level_dfa`]) instead of by the closed forms.
+//! `rdf:langRange` and `xsd:pattern` work. A pattern is an automaton ([`super::pattern`]), and
+//! so is each string type ([`level_dfa`]): the strings of a type are counted by its automaton,
+//! and a cell of the literals that a pattern cuts by the intersection of the two.
 //!
 //! The string types nest in a chain, `xsd:language` in `xsd:NCName` in `xsd:Name` in
 //! `xsd:NMTOKEN` in `xsd:token` in `xsd:normalizedString` in `xsd:string`, so the untagged
@@ -392,90 +392,12 @@ fn level_dfa(level: Level) -> &'static Arc<Dfa> {
     })[level as usize]
 }
 
-/// How many characters there are of each kind that decides a string's level.
-struct CharKinds {
-    /// All Unicode scalar values.
-    all: u128,
-    /// Name start characters but the colon.
-    start: u128,
-    /// Name characters that do not start a name.
-    extra: u128,
-}
-
-fn char_kinds() -> &'static CharKinds {
-    static KINDS: OnceLock<CharKinds> = OnceLock::new();
-    KINDS.get_or_init(|| {
-        let mut k = CharKinds {
-            all: 0,
-            start: 0,
-            extra: 0,
-        };
-        for c in (0..0x110000).filter_map(char::from_u32) {
-            k.all += 1;
-            if is_name_start(c) && c != ':' {
-                k.start += 1;
-            } else if is_name_char(c) && !is_name_start(c) {
-                k.extra += 1;
-            }
-        }
-        k
-    })
-}
-
-/// How many strings of `n` characters are `xsd:language` (and no other level).
-fn language_count(n: u64) -> u128 {
-    let n = n as usize;
-    let cap = |x: u128| x.min(CAP);
-    // `rest[m]`: the ways to write m characters as hyphen-separated subtags, none or more.
-    let mut rest = vec![0u128; n + 1];
-    rest[0] = 1;
-    for m in 1..=n {
-        rest[m] = cap((1..=8usize)
-            .filter(|k| m > *k)
-            .map(|k| 62u128.pow(k as u32) * rest[m - 1 - k])
-            .sum());
-    }
-    cap((1..=8usize)
-        .filter(|&k| k <= n)
-        .map(|k| 52u128.pow(k as u32) * rest[n - k])
-        .sum())
-}
-
 /// How many strings of `n` characters are in `level` and no narrower one, at most [`CAP`].
 fn level_count(level: Level, n: u64) -> u128 {
-    if level == LANGUAGE {
-        return language_count(n);
+    match level_dfa(level).count(n, n) {
+        Ok(Count::Finite(count)) => count,
+        other => unreachable!("the few short words of a level's automaton are counted: {other:?}"),
     }
-    if n == 0 {
-        // The empty string is a token and no name.
-        return u128::from(level == TOKEN);
-    }
-    // Beyond six characters every level but the last has more than 2^64 strings, and the
-    // powers below no longer fit.
-    let Ok(n @ 1..=6) = u32::try_from(n) else {
-        return CAP;
-    };
-    let k = char_kinds();
-    let (all, start, extra) = (k.all, k.start, k.extra);
-    let (no_white, non_space, name) = (all - 3, all - 4, start + extra);
-    // Strings of no tab or line end, no space at either end and no two together.
-    let (mut ends_plain, mut ends_space) = (non_space, 0u128);
-    for _ in 1..n {
-        (ends_plain, ends_space) = ((ends_plain + ends_space) * non_space, ends_plain);
-    }
-    let tokens = ends_plain;
-    // Names are the strings of name characters, those of `start + 1` that start a name (the
-    // colon is one) and `name + 1` that continue it.
-    let count = match level {
-        STRING => all.pow(n) - no_white.pow(n),
-        NORMALIZED => no_white.pow(n) - tokens,
-        TOKEN => tokens - (name + 1).pow(n),
-        NMTOKEN => extra * (name + 1).pow(n - 1),
-        NAME => (start + 1) * (name + 1).pow(n - 1) - start * name.pow(n - 1),
-        NCNAME => start * name.pow(n - 1) - language_count(u64::from(n)),
-        _ => unreachable!("a level"),
-    };
-    count.min(CAP)
 }
 
 /// The counts of every level of untagged strings.
@@ -906,27 +828,29 @@ mod tests {
 
     #[test]
     fn counts_of_strings_by_level() {
-        // Strings of one character (and none).
+        // Strings of one character (and none), against the level of each character there is.
+        let mut chars = [0u128; LANGUAGE as usize + 1];
+        for c in (0..0x110000).filter_map(char::from_u32) {
+            chars[usize::from(level_of(c.encode_utf8(&mut [0; 4])))] += 1;
+        }
         let one = |l| level_count(l, 1);
+        for l in 0..=LANGUAGE {
+            assert_eq!(one(l), chars[usize::from(l)], "level {l}");
+        }
         assert_eq!(level_count(TOKEN, 0), 1);
         assert_eq!(one(STRING), 3);
         assert_eq!(one(NORMALIZED), 1);
         assert_eq!(one(NAME), 1);
         assert_eq!(one(LANGUAGE), 52);
-        // Digits and the like: the name characters that no name starts with.
-        assert_eq!(one(NMTOKEN), char_kinds().extra);
-        // The levels add up to the characters there are.
-        let total: u128 = (0..=LANGUAGE).map(one).sum();
-        assert_eq!(total, char_kinds().all);
-        // And the strings of two characters likewise.
-        let a = char_kinds().all;
+        // The levels of the strings of two characters add up to the pairs there are.
+        let a: u128 = chars.iter().sum();
         assert_eq!(
             (0..=LANGUAGE).map(|l| level_count(l, 2)).sum::<u128>(),
             a * a
         );
         // Language strings: 52^2 of two letters.
-        assert_eq!(language_count(2), 52 * 52);
-        assert_eq!(language_count(3), 52 * 52 * 52 + 52 * 62);
+        assert_eq!(level_count(LANGUAGE, 2), 52 * 52);
+        assert_eq!(level_count(LANGUAGE, 3), 52 * 52 * 52 + 52 * 62);
     }
 
     #[test]
@@ -955,16 +879,6 @@ mod tests {
         for w in &words {
             for l in 0..=LANGUAGE {
                 assert_eq!(level_dfa(l).accepts(w), level_of(w) == l, "{w:?} level {l}");
-            }
-        }
-        // And the automata count what the closed forms do.
-        for l in 0..=LANGUAGE {
-            for n in 0..=4 {
-                assert_eq!(
-                    level_dfa(l).count(n, n),
-                    Ok(Count::Finite(level_count(l, n))),
-                    "level {l}, {n} characters"
-                );
             }
         }
     }
