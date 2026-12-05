@@ -103,16 +103,18 @@ impl Completion<'_> {
             } else {
                 DepSet::singleton(number)
             };
-            let node = self.graph().same(*node);
+            let node = *node;
             let d = disjuncts[k];
             for m in 0..k {
                 if let Some(negation) = self.terms().find_complement(disjuncts[m]) {
                     // A type added can merge `node` away: carry on with what stands for it.
-                    let node = self.graph().same(node);
-                    self.add_type(node, negation, failed[m].clone());
+                    // What is said of a node a merge led to depends on the merge too.
+                    let (node, merged) = self.merge_representative(node);
+                    self.add_type(node, negation, failed[m].union(&merged));
                 }
             }
-            let node = self.graph().same(node);
+            let (node, merged) = self.merge_representative(node);
+            let ds = ds.union(&merged);
             let known = self
                 .terms()
                 .find_complement(d)
@@ -172,9 +174,59 @@ fn preferred_disjunct(terms: &Terms, disjuncts: &[TermId]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::expressivity::Expressivity;
+    use crate::kb::rbox::RoleBox;
     use crate::tableau::graph::{Graph, NodeId, Restore};
+    use crate::tbox::unfolder::Unfolder;
     use crate::terms::HUGE_MINIMUM;
-    use crate::terms::{ClassId, RoleExpr, RoleId};
+    use crate::terms::{ClassId, IndividualId, RoleExpr, RoleId};
+
+    /// `x` has at most one `r`-neighbour because of branch 1, and has `w`. The second
+    /// alternative of `or(not self(r), C)` also says `self(r)`, which merges the two, and `C` is
+    /// then said of the node they became: its clash with `not C` there depends on branch 1,
+    /// which has another alternative.
+    #[test]
+    fn an_alternative_at_a_merged_node_depends_on_the_merge() {
+        let mut terms = Terms::new();
+        let (unfolder, _) = Unfolder::from_axioms(&mut terms, &Default::default(), None);
+        let roles = RoleBox::prepare(&Default::default(), 1);
+        let r = RoleExpr::Named(RoleId(0));
+        let [c_class, a, b] = [0, 1, 2].map(|n| terms.class(ClassId(n)));
+        let not_c = terms.not(c_class);
+        let loops = terms.self_restriction(r);
+        let no_loops = terms.not(loops);
+        let nominals = [0, 1].map(|i| terms.nominal(IndividualId(i)));
+        let max_one = terms.max(1, r, Terms::TOP);
+        let key = StatsKey::Disjunction(terms.or([no_loops, c_class]));
+        // Whichever of the two the merge keeps, `not C` is first said of one of them.
+        for refused in [0, 1] {
+            let mut c = Completion::new(
+                &Expressivity::default(),
+                Graph::new(),
+                &terms,
+                &unfolder,
+                &roles,
+                &[],
+            );
+            let x = c.individual_node(IndividualId(0), nominals[0]);
+            let w = c.individual_node(IndividualId(1), nominals[1]);
+            c.add_edge(x, r, w, DepSet::independent());
+            c.add_type([x, w][refused], not_c, DepSet::independent());
+            let open = |c: &mut Completion<'_>, disjuncts: [TermId; 2]| {
+                c.open_branch(|number, mark| {
+                    let all = disjuncts.to_vec();
+                    Branch::disjunction(number, mark, x, key, all, DepSet::independent())
+                })
+            };
+            assert!(open(&mut c, [a, b]));
+            c.add_type(x, max_one, DepSet::singleton(1));
+            assert!(open(&mut c, [no_loops, c_class]));
+            // The first alternative fails by itself.
+            c.graph_mut()
+                .set_clash(Clash::unexplained(x, DepSet::singleton(2)));
+            assert!(c.backtrack(), "not C on node {refused}");
+        }
+    }
 
     #[test]
     fn an_alternative_with_a_huge_minimum_starts_last() {

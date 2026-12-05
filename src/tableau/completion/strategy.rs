@@ -923,7 +923,7 @@ impl<'a> Completion<'a> {
     /// Jump back to the latest branch the clash depends on and try its next alternative,
     /// dropping the branches after it, until some alternative is clash-free (Pellet
     /// `SROIQStrategy.backtrack`). False if the clash depends on no branch, so it is final.
-    fn backtrack(&mut self) -> bool {
+    pub(in crate::tableau) fn backtrack(&mut self) -> bool {
         loop {
             crate::prof::count(&crate::prof::BACKTRACKS, 1);
             let target = self
