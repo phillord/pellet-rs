@@ -51,6 +51,7 @@ pub use reasoner::{
 };
 pub(crate) use reasoner::{MAX_MATCHED_RANGE_VALUES, MAX_RANGE_VALUES};
 
+use crate::options::Interruption;
 use crate::terms::{DatatypeId, Literal};
 
 /// An element of the value space of some datatype (Pellet's Java value objects).
@@ -126,6 +127,14 @@ pub enum DatatypeError {
     Unsupported(&'static str),
     /// The term is not a data range.
     NotADataRange,
+    /// The run was stopped before there was an answer.
+    Interrupted(Interruption),
+}
+
+impl From<Interruption> for DatatypeError {
+    fn from(why: Interruption) -> Self {
+        DatatypeError::Interrupted(why)
+    }
 }
 
 impl std::fmt::Display for DatatypeError {
@@ -143,6 +152,7 @@ impl std::fmt::Display for DatatypeError {
             }
             DatatypeError::Unsupported(what) => write!(f, "{what} is not supported"),
             DatatypeError::NotADataRange => write!(f, "not a data range"),
+            DatatypeError::Interrupted(why) => write!(f, "{why}"),
         }
     }
 }

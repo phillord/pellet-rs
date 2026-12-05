@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use crate::datatypes::{DataExpr, DataNode, DatatypeError, DatatypeReasoner};
-use crate::options::Ticker;
+use crate::options::{Ticker, Watch};
 use crate::reasoner::Unsupported;
 use crate::tableau::clash::{Clash, ClashKind};
 use crate::tableau::completion::strategy::Completion;
@@ -41,8 +41,11 @@ impl<'a> Completion<'a> {
     }
 
     /// The datatype reasoner could not answer: the test cannot go on, so end this branch and
-    /// remember why (the run reports it as unsupported).
+    /// remember why (the run reports it as unsupported, or as interrupted).
     fn data_failure(&mut self, node: NodeId, error: DatatypeError) {
+        if let DatatypeError::Interrupted(why) = error {
+            return self.interrupt(node, why);
+        }
         self.refuse(
             node,
             DepSet::independent(),
@@ -399,7 +402,11 @@ fn satisfiability(c: &mut Completion<'_>, x: NodeId) {
                 .map(|j| (i, j)),
         );
     }
-    match c.datatypes().is_satisfiable_nodes(&data_nodes, &neqs) {
+    let mut watch = Watch::new(c.control());
+    match c
+        .datatypes()
+        .is_satisfiable_nodes_watched(&data_nodes, &neqs, &mut watch)
+    {
         Ok(true) => {}
         Ok(false) => c.graph_mut().set_clash(Clash::unexplained(x, ds)),
         Err(e) => c.data_failure(x, e),

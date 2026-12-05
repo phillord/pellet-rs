@@ -13,6 +13,7 @@ use super::Universe;
 use crate::datatypes::matching::{greedy_clique, hall_violator};
 use crate::datatypes::Value;
 use crate::kb::Origins;
+use crate::options::Watch;
 use crate::rules::DataKey;
 use crate::tableau::clash::Clash;
 use crate::tableau::completion::strategy::Completion;
@@ -190,7 +191,9 @@ impl Completion<'_> {
                 }
             }
         }
-        let mut clique = greedy_clique(&adjacent);
+        // Not interrupted: the members are named individuals, and there is no one to tell.
+        let mut watch = Watch::default();
+        let mut clique = greedy_clique(&adjacent, &mut watch).ok()?;
         clique.sort_unstable();
         // The slots of the clique, each with its member, and their values numbered.
         let mut numbers: HashMap<&Value, usize> = HashMap::new();
@@ -207,7 +210,7 @@ impl Completion<'_> {
             }
         }
         let all: Vec<usize> = (0..slots.len()).collect();
-        let violator = hall_violator(&all, &domains)?;
+        let violator = hall_violator(&all, &domains, &mut watch).ok()??;
         let mut ds = DepSet::independent();
         let mut owners = BTreeSet::new();
         for s in violator {

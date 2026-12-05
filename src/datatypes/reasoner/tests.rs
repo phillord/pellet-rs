@@ -1,5 +1,7 @@
 use super::*;
+use crate::options::{Control, Interruption, Options, Watch};
 use crate::terms::Facet;
+use std::time::Duration;
 
 struct Fixture {
     r: DatatypeReasoner,
@@ -583,4 +585,51 @@ fn constants_take_values_from_the_group() {
         .r
         .is_satisfiable_nodes(&nodes, &[(0, 1), (0, 2), (1, 2)])
         .unwrap());
+}
+
+/// The edges of the Mycielskian of a graph on `n` vertices: still no triangle, and one more
+/// colour needed.
+fn mycielskian(n: usize, edges: &[(usize, usize)]) -> (usize, Vec<(usize, usize)>) {
+    let mut next = edges.to_vec();
+    for &(a, b) in edges {
+        next.extend([(a, n + b), (b, n + a)]);
+    }
+    next.extend((0..n).map(|v| (n + v, 2 * n)));
+    (2 * n + 1, next)
+}
+
+#[test]
+fn a_stopped_run_gets_no_answer() {
+    let f = fixture();
+    let range = between(
+        &f,
+        "integer",
+        &[("minInclusive", "1"), ("maxInclusive", "5")],
+    );
+    let nodes = |n: usize| {
+        vec![
+            DataNode {
+                value: None,
+                types: vec![range.clone()],
+            };
+            n
+        ]
+    };
+    let stopped = |n: usize, neqs: &[(usize, usize)], timeout: u64| {
+        let control = Control::new(Options {
+            timeout: Some(Duration::from_millis(timeout)),
+            ..Options::default()
+        });
+        f.r.is_satisfiable_nodes_watched(&nodes(n), neqs, &mut Watch::new(Some(&control)))
+    };
+    let timed_out = Err(DatatypeError::Interrupted(Interruption::TimedOut));
+    // Neither a satisfiable nor an unsatisfiable set is answered once the time is up.
+    assert_eq!(stopped(5, &clique(5), 0), timed_out);
+    assert_eq!(stopped(6, &clique(6), 0), timed_out);
+    // Five values for a triangle-free graph that needs six: the search runs far longer.
+    let (mut n, mut edges) = (2, vec![(0, 1)]);
+    for _ in 0..4 {
+        (n, edges) = mycielskian(n, &edges);
+    }
+    assert_eq!(stopped(n, &edges, 100), timed_out);
 }

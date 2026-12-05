@@ -375,3 +375,34 @@ impl Ticker {
         }
     }
 }
+
+/// A [`Ticker`] with the [`Control`] it looks at, if there is one, for a loop below the tableau.
+#[derive(Debug, Default)]
+pub(crate) struct Watch<'a> {
+    control: Option<&'a Control>,
+    ticker: Ticker,
+}
+
+impl<'a> Watch<'a> {
+    pub(crate) fn new(control: Option<&'a Control>) -> Self {
+        Watch {
+            control,
+            ticker: Ticker::default(),
+        }
+    }
+
+    /// Count a cheap step: [`Control::check`] every [`Ticker::EVERY`] of them.
+    #[inline]
+    pub(crate) fn step(&mut self) -> Result<(), Interruption> {
+        match self.control {
+            Some(control) => self.ticker.tick(control),
+            None => Ok(()),
+        }
+    }
+
+    /// [`Control::check`] at once, before a step that costs much more than the check.
+    #[inline]
+    pub(crate) fn now(&self) -> Result<(), Interruption> {
+        self.control.map_or(Ok(()), Control::check)
+    }
+}

@@ -25,6 +25,7 @@ use super::text::PlainText;
 use super::time::{Kind, TimeType};
 use super::xml_literal::XmlLiteral;
 use super::{DataExpr, DatatypeError, Range, Restricted, UndefinedDatatypeHandling, Value};
+use crate::options::{Interruption, Watch};
 use crate::terms::{DatatypeId, Literal};
 
 pub const RDFS_LITERAL: &str = "http://www.w3.org/2000/01/rdf-schema#Literal";
@@ -636,9 +637,21 @@ impl DatatypeReasoner {
         nodes: &[DataNode],
         neqs: &[(usize, usize)],
     ) -> Result<bool, DatatypeError> {
+        self.is_satisfiable_nodes_watched(nodes, neqs, &mut Watch::default())
+    }
+
+    /// [`Self::is_satisfiable_nodes`] for a run that may be stopped: the answer is then
+    /// [`DatatypeError::Interrupted`].
+    pub(crate) fn is_satisfiable_nodes_watched(
+        &self,
+        nodes: &[DataNode],
+        neqs: &[(usize, usize)],
+        watch: &mut Watch,
+    ) -> Result<bool, DatatypeError> {
         let n = nodes.len();
         let mut ne: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
         for &(a, b) in neqs {
+            watch.step()?;
             if a == b {
                 return Ok(false);
             }
@@ -647,10 +660,11 @@ impl DatatypeReasoner {
         }
         let mut dnfs = Vec::with_capacity(n);
         for node in nodes {
+            watch.now()?;
             dnfs.push(self.dnf(&node.types)?);
         }
         let values: Vec<Option<Value>> = nodes.iter().map(|n| n.value.clone()).collect();
-        self.solve(dnfs, values, ne)
+        self.solve(dnfs, values, ne, watch)
     }
 
     /// Whether `node` is a variable with more values in its ranges than the `differences` it
@@ -682,6 +696,7 @@ impl DatatypeReasoner {
         mut dnfs: Vec<Vec<DataExpr>>,
         mut values: Vec<Option<Value>>,
         mut ne: Vec<BTreeSet<usize>>,
+        watch: &mut Watch,
     ) -> Result<bool, DatatypeError> {
         let n = dnfs.len();
 
@@ -696,6 +711,7 @@ impl DatatypeReasoner {
         // 2. The range of each variable; a constant must be in one of its node's disjuncts.
         let mut normalized: Vec<Range> = Vec::with_capacity(n);
         for i in 0..n {
+            watch.now()?;
             if let Some(value) = &values[i] {
                 if !self.contained_in_any(value, &dnfs[i])? {
                     return Ok(false);
@@ -715,6 +731,7 @@ impl DatatypeReasoner {
         // A variable with a range bigger than its inequalities can always be given a value
         // last, so it and its inequalities go; one with a single value is a constant.
         for i in vars.clone() {
+            watch.now()?;
             let dr = &normalized[i];
             if matches!(dr, Range::Trivial) || dr.contains_at_least(ne[i].len() + 1) {
                 vars.remove(&i);
@@ -734,6 +751,7 @@ impl DatatypeReasoner {
                 continue;
             }
             for j in ne[i].clone() {
+                watch.step()?;
                 if values[j].is_some() {
                     if values[i] == values[j] {
                         return Ok(false);
@@ -746,6 +764,7 @@ impl DatatypeReasoner {
 
         // The sizes may have changed with the constants taken out.
         for i in vars.clone() {
+            watch.now()?;
             if normalized[i].contains_at_least(ne[i].len() + 1) {
                 vars.remove(&i);
                 remove_inequalities(&mut ne, i);
@@ -761,13 +780,14 @@ impl DatatypeReasoner {
             let mut next = 0;
             while next < group.len() {
                 for &j in &ne[group[next]] {
+                    watch.step()?;
                     if remaining.remove(&j) {
                         group.push(j);
                     }
                 }
                 next += 1;
             }
-            if !assignable(&group, &normalized, &ne, &values) {
+            if !assignable(&group, &normalized, &ne, &values, watch)? {
                 return Ok(false);
             }
         }
@@ -815,20 +835,22 @@ fn assignable(
     normalized: &[Range],
     ne: &[BTreeSet<usize>],
     consts: &[Option<Value>],
-) -> bool {
+    watch: &mut Watch,
+) -> Result<bool, Interruption> {
     let mut numbers: HashMap<Value, usize> = HashMap::new();
     let mut domains: Vec<BTreeSet<usize>> = Vec::with_capacity(group.len());
     for &i in group {
         let forbidden: Vec<&Value> = ne[i].iter().filter_map(|&j| consts[j].as_ref()).collect();
         let mut domain = BTreeSet::new();
         for v in normalized[i].values() {
+            watch.step()?;
             if !forbidden.contains(&&v) {
                 let next = numbers.len();
                 domain.insert(*numbers.entry(v).or_insert(next));
             }
         }
         if domain.is_empty() {
-            return false;
+            return Ok(false);
         }
         domains.push(domain);
     }
@@ -836,32 +858,40 @@ fn assignable(
     let adjacent: Vec<Vec<usize>> = group
         .iter()
         .map(|&i| {
+            watch.now()?;
             let mut others: Vec<usize> = ne[i]
                 .iter()
                 .filter_map(|j| position.get(j).copied())
                 .collect();
             others.sort_unstable();
-            others
+            Ok(others)
         })
-        .collect();
-    let clique = greedy_clique(&adjacent);
-    if clique.len() > numbers.len() || hall_violator(&clique, &domains).is_some() {
-        return false;
+        .collect::<Result<_, Interruption>>()?;
+    let clique = greedy_clique(&adjacent, watch)?;
+    if clique.len() > numbers.len() || hall_violator(&clique, &domains, watch)?.is_some() {
+        return Ok(false);
     }
-    clique.len() == group.len() || search(&adjacent, domains, &mut vec![false; group.len()])
+    Ok(clique.len() == group.len()
+        || search(&adjacent, domains, &mut vec![false; group.len()], watch)?)
 }
 
 /// Backtracking over the vertices not `done`: take the one with the fewest values left, try
 /// each, and take the value from its neighbours' domains.
-fn search(adjacent: &[Vec<usize>], domains: Vec<BTreeSet<usize>>, done: &mut Vec<bool>) -> bool {
+fn search(
+    adjacent: &[Vec<usize>],
+    domains: Vec<BTreeSet<usize>>,
+    done: &mut Vec<bool>,
+    watch: &mut Watch,
+) -> Result<bool, Interruption> {
     let Some(v) = (0..domains.len())
         .filter(|&v| !done[v])
         .min_by_key(|&v| domains[v].len())
     else {
-        return true;
+        return Ok(true);
     };
     done[v] = true;
     for &value in &domains[v] {
+        watch.now()?;
         let mut next = domains.clone();
         let fits = adjacent[v].iter().all(|&w| {
             done[w] || {
@@ -869,13 +899,13 @@ fn search(adjacent: &[Vec<usize>], domains: Vec<BTreeSet<usize>>, done: &mut Vec
                 !next[w].is_empty()
             }
         });
-        if fits && search(adjacent, next, done) {
+        if fits && search(adjacent, next, done, watch)? {
             done[v] = false;
-            return true;
+            return Ok(true);
         }
     }
     done[v] = false;
-    false
+    Ok(false)
 }
 
 mod few;
