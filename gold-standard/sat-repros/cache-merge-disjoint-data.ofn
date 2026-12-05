@@ -1,0 +1,11 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(
+Declaration(Class(:A)) Declaration(Class(:B)) Declaration(Class(:Z))
+Declaration(DataProperty(:p)) Declaration(DataProperty(:q)) Declaration(ObjectProperty(:t))
+DisjointDataProperties(:p :q)
+SubClassOf(:A DataHasValue(:p "1"^^xsd:integer))
+SubClassOf(:B DataHasValue(:q "1"^^xsd:integer))
+SubClassOf(:Z ObjectSomeValuesFrom(:t :A))
+ObjectPropertyRange(:t :B)
+)

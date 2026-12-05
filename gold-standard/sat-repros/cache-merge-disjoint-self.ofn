@@ -1,0 +1,10 @@
+Prefix(:=<http://example.org/t#>)
+Ontology(
+Declaration(Class(:A)) Declaration(Class(:B)) Declaration(Class(:Z))
+Declaration(ObjectProperty(:r)) Declaration(ObjectProperty(:s)) Declaration(ObjectProperty(:t))
+DisjointObjectProperties(:r :s)
+SubClassOf(:A ObjectHasSelf(:r))
+SubClassOf(:B ObjectHasSelf(:s))
+SubClassOf(:Z ObjectSomeValuesFrom(:t :A))
+ObjectPropertyRange(:t :B)
+)

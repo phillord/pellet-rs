@@ -135,6 +135,16 @@ pub fn is_mergable(env: Env<'_>, node1: &CachedNode, node2: &CachedNode) -> Bool
         }
     }
 
+    if self_clash(env, m1, m2) || self_clash(env, m2, m1) {
+        return Bool::Unknown;
+    }
+
+    // Anonymous roots share no neighbour but themselves (a self loop) and literals, and over
+    // disjoint roles neither can be shared.
+    if disjoint_role_clash(env.roles, m1, m2) {
+        return Bool::Unknown;
+    }
+
     // A domain that waits for its filler (see `RoleBox::lazy_domains`) is not in the label of a
     // neighbour, so the merged root's new classes can fire it at a neighbour of the other root.
     if env.roles.has_lazy_domains()
@@ -157,6 +167,36 @@ pub fn is_mergable(env: Env<'_>, node1: &CachedNode, node2: &CachedNode) -> Bool
 
     // No obvious clash: the conjunction is satisfiable.
     Bool::True
+}
+
+/// `not(self(r))` at `root` and a self loop over a sub-role of `r` or of its inverse at `other`
+/// (the same role is already a clash of a concept and its negation). Pellet's `checkSelfClash`
+/// never finds this.
+fn self_clash(env: Env<'_>, root: &Model, other: &Model) -> bool {
+    root.types.keys().any(|c| {
+        let Term::Not(inner) = env.terms.get(c) else {
+            return false;
+        };
+        let Term::SelfRestriction(r) = *env.terms.get(*inner) else {
+            return false;
+        };
+        other.types.keys().any(|d| {
+            matches!(*env.terms.get(d), Term::SelfRestriction(s)
+                if env.roles.is_sub_role_of(s, r) || env.roles.is_sub_role_of(s, r.inverse()))
+        })
+    })
+}
+
+/// Edges of the two roots over disjoint roles.
+fn disjoint_role_clash(roles: &RoleBox, root: &Model, other: &Model) -> bool {
+    let out = root.out_edges.iter().map(|e| e.role);
+    let inn = root.in_edges.iter().map(|e| e.role.inverse());
+    out.chain(inn).any(|role| {
+        roles
+            .disjoint_roles(role)
+            .iter()
+            .any(|&d| other.has_r_neighbor(roles, d))
+    })
 }
 
 /// A neighbour of `root` has a lazy domain over its edge to `root` whose filler is a class of

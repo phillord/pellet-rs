@@ -1149,6 +1149,27 @@ fn existential_over_a_functional_role_skips_a_pruned_neighbour() {
     }
 }
 
+/// TASK-272. The roots of the cached models of `A` and `B` were taken to merge although each pair
+/// clashes: self loops over disjoint roles, a self loop over a sub-role of a role whose self
+/// restriction is negated, and one literal over disjoint data properties. `Z`, whose successor is
+/// an `A` and a `B`, came out satisfiable.
+#[test]
+fn cache_merge_sees_clashes_over_self_loops_and_shared_literals() {
+    for file in [
+        "cache-merge-disjoint-self.ofn",
+        "cache-merge-negated-self.ofn",
+        "cache-merge-disjoint-data.ofn",
+    ] {
+        let mut kb = load_kb(file);
+        for name in ["A", "B"] {
+            let c = repro_class(&mut kb, name);
+            assert!(kb.is_satisfiable(c).unwrap(), "{file} {name}");
+        }
+        let z = repro_class(&mut kb, "Z");
+        assert!(!kb.is_satisfiable(z).unwrap(), "{file}");
+    }
+}
+
 /// Subsumptions between the named classes of `file`, asked in the order of `sat_dump`
 /// (`SAT_DUMP_INTERLEAVED`: each class's satisfiability test, then its subsumptions), with the
 /// concept caches on or off.
