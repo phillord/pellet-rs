@@ -51,6 +51,7 @@ pub struct Node<T> {
     /// node removed from the taxonomy.
     equivalents: Vec<T>,
     hidden: bool,
+    isolated: bool,
     subs: BTreeSet<NodeId>,
     supers: BTreeSet<NodeId>,
 }
@@ -60,6 +61,7 @@ impl<T> Node<T> {
         Node {
             equivalents,
             hidden,
+            isolated: false,
             subs: BTreeSet::new(),
             supers: BTreeSet::new(),
         }
@@ -77,6 +79,12 @@ impl<T> Node<T> {
 
     pub fn is_hidden(&self) -> bool {
         self.hidden
+    }
+
+    /// Whether this is the node of a class that no axiom mentions
+    /// ([`Taxonomy::add_isolated_node`]).
+    pub fn is_isolated(&self) -> bool {
+        self.isolated
     }
 
     /// Direct sub nodes.
@@ -211,6 +219,17 @@ impl<T: Clone + Eq + Hash + Ord> Taxonomy<T> {
 
     fn nodes_of(&self, ts: &[T]) -> BTreeSet<NodeId> {
         ts.iter().map(|t| self.id_of(t)).collect()
+    }
+
+    /// Add a node for `element`, a class that no axiom mentions, between top and
+    /// bottom, and mark it as one ([`Node::is_isolated`]). It stays as it is added:
+    /// nothing else is put above or below it.
+    pub fn add_isolated_node(&mut self, element: T) -> NodeId {
+        let top = self.nodes[TOP.0].name().clone();
+        let bottom = self.nodes[BOTTOM.0].name().clone();
+        let id = self.add_node(vec![element], &[top], &[bottom], false);
+        self.nodes[id.0].isolated = true;
+        id
     }
 
     /// Add a node for the non-empty set `equivalents` (the first becomes its

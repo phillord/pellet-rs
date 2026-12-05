@@ -107,8 +107,6 @@ struct Builder<'a, A: ForIRI> {
     flags: HashMap<TermId, ConceptFlag>,
     /// The classes that no axiom mentions.
     unmentioned: HashSet<TermId>,
-    /// Whether each node of `taxonomy` (by node index, as far as it goes) is of such a class.
-    isolated: Vec<bool>,
     /// The mark of each node of `taxonomy` (by node index): `Some(true)` is a known subsumer
     /// (or subsumee), `Some(false)` a known non-subsumer.
     marks: Vec<Option<bool>>,
@@ -129,7 +127,6 @@ impl<'a, A: ForIRI> Builder<'a, A> {
             has_inverses: false,
             flags: HashMap::default(),
             unmentioned: HashSet::default(),
-            isolated: Vec::new(),
             marks: Vec::new(),
             marked: Vec::new(),
         }
@@ -432,7 +429,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         top_down: bool,
     ) -> Result<bool, Unsupported> {
         // `c` is satisfiable and not equivalent to top, or it would not be searched for.
-        if self.isolated.get(node.0) == Some(&true) {
+        if self.taxonomy.node(node).is_isolated() {
             return Ok(false);
         }
         crate::prof::count(&crate::prof::QUERIES, 1);
@@ -505,7 +502,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
             return Ok(node);
         }
         if self.unmentioned.contains(&c) {
-            return Ok(self.add_isolated(c));
+            return Ok(self.taxonomy.add_isolated_node(c));
         }
         self.clear_marks();
         let flag = self.flags.get(&c).copied().unwrap_or(ConceptFlag::Other);
@@ -549,17 +546,6 @@ impl<'a, A: ForIRI> Builder<'a, A> {
             }
         }
         Ok(node)
-    }
-
-    /// Put a class that no axiom mentions between top and bottom.
-    fn add_isolated(&mut self, c: TermId) -> NodeId {
-        let (top, bottom) = (self.kb.terms.top(), self.kb.terms.bottom());
-        let node = self.taxonomy.add_node(vec![c], &[top], &[bottom], false);
-        if self.isolated.len() <= node.0 {
-            self.isolated.resize(node.0 + 1, false);
-        }
-        self.isolated[node.0] = true;
-        node
     }
 
     /// The supers of a completely defined class: its told subsumers already in the taxonomy

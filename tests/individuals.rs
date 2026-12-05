@@ -523,3 +523,26 @@ fn a_restriction_in_a_query_does_not_count_when_preparing_again() {
     r.instances(&new_role, false).unwrap();
     assert_eq!(ask(&mut r), Some(true), "rebuilt");
 }
+
+/// Realisation does not test an individual against a class that no axiom mentions: the types
+/// are those with that class mentioned in a tautology. A class only asserted, or what always
+/// holds, is not such a class.
+#[test]
+fn types_with_unmentioned_classes() {
+    // the universal restriction keeps the ontology from the EL classifier
+    let body = "Declaration(Class(:U)) \
+        SubClassOf(<http://www.w3.org/2002/07/owl#Thing> :T) \
+        SubClassOf(:A ObjectAllValuesFrom(:r :B)) ClassAssertion(:A :a) \
+        ClassAssertion(:Asserted :a) ObjectPropertyAssertion(:r :a :b)";
+    let answers = |extra: &str| {
+        let mut r = reasoner(&format!("{body} {extra}"));
+        ["a", "b"].map(|i| r.types(&iri(i), false).unwrap().unwrap())
+    };
+    let [a, b] = answers("");
+    assert_eq!(a, names(&["A", "Asserted", "T", THING]));
+    assert_eq!(b, names(&["B", "T", THING]));
+    assert_eq!(
+        answers("SubClassOf(:U <http://www.w3.org/2002/07/owl#Thing>)"),
+        [a, b]
+    );
+}

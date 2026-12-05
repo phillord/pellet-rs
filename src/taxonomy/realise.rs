@@ -9,7 +9,8 @@
 //! tie the individuals together). Individuals asserted the same share one search. The named
 //! classes asserted of an individual (told types) and everything above them are types without a
 //! test (Pellet's `getObviousTypes`, which also reads the completed ABox; only the asserted
-//! ones are used here).
+//! ones are used here). A class that no axiom mentions ([`super::Node::is_isolated`]) is not
+//! tested: no individual is entailed to be in it.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -91,6 +92,8 @@ fn types_of<A: ForIRI>(
     let mut frontier: VecDeque<NodeId> = positive
         .iter()
         .flat_map(|&n| taxonomy.node(n).subs().iter().copied())
+        // No individual is entailed to be in a class that no axiom mentions.
+        .filter(|&n| !taxonomy.node(n).is_isolated())
         .collect();
     while let Some(n) = frontier.pop_front() {
         let node = taxonomy.node(n);
