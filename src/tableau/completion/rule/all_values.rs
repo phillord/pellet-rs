@@ -69,18 +69,21 @@ pub fn steps<'a>(
 /// Intern every restriction the rule can derive from the `all` terms from index `*closed` on
 /// (and, in turn, from those), and advance `*closed` past them: the terms before it were closed
 /// by an earlier call with the same role box. A chain that keeps producing new ones (a role box
-/// that is not regular) is declined.
+/// that is not regular) is declined. `over_top` is set if one of the restrictions looked at has
+/// a step over the top role.
 pub fn close_under_chains(
     terms: &mut Terms,
     roles: &RoleBox,
     closed: &mut usize,
+    over_top: &mut bool,
 ) -> Result<(), Unsupported> {
     let start = terms.len();
     let mut role_count = 0;
     while *closed < terms.len() {
         let end = terms.len();
         for (chain, filler) in terms.universals_from(*closed) {
-            for (_, rest, _) in steps(roles, &chain) {
+            for (over, rest, _) in steps(roles, &chain) {
+                *over_top |= roles.is_top(over);
                 role_count += rest.len();
                 terms.all_chain(&rest, filler);
             }
@@ -268,7 +271,9 @@ fn live_individuals<'c>(c: &'c Completion<'_>) -> impl Iterator<Item = NodeId> +
 /// every individual. (Pellet does not; it only reaches the nodes that exist when the restriction
 /// arrives, or that an edge joins to the restriction's node.)
 pub fn on_new_node(c: &mut Completion<'_>, x: NodeId) {
-    if !c.roles().has_top() {
+    // Without a restriction over the top role there is nothing to look for, and looking takes
+    // every node at every new one: an ontology may name the role only as a super-property.
+    if !c.roles().has_top() || !c.universals_over_top {
         return;
     }
     let mut found: Vec<(TermId, DepSet)> = Vec::new();

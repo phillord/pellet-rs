@@ -69,6 +69,8 @@ pub struct Completion<'a> {
     branches: Vec<Branch>,
     /// Failure counts per disjunction, kept across backtracking (Pellet `disjBranchStats`).
     disjunct_stats: DisjunctStats,
+    /// False if no term is a universal restriction with a step over the top role.
+    pub(super) universals_over_top: bool,
     /// The nodes that may need rules applied, the next to expand first (Pellet
     /// `mayNeedExpanding`).
     pub(super) queue: VecDeque<NodeId>,
@@ -161,6 +163,7 @@ impl<'a> Completion<'a> {
             blocking: Blocking::for_expressivity(expressivity, terms, roles),
             branches: Vec::new(),
             disjunct_stats: DisjunctStats::default(),
+            universals_over_top: true,
             queue: VecDeque::new(),
             quiet: (0, 0),
             quiet_sweeps: (0, 0),
@@ -277,6 +280,13 @@ impl<'a> Completion<'a> {
     /// Start with the failure counts of the disjunctions that earlier tests left.
     pub fn with_disjunct_stats(mut self, stats: DisjunctStats) -> Self {
         self.disjunct_stats = stats;
+        self
+    }
+
+    /// Say whether any universal restriction has a step over the top role (assumed so unless
+    /// told otherwise).
+    pub fn with_universals_over_top(mut self, universals_over_top: bool) -> Self {
+        self.universals_over_top = universals_over_top;
         self
     }
 

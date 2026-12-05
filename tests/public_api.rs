@@ -108,6 +108,22 @@ fn classify_answers_the_top_role_in_a_restriction_or_domain() {
     assert!(h.is_subclass_of(&iri("A"), &iri("Z")));
 }
 
+/// A node made after a restriction over the top role arrived gets it too, with the top role
+/// named as a super-property as well.
+#[test]
+fn a_universal_over_the_top_role_reaches_later_successors() {
+    let top = "<http://www.w3.org/2002/07/owl#topObjectProperty>";
+    let h = classify(&parse::<RcStr>(&format!(
+        "SubObjectPropertyOf(:r {top})
+         SubClassOf(:A ObjectAllValuesFrom({top} :B))
+         SubClassOf(:A ObjectSomeValuesFrom(:r ObjectSomeValuesFrom(:r :C)))
+         DisjointClasses(:B :C)"
+    )))
+    .unwrap();
+    assert!(h.is_unsatisfiable(&iri("A")));
+    assert!(!h.is_unsatisfiable(&iri("C")));
+}
+
 const BOTTOM: &str = "<http://www.w3.org/2002/07/owl#bottomObjectProperty>";
 const TOP: &str = "<http://www.w3.org/2002/07/owl#topObjectProperty>";
 

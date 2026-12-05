@@ -56,6 +56,8 @@ pub struct Carried {
     /// How many terms are closed under transitivity for the role box (see
     /// [`all_values::close_under_chains`]); 0 for a new role box.
     pub chains_closed: usize,
+    /// Whether one of those terms is a restriction with a step over the top role.
+    pub universals_over_top: bool,
     /// How often each alternative of a disjunction failed: the tests share them, as the ABoxes
     /// Pellet copies for a test share `disjBranchStats`, so what one test learns orders the
     /// alternatives of the next. Only the order changes, never an answer.
@@ -346,7 +348,12 @@ fn run_on(
     let classes = prepare_individuals(terms, test.roles, test.individuals, base.is_none());
     // Last, so that the universals the two steps above intern (the negation normal form of
     // an assertion, say) are closed too.
-    all_values::close_under_chains(terms, test.roles, &mut carried.chains_closed)?;
+    all_values::close_under_chains(
+        terms,
+        test.roles,
+        &mut carried.chains_closed,
+        &mut carried.universals_over_top,
+    )?;
     let terms = &*terms;
     let key = test.concept.map(|c| key_of(terms, c));
     drop(t_prepare);
@@ -376,7 +383,8 @@ fn run_on(
         test.ranges,
     )
     .with_datatypes(test.datatypes)
-    .with_disjunct_stats(std::mem::take(&mut carried.disjunct_stats));
+    .with_disjunct_stats(std::mem::take(&mut carried.disjunct_stats))
+    .with_universals_over_top(carried.universals_over_top);
     if let Some(control) = control {
         completion = completion.with_control(control);
     }
