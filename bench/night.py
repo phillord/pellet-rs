@@ -20,7 +20,8 @@ Profiles (what to run; the machinery is shared):
              Result counts are compared with BASELINES and with the previous run, and regressions flagged.
 
 Every job runs alone, under `systemd-run --user --scope -p MemoryMax=NG -p MemorySwapMax=0`, with a
-timeout of min(job timeout, what is left of its stage budget, what is left of the global deadline).
+timeout of min(job timeout, what is left of its stage budget, what is left of the global deadline). What
+a stage leaves of its budget is added to the next one's.
 The run first checks free memory and load and exits 0 ("busy") if the machine is in use, and takes
 a lock so two runs never overlap; only then (with --build) does it build, capped like everything else. Outputs go under --dir (default ~/.local/state/pellet-nightly):
   reports/<stamp>-<profile>.md   the dated report
@@ -54,12 +55,13 @@ NO_IMPLIED = "-no-implied"  # not " [..]": the answers may differ, so this is no
 IMPLIED_LINE = re.compile(r"^chain-implied axioms: (\d+)", re.M)
 DEADLINE_MIN = {"nightly": 300, "overnight": 360}
 BUILD_RESERVE_MIN = 15  # --build runs inside the deadline
-# Default stage budgets in minutes. Each profile's sum, with every option, leaves BUILD_RESERVE_MIN of its
-# deadline, so no stage is cut unless the build or a --budget takes more (TASK-268; docs/nightly.md).
+# Default stage budgets in minutes: what each stage is sure of. What it leaves unused is added to the next
+# stage's. Each profile's sum, with every option, leaves BUILD_RESERVE_MIN of its deadline, so no stage is
+# cut unless the build or a --budget takes more (TASK-268, TASK-283; docs/nightly.md has the measurements).
 BUDGETS = {
-    "nightly": {"queue": 60, "bench": 180, "compare": 40},
+    "nightly": {"queue": 60, "bench": 180, "compare": 45},
     "overnight": {"conformance": 10, "w3c": 5, "roundtrip": 15, "bioportal": 10, "queue": 60,
-                  "w3c-extra": 25, "random": 20, "bench": 120, "compare": 40, "chain-dr": 40},
+                  "w3c-extra": 25, "random": 20, "bench": 65, "compare": 45, "chain-dr": 90},
 }
 BIG_MEM_GB = {"bench/GO": 10}  # Standing instruction 7: 10G for GO, 6G otherwise
 DEFAULT_MEM_GB = 6
@@ -69,7 +71,7 @@ QUEUE_KEYS = ("tool", "timeout", "mem", "prof", "extra")
 class Job:
     def __init__(self, name, tool, stage, argv, env=None, mem_gb=DEFAULT_MEM_GB, timeout=900,
                  hash_stdout=False, note="", cwd=ROOT, skip=None, gate=True, discard_stdout=False, convert=None,
-                 min_s=0, skip_when=None):
+                 min_s=0, skip_when=None, metrics=None):
         self.name, self.tool, self.stage, self.argv = name, tool, stage, argv
         self.env, self.mem_gb, self.timeout = env or {}, mem_gb, timeout
         self.hash_stdout, self.note, self.cwd, self.skip = hash_stdout, note, cwd, skip
@@ -78,6 +80,7 @@ class Job:
         self.convert = convert  # (source, target): a ROBOT conversion the job needs that is not there yet
         self.min_s = min_s  # not started with less than this left (default --min-job-s)
         self.skip_when = skip_when  # () -> a reason not to run, asked when the job's turn comes
+        self.metrics = metrics  # the key prefix of its result counts, if not its stage's name
         self.result = None  # run_job's, once run
 
 
@@ -353,14 +356,25 @@ def read_implied(result):
 
 
 def without_would_repeat(with_job):
-    """Why the run without chain_implied would be the same run as `with_job`, or None."""
+    """Why there is no point in running without chain_implied after `with_job`, or None: that did not run
+    (there is nothing to compare with), or it would be the same run."""
     res = with_job.result
     if res is None:
-        return None
+        return "the run with chain_implied did not run"
     n = read_implied(res)
     if n == 0 or (n is None and res["status"] == "ok"):
         return "no chain-implied axioms: the same run" if n == 0 else "tableau not used: the same run"
     return None
+
+
+def no_input(convert):
+    """Why a job that reads the target of `convert` (or None) cannot run now, or None."""
+    return "no input: the conversion has not made it" if convert and not os.path.exists(convert[1]) else None
+
+
+def last_runs(history, tool):
+    """{job: date of its latest run} for the jobs of `tool`: what a rotating stage orders by."""
+    return {r["job"]: r["date"] for r in history if r["tool"] == tool and r["status"] != "skipped"}
 
 
 def chain_dr_jobs(args, history):
@@ -374,7 +388,7 @@ def chain_dr_jobs(args, history):
     if args.chain_dr_ids:
         wanted = args.chain_dr_ids.split(",")
         entries = [e for e in entries if e["name"] in wanted]
-    last = {r["job"]: r["date"] for r in history if r["tool"] == "pellet-rs" and r["status"] != "skipped"}
+    last = last_runs(history, "pellet-rs")
     entries.sort(key=lambda e: (last.get(f"chain-dr/{e['name']}", ""), e["mb"]))
     timeout, jobs = args.chain_dr_timeout, []
     for e in entries:
@@ -398,9 +412,9 @@ def chain_dr_jobs(args, history):
                        note=f"{e['mb']} MB", skip=skip, **kw)
 
         # Both runs of a pair have their whole time limit, or neither starts: a cut run measures nothing.
-        on = job(name, {}, min_s=2 * timeout)
+        on = job(name, {}, min_s=2 * timeout, skip_when=lambda c=convert: no_input(c))
         off = job(name + NO_IMPLIED, {"PELLET_NO_CHAIN_IMPLIED": "1"}, min_s=timeout,
-                  skip_when=lambda on=on: without_would_repeat(on))
+                  skip_when=lambda c=convert, on=on: no_input(c) or without_would_repeat(on))
         if convert:
             conv = convert_job(on, *convert, mem_gb=CHAIN_DR_CONVERT_MEM_GB)
             conv.timeout = max(timeout, 600)
@@ -429,9 +443,9 @@ def chain_dr_table(rows):
             "|---|---|---|---|---|"] + out
 
 
-def cargo_job(stage, test, env, mem_gb, timeout, filters=(), gate=True, note="", name=None):
+def cargo_job(stage, test, env, mem_gb, timeout, filters=(), gate=True, note="", name=None, **kw):
     argv = ["cargo", "test", "--release", "--test", test, *filters, "--", "--nocapture"]
-    return Job(name or stage, "cargo", stage, argv, env, mem_gb, timeout, note=note, gate=gate)
+    return Job(name or stage, "cargo", stage, argv, env, mem_gb, timeout, note=note, gate=gate, **kw)
 
 
 def w3c_manifest():
@@ -458,23 +472,34 @@ def w3c_extra_cases(path):
 W3C_EXTRA_HEAVY = {f"WebOnt-description-logic-{n}": (600, 8) for n in (662, 663, 664, 903)}
 
 
-def w3c_extra_stage(args):
+def w3c_extra_stage(args, history=()):
     """TASK-222: the null-status and EXTRACREDIT W3C cases, each its own process (W3C_ONLY) with its own memory cap
     and time limit, so one that overflows its stack, runs out of memory or hangs costs only itself (the combined
     run once hit its 1500 s timeout). The case cap `--w3c-extra-timeout` is the test's own limit; the process
-    gets that plus a minute (cargo, the manifest, the model of a timed-out case winding down). Not a gate."""
+    gets that plus a minute (cargo, the manifest, the model of a timed-out case winding down). Not a gate.
+
+    The heavy cases do not all fit the budget, so they rotate: the one run longest ago comes first, and one is
+    not started without its whole limit. Which of them run differs from night to night, so each has result
+    counts of its own, compared with its own last run, and is left out of the stage's sums."""
     manifest = w3c_manifest()
     cap = args.w3c_extra_timeout
     if manifest is None:
         return [Job("w3c-extra", "cargo", "w3c-extra", [], skip="no conformance/data/export/manifest.tsv")]
+    last = last_runs(history, "cargo")
+
+    def turn(case):  # the heavy cases last: they can use the whole stage budget
+        heavy = case[0] in W3C_EXTRA_HEAVY
+        return heavy, last.get(f"w3c-extra/{case[0]}", "") if heavy else ""
+
     jobs = []
-    # The heavy cases last: they can use the whole stage budget.
-    for i, status in sorted(w3c_extra_cases(manifest), key=lambda c: c[0] in W3C_EXTRA_HEAVY):
+    for i, status in sorted(w3c_extra_cases(manifest), key=turn):
         # The heavy ones (TASK-229) get a night-sized limit and cap; the others the quick one.
+        heavy, name = i in W3C_EXTRA_HEAVY, f"w3c-extra/{i}"
         case_cap, mem = W3C_EXTRA_HEAVY.get(i, (cap, 4))
         jobs.append(cargo_job("w3c-extra", "w3c", {"W3C_ONLY": i, "W3C_ALSO_STATUS": status,
                                                     "W3C_TIMEOUT_SECS": str(case_cap)},
-                              mem, case_cap + 60, gate=False, note=f"not a gate; {status}", name=f"w3c-extra/{i}"))
+                              mem, case_cap + 60, gate=False, note=f"not a gate; {status}", name=name,
+                              min_s=case_cap + 60 if heavy else 0, metrics=name if heavy else None))
     return jobs
 
 
@@ -495,6 +520,7 @@ def random_job(args, timeout):
 def overnight_stages(args, entries, with_imports):
     """In order of what must not be lost to the deadline: the gates, the queue, then the optional stages."""
     budgets = {**BUDGETS["overnight"], **args.budgets}
+    history = read_history(os.path.join(args.dir, "history.tsv"))  # what the rotating stages order by
     secs = lambda stage: int(budgets[stage] * 60)  # the stage budget is the job limit
     rt = cargo_job("roundtrip", "roundtrip",
                    {"ROUNDTRIP_FULL": "1", "ROUNDTRIP_CLASSIFY_SECS": str(args.roundtrip_timeout),
@@ -518,13 +544,12 @@ def overnight_stages(args, entries, with_imports):
         queue_stage(args, entries, with_imports, budgets),
     ]
     if args.w3c_extra:  # TASK-222
-        stages.append(("w3c-extra", budgets["w3c-extra"], w3c_extra_stage(args)))
+        stages.append(("w3c-extra", budgets["w3c-extra"], w3c_extra_stage(args, history)))
     if args.random:
         stages.append(("random", budgets["random"], [random_job(args, secs("random"))]))
     if args.with_big:
         stages += big_stages(args, entries, with_imports, budgets)
         # Last: its ontologies rotate from night to night, so cutting it loses least.
-        history = read_history(os.path.join(args.dir, "history.tsv"))
         stages.append(("chain-dr", budgets["chain-dr"], chain_dr_jobs(args, history)))
     return stages
 
@@ -717,13 +742,16 @@ METRIC_LINES = [
     (re.compile(r"^compare (?P<label>\S+ \S+): (\d+) differ"), [("differ", "bad")]),
 ]
 KINDS = {name: kind for _, fields in METRIC_LINES for name, kind in fields}
-# Expected counts (TASK-202, 2026-11-28; w3c DL 204/0/190 since TASK-222, with the premises of `conformance/export_failed.py`); a key is "<stage>: <label>". Update them when a task changes them
-# on purpose. The extra stage has none: it is compared with the previous run only.
+# Expected counts (TASK-202; as the night run of 2026-12-05 had them); a key is "<stage>: <label>". Update
+# them when a task changes them on purpose. The extra stage has none: it is compared with the previous run only.
+# A "bad" count above its baseline is always a regression; GO's 14 differences from ELK are right answers
+# (ELK ignores inverse properties; TASK-295, docs/nightly.md).
 BASELINES = {
     "conformance: pellet-rs": {"pass": 172, "fail": 0, "known": 5, "skip": 54},
     "w3c: w3c EL (pellet-rs)": {"pass": 66, "fail": 0, "skip": 17},
-    "w3c: w3c other DL (pellet-rs)": {"pass": 204, "fail": 0, "skip": 190},
+    "w3c: w3c other DL (pellet-rs)": {"pass": 205, "fail": 0, "skip": 189},
     "bioportal: ": {"agree": 126, "known": 5, "disagree": 0, "timeout": 0},
+    "compare: GO.ofn pellet-rs": {"differ": 14},
 }
 
 
@@ -771,11 +799,12 @@ def check_metrics(found, previous):
                 r, o = judge(counts, expected)
                 reg += [f"{t} vs {what}" for t in r]
                 notes += [f"{t} vs {what}" for t in o]
-        # failures and disagreements in a gated set are never fine (the extra stage has no baseline: it is
-        # only compared with the previous run)
+        # more failures or disagreements than expected (for the roundtrip: any) are never fine, however
+        # long they have been there (the extra stage has no baseline: it is only compared with the previous run)
         if key in BASELINES or key.startswith("roundtrip"):
+            expected = BASELINES.get(key, {})
             reg += [f"{f} = {v}" for f, v in counts.items()
-                    if KINDS[f] == "bad" and v and not any(t.startswith(f + " ") for t in reg)]
+                    if KINDS[f] == "bad" and v > expected.get(f, 0) and not any(t.startswith(f + " ") for t in reg)]
         out.append((key, counts, reg, notes))
     return out
 
@@ -792,9 +821,10 @@ def write_report(path, meta, stages, rows, log, checks):
            f"- rev {meta['rev']} on {meta['host']}; global deadline {meta['deadline_min']} min; "
            f"used {meta['used_min']:.1f} min",
            f"- start: {meta['start_state']}", f"- caps: {meta['caps']}", f"- run files: `{meta['rundir']}`", ""]
-    out += ["## Stages", "", "| stage | budget min | used min | jobs run | notes |", "|---|---|---|---|---|"]
-    for name, budget, used, ran, note in stages:
-        out.append(f"| {name} | {budget} | {used / 60:.1f} | {ran} | {note} |")
+    out += ["## Stages", "", "| stage | budget min | carried over min | used min | jobs run | notes |",
+            "|---|---|---|---|---|---|"]
+    for name, budget, carried, used, ran, note in stages:
+        out.append(f"| {name} | {budget} | {carried / 60:.1f} | {used / 60:.1f} | {ran} | {note} |")
     out += ["", "## Jobs", "", "| stage | job | tool | status | wall s | user s | peak RSS MB | checksum | change | note |",
             "|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
@@ -900,8 +930,11 @@ def execute(args):
                 start_state=start_state,
                 caps="MemoryMax per job (6G; GO, compare and chain-dr conversions 10G; stage tests 8-10G; build 8G), "
                      "MemorySwapMax=0")
+    spare = 0.0  # seconds earlier stages left of their budgets
     for name, budget, jobs in stages:
-        stage_end = min(time.time() + budget * 60, deadline)
+        carried = spare if budget else 0.0  # a stage with no budget is switched off: it takes none of it
+        allowed = budget * 60 + carried
+        stage_end = min(time.time() + allowed, deadline)
         used0, ran, note = time.time(), 0, ""
         for job in jobs:
             row = dict(date=stamp, profile=args.profile, rev=rev, stage=name, job=job.name, tool=job.tool,
@@ -935,13 +968,16 @@ def execute(args):
                     bad = True
                 if job.tool in ("cargo", "shell", COMPARE):
                     lines = read_lines([res["out"], res["err"]])
-                    add_metrics(found, parse_metrics(name, lines))
+                    add_metrics(found, parse_metrics(job.metrics or name, lines))
                     log += [f"### {name} ({res['status']}, {res['wall'] / 60:.1f} min)", "```"] \
                         + tail_summary(lines) + ["```", ""]
                 if getattr(job, "queue_line", None):  # only one that ran: a skipped one stays queued
                     done_lines.append((job.queue_line, row))
             rows.append(row)
-        stage_rows.append((name, budget, time.time() - used0, ran, note))
+        used = time.time() - used0
+        if budget:
+            spare = max(allowed - used, 0.0)
+        stage_rows.append((name, budget, carried, used, ran, note))
     append_history(history_path, rows)
     if done_lines and args.queue_consume:
         with open(os.path.join(args.dir, "queue-done.tsv"), "a") as f:
@@ -977,7 +1013,8 @@ def main():
     r.add_argument("--profile", choices=PROFILES, default="nightly")
     defaults = ", ".join(f"{v} {k}" for k, v in DEADLINE_MIN.items())
     r.add_argument("--deadline-min", type=float, default=None, help=f"global deadline (default {defaults})")
-    r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 (defaults: BUDGETS)")
+    r.add_argument("--budget", default="", help="stage budgets in minutes, e.g. bench=120,queue=30 (defaults: BUDGETS); "
+                   "unused time passes to the next stage, 0 switches a stage off")
     r.add_argument("--tools", default="pellet-rs,whelk-rs,elk", help="comma list of pellet-rs,whelk-rs,elk,hermit-rs,rustdl,pellet-java "
                    "(Java Pellet in docker: a timing column in the report, no gold standard needed)")
     r.add_argument("--orders", default="", help="comma list of fixed operand orders (desc,asc) for pellet-rs: one "

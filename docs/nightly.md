@@ -26,7 +26,10 @@ anything bigger in the queue below.
     `killed(oom?)`, `timeout` in the report, row `w3c-extra/<id>`). Not a gate: a failure is reported but does not
     set exit status 1. The counts of the cases are summed per stage and compared with the previous run only. It needs
     `conformance/data/export/manifest.tsv` (this checkout's or the main worktree's), else the stage is skipped.
-    The cases with a night-sized limit (`W3C_EXTRA_HEAVY`, 600 s each) run last.
+    The cases with a night-sized limit (`W3C_EXTRA_HEAVY`, 600 s each, 8G) run last and rotate (TASK-283): the
+    one run longest ago comes first (by `history.tsv`), and one starts only with its whole 660 s left, so those
+    that do not fit are first the next night. As different ones run from night to night, each has its own result
+    counts (`w3c-extra/<id>: ...`), compared with its own last run, and is not in the stage's sums.
     `--random` adds `random` (measured about 0.06 s per file, 40 files of merge:16 in 2.5 s, so the 8000 default files take about 10 min; TASK-209): `gold-standard/random_night.sh` generates random ontologies
     (`random_alc.py` modes `merge` and `funcinv`) and compares satisfiability of every class and the
     consistency with Java Pellet (`sat_crosscheck.sh`; Pellet in one 6g container, pellet-rs one 4G-capped
@@ -50,32 +53,43 @@ anything bigger in the queue below.
   `BUDGETS` and `DEADLINE_MIN`;
   budgets, deadline, caps, busy check, history, report and queue come with it.
 
-## Budgets and the deadline (TASK-268)
+## Budgets and the deadline (TASK-268, TASK-283)
 
-Default budgets in minutes (`BUDGETS` in `night.py`), in the order the stages run:
+Default budgets in minutes (`BUDGETS` in `night.py`), in the order the stages run. "Used" is the first full
+run, 2026-12-05 (`--w3c-extra --with-big`, no `--random`; budgets then: bench 120, compare 40, chain-dr 40;
+208 of 360 minutes used in all):
 
-| stage | overnight | nightly | measured or expected need |
-|---|---|---|---|
-| conformance | 10 | - | 1.5 min |
-| w3c | 5 | - | 13 s |
-| roundtrip | 15 | - | 2 min; about 4 min with `--roundtrip-classify all` (estimate) |
-| bioportal | 10 | - | 1 min uncapped |
-| queue | 60 | 60 | depends on what is queued; what does not fit waits for the next night |
-| w3c-extra | 25 | - | 75 s with a 10 s case cap, plus up to 11 min for each of the 4 heavy cases |
-| random | 20 | - | about 10 min |
-| bench | 120 | 180 | pellet-rs about 55 min at worst on these figures; whelk-rs and ELK not measured |
-| compare | 40 | 40 | not measured; each reasoner has 600 s per ontology |
-| chain-dr | 40 | - | all 40 pairs at their limit about 400 min; rotates over nights |
-| **total** | **345** | **280** | |
-| deadline (`--deadline-min`) | 360 | 300 | |
+| stage | overnight | nightly | used 2026-12-05 | what takes the time |
+|---|---|---|---|---|
+| conformance | 10 | - | 1.3 | |
+| w3c | 5 | - | 0.4 | |
+| roundtrip | 15 | - | 1.5 | about 4 min with `--roundtrip-classify all` (estimate) |
+| bioportal | 10 | - | 0.6 | |
+| queue | 60 | 60 | 49.5, not all run | what is queued: 4 GO runs of 5 min, EFO and GALEN timing out at 900 s |
+| w3c-extra | 25 | - | 25.0, not all run | 37 quick cases about 30 s; the 4 heavy ones 11 min each, 2 fit |
+| random | 20 | - | not run | about 10 min (TASK-209) |
+| bench | 65 | 180 | 53.6 | pellet-rs: GO 291 s, EFO, GALEN, NCIT time out at 900 s, FTC and TCO 12 s; whelk-rs with conversions 2.5 min (NCIT out of memory at 6G); ELK 1 min |
+| compare | 45 | 45 | 38.3 | GO 5, EFO 11, GALEN 10, NCIT 12 min (pellet-rs times out at 600 s on the last three) |
+| chain-dr | 90 | - | 37.2, not all run | see "Role chains with domains and ranges" |
+| **total** | **345** | **285** | | |
+| deadline (`--deadline-min`) | 360 | 300 | | |
 
-The 15 min left over is for `--build`, which counts against the deadline. A budget is a ceiling, and time a
-stage leaves unused is not passed on to later stages, so a run ends early rather than overrunning. The
-deadline cuts something only if the build takes over 15 min, or `--budget`/`--deadline-min` say otherwise;
-it cuts what runs last: `chain-dr` (its ontologies rotate), then `compare`, then `bench` (where pellet-rs's
-jobs run first, so the whelk-rs and ELK timings go first). The gates run first and are never the ones cut.
-The queue follows them: tasks are waiting for its answers, and it loses nothing by running out of time.
-Within `w3c-extra` the heavy cases run last, and do not all fit its budget.
+A budget is what a stage is sure of. What it leaves unused is added to the next stage's, and what that one
+leaves to the one after, so the time the early stages do not need reaches the stages with work waiting; the
+last, `chain-dr`, gets whatever is left. A stage with budget 0 is switched off and takes none of it. The
+report's stage table shows the minutes carried over. The one-job stages (the gates and `random`) have their own
+budget as the job's time limit, so they gain nothing from it. With the times of 2026-12-05 `chain-dr` would get
+about 2 hours, and the run would end nearer its deadline than before.
+
+The 15 min left over is for `--build`, which counts against the deadline. Since a stage only passes on what it
+did not use, each still has its own budget whatever the earlier ones took. The deadline cuts something only if
+the build takes over 15 min, or `--budget`/`--deadline-min` say otherwise; it cuts what runs last: `chain-dr`
+(its ontologies rotate), then `compare`, then `bench` (where pellet-rs's jobs run first, so the whelk-rs and
+ELK timings go first). The gates run first and are never the ones cut. The queue follows them: tasks are
+waiting for its answers, and it loses nothing by running out of time.
+
+The `--job-timeout` of 900 s stays: GO needs a third of it, and a shorter one would only hide progress on EFO,
+GALEN and NCIT, which none of the other budgets now needs the time of.
 
 ## What a run does
 
@@ -122,15 +136,17 @@ Each stage's summary lines are parsed into counts (`parse_metrics`) and checked 
 `BASELINES` in `night.py` and against the previous run (`metrics.json` in the state directory, updated
 only for sets without a regression, so a regression keeps being flagged until fixed):
 
-| set | baseline (2026-11-28) |
+| set | baseline (2026-12-05) |
 |---|---|
 | conformance (pellet-rs) | 172 pass / 0 fail / 5 known / 54 skip |
 | W3C EL | 66 pass / 0 fail / 17 skip |
-| W3C other DL | 204 pass / 0 fail / 190 skip (TASK-222: the premises recovered by `conformance/export_failed.py`; 199 and 195 before) |
+| W3C other DL | 205 pass / 0 fail / 189 skip |
 | BioPortal stage 2 (no cap) | agree 126 / known 5 / disagree 0 / timeout 0 |
+| `compare` of GO, pellet-rs against ELK | differ 14 (right answers, see "Comparisons against ELK") |
 
 The extra stage has no baseline; its failures are not regressions, only a change from the previous run is. A regression is fewer passes (agree, same) or more failures (fail, disagree, timeout, unexpected pass,
-DIFFER, FAILED) than either reference, or any non-zero failure count at all; other changes (known, skip,
+DIFFER, FAILED) than either reference, or a failure count above its baseline (for the roundtrip, which has
+none, above zero) however long it has been there; other changes (known, skip,
 more passes) are listed as notes, since they mean the baseline should be updated. The report's "Result
 counts" section has the table and the exit status is 1 on a regression. Edit `BASELINES` when a task
 changes the numbers on purpose.
@@ -151,7 +167,7 @@ place: one job per ontology (`--ids` replaces the four), tool `compare`, running
 reasoner in one 10G scope. pellet-rs is compared on `consistent`, `unsat`, `sub` and `type` lines, whelk-rs
 on all but `type`. ELK is incomplete outside OWL EL, so differences need not be pellet-rs errors and are not a
 gate; each `compare FILE REASONER: N differ` line is a result count, flagged (and exit status 1) when N
-rises since the previous run. The report's "Output of stage jobs" holds those lines (a reasoner that did
+rises since the previous run (for pellet-rs on GO, also while it is above the baseline of 14). The report's "Output of stage jobs" holds those lines (a reasoner that did
 not answer has its outcome there instead of a count, so no result count); if ELK does not answer the job is
 `error(2)`. The first 10 differences per reasoner are in `runs/<stamp>-<profile>/*compare*.out`; for all of
 them, rerun by hand with `--limit` and `--out`.
@@ -171,18 +187,24 @@ are of the uncompressed download). Per ontology:
 
 - a `robot` job converts the ontology-corpus download (`ONT_CORPUS`) to
   `corpus/data/bench-corpus/chain-dr/<name>.ofn`, once (10G; imports are fetched by ROBOT, so a dead one
-  fails the conversion);
+  fails the conversion, which is tried again the next night; the two runs are then skipped);
 - `chain-dr/<name>`: `pellet-rs classify` with `PELLET_PROF=1`, which reports `chain-implied axioms: N`;
 - `chain-dr/<name>-no-implied`: the same with `PELLET_NO_CHAIN_IMPLIED=1` (the answers may then be
-  incomplete). Skipped when it would be the same run: no such axiom, or an EL ontology that never reached the
-  tableau.
+  incomplete). Skipped when the first did not run, or when it would be the same run: no such axiom, or an EL
+  ontology that never reached the tableau.
 
 The report's "With and without chain_implied" table has the count, both times and whether the answers agree.
 Neither a failure nor a difference between the two is a gate (a checksum that changes from one night to the
 next is, as for any pellet-rs job). Each classification has `--chain-dr-timeout` (300 s) and 6G; a pair starts
-only with both limits left. Cost: at most the stage budget (`--budget chain-dr=60`, minutes; `0` runs nothing).
-All 40 at the limit would be about 400 min plus conversions, so the ontologies run longest ago come first
-(never run: smallest first) and the set is covered over several nights; the real times are not yet measured.
+only with both limits left. Cost: at most the stage budget (`--budget chain-dr=60`, minutes; `0` runs nothing)
+plus what the earlier stages left of theirs. All 40 at the limit would be about 400 min, so the ontologies run
+longest ago come first (never run: smallest first) and the set is covered over several nights.
+
+Measured 2026-12-05 (the smallest ontologies, 9 to 12 MB): the conversions take 1 to 7 s each, about 2 min for
+all, once. CARO (4 s with, 1 s without) and CDNO (2 s, 2 s) finish; ENVO, PLANP and ODAE time out both ways,
+as does OAE without (600 s a pair; six minutes on average over the five pairs). The default 90 min is 9 pairs
+at worst and about 15 at that average. BIOMODELS, OCDARWNE and OCDARWN (invalid ontology), INBANCIDO and DINTO
+(dead import) do not convert; pellet-rs rejects a language tag of ONTOPSYCARE.
 `--chain-dr-ids CARO,ENVO` restricts the set. A first look by hand:
 `bench/nightly.sh --profile overnight --with-big --budget conformance=0,w3c=0,roundtrip=0,bioportal=0,queue=0,bench=0,compare=0,chain-dr=240`.
 
@@ -205,20 +227,21 @@ lists them with the task's note. Read the result from the report, `history.tsv` 
 
 ## Scheduling
 
-Cron (as the user; pellet-rs checkout `main`, so the binary is `main`'s):
+A systemd user timer, installed 2026-12-04 (TASK-200), runs the whole night at 01:30 from the `main`
+checkout (so the binary is `main`'s, and what is merged runs unattended). The units, in
+`~/.config/systemd/user/`:
 
 ```
-30 1 * * * ~/src/rust/reasoners/pellet-rs/main/bench/nightly.sh >> ~/.local/state/pellet-nightly/cron.log 2>&1
-```
-
-systemd user timer (needs `loginctl enable-linger phillord` to run logged out):
-
-```
-# ~/.config/systemd/user/pellet-nightly.service
+# pellet-nightly.service
+[Unit]
+Description=pellet-rs night job (TASK-200)
 [Service]
 Type=oneshot
-ExecStart=%h/src/rust/reasoners/pellet-rs/main/bench/nightly.sh
-# ~/.config/systemd/user/pellet-nightly.timer
+Environment=PATH=%h/.cargo/bin:%h/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/src/rust/reasoners/pellet-rs/main/bench/nightly.sh --profile overnight --w3c-extra --with-big
+# pellet-nightly.timer
+[Unit]
+Description=Run the pellet-rs night job at 01:30
 [Timer]
 OnCalendar=*-*-* 01:30
 Persistent=false
@@ -226,7 +249,11 @@ Persistent=false
 WantedBy=timers.target
 ```
 
-Not installed yet (TASK-200). The whole night: `bench/nightly.sh --profile overnight --w3c-extra --with-big`.
+There is no `--random`. The run can wait 60 min for the backup before its 6 hour deadline starts, so it may
+still be running in the morning.
+
+Beware: stopping and restarting the timer after 01:30 started the job at once, despite `Persistent=false`
+(seen 2026-12-05 01:45).
 
 ## What "roundtrip" means (TASK-77, decided without asking)
 

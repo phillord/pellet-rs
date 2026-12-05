@@ -173,7 +173,7 @@ class NightTests(unittest.TestCase):
         a.w3c_timeout = a.bioportal_timeout = a.w3c_extra_timeout = 10
         a.conformance_timeout, a.w3c_extra, a.with_big, a.random = 60, False, False, False
         a.random_specs = night.RANDOM_DEFAULT
-        a.queue, a.job_timeout = os.devnull, 900
+        a.queue, a.job_timeout, a.dir = os.devnull, 900, "/x"
         a.roundtrip_classify, a.roundtrip_classify_budget = "ofn,owx", 99
         names = [n for n, _, _ in night.overnight_stages(a, {}, set())]
         self.assertEqual(names, ["conformance", "w3c", "roundtrip", "bioportal", "queue"])
@@ -257,6 +257,58 @@ class NightTests(unittest.TestCase):
                 mock.patch.object(night, "w3c_extra_cases", lambda _: [(heavy, "null"), ("b", "null")]):
             self.assertEqual([j.name for j in night.w3c_extra_stage(a)], ["w3c-extra/b", f"w3c-extra/{heavy}"])
 
+    def test_heavy_w3c_cases_rotate(self):
+        from unittest import mock
+        class A: pass
+        a = A()
+        a.w3c_extra_timeout = 7
+        one, two, three = list(night.W3C_EXTRA_HEAVY)[:3]
+        ran = lambda i, d, status="error(101)": dict(job=f"w3c-extra/{i}", tool="cargo", date=d, status=status)
+        history = [ran(one, "d1"), ran(two, "d1"), ran(three, "d0"), ran(three, "d2", "skipped")]
+        with mock.patch.object(night, "w3c_manifest", lambda: "m"), \
+                mock.patch.object(night, "w3c_extra_cases", lambda _: [(i, "null") for i in (one, two, "b", three)]):
+            jobs = night.w3c_extra_stage(a, history)
+        self.assertEqual([j.name for j in jobs], [f"w3c-extra/{i}" for i in ("b", three, one, two)])
+        self.assertEqual([(j.min_s, j.metrics) for j in jobs[:2]], [(0, None), (660, f"w3c-extra/{three}")])
+
+    def test_unused_budget_passes_on(self):
+        import argparse, contextlib, io, tempfile
+        from unittest import mock
+        clock, limits = [1000.0], []
+        def plan(args, entries, with_imports):
+            job = lambda name: night.Job(name, "pellet-rs", "s", [name], timeout=10000)
+            return [("a", 10, [job("60")]), ("off", 0, [job("1")]), ("b", 5, [job("1000")]),
+                    ("c", 2, [job("100")]), ("d", 1, [job("1")])]
+        def run(job, timeout, rundir):
+            limits.append((job.name, timeout))
+            clock[0] += min(float(job.argv[0]), timeout)
+            return dict(status="ok", wall=1, user=1, rss=1, checksum="-", out=None, err="x")
+        with tempfile.TemporaryDirectory() as d:
+            args = argparse.Namespace(dir=d, queue=os.devnull, profile="p", dry_run=False, wait_backup=0, build=False,
+                                      min_free_gb=0, max_load=1, deadline_min=19, min_job_s=30, queue_consume=True)
+            with mock.patch.dict(night.PROFILES, {"p": plan}), mock.patch.object(night, "run_job", run), \
+                    mock.patch.object(night.time, "time", lambda: clock[0]), \
+                    mock.patch.object(night, "busy_reason", lambda *_: None), \
+                    mock.patch.object(night, "git_rev", lambda: "r"), \
+                    mock.patch.object(night.subprocess, "run", lambda *a, **k: argparse.Namespace(returncode=0)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(night.execute(args), 0)
+            report, = os.listdir(os.path.join(d, "reports"))
+            with open(os.path.join(d, "reports", report)) as f:
+                text = f.read()
+        # a leaves 540 s: nothing for the stage with no budget, all of it on top of b's 300; b uses all
+        # that, so c has its own 120 s only, and d what c left (20 s) on top of its 60 s.
+        self.assertEqual(limits, [("60", 600), ("1000", 840), ("100", 120), ("1", 80)])
+        self.assertIn("| b | 5 | 9.0 | 14.0 | 1 |", text)
+
+    def test_default_baselines_expect_gos_differences(self):
+        key = "compare: GO.ofn pellet-rs"
+        verdict = lambda n, previous: night.check_metrics({key: {"differ": n}}, previous)[0][2]
+        self.assertEqual(verdict(14, {}), [])
+        self.assertEqual(verdict(14, {key: {"differ": 14}}), [])
+        self.assertEqual(verdict(13, {}), [])
+        self.assertEqual(verdict(15, {}), ["differ 14 -> 15 vs baseline"])
+
     def test_chain_dr_jobs(self):
         import tempfile
         from unittest import mock
@@ -276,8 +328,13 @@ class NightTests(unittest.TestCase):
         self.assertEqual(jobs[4].name, "chain-dr/CARO")
         _, on, off = jobs[:3]
         self.assertEqual((on.min_s, off.min_s, off.env["PELLET_NO_CHAIN_IMPLIED"]), (200, 100, "1"))
-        self.assertIsNone(off.skip_when())  # not yet run
-        with tempfile.NamedTemporaryFile("w", suffix=".err") as f:
+        # the conversion made nothing (its directory is gone): neither run of the pair starts
+        self.assertIn("no input", on.skip_when())
+        self.assertIn("no input", off.skip_when())
+        with tempfile.NamedTemporaryFile("w", suffix=".err") as f, \
+                mock.patch.object(night.os.path, "exists", lambda _: True):
+            self.assertIsNone(on.skip_when())
+            self.assertIn("did not run", off.skip_when())  # the run with chain_implied was skipped
             on.result = dict(status="ok", err=f.name)
             self.assertIn("tableau not used", off.skip_when())
             f.write("chain-implied axioms: 3\n")
