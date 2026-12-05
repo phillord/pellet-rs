@@ -1,0 +1,15 @@
+# TASK-320. The first unfolding of :A, Self(:g), merges the :f-successor of :a into :a, before the
+# second is added. Consistent. Panicked "adding a type to a pruned node".
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:A))
+Declaration(Class(:C))
+Declaration(ObjectProperty(:f))
+Declaration(ObjectProperty(:g))
+Declaration(NamedIndividual(:a))
+FunctionalObjectProperty(:g)
+SubObjectPropertyOf(ObjectInverseOf(:f) :g)
+SubClassOf(:A ObjectHasSelf(:g))
+SubClassOf(:A ObjectMinCardinality(1 :f :C))
+ClassAssertion(ObjectSomeValuesFrom(:f :A) :a)
+)

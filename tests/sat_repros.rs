@@ -1590,6 +1590,7 @@ fn rules_that_merge_their_own_node_away() {
         ("min-successor-pruned-grouped.ofn", false),
         ("self-restriction-merges-node-away.ofn", true),
         ("self-restriction-merges-reused-successor.ofn", false),
+        ("unfolding-merges-node-away.ofn", true),
     ] {
         assert_eq!(consistent(file), expected, "{file}");
     }

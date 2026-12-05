@@ -28,10 +28,14 @@ pub fn apply(c: &mut Completion<'_>, node: NodeId) {
         let label = c.graph().node(node).label();
         let atom = label.bucket(Bucket::Atom)[j];
         let ds = c.graph().node(node).dependency(atom);
+        // A type added can merge `node` away, which then takes no more.
         if c.unfolder().is_traced() {
             for (result, why) in c.unfolder().unfold_why(c.terms(), atom) {
                 count(c, result);
                 c.add_type(node, result, ds.union(&why));
+                if c.is_gone(node) {
+                    return;
+                }
             }
         } else {
             // Less the disjunctions a lazy rule stands for (there are none when tracing).
@@ -44,11 +48,10 @@ pub fn apply(c: &mut Completion<'_>, node: NodeId) {
             for result in results.drain(..) {
                 count(c, result);
                 c.add_type(node, result, ds.clone());
+                if c.is_gone(node) {
+                    return;
+                }
             }
-        }
-        // A type added can merge `node` away.
-        if c.is_gone(node) {
-            return;
         }
         j += 1;
     }
