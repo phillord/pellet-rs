@@ -36,6 +36,9 @@ With `shoiq` (TASK-19) `shiqf` also gets nominals and individuals i0..i2: Object
 ObjectHasValue in class expressions, and ClassAssertion, ObjectPropertyAssertion, SameIndividual and
 DifferentIndividuals axioms; files shoiq-NNN. The cross-check then compares consistency and the
 unsatisfiable classes of the whole ontology, ABox included.
+With `self` (TASK-294) `shoiq` also has ObjectHasSelf anywhere, as a filler too; with `selfpos` only where it is not
+negated (not under a complement, a max or exact filler, the left of SubClassOf, EquivalentClasses or
+DisjointClasses); files self-NNN and selfpos-NNN. Pellet is often wrong here (docs/deviations.md, `not(self(r))`).
 With `forced` (TASK-160) the `shiqf` mode over three roles deliberately breaks the OWL 2 DL simple-role
 restrictions: any role (inverted or not) may be transitive, the target of a role chain, or have sub-roles, and
 any role may then be used in a number restriction, ObjectHasSelf, FunctionalObjectProperty,
@@ -80,6 +83,7 @@ DisjointClasses, SubObjectPropertyOf, ObjectPropertyDomain, ObjectPropertyRange)
 C0..C4 and roles r0, r1, with class expressions as the mode allows, cyclic definitions included.
 Then compare `gold standard`-style: SatBatch.java (Pellet) against examples/sat_dump.rs (pellet-rs).
 """
+import functools
 import os
 import random
 import sys
@@ -89,18 +93,19 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv", "finkey"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv", "finkey", "self", "selfpos"), mode
+selfs = mode in ("self", "selfpos")
 merge = mode == "merge"
-nom = mode in ("shoiq", "merge", "anon", "funcinv")
-shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "anon", "forced", "merge", "gcii", "degen", "degend")
+nom = mode in ("shoiq", "merge", "anon", "funcinv", "self", "selfpos")
+shi = mode in ("shi", "shiq", "shiqf", "top", "shoiq", "anon", "forced", "merge", "gcii", "degen", "degend", "self", "selfpos")
 forced = mode in ("forced", "merge")
 top = mode == "top"
 data = mode in ("data", "dataf", "datak", "datakey", "degend")
 kinds = mode == "datak"
 floats = mode == "dataf"
 degen = mode in ("degen", "degend")
-card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "degen", "degend", "anon")
-func = mode in ("func", "shiqf", "shoiq", "anon", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "degen", "degend")
+card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "degen", "degend", "anon", "self", "selfpos")
+func = mode in ("func", "shiqf", "shoiq", "anon", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "degen", "degend", "self", "selfpos")
 sroiq = mode in ("sroiq", "chaindr")
 chaindr = mode == "chaindr"
 nroles = 3 if sroiq or forced or mode == "funcinv" else 2
@@ -186,6 +191,18 @@ def forced_axiom():
     return "%s(%s)" % (kind, r)
 
 
+under_negation = False
+
+
+def negated(make, *args):
+    """make(*args) for a negated position, where `selfpos` puts no ObjectHasSelf."""
+    global under_negation
+    outer, under_negation = under_negation, True
+    result = make(*args)
+    under_negation = outer
+    return result
+
+
 def pair(depth):
     """Two different operands: the OWL API collapses a repeated operand, and Pellet then drops
     DisjointClasses(C, C) where the OWL specification makes C unsatisfiable."""
@@ -224,7 +241,8 @@ def number(depth):
     kind = rng.choice(["Min", "Max", "Exact"])
     if degen and depth > 1 and rng.randrange(2):
         return "Object%sCardinality(%d %s %s)" % (kind, rng.choice([0, 1, 1, 2, 3]), role(True), degenerate(depth - 1))
-    filler = " " + cls(depth - 1) if rng.randrange(3) else ""
+    make = cls if kind == "Min" else functools.partial(negated, cls)
+    filler = " " + make(depth - 1) if rng.randrange(3) else ""
     return "Object%sCardinality(%d %s%s)" % (kind, rng.randrange(4), role(True), filler)
 
 
@@ -372,6 +390,8 @@ def dnumber(depth):
 
 
 def cls(depth):
+    if selfs and rng.randrange(6) == 0 and not (mode == "selfpos" and under_negation):
+        return "ObjectHasSelf(%s)" % role(True)
     k = rng.randrange((16 if nom else 14 if forced else 13 if card else 11 if sroiq else 10) if depth else 3)
     if data and depth and rng.randrange(3) == 0:
         k = rng.randrange(5)
@@ -399,7 +419,7 @@ def cls(depth):
     if k < 3:
         return ":C%d" % rng.randrange(5)
     if k == 3:
-        return "ObjectComplementOf(%s)" % cls(depth - 1)
+        return "ObjectComplementOf(%s)" % negated(cls, depth - 1)
     if k in (4, 5):
         return "ObjectIntersectionOf(%s %s)" % pair(depth - 1)
     if k == 6:
@@ -675,11 +695,11 @@ for n in range(count):
         if func and rng.randrange(5) == 0:
             k = 15 + rng.randrange(2)
         if k < 7:
-            axioms.append("SubClassOf(%s %s)" % (cls(2), cls(2)))
+            axioms.append("SubClassOf(%s %s)" % (negated(cls, 2), cls(2)))
         elif k < 9:
-            axioms.append("EquivalentClasses(:C%d %s)" % (rng.randrange(5), cls(2)))
+            axioms.append("EquivalentClasses(:C%d %s)" % (rng.randrange(5), negated(cls, 2)))
         elif k == 9:
-            axioms.append("DisjointClasses(%s %s)" % pair(1))
+            axioms.append("DisjointClasses(%s %s)" % negated(pair, 1))
         elif k == 10:
             axioms.append("SubObjectPropertyOf(%s %s)" % (role(), role()) if shi
                           else "SubObjectPropertyOf(:r0 :r1)")

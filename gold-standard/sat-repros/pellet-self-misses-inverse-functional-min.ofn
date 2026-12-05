@@ -1,0 +1,11 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(ObjectProperty(:r))
+Declaration(ObjectProperty(:s))
+Declaration(NamedIndividual(:a))
+InverseFunctionalObjectProperty(:r)
+InverseObjectProperties(:r :s)
+SubClassOf(ObjectHasSelf(:s) ObjectMinCardinality(3 :s))
+ObjectPropertyAssertion(:r :a :a)
+)

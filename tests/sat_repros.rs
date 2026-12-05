@@ -246,6 +246,19 @@ fn a_maximum_over_a_self_restriction_is_consistent() {
     }
 }
 
+/// TASK-294, from `random_alc.py self`. Here Pellet misses what pellet-rs and HermiT find. A
+/// self edge over `r` is one over its inverse, so the two `self` classes cannot be disjoint
+/// without both being empty; and with `r` inverse-functional an `a` with `r(a, a)` cannot have
+/// three successors over the inverse `s`.
+#[test]
+fn a_self_edge_is_one_over_the_inverse_role() {
+    assert_eq!(
+        unsat_classes("pellet-self-misses-disjoint-inverse-self.ofn"),
+        ["C"]
+    );
+    assert!(!consistent("pellet-self-misses-inverse-functional-min.ofn"));
+}
+
 /// Found by `random_alc.py` in card mode (card-079, 12 axioms in `slow-card-079.ofn`, which
 /// Pellet and pellet-rs both leave unanswered after 30 s); these six axioms are what is left
 /// when the others are dropped. The ontology is consistent. The search ends, after millions of
