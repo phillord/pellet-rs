@@ -30,12 +30,17 @@ anything bigger in the queue below.
     one run longest ago comes first (by `history.tsv`), and one starts only with its whole 660 s left, so those
     that do not fit are first the next night. As different ones run from night to night, each has its own result
     counts (`w3c-extra/<id>: ...`), compared with its own last run, and is not in the stage's sums.
-    `--random` adds `random` (measured about 0.06 s per file, 40 files of merge:16 in 2.5 s, so the 8000 default files take about 10 min; TASK-209): `gold-standard/random_night.sh` generates random ontologies
-    (`random_alc.py` modes `merge` and `funcinv`) and compares satisfiability of every class and the
+    `--random` adds `random` (measured about 0.06 s per file, 40 files of merge:16 in 2.5 s, so the 8000 `merge` and `funcinv` files take about 10 min, TASK-209, and the 2000 key files about 2 more): `gold-standard/random_night.sh` generates random ontologies
+    (`random_alc.py` modes `merge`, `funcinv`, `finkey` and `pigkey`) and compares satisfiability of every class and the
     consistency with Java Pellet (`sat_crosscheck.sh`; Pellet in one 6g container, pellet-rs one 4G-capped
-    process per file). `--random-specs MODE:SIZE:COUNT,..`, default `merge:8:2000,merge:12:2000,merge:16:2000,funcinv:10:1000,funcinv:15:1000`;
+    process per file). `--random-specs MODE:SIZE:COUNT,..`, default `merge:8:2000,merge:12:2000,merge:16:2000,funcinv:10:1000,funcinv:15:1000,finkey:8:1000,pigkey:8:1000`
+    (`finkey` and `pigkey` ignore the size);
     the seed is the date, so every night draws new files. Each spec prints `random MODE SIZE: N ontologies, D differ`;
     a directory with differences is kept under `runs/<stamp>-overnight/random/` (`differing.txt`, `pellet.out`, `rust.out`).
+    For `finkey` and `pigkey` (HasKey over data values; TASK-290) Pellet misses what the tableau finds, so every
+    ontology is also put to HermiT (`hermit_check.py --all`, hermit-rs's release build or `$HERMIT`) and D counts
+    those where HermiT does not agree with pellet-rs or gives no answer; the line before it gives the difference
+    from Pellet. 2000 of each agreed with HermiT (2026-12-05).
     Not a gate: known deviations (docs/deviations.md) show as differences, so only a change of D from the
     previous run is flagged.
     `--with-big` appends the `nightly` profile's large set (GO, EFO, GALEN, NCIT, FTC, TCO; stages `bench`

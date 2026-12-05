@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Third opinion for the ontologies where Pellet and the tableau differ (TASK-69).
 
-usage: hermit_check.py DIR [HERMIT]
+usage: hermit_check.py [--all] DIR [HERMIT]
+With `--all`, every ontology is put to HermiT, not only those where the two differ: for the modes where
+Pellet misses what the tableau finds, so that agreeing with Pellet says nothing (`finkey`, `pigkey`; TASK-290).
 Reads DIR/pellet.out and DIR/rust.out (written by sat_crosscheck.sh), and for each ontology whose
-two answers differ runs HermiT (hermit-rs, by default hermit-rs/target/release/hermit next to
-pellet-rs; `-U` lists the unsatisfiable classes; 60 s) and says which of the two it agrees with, or `HermiT declined` when it refuses a datatype
+two answers differ runs HermiT (hermit-rs, by default $HERMIT, else hermit-rs/target/release/hermit
+beside a directory above this one; `-U` lists the unsatisfiable classes; 60 s) and says which of the two it agrees with, or `HermiT declined` when it refuses a datatype
 (outside the OWL 2 datatype map: gYear, date, duration and the like; TASK-234). Pellet's timeouts and
 errors are the usual reason to ask. Prints one line per ontology and, last, the counts.
 """
@@ -53,20 +55,35 @@ def same(a, b):
         and (a["consistent"] == "false" or a["unsat"] == b["unsat"])
 
 
-directory = os.path.abspath(sys.argv[1])
-binary = sys.argv[2] if len(sys.argv) > 2 else os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "../../../../hermit-rs/target/release/hermit")
+def find_hermit():
+    """$HERMIT, else the hermit-rs build beside the first directory above this script that has one."""
+    d = os.path.dirname(os.path.realpath(__file__))
+    while os.path.dirname(d) != d:
+        d = os.path.dirname(d)
+        binary = os.path.join(d, "hermit-rs/target/release/hermit")
+        if os.environ.get("HERMIT") or os.path.exists(binary):
+            return os.environ.get("HERMIT") or binary
+    sys.exit("hermit_check.py: no HermiT; build hermit-rs or set $HERMIT")
+
+
+args = sys.argv[1:]
+every = args[:1] == ["--all"]
+args = args[every:]
+directory = os.path.abspath(args[0])
+binary = args[1] if len(args) > 1 else find_hermit()
 pellet, rust = read(os.path.join(directory, "pellet.out")), read(os.path.join(directory, "rust.out"))
 counts = {"agrees with the tableau": 0, "agrees with Pellet": 0, "agrees with neither": 0,
           "HermiT declined": 0, "timeout": 0}
 for name in sorted(rust):
     p = pellet.get(name, {"consistent": None, "unsat": set(), "error": "missing"})
-    if same(p, rust[name]):
+    if same(p, rust[name]) and not every:
         continue
     h = hermit(binary, os.path.join(directory, name))
     verdict = "HermiT declined" if h["error"] == "declined" else "timeout" if h["error"] else "agrees with the tableau" if same(h, rust[name]) else \
         "agrees with Pellet" if same(h, p) else "agrees with neither"
     counts[verdict] += 1
-    print("%s: Pellet %s; %s" % (name, p["error"] or "differs",
+    if every and verdict == "agrees with the tableau":
+        continue
+    print("%s: Pellet %s; %s" % (name, p["error"] or ("agrees" if same(p, rust[name]) else "differs"),
                                   verdict if verdict == "HermiT declined" else "HermiT " + verdict))
 print(counts)

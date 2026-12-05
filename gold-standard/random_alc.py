@@ -69,6 +69,10 @@ types or with a complement), float and double ranges at the zeros, DataOneOf, an
 per offset), so that keys fire because the individuals cannot all differ; files finkey-NNN. Pellet misses most of
 these, so ask HermiT about the differences (hermit_check.py). Left out: unzoned dateTime and length ranges, on which
 Pellet throws.
+With `pigkey` (TASK-290) there is a HasKey over d0 and up to eight individuals, more or fewer than the three to six
+integers they may take as values (DataOneOf, intervals, assertions, a sub-property), some choices between ranges and
+classes, and all or some of the individuals different: the pigeonholes the tableau matches as a whole; files
+pigkey-NNN. Ask HermiT about every file (hermit_check.py --all).
 With `data` (TASK-70) the `func` mode also has the data properties d0 and d1 and individuals i0..i2:
 DataSomeValuesFrom, DataAllValuesFrom, DataHasValue and data cardinalities over data ranges (integers,
 decimals, bytes, facet restrictions, DataOneOf and the Boolean
@@ -93,7 +97,7 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv", "finkey", "self", "selfpos"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv", "finkey", "pigkey", "self", "selfpos"), mode
 selfs = mode in ("self", "selfpos")
 merge = mode == "merge"
 nom = mode in ("shoiq", "merge", "anon", "funcinv", "self", "selfpos")
@@ -430,10 +434,10 @@ def cls(depth):
 
 def write(n, axioms):
     decls = ["Declaration(Class(:C%d))" % i for i in range(5)]
-    if nom or data or mode == "finkey":
-        decls += ["Declaration(NamedIndividual(:i%d))" % i for i in range(4 if mode == "finkey" else 3)]
+    individuals = {"finkey": 4, "pigkey": 8}.get(mode, 3 if nom or data else 0)
+    decls += ["Declaration(NamedIndividual(:i%d))" % i for i in range(individuals)]
     decls += ["Declaration(ObjectProperty(:r%d))" % i for i in range(nroles)]
-    if data or mode == "finkey":
+    if data or mode in ("finkey", "pigkey"):
         decls += ["Declaration(DataProperty(:d%d))" % i for i in range(2)]
     with open(os.path.join(out, "%s-%03d.ofn" % (mode, n)), "w") as f:
         f.write("Prefix(:=<http://example.org/t#>)\nPrefix(xsd:=<%s>)\nPrefix(owl:=<http://www.w3.org/2002/07/owl#>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nOntology(<http://example.org/t%d>\n" % (XSD, n))
@@ -645,8 +649,79 @@ def finkey_ontology():
     return axioms
 
 
+def pigkey_ontology():
+    """TASK-290: one ontology of the `pigkey` mode, as a list of axioms."""
+    k = rng.randrange(3, 7)
+
+    def literal():
+        return '"%d"^^xsd:integer' % rng.randrange(k)
+
+    def values():
+        form = rng.randrange(4)
+        if form == 0:
+            return interval("xsd:integer", 0, k - 1)
+        if form == 1:
+            low = rng.randrange(k - 1)
+            return interval("xsd:integer", low, rng.randrange(low, k))
+        size = rng.choice([k, k, k - 1, 2, 1])
+        return "DataOneOf(%s)" % " ".join('"%d"^^xsd:integer' % v for v in sorted(rng.sample(range(k), size)))
+
+    sub_property = rng.randrange(4) == 0
+
+    def some():
+        p = ":d1" if sub_property and rng.randrange(3) == 0 else ":d0"
+        return "DataSomeValuesFrom(%s %s)" % (p, values())
+
+    key_class = rng.choice(["owl:Thing", "owl:Thing", "owl:Thing", ":C0"])
+    individuals = [":i%d" % i for i in range(rng.randrange(3, min(k + 3, 9)))]
+    shared = some()
+    axioms = ["HasKey(%s () (:d0))" % key_class]
+    if sub_property:
+        axioms.append("SubDataPropertyOf(:d1 :d0)")
+    for i in individuals:
+        form = rng.randrange(12)
+        if form < 4:
+            c = shared
+        elif form < 7:
+            c = some()
+        elif form == 7:
+            c = "ObjectUnionOf(%s %s)" % (some(), some())
+        elif form == 8:
+            c = "ObjectUnionOf(%s :C1)" % some()
+        elif form == 9:
+            c = "ObjectIntersectionOf(%s DataAllValuesFrom(:d0 %s))" % (some(), values())
+        elif form == 10:
+            c = "ObjectUnionOf(:C1 :C2)"
+        else:
+            c = None
+            axioms.append("DataPropertyAssertion(:d0 %s %s)" % (i, literal()))
+        if c:
+            axioms.append("ClassAssertion(%s %s)" % (c, i))
+        if key_class == ":C0":
+            axioms.append("ClassAssertion(%s %s)" % (rng.choice([":C0", ":C0", ":C0", "ObjectUnionOf(:C0 :C2)"]), i))
+    if rng.randrange(3):
+        axioms.append("DifferentIndividuals(%s)" % " ".join(individuals))
+    else:
+        for _ in range(rng.randrange(1, 2 * len(individuals))):
+            axioms.append("DifferentIndividuals(%s)" % " ".join(rng.sample(individuals, 2)))
+    for _ in range(rng.randrange(0, 4)):
+        form = rng.randrange(4)
+        if form == 0:
+            axioms.append("SubClassOf(:C1 %s)" % some())
+        elif form == 1:
+            axioms.append("SubClassOf(:C2 DataAllValuesFrom(:d0 %s))" % values())
+        elif form == 2:
+            axioms.append("DisjointClasses(:C1 :C2)")
+        else:
+            axioms.append("ClassAssertion(ObjectUnionOf(ObjectOneOf(%s) :C1) %s)" % tuple(rng.sample(individuals, 2)))
+    return axioms
+
+
 for n in range(count):
     axioms = []
+    if mode == "pigkey":
+        write(n, pigkey_ontology())
+        continue
     if mode == "finkey":
         write(n, finkey_ontology())
         continue

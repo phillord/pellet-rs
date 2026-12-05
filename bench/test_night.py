@@ -190,6 +190,7 @@ class NightTests(unittest.TestCase):
         job = stages[-1][2][0]
         self.assertFalse(job.gate)
         self.assertEqual(job.argv[4:6], ["merge:8:2000", "merge:12:2000"])
+        self.assertEqual(job.argv[-2:], ["finkey:8:1000", "pigkey:8:1000"])
 
     def test_default_budgets_fit_the_deadline(self):
         for profile, budgets in night.BUDGETS.items():

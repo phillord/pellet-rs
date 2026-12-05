@@ -517,7 +517,7 @@ def w3c_extra_stage(args, history=()):
 
 
 RANDOM_SCRIPT = os.path.join(ROOT, "gold-standard/random_night.sh")
-RANDOM_DEFAULT = "merge:8:2000,merge:12:2000,merge:16:2000,funcinv:10:1000,funcinv:15:1000"
+RANDOM_DEFAULT = "merge:8:2000,merge:12:2000,merge:16:2000,funcinv:10:1000,funcinv:15:1000,finkey:8:1000,pigkey:8:1000"
 
 
 def random_job(args, timeout):
