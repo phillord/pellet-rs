@@ -2,8 +2,9 @@
 //!
 //! Merging `y` into `z` records that they are the same node, copies the concepts of `y` to `z`
 //! and moves the edges into `y` to `z`, makes `z` different from everything `y` was different
-//! from, and prunes `y` with its blockable descendants. Everything carries the dependency set
-//! of the merge. Nothing is deleted, so restoring undoes it.
+//! from, prunes `y` with its blockable descendants, and moves the edges from `y` to the nodes
+//! that survive to `z`. Everything carries the dependency set of the merge. Nothing is deleted,
+//! so restoring undoes it.
 //!
 //! A merge requested while another is running (the edges moved by one can make a functional
 //! role or a maximum restriction merge two more nodes, [`Completion::add_edge`]) waits in the
@@ -115,11 +116,12 @@ impl Completion<'_> {
         }
         self.graph_mut().inherit_differents(x, y, &ds);
         self.graph_mut().prune(y, &ds);
-        // The edges from y to nominals, which prune took out of their in-edges, go with x.
+        // The edges from y to the nodes prune spared, which it took out of their in-edges, go
+        // with x.
         for e in self.graph().node(y).out_edges().to_vec() {
             let edge = self.graph().edge(e);
             let (z, role, edge_ds) = (edge.to, edge.role, ds.union(&edge.ds));
-            if self.graph().node(z).is_nominal() && z != y {
+            if !self.graph().node(z).is_pruned() {
                 self.add_edge(x, role, z, edge_ds);
             }
         }
@@ -217,6 +219,21 @@ mod tests {
         assert_eq!(c.graph().node(y), before.node(y));
         assert_eq!(c.graph().node(root), before.node(root));
         assert_eq!(c.graph().node(z), before.node(z));
+    }
+
+    #[test]
+    fn an_edge_to_a_child_of_another_node_goes_with_the_merged_node() {
+        let f = fixture();
+        let (mut c, root) = f.completion();
+        let (y, z) = (child(&mut c, root, R), child(&mut c, root, R));
+        let other = child(&mut c, root, S);
+        let cousin = child(&mut c, other, S);
+        c.add_edge(y, S, cousin, ds(&[1]));
+        c.merge_to(y, z, ds(&[2]));
+        let g = c.graph();
+        assert!(!g.node(cousin).is_pruned());
+        assert!(g.has_r_successor_node(&f.roles, z, S, cousin));
+        assert!(!g.has_r_successor_node(&f.roles, cousin, S.inverse(), y));
     }
 
     #[test]

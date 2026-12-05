@@ -362,15 +362,26 @@ impl Node {
         }
     }
 
-    /// The smallest maximum the label sets on `r` (Pellet `getMaxCard`): over the restrictions
-    /// `max(n, s, _)` with `r` below `s`, and 1 for a functional `r`; `u32::MAX` if none.
-    pub fn max_card(&self, terms: &Terms, roles: &impl RoleHierarchy, r: RoleExpr) -> u32 {
+    /// The smallest maximum the label sets on the `r`-neighbours with `filler`: over the
+    /// restrictions `max(n, s, q)` with `r` below `s` and `q` the filler or `Top`, and 1 for a
+    /// functional `r`; `u32::MAX` if none. (Pellet `getMaxCard` takes any `q`.)
+    pub fn max_card(
+        &self,
+        terms: &Terms,
+        roles: &impl RoleHierarchy,
+        r: RoleExpr,
+        filler: TermId,
+    ) -> u32 {
         let smallest = self
             .label
             .bucket(Bucket::Max)
             .iter()
             .filter_map(|&t| match *terms.get(t) {
-                Term::Max(n, s, _) if roles.is_sub_role_of(r, s) => Some(n),
+                Term::Max(n, s, q)
+                    if (q == filler || q == Terms::TOP) && roles.is_sub_role_of(r, s) =>
+                {
+                    Some(n)
+                }
                 _ => None,
             })
             .min()
@@ -1129,7 +1140,8 @@ impl Graph {
     }
 
     /// Prune `n` and its blockable descendants (Pellet `Individual.prune`): they stay in the
-    /// graph but are marked, and nominal successors lose the in-edge from a pruned node.
+    /// graph but are marked. A successor that is not a descendant ([`Self::survives_prune`])
+    /// stays, and loses the in-edge from the pruned node.
     pub fn prune(&mut self, n: NodeId, ds: &DepSet) {
         if self.node(n).is_pruned() {
             return;
@@ -1142,7 +1154,7 @@ impl Graph {
             if self.node(succ).is_pruned() {
                 continue;
             }
-            if self.node(succ).is_nominal() {
+            if self.survives_prune(succ, n) {
                 let pos = self
                     .node(succ)
                     .inn
@@ -1151,12 +1163,20 @@ impl Graph {
                     .expect("edge missing from the in-edges of its target");
                 self.node_mut(succ).inn.remove(pos);
                 self.record(Undo::RemoveInEdge(succ, pos, e));
-            } else if !self.is_ancestor(succ, n) {
-                // An edge stored from the node to its parent (an inverse role) does not make
-                // the parent a descendant.
+            } else {
                 self.prune(succ, ds);
             }
         }
+    }
+
+    /// Whether the successor `succ` of the pruned node `n` stays: a nominal, or an individual
+    /// that is not below `n` in the tree of creators. That is an ancestor (an edge stored from
+    /// the node to its parent, for an inverse role) or a node of another part of the tree: a
+    /// merge of two neighbours of a nominal can give a node an edge to a child of another.
+    /// (Pellet prunes every blockable successor, the target of a running merge included.)
+    fn survives_prune(&self, succ: NodeId, n: NodeId) -> bool {
+        let node = self.node(succ);
+        node.is_nominal() || (node.is_individual() && !self.is_ancestor(n, succ))
     }
 
     /// Take `e` out of the out-edges of its source, leaving it in the in-edges of its target
@@ -1980,6 +2000,24 @@ mod tests {
         g.restore(mark);
         assert!(!g.node(kid).is_pruned() && !g.node(grandkid).is_pruned());
         assert_eq!(g.node(nominal).in_edges(), &[to_nominal.expect("edge")]);
+    }
+
+    #[test]
+    fn pruning_spares_a_successor_that_is_not_a_descendant() {
+        let f = fixture();
+        let mut g = Graph::new();
+        let root = g.add_fresh_individual(&f.terms, None, DepSet::independent());
+        let mut below = |p| g.add_fresh_individual(&f.terms, Some(p), DepSet::independent());
+        let (kid, other) = (below(root), below(root));
+        let cousin = below(other);
+        // A merge gave `kid` an edge to a child of its sibling.
+        let cross = g.add_edge(&NoHierarchy, kid, R, cousin, DepSet::independent());
+        let mark = g.mark();
+        g.prune(kid, &ds(&[1]));
+        assert!(!g.node(cousin).is_pruned());
+        assert!(g.node(cousin).in_edges().is_empty());
+        g.restore(mark);
+        assert_eq!(g.node(cousin).in_edges(), &[cross.expect("edge")]);
     }
 
     #[test]

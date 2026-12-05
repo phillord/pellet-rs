@@ -1489,3 +1489,26 @@ fn rules_that_merge_their_own_node_away() {
         assert_eq!(consistent(file), expected, "{file}");
     }
 }
+
+/// TASK-296. A maximum merged blockable neighbours of a nominal from different trees, as the
+/// guess rule had left it to a maximum of another filler; pruning one tree then left an edge to a
+/// pruned node, which a later merge added to (a panic; Pellet throws too). HermiT: consistent,
+/// nothing unsatisfiable.
+#[test]
+fn a_merge_across_trees_leaves_no_edge_to_a_pruned_node() {
+    let limit = std::time::Duration::from_secs(60);
+    assert_eq!(
+        unsat_classes_within("merge-prunes-cross-edge.ofn", limit),
+        Some(vec![])
+    );
+}
+
+/// TASK-296. The same gap in the guess rule missed an unsatisfiable class. HermiT: `C1` is
+/// unsatisfiable; Pellet says it is not.
+#[test]
+fn a_maximum_of_another_filler_does_not_stop_a_guess() {
+    assert_eq!(
+        unsat_classes("guess-smaller-max-of-another-filler.ofn"),
+        ["C1"]
+    );
+}

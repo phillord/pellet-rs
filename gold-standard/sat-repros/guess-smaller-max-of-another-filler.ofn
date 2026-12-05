@@ -1,0 +1,29 @@
+# TASK-296. :C1 is unsatisfiable (HermiT). The nominal has a maximum of 2 over the :C2
+# neighbours and one of 2 over another set; taking the second to cover the first, and counting
+# nominal neighbours without the filler, leaves out guesses.
+# From random_alc.py funcinv 6000 7 14, file 3261, reduced. Pellet says :C1 is satisfiable on
+# that file, but unsatisfiable on this reduced one (the order of its rules).
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Ontology(<http://example.org/t3261>
+Declaration(Class(:C0))
+Declaration(Class(:C1))
+Declaration(Class(:C2))
+Declaration(Class(:C3))
+Declaration(Class(:C4))
+Declaration(NamedIndividual(:i0))
+Declaration(NamedIndividual(:i1))
+Declaration(NamedIndividual(:i2))
+Declaration(ObjectProperty(:r0))
+Declaration(ObjectProperty(:r1))
+Declaration(ObjectProperty(:r2))
+SubClassOf(:C0 ObjectOneOf(:i0))
+SubClassOf(ObjectMaxCardinality(2 :r0 :C2) :C0)
+InverseObjectProperties(:r0 :r1)
+SubClassOf(:C4 ObjectMaxCardinality(2 ObjectInverseOf(:r0)))
+SubClassOf(:C1 ObjectExactCardinality(1 :r1 ObjectComplementOf(:C1)))
+SubObjectPropertyOf(:r1 ObjectInverseOf(:r1))
+SubClassOf(:C2 ObjectSomeValuesFrom(ObjectInverseOf(:r0) :C4))
+)

@@ -1,0 +1,28 @@
+# TASK-296. Pellet's guess rule counts a maximum of any filler as covering another's, so a
+# maximum merged two blockable neighbours of a nominal from different trees; pruning a tree then
+# left a live node with an edge to a pruned one (a panic; Pellet throws too: "Adding edge to a
+# pruned node"). Consistent, nothing unsatisfiable (HermiT).
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:C0))
+Declaration(Class(:C1))
+Declaration(Class(:C2))
+Declaration(Class(:C3))
+Declaration(Class(:C4))
+Declaration(ObjectProperty(:r0))
+Declaration(ObjectProperty(:r1))
+Declaration(NamedIndividual(:i0))
+Declaration(NamedIndividual(:i1))
+Declaration(NamedIndividual(:i2))
+SubClassOf(:C3 ObjectSomeValuesFrom(ObjectInverseOf(:r0) ObjectHasValue(ObjectInverseOf(:r0) :i2)))
+SubClassOf(ObjectSomeValuesFrom(:r1 ObjectMinCardinality(2 :r1)) :C0)
+InverseObjectProperties(:r0 :r1)
+SubClassOf(ObjectUnionOf(ObjectIntersectionOf(:C1 :C2) ObjectIntersectionOf(:C3 :C4)) ObjectExactCardinality(3 :r1 ObjectIntersectionOf(:C3 :C0)))
+SubClassOf(ObjectMaxCardinality(0 ObjectInverseOf(:r0)) :C3)
+SubClassOf(ObjectUnionOf(ObjectAllValuesFrom(:r1 :C1) ObjectIntersectionOf(:C3 :C2)) ObjectMaxCardinality(2 :r0 ObjectSomeValuesFrom(ObjectInverseOf(:r0) :C0)))
+SubClassOf(ObjectMaxCardinality(1 ObjectInverseOf(:r1) ObjectIntersectionOf(:C1 :C3)) ObjectAllValuesFrom(:r1 ObjectUnionOf(:C3 :C0)))
+EquivalentClasses(:C4 ObjectHasValue(:r0 :i1))
+SubClassOf(ObjectExactCardinality(1 :r1) ObjectMinCardinality(3 :r1 :C0))
+SubClassOf(ObjectOneOf(:i2 :i0) ObjectMaxCardinality(1 ObjectInverseOf(:r1) :C4))
+ClassAssertion(ObjectOneOf(:i1) :i2)
+)

@@ -14,7 +14,7 @@ use crate::tableau::branch::Branch;
 use crate::tableau::clash::{Clash, ClashKind};
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::{DepSet, DepSetUnion};
-use crate::tableau::graph::{EdgeId, NodeId};
+use crate::tableau::graph::{EdgeId, Graph, NodeId};
 use crate::tableau::label::Bucket;
 use crate::terms::{RoleExpr, Term, TermId};
 
@@ -217,7 +217,7 @@ impl MergePairs {
                 return false;
             }
             if !c.graph().is_different(y, x) {
-                self.listed.push(merge_direction(c, node, y, x));
+                self.listed.push(merge_direction(c.graph(), node, y, x));
             }
         }
         true
@@ -238,20 +238,25 @@ impl MergePairs {
 }
 
 /// `y` and `x`, in this order among the candidates, as (source, target): the source is merged
-/// into the target, which is a nominal of lower level, a nominal, the parent of `node`, else
-/// the earlier one.
-fn merge_direction(c: &Completion<'_>, node: NodeId, y: NodeId, x: NodeId) -> (NodeId, NodeId) {
-    let graph = c.graph();
+/// into the target, which is a nominal of lower level, a nominal, the one to keep of an
+/// ancestor and its descendant or of the parent of `node` and another, else the earlier one.
+fn merge_direction(graph: &Graph, node: NodeId, y: NodeId, x: NodeId) -> (NodeId, NodeId) {
     if graph.node(x).nominal_level() < graph.node(y).nominal_level() {
         (y, x)
-    } else if graph.node(y).is_nominal()
-        || graph.node(node).parent() == Some(y)
-        || graph.is_ancestor(y, x)
-    {
+    } else if graph.node(y).is_nominal() || is_kept(graph, node, y, x) {
         (x, y)
     } else {
         (y, x)
     }
+}
+
+/// Whether the blockable `a`, rather than `b`, is the one to keep when the two neighbours of
+/// `node` are merged: it is above `b` in the tree, whose pruning would else take `a` with it,
+/// or it is the parent of `node` and `b` is not above it. The parent of `node` need not be the
+/// higher one: `node` can have an edge to its grandparent (Pellet takes whichever has an edge
+/// from `node`'s side, and can prune the target of a merge).
+fn is_kept(graph: &Graph, node: NodeId, a: NodeId, b: NodeId) -> bool {
+    graph.is_ancestor(a, b) || (graph.node(node).parent() == Some(a) && !graph.is_ancestor(b, a))
 }
 
 /// `max(1, role, filler)` (Pellet `applyFunctionalMaxRule`): over each of the most general
@@ -346,8 +351,7 @@ fn merge_neighbors(
         }
         let (mut source, mut target) = (next, head);
         if graph.node(next).nominal_level() < graph.node(head).nominal_level()
-            || (!graph.node(head).is_nominal()
-                && (graph.node(x).parent() == Some(next) || graph.is_ancestor(next, head)))
+            || (!graph.node(head).is_nominal() && is_kept(graph, x, next, head))
         {
             (source, target) = (head, next);
         }
@@ -392,6 +396,27 @@ fn edge_and_filler_ds(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terms::Terms;
+
+    #[test]
+    fn an_ancestor_is_kept_even_when_its_descendant_is_the_parent() {
+        let terms = Terms::new();
+        let mut graph = Graph::new();
+        let top = graph.add_fresh_individual(&terms, None, DepSet::independent());
+        let mut below =
+            |parent| graph.add_fresh_individual(&terms, Some(parent), DepSet::independent());
+        let grandparent = below(top);
+        let parent = below(grandparent);
+        let node = below(parent);
+        // `node` has the two as neighbours, whichever comes first.
+        for (a, b) in [(parent, grandparent), (grandparent, parent)] {
+            assert_eq!(
+                merge_direction(&graph, node, a, b),
+                (parent, grandparent),
+                "(source, target)"
+            );
+        }
+    }
 
     #[test]
     fn the_pairs_of_the_candidates_come_in_order() {

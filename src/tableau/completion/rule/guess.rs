@@ -17,6 +17,10 @@
 //! [`pending`] says whether it would do anything at a node, so the strategy can look for nodes
 //! that need it after an edge arrives. Deviation: `max(0, ..)` is not guessed (the SHOIQ rule
 //! has `1 <= m <= n`); Pellet would claim a clash with no dependency.
+//!
+//! Deviation (TASK-296): only a smaller maximum with the same filler or `Top`, or `n` nominal
+//! neighbours with the filler, make the guess for `max(n, r, C)` needless. Pellet takes any
+//! filler for either.
 
 use crate::tableau::branch::Branch;
 use crate::tableau::completion::strategy::Completion;
@@ -59,12 +63,18 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     }
 }
 
-/// Whether `x` has `min` pairwise different nominal `role`-neighbours. The search is not
-/// interrupted: only nominals count, and the callers could not report it.
-fn has_nominal_neighbors(c: &Completion<'_>, x: NodeId, role: RoleExpr, min: u32) -> bool {
+/// Whether `x` has `min` pairwise different nominal `role`-neighbours with `filler`. The search
+/// is not interrupted: only nominals count, and the callers could not report it.
+fn has_nominal_neighbors(
+    c: &Completion<'_>,
+    x: NodeId,
+    role: RoleExpr,
+    min: u32,
+    filler: TermId,
+) -> bool {
     let found =
         c.graph()
-            .has_distinct_r_neighbors_for_min(c.roles(), x, role, min, Terms::TOP, true, None);
+            .has_distinct_r_neighbors_for_min(c.roles(), x, role, min, filler, true, None);
     found == Ok(true)
 }
 
@@ -97,10 +107,14 @@ fn plan(c: &Completion<'_>, x: NodeId, mc: TermId) -> Option<Guess> {
         .r_predecessor_edges(c.roles(), x, role.inverse())
         .map(|e| graph.node(graph.edge(e).from))
         .find(|y| y.is_blockable() && (filler == Terms::TOP || y.has_type(filler)))?;
+    // A smaller maximum that counts these neighbours is guessed for itself, and `n` nominals with
+    // the filler leave nothing to guess. Only those with the filler matter to either (the
+    // NN-rule; Pellet looks at no filler, and its merges can then give a blockable node an edge
+    // to a child of another, which the pruning of that other's tree leaves dangling).
     if !Terms::guessable(n, filler)
         || (filler == Terms::TOP && n == 1 && !c.guesses_qualified())
-        || node.max_card(c.terms(), c.roles(), role) < n
-        || has_nominal_neighbors(c, x, role, n)
+        || node.max_card(c.terms(), c.roles(), role, filler) < n
+        || has_nominal_neighbors(c, x, role, n, filler)
     {
         return None;
     }
@@ -147,7 +161,7 @@ pub fn on_new_edge(
         && graph.node(to).is_individual()
         && c.may_make_nominal(to)
         && c.roles().is_functional(inverse))
-        || has_nominal_neighbors(c, to, inverse, 1)
+        || has_nominal_neighbors(c, to, inverse, 1, Terms::TOP)
     {
         return true;
     }
