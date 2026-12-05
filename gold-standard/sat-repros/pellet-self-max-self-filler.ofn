@@ -1,0 +1,8 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(ObjectProperty(:t))
+Declaration(NamedIndividual(:i1))
+ObjectPropertyAssertion(:t :i1 :i1)
+ClassAssertion(ObjectMaxCardinality(1 :t ObjectHasSelf(:t)) :i1)
+)

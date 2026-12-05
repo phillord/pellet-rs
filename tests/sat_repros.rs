@@ -229,6 +229,23 @@ fn a_reflexive_role_and_a_self_axiom_are_consistent() {
     assert!(consistent("pellet-self-clash-ds.ofn"));
 }
 
+/// TASK-294. The same clash of `not(self(r))` with individuals: Pellet calls each inconsistent,
+/// but each has a model of one element (HermiT agrees). `not(self(r))` is tried at a node with a
+/// self edge by the choose rule of a maximum with a `self(r)` filler (the first three, with the
+/// self edge asserted, made by `some(t, self(s))` on an anonymous node, and inherited through
+/// inverse and sub-roles) and by semantic branching after `min(3, r, self(r))` fails.
+#[test]
+fn a_maximum_over_a_self_restriction_is_consistent() {
+    for file in [
+        "pellet-self-max-self-filler.ofn",
+        "pellet-self-max-successor.ofn",
+        "pellet-self-max-inverse-sub-role.ofn",
+        "pellet-self-semantic-branch.ofn",
+    ] {
+        assert!(consistent(file), "{file}");
+    }
+}
+
 /// Found by `random_alc.py` in card mode (card-079, 12 axioms in `slow-card-079.ofn`, which
 /// Pellet and pellet-rs both leave unanswered after 30 s); these six axioms are what is left
 /// when the others are dropped. The ontology is consistent. The search ends, after millions of
