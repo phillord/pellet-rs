@@ -23,7 +23,7 @@ use std::any::Any;
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
-use super::length::{length_facet, pieces, Alphabet, Cells, Count, LengthSet, Strings, CAP, XSD};
+use super::length::{length_facet, pieces, Alphabet, Cells, Count, LengthSet, Strings, XSD};
 use super::pattern::{CharSet, Dfa, PatternError};
 use super::range::{same_type, union_excluded};
 use super::reasoner::Datatype;
@@ -824,6 +824,7 @@ impl Restricted for TextRange {
 
 #[cfg(test)]
 mod tests {
+    use super::super::length::CAP;
     use super::*;
 
     #[test]
