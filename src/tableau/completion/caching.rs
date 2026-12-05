@@ -152,7 +152,7 @@ impl Completion<'_> {
         }
         caching
             .safety
-            .is_safe(caching.cache, self.terms, self.roles, &self.graph, x, key)
+            .is_safe(caching.cache, env, &self.graph, x, key)
             .then_some(sat)
             .filter(|&sat| !(sat && lazy_edge))
     }

@@ -8,9 +8,10 @@
 
 use crate::expressivity::Expressivity;
 use crate::kb::rbox::RoleBox;
-use crate::tableau::cache::merge::first_roles;
+use crate::tableau::cache::merge::{first_roles, is_mergable, Env};
 use crate::tableau::cache::{CachedNode, ConceptCache, Model};
 use crate::tableau::graph::{Graph, NodeId};
+use crate::taxonomy::Bool;
 use crate::terms::{RoleExpr, Term, TermId, Terms};
 
 /// The safety check for a satisfiability test.
@@ -50,8 +51,7 @@ impl Safety {
     pub fn is_safe(
         &self,
         cache: &ConceptCache,
-        terms: &Terms,
-        roles: &RoleBox,
+        env: Env<'_>,
         graph: &Graph,
         x: NodeId,
         key: &[TermId],
@@ -59,7 +59,7 @@ impl Safety {
         match self {
             Safety::Always => true,
             Safety::Never => false,
-            Safety::Dynamic => is_safe_with_inverses(cache, terms, roles, graph, x, key),
+            Safety::Dynamic => is_safe_with_inverses(cache, env, graph, x, key),
         }
     }
 }
@@ -70,16 +70,16 @@ impl Safety {
 /// role used with an inverse reaches the parent as well (`r0 <= r2 <= r1`, `r1` inverse
 /// functional: the child's `r0`-inverse neighbour and its parent are both `r1`-neighbours and
 /// must be one), so the check is made for every edge
-/// (`gold-standard/sat-repros/cache-subsumption-differs-shiq.ofn`, TASK-174). A concept without
-/// a model is no use here, as it says nothing of what the node sends up.
+/// (`gold-standard/sat-repros/cache-subsumption-differs-shiq.ofn`, TASK-174). A concept with no
+/// model to look at ([`cached_nodes`]) is no use here, as nothing says what the node sends up.
 fn is_safe_with_inverses(
     cache: &ConceptCache,
-    terms: &Terms,
-    roles: &RoleBox,
+    env: Env<'_>,
     graph: &Graph,
     x: NodeId,
     key: &[TermId],
 ) -> bool {
+    let Env { terms, roles, .. } = env;
     let Some(parent) = cacheable_parent(graph, x) else {
         return false;
     };
@@ -90,7 +90,7 @@ fn is_safe_with_inverses(
     if !up().all(|role| parent_is_safe(terms, roles, graph, role, parent)) {
         return false;
     }
-    let nodes = cached_nodes(cache, key);
+    let nodes = cached_nodes(cache, env, key);
     if nodes.is_empty() {
         return false;
     }
@@ -142,24 +142,23 @@ fn parent_is_safe(
         })
 }
 
-/// `getCachedNodes`: the cached node of the concept, or those of its conjuncts when each has
-/// one (just the bottom node if one conjunct is unsatisfiable); none if some are unknown.
-fn cached_nodes<'a>(cache: &'a ConceptCache, key: &[TermId]) -> Vec<&'a CachedNode> {
-    if let Some(node) = cache.get(key) {
-        return vec![node];
+/// The cached nodes that say what a node with the concept `key` sends up (Pellet
+/// `getCachedNodes`): the concept's own. A conjunction answered by merging the models of its two
+/// conjuncts has no model of its own, and then they are those two: the merged root has the types
+/// and edges of both, and each check on it is a check on one of them. They must still merge, as
+/// the entry may be older than the models. (Pellet rejects such an entry.) None if unknown.
+pub(super) fn cached_nodes<'a>(
+    cache: &'a ConceptCache,
+    env: Env<'_>,
+    key: &[TermId],
+) -> Vec<&'a CachedNode> {
+    match (cache.get(key), key) {
+        (Some(CachedNode::Satisfiable), &[c, d]) => match (cache.get(&[c]), cache.get(&[d])) {
+            (Some(c), Some(d)) if is_mergable(env, c, d) == Bool::True => vec![c, d],
+            _ => Vec::new(),
+        },
+        (node, _) => node.into_iter().collect(),
     }
-    if key.len() < 2 {
-        return Vec::new();
-    }
-    let mut nodes = Vec::with_capacity(key.len());
-    for &d in key.iter() {
-        match cache.get(&[d]) {
-            None => return Vec::new(),
-            Some(node) if node.is_bottom() => return vec![node],
-            Some(node) => nodes.push(node),
-        }
-    }
-    nodes
 }
 
 /// `isSafe(kb, parent, role, node)`: the cached model of a child that the parent reaches over

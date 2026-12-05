@@ -1246,6 +1246,22 @@ fn cache_merge_sees_clashes_over_self_loops_and_shared_literals() {
     }
 }
 
+/// TASK-272. With inverse roles a conjunction answered by merging two cached models is used for a
+/// node only if neither model sends anything up to the parent: the successor of `Y` is an `A` and
+/// a `B`, and `A` sends `X` up; the successor of `Z` is an `A` and a `C`, and `C` does.
+#[test]
+fn cache_checks_both_models_of_a_merged_conjunction() {
+    let mut kb = load_kb("cache-merged-models-send-up.ofn");
+    for name in ["A", "B", "C"] {
+        let c = repro_class(&mut kb, name);
+        assert!(kb.is_satisfiable(c).unwrap(), "{name}");
+    }
+    for name in ["Y", "Z"] {
+        let c = repro_class(&mut kb, name);
+        assert!(!kb.is_satisfiable(c).unwrap(), "{name}");
+    }
+}
+
 /// Subsumptions between the named classes of `file`, asked in the order of `sat_dump`
 /// (`SAT_DUMP_INTERLEAVED`: each class's satisfiability test, then its subsumptions), with the
 /// concept caches on or off.

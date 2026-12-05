@@ -350,3 +350,26 @@ fn a_type_set_keeps_its_flags_and_sorts_by_term() {
         [Some(true), Some(false), None]
     );
 }
+
+#[test]
+fn a_merged_conjunction_is_checked_through_the_models_of_its_conjuncts() {
+    let mut f = Fx::new(RoleAxioms::default());
+    let a = f.terms.class(ClassId(0));
+    let b = f.terms.class(ClassId(1));
+    let all = f.terms.all(R, a);
+    let key = key_of_set(vec![a, b]);
+    let mut cache = ConceptCache::default();
+    let found = |cache: &ConceptCache, f: &Fx| safety::cached_nodes(cache, f.env(), &key).len();
+    // The answer for the conjunction has no model.
+    cache.put(&f.terms, key.clone(), CachedNode::Satisfiable);
+    assert_eq!(found(&cache, &f), 0, "no models of the conjuncts");
+    cache.put(&f.terms, [a].into(), model(&[(a, ind())], &[R]));
+    cache.put(&f.terms, [b].into(), model(&[(b, ind())], &[]));
+    assert_eq!(found(&cache, &f), 2);
+    // A model that has replaced one the answer was made from, and does not merge.
+    cache.put(&f.terms, [b].into(), model(&[(all, ind())], &[]));
+    assert_eq!(found(&cache, &f), 0);
+    // A model of the conjunction itself answers for itself.
+    cache.put(&f.terms, key.clone(), model(&[(a, ind()), (b, ind())], &[]));
+    assert_eq!(found(&cache, &f), 1);
+}
