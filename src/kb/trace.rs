@@ -48,7 +48,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
     }
 
     /// The axioms behind the unsatisfiability of `c`, or `None` if `c` is satisfiable. Needs
-    /// [`Options::tracing`].
+    /// [`Options::tracing`]. Once the ABox is known to be inconsistent, a test that would start
+    /// from it (nominals about) names the inconsistency's axioms.
     pub fn trace_unsatisfiable(&mut self, c: TermId) -> Result<Option<Trace>, Unsupported> {
         self.require_tracing()?;
         let (_, clash) = self.satisfiable_with_clash(c, false)?;
@@ -74,6 +75,10 @@ impl<A: ForIRI> KnowledgeBase<A> {
     pub fn trace_inconsistent(&mut self) -> Result<Option<Trace>, Unsupported> {
         self.require_tracing()?;
         self.check_rules_supported()?;
+        self.ensure_prepared();
+        if let Some(clash) = self.known_inconsistency() {
+            return Ok(Trace::of(Some(clash)));
+        }
         let (consistent, graph) = self.abox_tableau(&[])?;
         let clash = graph
             .filter(|_| !consistent)

@@ -187,6 +187,9 @@ pub(crate) struct Prepared {
     abox_model: Option<(usize, Option<Arc<model::AboxModel>>)>,
     /// What [`KnowledgeBase::unlinked_abox`] found.
     unlinked: Option<Arc<UnlinkedAbox>>,
+    /// The clash of a test of the ABox that found it inconsistent. Assertions added later
+    /// cannot undo that (new TBox or role axioms make a new preparation).
+    inconsistency: Option<DepSet>,
 }
 
 /// An ABox whose individuals are unrelated, and whether it is consistent.
@@ -634,6 +637,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 expressivity: None,
                 abox_model: None,
                 unlinked: None,
+                inconsistency: None,
             });
         }
     }
@@ -675,24 +679,30 @@ impl<A: ForIRI> KnowledgeBase<A> {
         let ex = self.expressivity_for(Some(c));
         drop(t_ex);
         let safety = self.cache_safety(&ex);
+        // A nominal is an individual of the ABox, so a test that may meet one, in the KB or in
+        // `c`, starts from it (Pellet `ABox.isConsistent`: `expr.hasNominal()` with `c`).
+        let from_abox = self.has_nominal_expressions || ex.has_nominal();
+        // Such a test of an inconsistent ABox would only search for the clash again.
+        if from_abox {
+            if let Some(clash) = self.known_inconsistency() {
+                return Ok((false, Some(clash)));
+            }
+        }
         let p = self.prepared.as_mut().expect("ensured");
         let caches = safety.map(|safety| Caches {
             cache: &mut p.cache,
             safety,
             cache_model,
         });
-        // A nominal is an individual of the ABox, so a test that may meet one, in the KB or in
-        // `c`, starts from it (Pellet `ABox.isConsistent`: `expr.hasNominal()` with `c`).
-        let individuals =
-            (self.has_nominal_expressions || ex.has_nominal()).then_some(Individuals {
-                count: self.individuals.keys.len(),
-                assertions: &self.abox,
-                absorbed: &p.absorbed,
-                absorbed_why: &p.absorbed_why,
-                extra: &[],
-                rules: self.rules.usable(),
-                origins: self.control.options().tracing.then_some(&self.origins),
-            });
+        let individuals = from_abox.then_some(Individuals {
+            count: self.individuals.keys.len(),
+            assertions: &self.abox,
+            absorbed: &p.absorbed,
+            absorbed_why: &p.absorbed_why,
+            extra: &[],
+            rules: self.rules.usable(),
+            origins: self.control.options().tracing.then_some(&self.origins),
+        });
         let test = Test {
             expressivity: &ex,
             unfolder: &p.unfolder,
@@ -943,7 +953,17 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         extra: &[(IndividualId, TermId)],
     ) -> Result<bool, Unsupported> {
+        // With more asserted an inconsistent ABox stays so.
+        self.ensure_prepared();
+        if self.known_inconsistency().is_some() {
+            return Ok(false);
+        }
         self.abox_tableau(extra).map(|(consistent, _)| consistent)
+    }
+
+    /// The clash of the inconsistent ABox, if a test has found it so since the KB was prepared.
+    pub(crate) fn known_inconsistency(&self) -> Option<DepSet> {
+        self.prepared.as_ref()?.inconsistency.clone()
     }
 
     /// [`Self::is_consistent_tableau`], and the completed graph.
@@ -951,9 +971,17 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         extra: &[(IndividualId, TermId)],
     ) -> Result<(bool, Option<Graph>), Unsupported> {
-        self.with_abox_test(extra, |terms, test, carried, control| {
+        let (consistent, graph) = self.with_abox_test(extra, |terms, test, carried, control| {
             session::run_graph(terms, test, carried, None, Some(control))
-        })
+        })?;
+        if !consistent && extra.is_empty() {
+            let clash = graph.as_ref().and_then(|g| g.clash());
+            let clash = clash.map(|c| c.ds.clone());
+            if let Some(p) = self.prepared.as_mut() {
+                p.inconsistency = clash;
+            }
+        }
+        Ok((consistent, graph))
     }
 
     /// A clash-free completed graph of the ABox, none if it is inconsistent; the later tests

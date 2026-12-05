@@ -41,9 +41,15 @@ fn parse(body: &str) -> Ontology {
     .0
 }
 
-/// An ontology the tableau cannot finish in this time (some random ones do not, with or without
-/// tracing) is skipped.
+/// An ontology with a query the tableau cannot answer in this time (some random ones have one,
+/// with or without tracing) is skipped. Each query has the whole of it ([`ask`]).
 const LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// `query` of `kb` with the clock started again, so that no query pays for those before it.
+fn ask<T>(kb: &mut KnowledgeBase<RcStr>, query: impl FnOnce(&mut KnowledgeBase<RcStr>) -> T) -> T {
+    kb.restart_clock();
+    query(kb)
+}
 
 fn kb(ontology: &Ontology, tracing: bool) -> KnowledgeBase<RcStr> {
     let mut kb = load(ontology).kb;
@@ -622,7 +628,7 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
     let ct: Vec<_> = names.iter().map(|n| class_term(&mut cached, n)).collect();
     stats.ontologies += 1;
     // The tableau declines some ontologies (an irregular chain, say): not a subject here.
-    let consistent = match plain.is_consistent() {
+    let consistent = match ask(&mut plain, |k| k.is_consistent()) {
         Ok(consistent) => consistent,
         Err(declined) => {
             stats.skipped += 1;
@@ -632,6 +638,10 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
             return Ok(());
         }
     };
+    // The axioms of the inconsistency, once they are seen to be inconsistent by themselves. They
+    // then have every entailment, and a KB that knows it is inconsistent names them for each, so
+    // they are not tested again (FuncInv 6680 takes seconds each time).
+    let mut inconsistency: Option<Vec<u32>> = None;
     let mut check = |trace: Option<Trace>, what: &str, holds: &Holds| -> Result<(), Failure> {
         let Some(trace) = trace else {
             return Err(format!("{what}: holds but the tracing run found no clash").into());
@@ -643,8 +653,12 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
             return Ok(());
         }
         let sub = sub_ontology(&ontology, &trace);
-        match holds(&sub)? {
+        let known = inconsistency.as_ref() == Some(&trace.axioms);
+        match known || holds(&sub)? {
             true => {
+                if what == "inconsistency" {
+                    inconsistency = Some(trace.axioms.clone());
+                }
                 if std::env::var_os("TRACING_MINIMAL").is_some() {
                     stats.minimal_sizes += minimal_size(&ontology, &trace, holds)?;
                 }
@@ -666,56 +680,57 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
             }
         }
     };
-    if consistent != traced.is_consistent()? {
+    if consistent != ask(&mut traced, |k| k.is_consistent())? {
         return Err("consistency differs under tracing".into());
     }
-    if consistent != cached.is_consistent()? {
+    if consistent != ask(&mut cached, |k| k.is_consistent())? {
         return Err("consistency differs with the caches on".into());
     }
     if !consistent {
-        let trace = traced.trace_inconsistent()?;
+        let trace = ask(&mut traced, |k| k.trace_inconsistent())?;
         check(trace, "inconsistency", &|sub| {
             Ok(!kb_without_caches(sub).is_consistent()?)
         })?;
     }
     for (i, name) in names.iter().enumerate() {
-        let sat = plain.is_satisfiable(pt[i])?;
-        if sat != traced.is_satisfiable(tt[i])? {
+        let sat = ask(&mut plain, |k| k.is_satisfiable(pt[i]))?;
+        if sat != ask(&mut traced, |k| k.is_satisfiable(tt[i]))? {
             return Err(format!("{name}: satisfiability differs under tracing").into());
         }
-        if sat != cached.is_satisfiable(ct[i])? {
+        if sat != ask(&mut cached, |k| k.is_satisfiable(ct[i]))? {
             return Err(format!("{name}: satisfiability differs with the caches on").into());
         }
         if !sat {
-            let trace = traced.trace_unsatisfiable(tt[i])?;
+            let trace = ask(&mut traced, |k| k.trace_unsatisfiable(tt[i]))?;
             let name = name.clone();
             check(trace, &format!("{name} unsatisfiable"), &|sub| {
                 let mut k = kb_without_caches(sub);
                 let t = class_term(&mut k, &name);
                 // Where the test starts from the individuals (nominals about), an inconsistent
                 // ABox is what closes it.
-                Ok(!k.is_satisfiable(t)? || !k.is_consistent()?)
+                Ok(!ask(&mut k, |k| k.is_satisfiable(t))? || !ask(&mut k, |k| k.is_consistent())?)
             })?;
         }
         for (j, other) in names.iter().enumerate() {
             if i == j {
                 continue;
             }
-            let sub = plain.is_subclass_of(pt[i], pt[j])?;
-            let sub_traced = traced.is_subclass_of(tt[i], tt[j])?;
+            let sub = ask(&mut plain, |k| k.is_subclass_of(pt[i], pt[j]))?;
+            let sub_traced = ask(&mut traced, |k| k.is_subclass_of(tt[i], tt[j]))?;
             if sub != sub_traced {
                 return Err(format!("{name} below {other} differs under tracing").into());
             }
-            if sub != cached.is_subclass_of(ct[i], ct[j])? {
+            if sub != ask(&mut cached, |k| k.is_subclass_of(ct[i], ct[j]))? {
                 return Err(format!("{name} below {other} differs with the caches on").into());
             }
             if sub {
-                let trace = traced.trace_subclass(tt[i], tt[j])?;
+                let trace = ask(&mut traced, |k| k.trace_subclass(tt[i], tt[j]))?;
                 let (a, b) = (name.clone(), other.clone());
                 check(trace, &format!("{name} below {other}"), &|s| {
                     let mut k = kb_without_caches(s);
                     let (x, y) = (class_term(&mut k, &a), class_term(&mut k, &b));
-                    Ok(k.is_subclass_of(x, y)? || !k.is_consistent()?)
+                    Ok(ask(&mut k, |k| k.is_subclass_of(x, y))?
+                        || !ask(&mut k, |k| k.is_consistent())?)
                 })?;
             }
         }
@@ -729,8 +744,8 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
 /// edge to the parent, a merge into a descendant, a guess with no neighbour to guess about and a stale
 /// merge list (`gold-standard/sat-repros/funcinv-*`; 5767 was a guess that left the inverse role axiom
 /// out of its dependency set, and 10856 a check that ran out of time). Beyond the default 500
-/// (`TRACING_RANDOM=15000`, TASK-270) these time out and are skipped (`TRACING_LIST`): FuncInv 2820,
-/// 6680, 8473, 8634 and 10981, and 2514 in its consistency check (`docs/architecture.md`, 11).
+/// (`TRACING_RANDOM=15000`, TASK-289) these time out and are skipped (`TRACING_LIST`): FuncInv 8634
+/// and 14933 (`docs/architecture.md`, 11).
 const KNOWN_OPEN: [(Mode, u64); 0] = [];
 
 fn run(mode: Mode, seed: u64, count: u64, axioms: u64) -> Stats {

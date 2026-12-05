@@ -19,7 +19,8 @@ use std::process::{Command, Output};
 use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{Build, RcStr};
 use horned_owl::ontology::set::SetOntology;
-use pellet::classify;
+use pellet::kb::load::load;
+use pellet::{classify, Options};
 
 const INCONSISTENT: [&str; 7] = [
     "tbox-top-bottom",
@@ -186,5 +187,37 @@ fn the_library_entails_everything_instead_of_throwing() {
         assert!(h.to_tree().is_none(), "{name}");
         assert_eq!(h.to_tsv(), "consistent\tfalse\n", "{name}");
         assert!(h.is_unsatisfiable(&Build::<RcStr>::new().iri(A)), "{name}");
+    }
+}
+
+#[test]
+fn a_test_from_an_abox_found_inconsistent_does_not_search_again() {
+    let text = std::fs::read_to_string(repro("abox-disjoint-nominal")).unwrap();
+    let (ontology, _): (SetOntology<RcStr>, _) = ofn::reader::read(
+        &mut text.as_bytes(),
+        ParserConfiguration::new(Build::<RcStr>::new()),
+    )
+    .unwrap();
+    for tracing in [false, true] {
+        let mut kb = load(&ontology).kb;
+        kb.set_options(Options {
+            tracing,
+            ..Default::default()
+        });
+        let iri = Build::<RcStr>::new().iri(A);
+        let class = kb.class(&iri);
+        let a = kb.terms.class(class);
+        assert!(!kb.is_consistent().unwrap());
+        let trace = tracing.then(|| kb.trace_inconsistent().unwrap().expect("inconsistent"));
+        kb.restart_clock();
+        let not_a = kb.terms.not(a);
+        assert!(!kb.is_consistent().unwrap());
+        assert!(!kb.is_satisfiable(a).unwrap());
+        assert!(kb.is_subclass_of(a, not_a).unwrap());
+        if let Some(trace) = trace {
+            assert!(!trace.axioms.is_empty());
+            assert_eq!(kb.trace_unsatisfiable(a).unwrap(), Some(trace));
+        }
+        assert_eq!(kb.control().progress().expansions, 0, "tracing {tracing}");
     }
 }
