@@ -614,6 +614,21 @@ fn tableau_a_chain_implied_edge_has_the_domain_and_range() {
     assert_eq!(unsat_classes("tableau-chain-range.ofn"), ["A"]);
 }
 
+/// TASK-277. A universal restriction that holds of everything (`Top <= all(r1, R)`, written so or
+/// made by absorption from `some(r1, B) <= Nothing`) was absorbed into a range of `r1`, which is
+/// applied to built edges only, so the end of the chain `r0 o r2 <= r1` was missed. Over a role
+/// with such a chain it now stays a restriction. HermiT agrees; Pellet 2.4 misses both
+/// (deviation, docs/deviations.md).
+#[test]
+fn tableau_a_restriction_on_everything_reaches_a_chain_implied_edge() {
+    for file in [
+        "tableau-chain-top-universal.ofn",
+        "tableau-chain-restriction-unsat.ofn",
+    ] {
+        assert_eq!(unsat_classes(file), ["A"], "{file}");
+    }
+}
+
 /// The same for the EL classifier, which composes edges without building them from existentials.
 #[test]
 fn el_a_chain_implied_edge_has_the_domain_and_range() {

@@ -12,6 +12,7 @@
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
+use super::tg::DomainRoles;
 use crate::tableau::depset::DepSet;
 use crate::terms::{RoleExpr, Term, TermId, Terms};
 
@@ -199,11 +200,13 @@ impl TuBox {
     /// `normalize`). For `C equivalentTo D`, `C` unfolds to `D` and `not C` to `not D`; for
     /// `C subClassOf D`, `C` unfolds to `D`. Then `Top subClassOf all(r, C)` is absorbed into
     /// ranges: the returned list holds those ranges, and they are removed from the unfolding
-    /// of `Top`.
+    /// of `Top`. A range is applied to the edges the tableau builds, so a restriction over a
+    /// role that `range_roles` refuses (one with edges a chain implies) stays where it is;
+    /// without `range_roles` every restriction is absorbed.
     ///
-    /// Pellet (`absorbRanges`) leaves the absorbed `all` in the unfolding of `Top` unless
-    /// nothing else is there; that is redundant, so it is dropped here.
-    pub fn normalize(&mut self, terms: &mut Terms) -> Ranges {
+    /// Pellet (`absorbRanges`) leaves an absorbed `all` in the unfolding of `Top` unless
+    /// nothing else is there; where the range covers it that is redundant, so it is dropped.
+    pub fn normalize(&mut self, terms: &mut Terms, range_roles: DomainRoles) -> Ranges {
         let mut dirty: Vec<TermId> = self.dirty.drain().collect();
         // Hash-set order would decide which terms get which ids, and so the operand order; use load order.
         dirty.sort_unstable();
@@ -241,7 +244,7 @@ impl TuBox {
                 self.set_why(name, why);
             }
         }
-        self.absorb_ranges(terms)
+        self.absorb_ranges(terms, range_roles)
     }
 
     fn set_why(&mut self, name: TermId, why: Vec<DepSet>) {
@@ -250,9 +253,10 @@ impl TuBox {
         }
     }
 
-    fn absorb_ranges(&mut self, terms: &mut Terms) -> Ranges {
+    fn absorb_ranges(&mut self, terms: &mut Terms, range_roles: DomainRoles) -> Ranges {
         let top = terms.top();
         let mut absorbed = Ranges::default();
+        let absorbable = |r| range_roles.is_none_or(|allowed| allowed(r));
         let Some(unfold_top) = self.unfolding.remove(&top) else {
             return absorbed;
         };
@@ -261,12 +265,12 @@ impl TuBox {
         for (i, term) in unfold_top.into_iter().enumerate() {
             let why = why_top.get(i).cloned().unwrap_or_default();
             match terms.get(term).clone() {
-                Term::All(r, c) => absorbed.push((r, c), why),
+                Term::All(r, c) if absorbable(r) => absorbed.push((r, c), why),
                 Term::And(operands) => {
                     let mut rest = Vec::new();
                     for &op in operands.iter() {
                         match *terms.get(op) {
-                            Term::All(r, c) => absorbed.push((r, c), why.clone()),
+                            Term::All(r, c) if absorbable(r) => absorbed.push((r, c), why.clone()),
                             _ => rest.push(op),
                         }
                     }

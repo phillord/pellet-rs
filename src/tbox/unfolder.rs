@@ -53,7 +53,8 @@ pub struct Unfolder {
 
 impl Unfolder {
     /// A prepared unfolder for `axioms`, and what was absorbed into the role box. Domain
-    /// absorption happens only if `domain_roles` is given (see [`DomainRoles`]).
+    /// absorption happens only if `domain_roles` is given (see [`DomainRoles`]), which also
+    /// limits the roles whose ranges are absorbed.
     pub fn from_axioms(
         terms: &mut Terms,
         axioms: &Axioms,
@@ -204,7 +205,7 @@ impl Unfolder {
             .map(|&(sub, sup)| Axiom::SubClassOf { sub, sup })
             .collect();
         self.tg.internalize(terms);
-        let ranges = self.tu.normalize(terms);
+        let ranges = self.tu.normalize(terms, domain_roles);
         self.range_why = ranges.why;
         Absorbed {
             ranges: ranges.ranges,

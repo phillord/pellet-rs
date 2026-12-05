@@ -3,10 +3,11 @@
 //! The tableau applies the domain and range of a role to an edge it builds. A chain `a o b <= s`
 //! gives `s` an edge that is never built (a universal restriction over `s` reaches across it by
 //! the role's automaton), so `s`'s domain and range would not reach the ends of the chain.
-//! Where the first role of a chain of `s` is not below `s` (or the last, for the range), these
-//! become general axioms, which hold of every node and so of the chain's ends:
-//! `Top <= D or all(s, Bottom)` for a domain `D` and `Top <= all(s, R)` for a range `R`. Pellet
-//! leaves the restrictions off and misses the entailment; HermiT finds it.
+//! Where the first role of a chain of `s` is not below `s`, each domain `D` becomes the general
+//! axiom `Top <= D or all(s, Bottom)`, which holds of every node and so of the chain's ends.
+//! A range `R` of `s` is a domain of the inverse of `s`, whose chains are those of `s` turned
+//! round, so it comes out as `Top <= R or all(inverse(s), Bottom)`. Pellet leaves these off and
+//! misses the entailment; HermiT finds it.
 
 use std::collections::BTreeSet;
 
@@ -18,22 +19,14 @@ use crate::terms::{TermId, Terms};
 pub(super) fn axioms(terms: &mut Terms, roles: &RoleBox) -> Vec<(TermId, TermId)> {
     let mut found = BTreeSet::new();
     for s in roles.role_exprs() {
-        let chains = roles.sub_role_chains(s);
-        let first_outside = chains
+        let first_outside = roles
+            .sub_role_chains(s)
             .iter()
             .any(|c| c.first().is_some_and(|&r| !roles.is_sub_role_of(r, s)));
-        let last_outside = chains
-            .iter()
-            .any(|c| c.last().is_some_and(|&r| !roles.is_sub_role_of(r, s)));
         if first_outside {
             for &domain in roles.domains(s) {
                 let none = terms.all(s, terms.bottom());
                 found.insert((terms.top(), terms.or([domain, none])));
-            }
-        }
-        if last_outside {
-            for &range in roles.ranges(s) {
-                found.insert((terms.top(), terms.all(s, range)));
             }
         }
     }

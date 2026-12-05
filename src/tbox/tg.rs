@@ -44,7 +44,7 @@ pub struct Absorption {
     pub derived: Vec<(TermId, TermId)>,
 }
 
-/// Says whether a role may take an absorbed domain (it must have no complex sub-role).
+/// Says whether a role may take an absorbed domain or range (it must have no complex sub-role).
 pub type DomainRoles<'a> = Option<&'a dyn Fn(RoleExpr) -> bool>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
