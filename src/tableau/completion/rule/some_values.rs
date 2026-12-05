@@ -93,9 +93,9 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
     }
 }
 
-/// The edges to the `role`-neighbours of `x` that are not pruned, each with the neighbour. A pruned node stays in the
-/// graph and an edge from a live node can still lead to it (a node with two parents, one of them
-/// pruned); it is out of the model and cannot be given a type (TASK-253).
+/// The edges to the `role`-neighbours of `x` that are not pruned, each with the neighbour. A
+/// pruned node is out of the model and cannot be given a type (TASK-253); pruning takes the
+/// edges to it from live nodes, and this guards against one added since.
 fn live_neighbor_ends<'a>(
     c: &'a Completion<'_>,
     x: NodeId,

@@ -1141,13 +1141,22 @@ impl Graph {
 
     /// Prune `n` and its blockable descendants (Pellet `Individual.prune`): they stay in the
     /// graph but are marked. A successor that is not a descendant ([`Self::survives_prune`])
-    /// stays, and loses the in-edge from the pruned node.
+    /// stays, and loses the in-edge from the pruned node; a node with an edge to a pruned one
+    /// loses that edge (Pellet leaves it). A merge moves the edges into its source first.
     pub fn prune(&mut self, n: NodeId, ds: &DepSet) {
         if self.node(n).is_pruned() {
             return;
         }
         self.node_mut(n).pruned = Some(ds.clone());
         self.record(Undo::Prune(n));
+        for e in self.node(n).inn.clone() {
+            // A merge may have given a node of another part of the tree an edge to `n`.
+            let from = self.edge(e).from;
+            if !self.node(from).is_pruned() && self.node(from).out.contains(&e) {
+                self.remove_out_edge(e);
+                self.reopen_existentials(from);
+            }
+        }
         let out = self.node(n).out.clone();
         for e in out {
             let succ = self.edge(e).to;
@@ -1166,6 +1175,15 @@ impl Graph {
             } else {
                 self.prune(succ, ds);
             }
+        }
+    }
+
+    /// `n` lost a neighbour, which may be what met an existential or a minimum restriction:
+    /// have the rules look at them again.
+    fn reopen_existentials(&mut self, n: NodeId) {
+        if self.node(n).is_individual() {
+            self.set_apply_next(n, Bucket::Some, 0);
+            self.set_apply_next(n, Bucket::Min, 0);
         }
     }
 
@@ -2008,6 +2026,27 @@ mod tests {
         g.restore(mark);
         assert!(!g.node(kid).is_pruned() && !g.node(grandkid).is_pruned());
         assert_eq!(g.node(nominal).in_edges(), &[to_nominal.expect("edge")]);
+    }
+
+    #[test]
+    fn pruning_takes_the_edge_to_a_pruned_node_from_a_live_one() {
+        let f = fixture();
+        let mut g = Graph::new();
+        let root = g.add_fresh_individual(&f.terms, None, DepSet::independent());
+        let mut below = |p| g.add_fresh_individual(&f.terms, Some(p), DepSet::independent());
+        let (kid, other) = (below(root), below(root));
+        // A merge gave `other` an edge to `kid`.
+        let cross = g.add_edge(&NoHierarchy, other, R, kid, DepSet::independent());
+        g.set_apply_next(other, Bucket::Some, 1);
+        g.set_apply_next(other, Bucket::Min, 1);
+        let mark = g.mark();
+        g.prune(kid, &ds(&[1]));
+        assert!(g.node(other).out_edges().is_empty());
+        assert_eq!(g.node(other).apply_next(Bucket::Some), 0);
+        assert_eq!(g.node(other).apply_next(Bucket::Min), 0);
+        g.restore(mark);
+        assert_eq!(g.node(other).out_edges(), &[cross.expect("edge")]);
+        assert_eq!(g.node(other).apply_next(Bucket::Some), 1);
     }
 
     #[test]

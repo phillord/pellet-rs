@@ -1,0 +1,27 @@
+# TASK-297. Consistent; Pellet says it is inconsistent. A finite model:
+#   domain i0, i1, i2, n1, n2, n3 (all different); every class empty;
+#   r1 the identity; r0 = {i0, i1, i2} x {n1, n2, n3}.
+# (1) Nothing is in :C3. (2) The left side is empty: each element has one r1-predecessor, itself,
+# which is not in :C0. (3) The identity is functional. (4) Only the r1-successor of i0 and of i2
+# (themselves) is in {i0, i2}; each has the three r0-successors n1, n2, n3, which i1 has too.
+# From random_alc.py anon 6000 7 14, file 2193, reduced. The model of the whole file has the same
+# shape: r0 made symmetric, n1 the anonymous individual, :C4 = {i2}. HermiT: consistent.
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Ontology(<http://example.org/t2193>
+Declaration(Class(:C0))
+Declaration(Class(:C2))
+Declaration(Class(:C3))
+Declaration(Class(:C4))
+Declaration(NamedIndividual(:i0))
+Declaration(NamedIndividual(:i1))
+Declaration(NamedIndividual(:i2))
+Declaration(ObjectProperty(:r0))
+Declaration(ObjectProperty(:r1))
+SubClassOf(ObjectOneOf(:i0 :i1) ObjectComplementOf(ObjectMinCardinality(1 :r0 :C3)))
+SubClassOf(ObjectUnionOf(ObjectMinCardinality(2 ObjectInverseOf(:r1)) ObjectAllValuesFrom(ObjectInverseOf(:r1) :C0)) ObjectIntersectionOf(ObjectIntersectionOf(:C4 :C0) ObjectExactCardinality(2 :r1 :C2)))
+FunctionalObjectProperty(:r1)
+SubClassOf(ObjectAllValuesFrom(:r1 ObjectOneOf(:i0 :i2)) ObjectExactCardinality(3 :r0 ObjectHasValue(ObjectInverseOf(:r0) :i1)))
+)

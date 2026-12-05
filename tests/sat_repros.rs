@@ -1546,3 +1546,17 @@ fn answers_pellet_gets_wrong_on_reduced_repros() {
     let successor = "negated-self-over-sub-role-successor.ofn";
     assert_eq!(unsat_classes(successor), ["Z"]);
 }
+
+/// TASK-297. A merge gave a node an edge to a child of another's subtree, which was then pruned:
+/// the node kept the edge and its existential counted as met, so the contradiction its witness
+/// would make was missed. Pellet and HermiT: inconsistent.
+#[test]
+fn a_node_whose_witness_is_pruned_gets_another() {
+    assert!(!consistent("merge-prunes-only-witness.ofn"));
+}
+
+/// TASK-297. Pellet 2.4 says inconsistent; the file has a finite model, and HermiT agrees.
+#[test]
+fn a_model_with_a_forced_predecessor_that_pellet_misses() {
+    assert!(consistent("pellet-inconsistent-identity-model.ofn"));
+}
