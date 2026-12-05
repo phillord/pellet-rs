@@ -778,7 +778,11 @@ impl<A: ForIRI> Loader<A> {
             };
             named.push(sorted(&holders, &forcible));
             for literal in self.kb.datatypes.few_values(&ranges, max) {
-                let term = self.kb.terms.data_value(literal);
+                let before = self.kb.terms.len();
+                let term = self.kb.terms.data_value(literal.clone());
+                if self.kb.terms.len() > before {
+                    self.kb.made_literals.insert(literal);
+                }
                 let value = self.literal_value(term);
                 holders
                     .entry(value.clone())

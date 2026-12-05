@@ -5,7 +5,7 @@
 //! so everything downstream is independent of the IRI representation `A`.
 //! [`load`] fills it from a horned-owl ontology.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::Arc;
 
@@ -150,6 +150,9 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// How many terms the loaded ontology has; those after them come from queries. `None` for a
     /// knowledge base put together by hand, whose terms all count as its own.
     pub(crate) loaded_terms: Option<usize>,
+    /// The literals that only the loader's listing of the values of finite ranges (for a
+    /// `HasKey`) made: the ontology does not mention them.
+    pub(crate) made_literals: HashSet<Literal>,
     classes: Interner<IRI<A>>,
     roles: Interner<IRI<A>>,
     individuals: Interner<Individual<A>>,
@@ -230,6 +233,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             origins: Origins::default(),
             control: Control::default(),
             loaded_terms: None,
+            made_literals: HashSet::new(),
             classes: Interner::default(),
             roles: Interner::default(),
             individuals: Interner::default(),
@@ -1089,6 +1093,9 @@ impl<A: ForIRI> KnowledgeBase<A> {
         let mut found = Vec::new();
         for literal in self.terms.data_literals() {
             self.control.check()?;
+            if self.made_literals.contains(&literal) {
+                continue;
+            }
             let has = self.terms.data_has_value(role, literal.clone());
             if self.is_instance_of(from, has)? {
                 found.push(literal);

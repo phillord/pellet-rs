@@ -417,6 +417,22 @@ fn data_property_values_are_asserted_and_entailed() {
     assert_eq!(r.data_property_values(&iri("a"), &missing).unwrap(), None);
 }
 
+/// TASK-320. A key lists the values of a small finite range, which the ontology does not
+/// mention: here a second spelling of the value asserted, which is not listed.
+#[test]
+fn a_key_adds_no_data_property_values() {
+    let int = "http://www.w3.org/2001/XMLSchema#";
+    let mut r = reasoner(&format!(
+        "Declaration(Class(:C)) Declaration(DataProperty(:p)) HasKey(:C () (:p)) \
+         DataPropertyRange(:p DatatypeRestriction(<{int}integer> \
+         <{int}minInclusive> \"3\"^^<{int}integer> <{int}maxInclusive> \"4\"^^<{int}integer>)) \
+         DataPropertyAssertion(:p :a \"3\"^^<{int}int>) ClassAssertion(:C :a)"
+    ));
+    let p: DataProperty<RcStr> = Build::<RcStr>::new().data_property(iri("p").to_string());
+    let values = r.data_property_values(&iri("a"), &p).unwrap().unwrap();
+    assert_eq!(values.len(), 1, "{values:?}");
+}
+
 /// Anonymous individuals in the premise (TASK-133): never reported, but they take part. `dan` has
 /// the parents `alice` and an anonymous `_:p`, `hasParent` is functional, so `_:p` is `alice`, and
 /// `alice` has the anonymous short child `_:q`. Pellet gives the same (gold-standard/anon-repros).
