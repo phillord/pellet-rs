@@ -147,8 +147,8 @@ class NightTests(unittest.TestCase):
                 c = night.bench_job(entries, set(), "bench/GO", "compare", "queue", 60, rundir=data)
                 self.assertEqual((c.tool, c.gate, c.mem_gb, c.env["ELK_XMX"], c.skip), ("compare", False, 10, "8g", None))
                 self.assertIn("--reference", c.argv)
-        m = night.parse_metrics("compare", ["  pellet-rs  DIFF (3)", "compare GO.ofn pellet-rs: 3 differ"])
-        self.assertEqual(m, {"compare: GO.ofn pellet-rs": {"differ": 3}})
+        m = night.parse_metrics("compare", ["  pellet-rs  DIFF (3)", "compare GO.ofn pellet-rs: 1 missing, 2 extra"])
+        self.assertEqual(m, {"compare: GO.ofn pellet-rs": {"missing": 1, "extra": 2}})
 
     def test_history_summary(self):
         import history_summary as hs
@@ -301,13 +301,68 @@ class NightTests(unittest.TestCase):
         self.assertEqual(limits, [("60", 600), ("1000", 840), ("100", 120), ("1", 80)])
         self.assertIn("| b | 5 | 9.0 | 14.0 | 1 |", text)
 
-    def test_default_baselines_expect_gos_differences(self):
+    def test_default_baselines_expect_gos_extras_and_nothing_missing(self):
         key = "compare: GO.ofn pellet-rs"
-        verdict = lambda n, previous: night.check_metrics({key: {"differ": n}}, previous)[0][2]
-        self.assertEqual(verdict(14, {}), [])
-        self.assertEqual(verdict(14, {key: {"differ": 14}}), [])
-        self.assertEqual(verdict(13, {}), [])
-        self.assertEqual(verdict(15, {}), ["differ 14 -> 15 vs baseline"])
+        counts = lambda m, e: {key: {"missing": m, "extra": e}}
+        verdict = lambda m, e, previous={}: night.check_metrics(counts(m, e), previous)[0][2]
+        self.assertEqual(verdict(0, 14), [])
+        self.assertEqual(verdict(0, 14, counts(0, 14)), [])
+        # one entailment lost and one extra less, or one more: neither hides in a total
+        self.assertEqual(verdict(1, 13), ["missing 0 -> 1 vs baseline", "extra 14 -> 13 vs baseline"])
+        self.assertEqual(verdict(0, 13), ["extra 14 -> 13 vs baseline"])
+        self.assertEqual(verdict(0, 15), ["extra 14 -> 15 vs baseline"])
+        # after a change of the baseline the last good run's number of extras does not count
+        self.assertEqual(verdict(0, 14, counts(0, 12)), [])
+        # without a baseline: missing is a failure of pellet-rs, extras are only compared with the previous run
+        other = "compare: EFO.ofn pellet-rs"
+        self.assertEqual(night.check_metrics({other: {"missing": 2, "extra": 5}}, {})[0][2], ["missing = 2"])
+        self.assertEqual(night.check_metrics({other: {"missing": 0, "extra": 5}}, {})[0][2], [])
+        self.assertEqual(night.check_metrics({other: {"missing": 0, "extra": 4}},
+                                             {other: {"missing": 0, "extra": 5}})[0][2], ["extra 5 -> 4 vs previous"])
+
+    def test_metrics_with_one_total_per_comparison_are_still_read(self):
+        import json, tempfile
+        old = {"compare: GO.ofn pellet-rs": {"differ": 14}, "compare: GO.ofn whelk": {"differ": 0},
+               "random merge 8": {"differ": 3}, "bioportal: ": {"agree": 1}}
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            json.dump(old, f)
+            f.flush()
+            got = night.read_metrics(f.name)
+        self.assertEqual(got, {"compare: GO.ofn whelk": {"missing": 0, "extra": 0},
+                               "random merge 8": {"differ": 3}, "bioportal: ": {"agree": 1}})
+
+    def test_compare_stage_counts_and_silence(self):
+        import argparse, contextlib, io, json, tempfile
+        from unittest import mock
+        def plan(args, entries, with_imports):
+            return [("compare", 5, [night.Job("bench/GO", "compare", "compare", ["x", "/data/GO.ofn"], gate=False)])]
+        def execute(d, text, status="ok"):
+            out = os.path.join(d, "out")
+            with open(out, "w") as f:
+                f.write(text)
+            ran = dict(status=status, wall=1, user=1, rss=1, checksum="-", out=out, err=os.path.join(d, "err"))
+            args = argparse.Namespace(dir=d, queue=os.devnull, profile="p", dry_run=False, wait_backup=0, build=False,
+                                      min_free_gb=0, max_load=1, deadline_min=60, min_job_s=30, queue_consume=True)
+            with mock.patch.dict(night.PROFILES, {"p": plan}), mock.patch.object(night, "run_job", lambda *_: ran), \
+                    mock.patch.object(night, "busy_reason", lambda *_: None), \
+                    mock.patch.object(night, "git_rev", lambda: "r"), \
+                    mock.patch.object(night.subprocess, "run", lambda *a, **k: argparse.Namespace(returncode=0)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                return night.execute(args)
+        key = "compare: GO.ofn pellet-rs"
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "metrics.json"), "w") as f:
+                json.dump({key: {"differ": 14}}, f)
+            self.assertEqual(execute(d, "compare GO.ofn pellet-rs: 0 missing, 14 extra\n"), 0)
+            good = {"missing": 0, "extra": 14}
+            self.assertEqual(night.read_metrics(os.path.join(d, "metrics.json"))[key], good)
+            for text, status in (("compare GO.ofn pellet-rs: 1 missing, 13 extra\n", "ok"),
+                                 ("compare GO.ofn pellet-rs: TIMEOUT pellet-rs after 600s\n", "ok"),
+                                 ("compare GO.ofn reference elk: ERROR\n", "error(2)"),
+                                 ("compare GO.ofn pellet-rs: 14 differ\n", "ok"),
+                                 ("", "killed(oom?)")):
+                self.assertEqual(execute(d, text, status), 1, text)
+                self.assertEqual(night.read_metrics(os.path.join(d, "metrics.json"))[key], good)
 
     def test_chain_dr_jobs(self):
         import tempfile

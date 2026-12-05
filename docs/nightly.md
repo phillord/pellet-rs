@@ -146,10 +146,11 @@ only for sets without a regression, so a regression keeps being flagged until fi
 | W3C EL | 66 pass / 0 fail / 17 skip |
 | W3C other DL | 205 pass / 0 fail / 189 skip |
 | BioPortal stage 2 (no cap) | agree 126 / known 5 / disagree 0 / timeout 0 |
-| `compare` of GO, pellet-rs against ELK | differ 14 (right answers, see "Comparisons against ELK") |
+| `compare` of GO, pellet-rs against ELK | missing 0 / extra 14 (right answers, see "Comparisons against ELK") |
 
 The extra stage has no baseline; its failures are not regressions, only a change from the previous run is. A regression is fewer passes (agree, same) or more failures (fail, disagree, timeout, unexpected pass,
-DIFFER, FAILED) than either reference, or a failure count above its baseline (for the roundtrip, which has
+DIFFER, FAILED) than either reference, any change of an `extra` count of a `compare` (see "Comparisons
+against ELK"), or a failure count above its baseline (for the roundtrip, which has
 none, above zero) however long it has been there; other changes (known, skip,
 more passes) are listed as notes, since they mean the baseline should be updated. The report's "Result
 counts" section has the table and the exit status is 1 on a regression. Edit `BASELINES` when a task
@@ -157,7 +158,8 @@ changes the numbers on purpose.
 
 ## Comparisons against ELK (TASK-204)
 
-`GO.ofn` is expected to show `pellet-rs: 14 differ` and `whelk: 0 differ` (TASK-295, GO of 2026-06-15):
+`GO.ofn` is expected to show `pellet-rs: 0 missing, 14 extra` and `whelk: 0 missing, 0 extra` (TASK-295, GO of
+2026-06-15):
 ELK and whelk-rs do not use GO's `InverseObjectProperties(part_of has_part)`. A membrane that is part of an
 organelle is then a membrane part of it, so the organelle is membrane-bounded and the membrane an organelle
 membrane (filopodium, microvillus, thylakoid, postsynaptic membranes and the extrinsic components of
@@ -168,13 +170,27 @@ classes (Pellet does not finish it), pellet-rs without the axiom gives exactly E
 Pellet gives no gold standard for GO, EFO, GALEN or NCIT, so the `compare` stage uses ELK's answer in its
 place: one job per ontology (`--ids` replaces the four), tool `compare`, running
 `conformance/diff_reasoners.py --reference elk -r pellet-rs,whelk` with `--compare-timeout` (600 s) per
-reasoner in one 10G scope. pellet-rs is compared on `consistent`, `unsat`, `sub` and `type` lines, whelk-rs
-on all but `type`. ELK is incomplete outside OWL EL, so differences need not be pellet-rs errors and are not a
-gate; each `compare FILE REASONER: N differ` line is a result count, flagged (and exit status 1) when N
-rises since the previous run (for pellet-rs on GO, also while it is above the baseline of 14). The report's "Output of stage jobs" holds those lines (a reasoner that did
-not answer has its outcome there instead of a count, so no result count); if ELK does not answer the job is
-`error(2)`. The first 10 differences per reasoner are in `runs/<stamp>-<profile>/*compare*.out`; for all of
-them, rerun by hand with `--limit` and `--out`.
+reasoner in one 10G scope. pellet-rs is compared on `consistent`, `unsat`, `sub` and `type`, whelk-rs
+on all but `type`.
+
+Each `compare FILE REASONER: M missing, E extra` line is a pair of result counts (TASK-300). They are of
+entailments: a class one side finds unsatisfiable has all that side's superclasses (only the `unsat` itself
+counts, not the `sub` lines it lacks), an inconsistent ontology entails everything, and `sub` lines are the
+whole closure, equivalents included.
+
+- `missing`: ELK entails it and the reasoner does not. ELK is sound, so for pellet-rs any is a regression
+  (exit status 1), baseline or not; for whelk-rs a rise since the previous run is.
+- `extra`: the reasoner entails it and ELK does not. ELK is incomplete outside OWL EL, so pellet-rs may well
+  have some. A change either way is a regression: a new one may be unsound, a lost one is an entailment gone.
+  A baseline in `BASELINES` decides (GO: 14), else the previous run. Without either, the first count is
+  accepted as it is. Only the number is compared: one extra replacing another passes.
+
+A reasoner that does not answer has its outcome in place of the counts. For a set with a baseline (pellet-rs
+on GO, in the `compare` stage) that is a regression too ("no count"), as is a job that dies; elsewhere (EFO,
+GALEN, NCIT) it is only listed in "Output of stage jobs". If ELK does not answer the job is `error(2)`. The
+first 100 differences per reasoner, missing ones first, are in `runs/<stamp>-<profile>/*compare*.out`; for
+all of them, rerun by hand with `--limit` and `--out`. A `metrics.json` entry from when there was one count
+(`differ`) is read as nothing missing or extra if it was 0, and ignored otherwise.
 
 The `bench` stage times whelk-rs and ELK as tools `whelk-rs` and `elk` (history rows per tool and id; no
 checksum). ELK's wall time includes the JVM start and the TSV writing; its heap is the job's cap less

@@ -48,6 +48,7 @@ COMPARE_SCRIPT = os.path.join(ROOT, "conformance/diff_reasoners.py")
 COMPARE_IDS = BENCH_IDS[:4]
 COMPARE_REFERENCE, COMPARE_REASONERS = "elk", "pellet-rs,whelk"
 COMPARE_MEM_GB = 10  # the reasoners run in turn, but the reference answer stays in python beside them
+COMPARE_LIMIT = 100  # difference lines kept per reasoner: enough for all of GO's expected extras
 # TASK-237: the ontologies of bench/select_chain_dr.py, classified with and without chain_implied.
 CHAIN_DR_FILE = os.path.join(ROOT, "bench/chain_dr.json")
 CHAIN_DR_CONVERT_MEM_GB = 10  # robot on a document of over 100 MB
@@ -237,7 +238,7 @@ def compare_job(entries, entry_id, stage, timeout, rundir, mem_gb=None, note="")
             else next((f"no binary {rb.BINS[t]}" for t in ("pellet-rs", "whelk-rs", "elk")
                        if not os.path.exists(rb.BINS[t])), None))
     argv = [sys.executable, "-I", COMPARE_SCRIPT, "--reference", COMPARE_REFERENCE, "-r", COMPARE_REASONERS,
-            "--fail-on", "", "--timeout", str(timeout), path or entry_id]
+            "--fail-on", "", "--timeout", str(timeout), "--limit", str(COMPARE_LIMIT), path or entry_id]
     mem = mem_gb or COMPARE_MEM_GB
     env = {**java_env(mem), "PELLET_RS": rb.BINS["pellet-rs"], "WHELK": rb.BINS["whelk-rs"],
            "TMPDIR": rundir}  # conversions of big ontologies: not /tmp, which is RAM
@@ -749,7 +750,7 @@ def tail_summary(lines, n=14):
 # ---------------------------------------------------------------- result counts and baselines
 
 # Summary lines of the test runners -> named counts. Each field is "good" (must not drop), "bad" (must
-# not rise) or "info" (a change is reported but is not a regression).
+# not rise), "exact" (must not change) or "info" (a change is reported but is not a regression).
 METRIC_LINES = [
     (re.compile(r"conformance \[(?P<label>.+?)\]: \d+ cases: (\d+) pass, (\d+) fail, (\d+) known fail, "
                 r"(\d+) unexpected pass, (\d+) skip"),
@@ -763,20 +764,21 @@ METRIC_LINES = [
      [("cls_compared", "info"), ("cls_differ", "info"), ("cls_unchecked", "info"), ("cls_budget", "info")]),
     # TASK-209: one line per mode and size; known deviations make some differences, so only a change counts.
     (re.compile(r"^random (?P<label>\w+ \d+): (\d+) ontologies, (\d+) differ"), [("n", "info"), ("differ", "bad")]),
-    # TASK-204: against ELK, which is incomplete outside EL, so again only a change counts.
-    (re.compile(r"^compare (?P<label>\S+ \S+): (\d+) differ"), [("differ", "bad")]),
+    # TASK-204, TASK-300: against ELK. What ELK entails and pellet-rs does not is a failure; the extras are
+    # entailments beyond EL, so there both a new one and a lost one count.
+    (re.compile(r"^compare (?P<label>\S+ \S+): (\d+) missing, (\d+) extra"), [("missing", "bad"), ("extra", "exact")]),
 ]
 KINDS = {name: kind for _, fields in METRIC_LINES for name, kind in fields}
 # Expected counts (TASK-202; as the night run of 2026-12-05 had them); a key is "<stage>: <label>". Update
 # them when a task changes them on purpose. The extra stage has none: it is compared with the previous run only.
-# A "bad" count above its baseline is always a regression; GO's 14 differences from ELK are right answers
+# A "bad" count above its baseline is always a regression; GO's 14 entailments beyond ELK's are right answers
 # (ELK ignores inverse properties; TASK-295, docs/nightly.md).
 BASELINES = {
     "conformance: pellet-rs": {"pass": 172, "fail": 0, "known": 5, "skip": 54},
     "w3c: w3c EL (pellet-rs)": {"pass": 66, "fail": 0, "skip": 17},
     "w3c: w3c other DL (pellet-rs)": {"pass": 205, "fail": 0, "skip": 189},
     "bioportal: ": {"agree": 126, "known": 5, "disagree": 0, "timeout": 0},
-    "compare: GO.ofn pellet-rs": {"differ": 14},
+    "compare: GO.ofn pellet-rs": {"missing": 0, "extra": 14},
 }
 
 
@@ -808,8 +810,9 @@ def judge(found, expected):
         got = found.get(field)
         if got == want:
             continue
-        text = f"{field} {want} -> {got}"
-        worse = got is None or (KINDS[field] == "good" and got < want) or (KINDS[field] == "bad" and got > want)
+        text = f"{field} {want} -> {'no count' if got is None else got}"
+        kind = KINDS[field]
+        worse = got is None or kind == "exact" or (kind == "good" and got < want) or (kind == "bad" and got > want)
         (reg if worse else other).append(text)
     return reg, other
 
@@ -819,14 +822,18 @@ def check_metrics(found, previous):
     out = []
     for key, counts in found.items():
         reg, notes = [], []
-        for what, expected in (("baseline", BASELINES.get(key)), ("previous", previous.get(key))):
+        base, before = BASELINES.get(key), previous.get(key)
+        if base and before:  # a changed baseline decides: the last good run must not hold an old "exact" count
+            before = {f: v for f, v in before.items() if KINDS[f] != "exact" or f not in base}
+        for what, expected in (("baseline", base), ("previous", before)):
             if expected:
                 r, o = judge(counts, expected)
                 reg += [f"{t} vs {what}" for t in r]
                 notes += [f"{t} vs {what}" for t in o]
         # more failures or disagreements than expected (for the roundtrip: any) are never fine, however
-        # long they have been there (the extra stage has no baseline: it is only compared with the previous run)
-        if key in BASELINES or key.startswith("roundtrip"):
+        # long they have been there (the extra stage has no baseline: it is only compared with the previous run);
+        # nor is anything ELK entails and pellet-rs does not
+        if key in BASELINES or key.startswith("roundtrip") or (key.endswith(" pellet-rs") and "missing" in counts):
             expected = BASELINES.get(key, {})
             reg += [f"{f} = {v}" for f, v in counts.items()
                     if KINDS[f] == "bad" and v > expected.get(f, 0) and not any(t.startswith(f + " ") for t in reg)]
@@ -834,11 +841,26 @@ def check_metrics(found, previous):
     return out
 
 
+def expected_keys(prefix, ontology):
+    """The baselined result sets a `compare` job of `ontology` (a path) must report: a reasoner that did
+    not answer prints no count, which must not pass."""
+    return [k for k in BASELINES if k.startswith(f"{prefix}: {os.path.basename(ontology)} ")]
+
+
 def read_metrics(path):
+    """The counts of the last good runs. A comparison counted as one total (before TASK-300) says what was
+    missing and extra only if it was zero; otherwise it is left out."""
     try:
-        return json.load(open(path))
+        metrics = json.load(open(path))
     except (OSError, ValueError):
         return {}
+    for key, counts in list(metrics.items()):
+        if key.startswith(("compare: ", "queue: ")) and "differ" in counts:
+            if counts["differ"]:
+                del metrics[key]
+            else:
+                metrics[key] = {"missing": 0, "extra": 0}
+    return metrics
 
 
 def write_report(path, meta, stages, rows, log, checks):
@@ -871,7 +893,7 @@ def write_report(path, meta, stages, rows, log, checks):
         out += ["| stage: set | counts | baseline | verdict |", "|---|---|---|---|"]
         for key, counts, reg, notes in checks:
             base = BASELINES.get(key)
-            out.append(f"| {key.rstrip(': ')} | {' '.join(f'{k} {v}' for k, v in counts.items())} | "
+            out.append(f"| {key.rstrip(': ')} | {' '.join(f'{k} {v}' for k, v in counts.items()) or 'no count'} | "
                        f"{' '.join(f'{k} {v}' for k, v in base.items()) if base else '-'} | "
                        f"{'**REGRESSION** ' + '; '.join(reg) if reg else 'ok'}"
                        f"{(' (' + '; '.join(notes) + ')') if notes else ''} |")
@@ -994,6 +1016,9 @@ def execute(args):
                 if job.tool in ("cargo", "shell", COMPARE):
                     lines = read_lines([res["out"], res["err"]])
                     add_metrics(found, parse_metrics(job.metrics or name, lines))
+                    if job.tool == COMPARE:
+                        for key in expected_keys(job.metrics or name, job.argv[-1]):
+                            found.setdefault(key, {})
                     log += [f"### {name} ({res['status']}, {res['wall'] / 60:.1f} min)", "```"] \
                         + tail_summary(lines) + ["```", ""]
                 if getattr(job, "queue_line", None):  # only one that ran: a skipped one stays queued

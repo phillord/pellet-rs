@@ -22,8 +22,13 @@ Options:
   --fail-on LIST         reasoners whose mismatch gives exit status 1 (default pellet-rs; may be empty)
   --reference NAME       for ontologies Pellet gives no gold standard for (GO, EFO, GALEN, NCIT): run reasoner
                          NAME first and compare the others with its answer (files only, not --corpus). Also
-                         prints a line `compare FILE REASONER: N differ` (or the outcome, if it did not
-                         answer) per reasoner, read by bench/night.py. Exit status 2 if NAME does not answer.
+                         prints a line `compare FILE REASONER: M missing, E extra` (or the outcome, if it
+                         did not answer) per reasoner, read by bench/night.py: `missing` is what NAME
+                         entails and the reasoner does not, `extra` the reverse. Exit status 2 if NAME does
+                         not answer.
+Entailments are compared, not lines: a reasoner that finds a class unsatisfiable has all its
+superclasses, and one that finds the ontology inconsistent has everything. Mismatch lines say
+`missing` or `unexpected`, the missing ones first.
 Imports: Pellet's gold standard TSV reads the local import closure (corpus/data/imports/catalog.xml, made by
 corpus/fetch_imports.py; data directory $PELLET_DATA, default corpus/data). Ontologies that declare imports (corpus/imports.lock.tsv, first_seen_in) are given
 the same closure for every reasoner: pellet-rs gets `--catalog`, and ELK, whelk and
@@ -97,6 +102,14 @@ class Skip(Exception):
 
 # ---------------------------------------------------------------- normalised result
 
+class Differences(list):
+    """Mismatch lines, the missing entailments first; `missing` and `extra` count the two kinds."""
+
+    def __init__(self, missing=(), extra=()):
+        super().__init__([*missing, *extra])
+        self.missing, self.extra = len(missing), len(extra)
+
+
 class Classification:
     """consistent flag, unsat/sub sets, optional type set, optional vocabulary."""
 
@@ -143,26 +156,36 @@ class Classification:
         return "\n".join(out) + "\n"
 
     def diff(self, truth, ref="Pellet"):
-        """Lines for what differs from `truth` (the answer of `ref`), judged on the sections both provide.
-        If self has a vocabulary, truth's pairs about classes outside it are not expected."""
-        out = []
-        if self.consistent != truth.consistent:
-            out.append("consistent: got %s, %s %s" % (self.consistent, ref, truth.consistent))
+        """The Differences from `truth` (the answer of `ref`) in what is entailed, judged on the sections
+        both provide. If self has a vocabulary, truth's entailments about classes outside it are not
+        expected."""
         if not (self.consistent and truth.consistent):
-            return out
+            # An inconsistent ontology entails everything: only the inconsistency itself differs.
+            if self.consistent == truth.consistent:
+                return Differences()
+            line = "consistent: %s inconsistency (got consistent %s, %s %s)" % (
+                "missing" if self.consistent else "unexpected", self.consistent, ref, truth.consistent)
+            return Differences(missing=[line]) if self.consistent else Differences(extra=[line])
+        missing, extra = [], []
         nonflat = [p for p in truth.sub if p[1] != THING]
         if self.empty and (truth.unsat or nonflat):
-            out.append("no output, but %s has %d unsat and %d non-owl:Thing sub lines" % (ref, len(truth.unsat), len(nonflat)))
+            missing.append("no output, but %s has %d unsat and %d non-owl:Thing sub lines"
+                           % (ref, len(truth.unsat), len(nonflat)))
         known = (lambda x: True) if self.vocab is None else (lambda x: x in self.vocab)
-        sections = [("unsat", self.unsat, {x for x in truth.unsat if known(x)}),
-                    ("sub", self.sub, {p for p in truth.sub if known(p[0]) and known(p[1])})]
+        # (section, got, want, whether self entails a wanted line it lacks, whether truth entails one it lacks):
+        # an unsatisfiable class has no `sub` lines, but is below every class.
+        sections = [("unsat", self.unsat, {x for x in truth.unsat if known(x)}, None, None),
+                    ("sub", self.sub, {p for p in truth.sub if known(p[0]) and known(p[1])},
+                     lambda p: p[0] in self.unsat, lambda p: p[0] in truth.unsat)]
         if self.types is not None and truth.types is not None:
-            sections.append(("type", self.types, truth.types))
-        for name, got, want in sections:
-            show = lambda x: x if isinstance(x, str) else " ".join(x)
-            out += ["%s: missing %s" % (name, show(x)) for x in sorted(want - got)]
-            out += ["%s: unexpected %s" % (name, show(x)) for x in sorted(got - want)]
-        return out
+            sections.append(("type", self.types, truth.types, None, None))
+        show = lambda x: x if isinstance(x, str) else " ".join(x)
+        for name, got, want, got_entails, truth_entails in sections:
+            for out, kind, lines, entailed in ((missing, "missing", want - got, got_entails),
+                                               (extra, "unexpected", got - want, truth_entails)):
+                out += ["%s: %s %s" % (name, kind, show(x)) for x in sorted(lines)
+                        if not (entailed and entailed(x))]
+        return Differences(missing, extra)
 
 
 def from_direct_axioms(equiv_groups, direct_subs):
@@ -524,7 +547,8 @@ def main():
                 if status == "DIFF" and len(lines) > args.limit:
                     print("      ... and %d more" % (len(lines) - args.limit))
                 if ref:
-                    verdict = "%d differ" % len(lines) if status in ("OK", "DIFF") else " ".join([status, *lines])
+                    verdict = ("%d missing, %d extra" % (lines.missing, lines.extra) if status in ("OK", "DIFF")
+                               else " ".join([status, *lines]))
                     print("compare %s %s: %s" % (tid, n, verdict))
                 sys.stdout.flush()  # a killed night job keeps what was answered
     print("\nSummary over %d ontologies" % len(targets))

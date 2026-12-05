@@ -165,6 +165,38 @@ class OtherAdapters(Base):
         self.assertIn("unsat: unexpected http://x/A", lines)
 
 
+class Entailments(unittest.TestCase):
+    """Differences are of entailments, split into missing and extra ones."""
+
+    @staticmethod
+    def answer(unsat=(), sub=(), consistent=True):
+        return d.Classification(consistent, unsat, sub)
+
+    def check(self, got, truth, missing, extra):
+        found = got.diff(truth)
+        self.assertEqual((found[:found.missing], found[found.missing:]), (missing, extra))
+        self.assertEqual(found.extra, len(extra))
+
+    def test_lost_and_new_subsumptions_are_counted_apart(self):
+        self.check(self.answer(sub=[("A", "C")]), self.answer(sub=[("A", "B")]),
+                   ["sub: missing A B"], ["sub: unexpected A C"])
+
+    def test_a_newly_unsatisfiable_class_misses_none_of_its_superclasses(self):
+        truth = self.answer(sub=[("A", "B"), ("A", d.THING), ("B", d.THING)])
+        got = self.answer(unsat=["A"], sub=[("B", d.THING)])
+        self.check(got, truth, [], ["unsat: unexpected A"])
+        self.check(truth, got, ["unsat: missing A"], [])
+
+    def test_a_lost_equivalence_is_missing(self):
+        self.check(self.answer(sub=[("A", "B")]), self.answer(sub=[("A", "B"), ("B", "A")]), ["sub: missing B A"], [])
+
+    def test_inconsistency_entails_everything(self):
+        full, none = self.answer(unsat=["U"], sub=[("A", "B")]), self.answer(consistent=False)
+        self.check(none, full, [], ["consistent: unexpected inconsistency (got consistent False, Pellet True)"])
+        self.check(full, none, ["consistent: missing inconsistency (got consistent True, Pellet False)"], [])
+        self.check(none, none, [], [])
+
+
 class Reference(Base):
     """--reference: another reasoner's answer stands in for the missing gold standard."""
 
@@ -188,10 +220,10 @@ class Reference(Base):
 
     def test_pellet_rs_types_are_compared_with_the_reference(self):
         rc, out = self.run_main("cat %(tsv)s\n", "cat %(tsv)s")
-        self.assertIn("compare big.ofn pellet-rs: 0 differ", out)
+        self.assertIn("compare big.ofn pellet-rs: 0 missing, 0 extra", out)
         rc, out = self.run_main("cat %(tsv)s\n", "grep -v '^type' %(tsv)s")
         self.assertEqual(rc, 0)  # --fail-on is empty
-        self.assertIn("compare big.ofn pellet-rs: 6 differ", out)
+        self.assertIn("compare big.ofn pellet-rs: 6 missing, 0 extra", out)
         self.assertIn("type: missing", out)
 
     def test_reasoner_that_does_not_answer_has_a_compare_line_without_a_count(self):
