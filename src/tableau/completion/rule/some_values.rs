@@ -18,7 +18,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
         c,
         x,
         Bucket::Some,
-        |c| c.is_closed() || !c.graph().node(x).is_live(),
+        |c| c.is_gone(x),
         |c, concept| apply_one(c, x, concept),
     );
 }
@@ -59,19 +59,14 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
     if let Some(max_ds) = c.graph().node(x).at_most_one(c.terms(), c.roles(), role) {
         ds = ds.union(&max_ds);
         // At most one neighbour: whatever there is must be the one.
-        if let Some(e) = live_neighbor_edges(c, x, role).last() {
-            let edge = c.graph().edge(e);
-            let why = c.graph().neighbor_edge_why(c.roles(), x, e, role);
-            let (y, ds) = (
-                edge.neighbor(x).expect("incident edge"),
-                ds.union(&edge.ds).union(&why),
-            );
+        if let Some((e, y)) = live_neighbor_ends(c, x, role).last() {
+            let ds = ds.union(&c.graph().neighbor_edge_ds(c.roles(), x, e, role));
             c.add_type(y, filler, ds);
             return;
         }
         reused = reuse_over_functional_supers(c, x, role, &ds);
         // The merges in it can merge `x` away.
-        if c.is_closed() || !c.graph().node(x).is_live() {
+        if c.is_gone(x) {
             return;
         }
     }
@@ -98,22 +93,18 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, sv: TermId) {
     }
 }
 
-/// The edges to the `role`-neighbours of `x` that are not pruned. A pruned node stays in the
+/// The edges to the `role`-neighbours of `x` that are not pruned, each with the neighbour. A pruned node stays in the
 /// graph and an edge from a live node can still lead to it (a node with two parents, one of them
 /// pruned); it is out of the model and cannot be given a type (TASK-253).
-fn live_neighbor_edges<'a>(
+fn live_neighbor_ends<'a>(
     c: &'a Completion<'_>,
     x: NodeId,
     role: RoleExpr,
-) -> impl Iterator<Item = EdgeId> + 'a {
+) -> impl Iterator<Item = (EdgeId, NodeId)> + 'a {
     let graph = c.graph();
     graph
-        .r_neighbor_edges(c.roles(), x, role)
-        .filter(move |&e| {
-            !graph
-                .node(graph.edge(e).neighbor(x).expect("incident edge"))
-                .is_pruned()
-        })
+        .r_neighbor_ends(c.roles(), x, role)
+        .filter(move |&(_, y)| !graph.node(y).is_pruned())
 }
 
 /// A functional `role` with no `role`-neighbour yet but a neighbour over a functional super-role
@@ -129,17 +120,15 @@ fn reuse_over_functional_supers(
 ) -> Option<(NodeId, DepSet)> {
     let mut first: Option<(NodeId, DepSet)> = None;
     for &f in c.roles().functional_supers(role) {
-        let Some(e) = live_neighbor_edges(c, x, f).next() else {
+        let Some((e, other)) = live_neighbor_ends(c, x, f).next() else {
             continue;
         };
-        let edge = c.graph().edge(e);
         // The neighbour over `f` is the one, since `role` is below `f` and `f` is functional.
-        let edge_ds = edge
-            .ds
-            .union(&c.graph().neighbor_edge_why(c.roles(), x, e, f))
+        let edge_ds = c
+            .graph()
+            .neighbor_edge_ds(c.roles(), x, e, f)
             .union(&c.roles().why_sub(role, f))
             .union(&c.roles().why_functional(f));
-        let other = edge.neighbor(x).expect("incident edge");
         match &first {
             None => first = Some((other, edge_ds)),
             Some((y, first_ds)) => {

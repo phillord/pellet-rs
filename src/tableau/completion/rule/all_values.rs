@@ -178,14 +178,8 @@ fn apply(c: &mut Completion<'_>, x: NodeId, chain: &[RoleExpr], filler: TermId, 
                 .collect()
         } else {
             c.graph()
-                .r_neighbor_edges(c.roles(), x, over)
-                .map(|e| {
-                    let edge = c.graph().edge(e);
-                    let ds = edge
-                        .ds
-                        .union(&c.graph().neighbor_edge_why(c.roles(), x, e, over));
-                    (edge.neighbor(x).expect("incident edge"), ds)
-                })
+                .r_neighbor_ends(c.roles(), x, over)
+                .map(|(e, y)| (y, c.graph().neighbor_edge_ds(c.roles(), x, e, over)))
                 .collect()
         };
         for (y, edge_ds) in targets {

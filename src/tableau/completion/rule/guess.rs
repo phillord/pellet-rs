@@ -57,7 +57,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
                 )
             });
         }
-        if c.is_closed() || !c.graph().node(x).is_live() {
+        if c.is_gone(x) {
             return;
         }
     }
@@ -123,9 +123,7 @@ fn plan(c: &Completion<'_>, x: NodeId, mc: TermId) -> Option<Guess> {
     let ds = graph
         .r_neighbor_edges(c.roles(), x, role)
         .fold(node.dependency(mc), |ds, e| {
-            // The edge and the role axioms that make it a neighbour over `role`.
-            ds.union(&graph.edge(e).ds)
-                .union(&graph.neighbor_edge_why(c.roles(), x, e, role))
+            ds.union(&graph.neighbor_edge_ds(c.roles(), x, e, role))
         })
         // The alternatives below the least number the label needs are not tried.
         .union(&node.min_card_why(c.terms(), c.roles(), role, filler))

@@ -20,7 +20,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
         c,
         x,
         Bucket::Min,
-        |c| c.is_closed() || !c.graph().node(x).is_live(),
+        |c| c.is_gone(x),
         |c, concept| apply_one(c, x, concept),
     );
 }
@@ -77,7 +77,7 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
         // minimum is on the node `x` went into, which gets its successors there. Pellet's
         // `MinRule` adds the type regardless, and throws.
         if c.graph().node(succ).is_pruned() {
-            debug_assert!(c.is_closed() || !c.graph().node(x).is_live());
+            debug_assert!(c.is_gone(x));
             return;
         }
         let ds = ds.union(&merge_ds);

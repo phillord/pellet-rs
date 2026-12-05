@@ -18,7 +18,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     while let Some(&mc) = c.graph().node(x).label().bucket(Bucket::Max).get(i) {
         i += 1;
         apply_one(c, x, mc);
-        if c.is_closed() || !c.graph().node(x).is_live() {
+        if c.is_gone(x) {
             return;
         }
     }
@@ -55,7 +55,7 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
                     ds.clone(),
                 )
             });
-            if c.is_closed() || !c.graph().node(x).is_live() {
+            if c.is_gone(x) {
                 return;
             }
         }

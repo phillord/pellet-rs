@@ -420,6 +420,12 @@ impl<'a> Completion<'a> {
         self.graph.clash().is_some()
     }
 
+    /// Whether a rule at `x` has nothing more to do: the graph is closed, or what the rule
+    /// itself did has merged or pruned `x` ([`Node::is_live`](crate::tableau::graph::Node::is_live)).
+    pub(in crate::tableau) fn is_gone(&self, x: NodeId) -> bool {
+        self.is_closed() || !self.graph.node(x).is_live()
+    }
+
     /// Add `concept` to `node` (Pellet `CompletionStrategy.addType`), applying a universal
     /// restriction at once; ignored once closed.
     pub fn add_type(&mut self, node: NodeId, concept: TermId, ds: DepSet) {
@@ -547,7 +553,7 @@ impl<'a> Completion<'a> {
     fn apply_functionality(&mut self, from: NodeId, role: RoleExpr, to: NodeId) {
         for (x, r) in [(from, role), (to, role.inverse())] {
             // The merges at the first end can have merged the second away.
-            if !self.graph.node(x).is_live() || self.is_closed() {
+            if self.is_gone(x) {
                 return;
             }
             if let Some(ds) = self.graph.node(x).at_most_one(self.terms, self.roles, r) {

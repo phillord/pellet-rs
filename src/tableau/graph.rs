@@ -1235,9 +1235,21 @@ impl Graph {
             .chain(self.r_predecessor_edges(roles, n, role.inverse()))
     }
 
-    /// The role axioms that make edge `e` one of the [`Graph::r_neighbor_edges`] of `n` for
-    /// `role`: its role is below `role` (seen from `n`) or below the inverse of `role`.
-    pub fn neighbor_edge_why(
+    /// [`Graph::r_neighbor_edges`], each with the node at its far end.
+    pub fn r_neighbor_ends<'a>(
+        &'a self,
+        roles: &'a impl RoleHierarchy,
+        n: NodeId,
+        role: RoleExpr,
+    ) -> impl Iterator<Item = (EdgeId, NodeId)> + 'a {
+        self.r_neighbor_edges(roles, n, role)
+            .map(move |e| (e, self.edge(e).neighbor(n).expect("incident edge")))
+    }
+
+    /// What it depends on that edge `e` is one of the [`Graph::r_neighbor_edges`] of `n` for
+    /// `role`: the edge, and the role axioms that put its role below `role` (seen from `n`) or
+    /// below the inverse of `role`.
+    pub fn neighbor_edge_ds(
         &self,
         roles: &impl RoleHierarchy,
         n: NodeId,
@@ -1245,11 +1257,12 @@ impl Graph {
         role: RoleExpr,
     ) -> DepSet {
         let edge = self.edge(e);
-        if edge.from == n && roles.is_sub_role_of(edge.role, role) {
-            roles.why_sub(edge.role, role)
+        let over = if edge.from == n && roles.is_sub_role_of(edge.role, role) {
+            role
         } else {
-            roles.why_sub(edge.role, role.inverse())
-        }
+            role.inverse()
+        };
+        edge.ds.union(&roles.why_sub(edge.role, over))
     }
 
     /// The nodes at the far end of [`Graph::r_neighbor_edges`], without duplicates.
@@ -1259,9 +1272,7 @@ impl Graph {
         n: NodeId,
         role: RoleExpr,
     ) -> Vec<NodeId> {
-        let others = self
-            .r_neighbor_edges(roles, n, role)
-            .map(|e| self.edge(e).neighbor(n).expect("incident edge"));
+        let others = self.r_neighbor_ends(roles, n, role).map(|(_, y)| y);
         distinct(others.collect())
     }
 
@@ -1457,23 +1468,20 @@ impl Graph {
         c: TermId,
         control: Option<&Control>,
     ) -> Result<Option<DepSet>, Interruption> {
-        let edges: Vec<EdgeId> = self.r_neighbor_edges(roles, n, role).collect();
-        let candidates: Vec<NodeId> = edges
+        let ends: Vec<_> = self.r_neighbor_ends(roles, n, role).collect();
+        let candidates: Vec<NodeId> = ends
             .iter()
-            .map(|&e| self.edge(e).neighbor(n).expect("incident edge"))
+            .map(|&(_, y)| y)
             .filter(|&y| self.node(y).has_type(c))
             .collect();
-        if edges.len() < max as usize
+        if ends.len() < max as usize
             || !self.has_pairwise_different(&candidates, max as usize, control)?
         {
             return Ok(None);
         }
         let mut ds = DepSet::empty();
-        for &e in &edges {
-            ds = ds
-                .union(&self.edge(e).ds)
-                .union(&self.neighbor_edge_why(roles, n, e, role));
-            let y = self.edge(e).neighbor(n).expect("incident edge");
+        for (e, y) in ends {
+            ds = ds.union(&self.neighbor_edge_ds(roles, n, e, role));
             if let Some(d) = self.node(y).depends(c) {
                 ds = ds.union(d);
             }

@@ -382,14 +382,14 @@ impl Completion<'_> {
                     self.resolve(self.arg(to, binding)),
                 );
                 self.graph
-                    .r_neighbor_edges(self.roles, nx, role)
-                    .find(|&e| {
-                        self.graph.edge(e).neighbor(nx).map(|n| self.graph.same(n)) == Some(ny)
-                    })
-                    .map(|e| {
+                    .r_neighbor_ends(self.roles, nx, role)
+                    .find(|&(_, n)| self.graph.same(n) == ny)
+                    .map(|(e, _)| {
                         // The edge may be of a sub-role (or an inverse one) of the atom's role.
-                        let why = self.graph.neighbor_edge_why(self.roles, nx, e, role);
-                        self.graph.edge(e).ds.union(&why).union(&dx).union(&dy)
+                        self.graph
+                            .neighbor_edge_ds(self.roles, nx, e, role)
+                            .union(&dx)
+                            .union(&dy)
                     })
             }
             CompiledAtom::Same(a, b) => {

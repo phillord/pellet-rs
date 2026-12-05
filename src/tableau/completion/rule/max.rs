@@ -27,7 +27,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     while let Some(&mc) = c.graph().node(x).label().bucket(Bucket::Max).get(i) {
         i += 1;
         apply_one(c, x, mc);
-        if c.is_closed() || !c.graph().node(x).is_live() {
+        if c.is_gone(x) {
             return;
         }
     }
@@ -44,7 +44,7 @@ fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
         return;
     }
     while merge_excess(c, x, role, filler, n, &ds) {
-        if c.is_closed() || !c.graph().node(x).is_live() {
+        if c.is_gone(x) {
             return;
         }
         // Later merges depend on the earlier one, the newest branch.
@@ -64,19 +64,19 @@ fn merge_excess(
     k: u32,
     ds: &DepSet,
 ) -> bool {
-    let edges: Vec<EdgeId> = c.graph().r_neighbor_edges(c.roles(), x, role).collect();
+    let ends: Vec<_> = c.graph().r_neighbor_ends(c.roles(), x, role).collect();
     let neighbors = c.graph().r_neighbors_with_type(c.roles(), x, role, filler);
     let found = neighbors.len();
     if k == 0 && found > 0 {
         let mut clash_ds = ds.clone();
-        for &e in &edges {
-            let edge = c.graph().edge(e);
-            let neighbor = edge.neighbor(x).expect("incident edge");
+        for &(e, neighbor) in &ends {
             if let Some(type_ds) = c.graph().node(neighbor).depends(filler) {
-                clash_ds = clash_ds
-                    .union(&edge.ds)
-                    .union(type_ds)
-                    .union(&c.graph().neighbor_edge_why(c.roles(), x, e, role));
+                clash_ds = clash_ds.union(type_ds).union(&c.graph().neighbor_edge_ds(
+                    c.roles(),
+                    x,
+                    e,
+                    role,
+                ));
             }
         }
         let clash = Clash::new(x, ClashKind::MaxCard { role, n: 0 }, clash_ds);
@@ -280,7 +280,7 @@ pub fn apply_functional(
             .union(&c.roles().why_sub(role, r))
             .union(&c.roles().why_functional(r));
         merge_neighbors(c, x, r, filler, &mut ds);
-        if c.is_closed() || !c.graph().node(x).is_live() {
+        if c.is_gone(x) {
             return;
         }
     }
@@ -293,8 +293,8 @@ fn merge_neighbors(
     filler: TermId,
     ds: &mut DepSet,
 ) {
-    let edges: Vec<EdgeId> = c.graph().r_neighbor_edges(c.roles(), x, role).collect();
-    if edges.len() <= 1 {
+    let ends: Vec<_> = c.graph().r_neighbor_ends(c.roles(), x, role).collect();
+    if ends.len() <= 1 {
         return;
     }
     let neighbors: HashSet<NodeId> = c
@@ -305,8 +305,7 @@ fn merge_neighbors(
     if neighbors.len() <= 1 {
         return;
     }
-    let mut candidates = edges.iter().filter_map(|&e| {
-        let y = c.graph().edge(e).neighbor(x).expect("incident edge");
+    let mut candidates = ends.into_iter().filter_map(|(e, y)| {
         (!c.graph().node(y).is_pruned() && neighbors.contains(&y)).then_some((e, y))
     });
     // The head, and the dependency of its edge and filler; it is one of the neighbours.
@@ -357,7 +356,7 @@ fn merge_neighbors(
         }
         c.merge_to(source, target, ds.clone());
         // The merge can merge `x` itself away.
-        if c.is_closed() || !c.graph().node(x).is_live() {
+        if c.is_gone(x) {
             return;
         }
         head = target;
@@ -387,9 +386,7 @@ fn edge_and_filler_ds(
     filler: TermId,
 ) -> DepSet {
     c.graph()
-        .edge(e)
-        .ds
-        .union(&c.graph().neighbor_edge_why(c.roles(), x, e, role))
+        .neighbor_edge_ds(c.roles(), x, e, role)
         .union(&filler_ds(c, node, filler))
 }
 

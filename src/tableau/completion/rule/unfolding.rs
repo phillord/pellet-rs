@@ -41,7 +41,7 @@ pub fn apply(c: &mut Completion<'_>, node: NodeId) {
             }
         }
         // A type added can merge `node` away.
-        if c.is_closed() || !c.graph().node(node).is_live() {
+        if c.is_gone(node) {
             return;
         }
         j += 1;

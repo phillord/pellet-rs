@@ -61,7 +61,7 @@ pub fn apply_universal_restrictions(c: &mut Completion<'_>, node: NodeId) {
         let role = RoleExpr::Named(role);
         let ds = DepSet::independent().union(&c.roles().why_reflexive(role));
         c.add_edge(node, role, node, ds);
-        if !c.graph().node(node).is_live() || c.is_closed() {
+        if c.is_gone(node) {
             return;
         }
     }

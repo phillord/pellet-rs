@@ -53,12 +53,9 @@ impl Completion<'_> {
             // The merge also depends on the edges to the two nodes, on their having the filler,
             // and on the earlier max branches over this restriction.
             let (mut y_edge, mut z_edge) = (false, false);
-            for e in self.graph().r_neighbor_edges(self.roles(), node, role) {
-                let edge = self.graph().edge(e);
-                let neighbor = edge.neighbor(node).expect("incident edge");
+            for (e, neighbor) in self.graph().r_neighbor_ends(self.roles(), node, role) {
                 if neighbor == y || neighbor == z {
-                    let why = self.graph().neighbor_edge_why(self.roles(), node, e, role);
-                    ds = ds.union(&edge.ds).union(&why);
+                    ds = ds.union(&self.graph().neighbor_edge_ds(self.roles(), node, e, role));
                     y_edge |= neighbor == y;
                     z_edge |= neighbor == z;
                 }
