@@ -650,6 +650,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             absorbed_why: &p.absorbed_why,
             extra,
             rules: self.rules.usable(),
+            data_keys: self.rules.data_keys(),
             origins: self.control.options().tracing.then_some(&self.origins),
         });
         let test = Test {

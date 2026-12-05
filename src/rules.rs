@@ -65,10 +65,23 @@ pub struct Rule {
     pub vars: usize,
 }
 
+/// A `HasKey` over one data property and no object property, which the tableau also checks as
+/// a whole: instances of `class` that must differ have different values of `role`, which a
+/// matching decides at once where the key's rules would try the ways to share the values out
+/// (`tableau::completion::rule::swrl`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DataKey {
+    pub class: TermId,
+    pub role: RoleExpr,
+    /// The first of the key's rules in [`Rules::usable`], which says where the key came from.
+    pub rule: usize,
+}
+
 /// The rules of a knowledge base.
 #[derive(Clone, Debug, Default)]
 pub struct Rules {
     usable: Vec<Rule>,
+    data_keys: Vec<DataKey>,
     unsupported: Vec<String>,
     ignored: Vec<String>,
     incomplete: Vec<String>,
@@ -77,6 +90,16 @@ pub struct Rules {
 impl Rules {
     pub fn add(&mut self, rule: Rule) {
         self.usable.push(rule);
+    }
+
+    /// Record a key whose rules have been added.
+    pub fn add_data_key(&mut self, key: DataKey) {
+        self.data_keys.push(key);
+    }
+
+    /// The keys to check as a whole.
+    pub fn data_keys(&self) -> &[DataKey] {
+        &self.data_keys
     }
 
     /// Record a rule the port declines, and why.

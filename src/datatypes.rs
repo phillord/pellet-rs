@@ -31,6 +31,7 @@ mod infinite;
 mod intervals;
 mod length;
 mod lexical;
+pub(crate) mod matching;
 mod number;
 mod pattern;
 mod range;
@@ -48,6 +49,7 @@ pub use reasoner::{
     DataNode, Datatype, DatatypeReasoner, RDFS_LITERAL, RDF_PLAIN_LITERAL, RDF_XML_LITERAL,
     XSD_BOOLEAN, XSD_STRING,
 };
+pub(crate) use reasoner::{MAX_MATCHED_RANGE_VALUES, MAX_RANGE_VALUES};
 
 use crate::terms::{DatatypeId, Literal};
 

@@ -100,6 +100,8 @@ pub struct Completion<'a> {
     chooses: bool,
     /// The SWRL rules, and how many individuals they range over (see `rule::swrl`).
     pub(super) rules: Vec<swrl::CompiledRule>,
+    /// The keys checked as a whole before the rules.
+    pub(super) data_keys: Vec<swrl::CompiledKey>,
     pub(super) individual_count: usize,
     /// What each individual's existence depends on (the component that first named it); empty
     /// unless tracing. An instance of a rule at a binding needs the individuals bound to exist.
@@ -181,6 +183,7 @@ impl<'a> Completion<'a> {
                 || expressivity.cardinality_d
                 || terms.number_restrictions().1,
             rules: Vec::new(),
+            data_keys: Vec::new(),
             individual_count: 0,
             individual_why: Vec::new(),
             datatypes: data::default_reasoner(),
@@ -309,10 +312,12 @@ impl<'a> Completion<'a> {
     pub fn with_rules(
         mut self,
         rules: Vec<swrl::CompiledRule>,
+        data_keys: Vec<swrl::CompiledKey>,
         individuals: usize,
         individual_why: Vec<DepSet>,
     ) -> Self {
         self.rules = rules;
+        self.data_keys = data_keys;
         self.individual_count = individuals;
         self.individual_why = individual_why;
         self

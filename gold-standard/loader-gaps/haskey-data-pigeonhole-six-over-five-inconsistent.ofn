@@ -1,0 +1,15 @@
+# TASK-290: six different individuals, five key values.
+Prefix(:=<http://example.org/gap#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/gap>
+SubClassOf(:C DataSomeValuesFrom(:d DataOneOf("0"^^xsd:integer "1"^^xsd:integer "2"^^xsd:integer "3"^^xsd:integer "4"^^xsd:integer)))
+HasKey(owl:Thing () (:d))
+ClassAssertion(:C :i0)
+ClassAssertion(:C :i1)
+ClassAssertion(:C :i2)
+ClassAssertion(:C :i3)
+ClassAssertion(:C :i4)
+ClassAssertion(:C :i5)
+DifferentIndividuals(:i0 :i1 :i2 :i3 :i4 :i5)
+)

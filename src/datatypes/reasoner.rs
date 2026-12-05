@@ -19,6 +19,7 @@ use super::float::{FloatType, Width};
 use super::infinite::Undefined;
 use super::length::XSD;
 use super::lexical::{Lexical, LexicalType};
+use super::matching::{greedy_clique, hall_violator};
 use super::real::{self, NumericType, Shape};
 use super::text::PlainText;
 use super::time::{Kind, TimeType};
@@ -564,6 +565,16 @@ impl DatatypeReasoner {
         }
     }
 
+    /// The values in all the ranges, if at most `max`.
+    pub(crate) fn values_if_few(
+        &self,
+        ranges: &[DataExpr],
+        max: usize,
+    ) -> Result<Option<Vec<Value>>, DatatypeError> {
+        let r = self.conjunction_range(ranges)?;
+        Ok((!r.contains_at_least(max + 1) && r.is_enumerable()).then(|| r.values().collect()))
+    }
+
     // ---- satisfiability ----
 
     /// Whether some value is in all the ranges (Pellet `isSatisfiable(Collection)`).
@@ -809,54 +820,10 @@ fn assignable(
         })
         .collect();
     let clique = greedy_clique(&adjacent);
-    if clique.len() > numbers.len() || !matchable(&clique, &domains) {
+    if clique.len() > numbers.len() || hall_violator(&clique, &domains).is_some() {
         return false;
     }
     clique.len() == group.len() || search(&adjacent, domains, &mut vec![false; group.len()])
-}
-
-/// A set of pairwise adjacent vertices, grown from the vertex of highest degree. Each list of
-/// `adjacent` is in ascending order.
-fn greedy_clique(adjacent: &[Vec<usize>]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..adjacent.len()).collect();
-    order.sort_by_key(|&v| std::cmp::Reverse(adjacent[v].len()));
-    let mut clique: Vec<usize> = Vec::new();
-    for v in order {
-        if clique.iter().all(|c| adjacent[v].binary_search(c).is_ok()) {
-            clique.push(v);
-        }
-    }
-    clique
-}
-
-/// Whether each of `vertices` can be given its own value from its domain (Hall's condition,
-/// by Kuhn's augmenting paths).
-fn matchable(vertices: &[usize], domains: &[BTreeSet<usize>]) -> bool {
-    fn augment(
-        v: usize,
-        domains: &[BTreeSet<usize>],
-        owner: &mut HashMap<usize, usize>,
-        seen: &mut BTreeSet<usize>,
-    ) -> bool {
-        for &value in &domains[v] {
-            if !seen.insert(value) {
-                continue;
-            }
-            let free = match owner.get(&value) {
-                None => true,
-                Some(&other) => augment(other, domains, owner, seen),
-            };
-            if free {
-                owner.insert(value, v);
-                return true;
-            }
-        }
-        false
-    }
-    let mut owner = HashMap::new();
-    vertices
-        .iter()
-        .all(|&v| augment(v, domains, &mut owner, &mut BTreeSet::new()))
 }
 
 /// Backtracking over the vertices not `done`: take the one with the fewest values left, try
@@ -887,5 +854,6 @@ fn search(adjacent: &[Vec<usize>], domains: Vec<BTreeSet<usize>>, done: &mut Vec
 }
 
 mod few;
+pub use few::{MAX_MATCHED_RANGE_VALUES, MAX_RANGE_VALUES};
 #[cfg(test)]
 mod tests;

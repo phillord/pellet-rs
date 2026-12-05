@@ -23,6 +23,10 @@
 //! The main loop expands the nodes between passes and calls for another until a pass changes
 //! nothing; every instance a pass applies ends up satisfied, so it ends.
 
+mod keys;
+
+pub use keys::{compile_keys, CompiledKey};
+
 use rustc_hash::FxHashSet as HashSet;
 
 use crate::kb::rbox::RoleBox;
@@ -181,6 +185,9 @@ impl Completion<'_> {
     pub(crate) fn apply_swrl_rules(&mut self) -> bool {
         let start = self.graph.version();
         let universe = self.universe();
+        if self.close_if_keys_overfull(&universe) {
+            return true;
+        }
         for r in 0..self.rules.len() {
             let rule = self.rules[r].clone();
             for binding in self.bindings(&rule, &universe) {

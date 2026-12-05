@@ -7,10 +7,12 @@ use crate::datatypes::length::XSD;
 use crate::datatypes::{DataExpr, Value};
 use crate::terms::Literal;
 
-/// A conjunction with more values than this is not listed. Kept small: the tableau finds that
-/// individuals cannot differ over `n` values only by trying the ways to share them out, which
-/// grows exponentially with `n` (8 different individuals over 8 values already take too long).
-const MAX_RANGE_VALUES: usize = 4;
+/// A conjunction with more values than this is not listed. Kept small: the tableau shares
+/// values out by trying, which grows exponentially with their number.
+pub const MAX_RANGE_VALUES: usize = 4;
+/// The same for a key over one data property and no object property, whose values the tableau
+/// also matches to the individuals as a whole (`rules::DataKey`).
+pub const MAX_MATCHED_RANGE_VALUES: usize = 8;
 /// The most values listed in all.
 const MAX_VALUES: usize = 64;
 /// The most ranges and complements in one conjunction: a datatype, two bounds and one more.
@@ -20,10 +22,10 @@ const MAX_CONJUNCTIONS: usize = 2_000;
 
 impl DatatypeReasoner {
     /// A literal for each value of the conjunctions of `atoms` and their complements that have
-    /// at most [`MAX_RANGE_VALUES`] values. Shorter conjunctions are tried first, and one is
+    /// at most `max` values. Shorter conjunctions are tried first, and one is
     /// only extended while it has too many values to list, as the values of a longer one are
     /// among those of a shorter. The search is bounded, so some may be missed.
-    pub fn few_values(&self, atoms: &[DataExpr]) -> Vec<Literal> {
+    pub fn few_values(&self, atoms: &[DataExpr], max: usize) -> Vec<Literal> {
         let mut values: Vec<Value> = Vec::new();
         let mut budget = MAX_CONJUNCTIONS;
         // The conjunctions to extend, each with the first atom it may be extended by.
@@ -43,7 +45,7 @@ impl DatatypeReasoner {
                         let Ok(range) = self.conjunction_range(&next) else {
                             continue;
                         };
-                        if range.contains_at_least(MAX_RANGE_VALUES + 1) {
+                        if range.contains_at_least(max + 1) {
                             longer.push((i + 1, next));
                         } else if range.is_enumerable() {
                             for value in range.values() {
@@ -158,7 +160,7 @@ mod tests {
 
     fn listed(r: &DatatypeReasoner, atoms: &[DataExpr]) -> Vec<String> {
         let mut found: Vec<String> = r
-            .few_values(atoms)
+            .few_values(atoms, MAX_RANGE_VALUES)
             .iter()
             .map(|l| l.lexical.to_string())
             .collect();

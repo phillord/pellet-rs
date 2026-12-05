@@ -22,10 +22,13 @@ use std::collections::{HashMap, HashSet};
 use super::abox::Assertion;
 use super::rbox::RoleAxiom;
 use super::{KnowledgeBase, TOP_DATA_PROPERTY, TOP_OBJECT_PROPERTY};
-use crate::datatypes::{DataExpr, Value, RDFS_LITERAL, RDF_PLAIN_LITERAL, XSD_STRING};
+use crate::datatypes::{
+    DataExpr, Value, MAX_MATCHED_RANGE_VALUES, MAX_RANGE_VALUES, RDFS_LITERAL, RDF_PLAIN_LITERAL,
+    XSD_STRING,
+};
 use crate::options::{Interruption, Options, Ticker};
 use crate::reasoner::Unsupported;
-use crate::rules::{explain_not_usable, Arg, Atom, Rule};
+use crate::rules::{explain_not_usable, Arg, Atom, DataKey, Rule};
 use crate::tbox::Axiom;
 use crate::terms::{
     DatatypeId, Facet, IndividualId, Literal, OperandOrder, RoleExpr, Term, TermId,
@@ -727,6 +730,14 @@ impl<A: ForIRI> Loader<A> {
         // The candidate values for each data property, first without those of the finite ranges.
         let mut named = Vec::with_capacity(key.data_roles.len());
         let mut all = Vec::with_capacity(key.data_roles.len());
+        // The tableau also checks a key over one data property as a whole, so its finite
+        // ranges may have more values.
+        let matched = key.object_roles.is_empty() && key.data_roles.len() == 1;
+        let max = if matched {
+            MAX_MATCHED_RANGE_VALUES
+        } else {
+            MAX_RANGE_VALUES
+        };
         for &role in &key.data_roles {
             // A value over a sub-property is a value over the key's property.
             let below = self.reachable_roles(HashSet::from([role]), false);
@@ -770,7 +781,7 @@ impl<A: ForIRI> Loader<A> {
                 values
             };
             named.push(sorted(&holders, &forcible));
-            for literal in self.kb.datatypes.few_values(&ranges) {
+            for literal in self.kb.datatypes.few_values(&ranges, max) {
                 let term = self.kb.terms.data_value(literal);
                 let value = self.literal_value(term);
                 holders
@@ -816,6 +827,13 @@ impl<A: ForIRI> Loader<A> {
                     })
                 })
                 .collect();
+        }
+        if matched && !chosen.is_empty() {
+            self.kb.rules.add_data_key(DataKey {
+                class: key.class,
+                role: key.data_roles[0],
+                rule: self.kb.rules.usable().len(),
+            });
         }
         for values in chosen {
             let has: Vec<TermId> = key

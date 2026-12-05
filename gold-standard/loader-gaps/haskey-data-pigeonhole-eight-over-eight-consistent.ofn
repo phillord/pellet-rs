@@ -1,0 +1,17 @@
+# TASK-290: eight different individuals, eight key values.
+Prefix(:=<http://example.org/gap#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/gap>
+SubClassOf(:C DataSomeValuesFrom(:d DatatypeRestriction(xsd:integer xsd:minInclusive "1"^^xsd:integer xsd:maxInclusive "8"^^xsd:integer)))
+HasKey(owl:Thing () (:d))
+ClassAssertion(:C :i0)
+ClassAssertion(:C :i1)
+ClassAssertion(:C :i2)
+ClassAssertion(:C :i3)
+ClassAssertion(:C :i4)
+ClassAssertion(:C :i5)
+ClassAssertion(:C :i6)
+ClassAssertion(:C :i7)
+DifferentIndividuals(:i0 :i1 :i2 :i3 :i4 :i5 :i6 :i7)
+)

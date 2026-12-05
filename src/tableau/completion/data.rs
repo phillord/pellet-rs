@@ -87,7 +87,7 @@ impl<'a> Completion<'a> {
     }
 
     /// The data ranges of a literal and the dependency set of all of them: the label less `Top`.
-    fn literal_ranges(&self, n: NodeId) -> (Vec<DataExpr>, DepSet) {
+    pub(super) fn literal_ranges(&self, n: NodeId) -> (Vec<DataExpr>, DepSet) {
         let label = self.graph.node(n).label();
         let mut types: Vec<TermId> = label.types().filter(|&t| t != self.terms.top()).collect();
         types.sort();

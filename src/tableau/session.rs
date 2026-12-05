@@ -9,7 +9,7 @@ use crate::kb::rbox::RoleBox;
 use crate::kb::Origins;
 use crate::options::Control;
 use crate::reasoner::Unsupported;
-use crate::rules::Rule;
+use crate::rules::{DataKey, Rule};
 use crate::tableau::branch::{Branch, DisjunctStats};
 use crate::tableau::cache::{key_of, CachedNode, ConceptCache, Safety};
 use crate::tableau::choice::{Choice, Strategy};
@@ -128,6 +128,8 @@ pub struct Individuals<'a> {
     pub extra: &'a [(IndividualId, TermId)],
     /// The DL-safe rules to apply to the individuals.
     pub rules: &'a [Rule],
+    /// The keys among them to check as a whole.
+    pub data_keys: &'a [DataKey],
     /// Where the assertions and rules came from, in a tracing run: the facts they give the
     /// tableau then name the ontology axiom.
     pub origins: Option<&'a Origins>,
@@ -344,6 +346,10 @@ fn run_on(
             )
         })
         .unwrap_or_default();
+    let data_keys = individuals
+        .filter(|_| strategy == Strategy::ContinuousRules)
+        .map(|i| swrl::compile_keys(terms, i.data_keys, i.origins))
+        .unwrap_or_default();
     intern_complements(terms);
     let classes = prepare_individuals(terms, test.roles, test.individuals, base.is_none());
     // Last, so that the universals the two steps above intern (the negation normal form of
@@ -401,8 +407,12 @@ fn run_on(
     } else {
         let root = concept.map(|c| completion.seed_root(c));
         if let Some(individuals) = test.individuals {
-            completion =
-                completion.with_rules(rules, individuals.count, individuals.existence_whys());
+            completion = completion.with_rules(
+                rules,
+                data_keys,
+                individuals.count,
+                individuals.existence_whys(),
+            );
             load_individuals(&mut completion, individuals, &classes);
         }
         root
@@ -1314,6 +1324,7 @@ mod tests {
             absorbed_why: &[],
             extra: &[],
             rules: &[],
+            data_keys: &[],
             origins: None,
         };
         let concept = concept.map(|c| f.t.nnf(c));
