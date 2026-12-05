@@ -26,8 +26,8 @@ use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
 use crate::tbox::{Axiom, Axioms};
 use crate::terms::{ClassId, IndividualId, Literal, RoleExpr, RoleId, TermId, Terms};
-use abox::{Assertion, Assertions};
-use rbox::{LazyDomain, RoleAxiom, RoleAxioms, RoleBox};
+use abox::{AboxStamp, Assertion, Assertions};
+use rbox::{RoleAxiom, RoleAxioms, RoleBox};
 
 pub mod abox;
 mod chain_implied;
@@ -35,6 +35,7 @@ pub mod load;
 mod model;
 mod partition;
 pub mod rbox;
+mod role_box;
 pub mod stats;
 pub mod trace;
 
@@ -184,7 +185,7 @@ pub(crate) struct Prepared {
     /// Expressivity of the KB, computed when a test first needs it.
     expressivity: Option<Expressivity>,
     /// A model of the ABox, once asked for (see [`model::AboxModel`]).
-    abox_model: Option<(usize, Option<Arc<model::AboxModel>>)>,
+    abox_model: Option<(AboxStamp, Option<Arc<model::AboxModel>>)>,
     /// What [`KnowledgeBase::unlinked_abox`] found.
     unlinked: Option<Arc<UnlinkedAbox>>,
     /// The clash of a test of the ABox that found it inconsistent. Assertions added later
@@ -195,8 +196,9 @@ pub(crate) struct Prepared {
 /// An ABox whose individuals are unrelated, and whether it is consistent.
 #[derive(Debug)]
 struct UnlinkedAbox {
-    /// Number of assertions this was built from.
-    stamp: usize,
+    /// Number of assertions this was built from. A new individual with none asserted changes
+    /// nothing here.
+    assertions: usize,
     /// The classes asserted of each individual that has some.
     classes: BTreeMap<u32, Vec<TermId>>,
     /// Whether `Top` and each individual's classes are satisfiable.
@@ -231,10 +233,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             roles: Interner::default(),
             individuals: Interner::default(),
             prepared: None,
-            lazy_domains_min: std::env::var("PELLET_LAZY_DOMAINS_MIN")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(Self::LAZY_DOMAINS_MIN),
+            lazy_domains_min: Self::LAZY_DOMAINS_MIN,
             chain_implied: std::env::var_os("PELLET_NO_CHAIN_IMPLIED").is_none(),
         }
     }
@@ -242,9 +241,9 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// From how many absorbed domains `some(r, X) SubClassOf Y` (with `X` a named class) on, the
     /// domains wait for `X` instead of going on every node with an `r` edge (TASK-188). Fewer
     /// are cheap, and the disjunction `or(all(r, not X), Y)` prunes a search earlier: a random
-    /// unsatisfiable ontology of 11 axioms took 5 million backtracks instead of none. The
-    /// environment variable `PELLET_LAZY_DOMAINS_MIN` overrides it (the random cross-checks of
-    /// the lazy domains run with 1).
+    /// unsatisfiable ontology of 11 axioms took 5 million backtracks instead of none.
+    /// [`Self::lazy_domains_min`] overrides it (the random cross-checks of the lazy domains
+    /// run with 1).
     pub const LAZY_DOMAINS_MIN: usize = 100;
 
     /// Use `options` from now on, and start the clock of [`Options::timeout`].
@@ -258,6 +257,14 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// what is prepared (unlike [`Self::set_options`]).
     pub fn restart_clock(&self) {
         self.control.start();
+    }
+
+    /// The size of the ABox as it stands.
+    pub(crate) fn abox_stamp(&self) -> AboxStamp {
+        AboxStamp {
+            individuals: self.individual_count(),
+            assertions: self.abox.len(),
+        }
     }
 
     /// How many axioms of each list there are: tbox, rbox, abox, usable rules.
@@ -543,87 +550,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             } else {
                 Unfolder::from_axioms(&mut self.terms, tbox, Some(&simple_role))
             };
-            let mut role_axioms = self.built_in_role_axioms();
-            // What names each role axiom: its ontology axiom, nothing for a built-in one, the
-            // TBox axioms of an absorbed domain.
-            let mut why = Origins::whys(&self.origins.rbox, self.rbox.len());
-            why.resize(role_axioms.len(), DepSet::empty());
-            // A domain `or(all(r, not X), Y)` (from `some(r, X) SubClassOf Y`) with a named `X`
-            // is applied when `X` arrives at a neighbour (TASK-188), not to every node with an
-            // `r` edge: GO has thousands of them. Not with inverse roles and number
-            // restrictions together (double blocking): a node that gets the filler late can then
-            // keep a branch from ending (random `gci` ontology 067 of seed 11).
-            let (inverse, numbers) = self.blocking_flags();
-            let inverse = inverse || role_axioms.iter().any(crate::expressivity::has_inverse);
-            let numbers = numbers
-                || role_axioms
-                    .iter()
-                    .any(|a| matches!(a, RoleAxiom::Functional(_)));
-            let mut candidates = Vec::new();
-            let mut candidates_why = Vec::new();
-            for (&(role, class), domain_why) in absorbed.domains.iter().zip(&absorbed.domain_why) {
-                // The filler must be a class whose membership is whatever its label says: not
-                // one with an equivalence definition, which the unfolder reads off the
-                // definition when the label has neither the class nor its negation.
-                let lazy_domain = LazyDomain::of(&self.terms, role, class).filter(|d| {
-                    !(inverse && numbers) && unfolder.is_primitive(&self.terms, d.filler)
-                });
-                if let Some(d) = lazy_domain {
-                    candidates.push(d);
-                    candidates_why.push(domain_why.clone());
-                } else {
-                    role_axioms.add(RoleAxiom::Domain { role, class });
-                    why.push(domain_why.clone());
-                }
-            }
-            // Too few: keep them as the disjunctions.
-            let candidates_are_lazy = candidates.len() >= self.lazy_domains_min;
-            let without_candidates =
-                (candidates_are_lazy && !candidates.is_empty()).then(|| role_axioms.clone());
-            for (d, domain_why) in candidates.iter().zip(candidates_why) {
-                role_axioms.add(RoleAxiom::Domain {
-                    role: d.role,
-                    class: d.domain,
-                });
-                why.push(domain_why);
-            }
-            let mut roles = RoleBox::prepare(&role_axioms, self.role_count())
-                .with_top(self.role_named(TOP_OBJECT_PROPERTY))
-                .with_data_roles(&self.all_data_roles());
-            if let Some(mut eager_axioms) = without_candidates {
-                // A neighbour over a transitive role is no edge (nor one over a chain, or the
-                // top role), so the filler does not arrive at an edge's end.
-                let (lazy, eager): (Vec<_>, Vec<_>) = candidates
-                    .into_iter()
-                    .partition(|d| roles.neighbours_are_edges(d.role));
-                for d in eager {
-                    eager_axioms.add(RoleAxiom::Domain {
-                        role: d.role,
-                        class: d.domain,
-                    });
-                }
-                if !lazy.is_empty() {
-                    let eager = RoleBox::prepare(&eager_axioms, self.role_count());
-                    roles = roles.with_lazy_domains(&eager, &lazy);
-                }
-            }
-            if tracing {
-                roles = roles.with_tracing(&role_axioms, why);
-            }
-            if crate::prof::is_on() {
-                let report = stats::Absorption {
-                    terms: &self.terms,
-                    unfolder: &unfolder,
-                    roles: &roles,
-                    domains: &absorbed.domains,
-                    blocks_lazy: inverse && numbers,
-                }
-                .report(
-                    |c| self.class_iri(c).as_ref().to_string(),
-                    |r| self.roles.keys[r.0 as usize].as_ref().to_string(),
-                );
-                eprint!("{report}");
-            }
+            let roles = self.role_box(&unfolder, &absorbed);
             self.prepared = Some(Prepared {
                 stamp,
                 blocking_flags: self.blocking_flags(),
@@ -688,36 +615,56 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 return Ok((false, Some(clash)));
             }
         }
-        let p = self.prepared.as_mut().expect("ensured");
-        let caches = safety.map(|safety| Caches {
-            cache: &mut p.cache,
-            safety,
-            cache_model,
-        });
-        let individuals = from_abox.then_some(Individuals {
+        let extra = from_abox.then_some(&[][..]);
+        self.with_test(
+            &ex,
+            Some(c),
+            extra,
+            |terms, test, carried, cache, control| {
+                let caches = safety.map(|safety| Caches {
+                    cache,
+                    safety,
+                    cache_model,
+                });
+                session::run_with_clash(terms, test, carried, caches, Some(control))
+            },
+        )
+    }
+
+    /// `run` a test of `concept` against what is prepared. With `extra`, the test has the
+    /// individuals of the ABox, and the class assertions of `extra` added to it.
+    fn with_test<T>(
+        &mut self,
+        expressivity: &Expressivity,
+        concept: Option<TermId>,
+        extra: Option<&[(IndividualId, TermId)]>,
+        run: impl FnOnce(&mut Terms, Test<'_>, &mut session::Carried, &mut ConceptCache, &Control) -> T,
+    ) -> T {
+        let p = self.prepared.as_mut().expect("prepared KB");
+        let individuals = extra.map(|extra| Individuals {
             count: self.individuals.keys.len(),
             assertions: &self.abox,
             absorbed: &p.absorbed,
             absorbed_why: &p.absorbed_why,
-            extra: &[],
+            extra,
             rules: self.rules.usable(),
             origins: self.control.options().tracing.then_some(&self.origins),
         });
         let test = Test {
-            expressivity: &ex,
+            expressivity,
             unfolder: &p.unfolder,
             roles: &p.roles,
             ranges: &p.ranges,
             datatypes: &self.datatypes,
-            concept: Some(c),
+            concept,
             individuals: individuals.as_ref(),
         };
-        session::run_with_clash(
+        run(
             &mut self.terms,
             test,
             &mut p.carried,
-            caches,
-            Some(&self.control),
+            &mut p.cache,
+            &self.control,
         )
     }
 
@@ -922,9 +869,9 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// of one individual must not cost a test of every one.
     fn unlinked_abox(&mut self) -> Result<Arc<UnlinkedAbox>, Unsupported> {
         self.ensure_prepared();
-        let stamp = self.abox.len();
+        let assertions = self.abox.len();
         let known = self.prepared.as_ref().and_then(|p| p.unlinked.as_ref());
-        if let Some(known) = known.filter(|u| u.stamp == stamp) {
+        if let Some(known) = known.filter(|u| u.assertions == assertions) {
             return Ok(known.clone());
         }
         // Ordered, so the order of the checks does not depend on hashing.
@@ -938,7 +885,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         let consistent =
             self.is_satisfiable(top)? && self.all_satisfiable(classes.values().cloned())?;
         let unlinked = Arc::new(UnlinkedAbox {
-            stamp,
+            assertions,
             classes,
             consistent,
         });
@@ -1001,26 +948,12 @@ impl<A: ForIRI> KnowledgeBase<A> {
         let _timer = crate::prof::time(crate::prof::Phase::AboxRun);
         self.ensure_prepared();
         let ex = self.expressivity_for(extra.first().map(|&(_, c)| c));
-        let p = self.prepared.as_mut().expect("ensured");
-        let individuals = Individuals {
-            count: self.individuals.keys.len(),
-            assertions: &self.abox,
-            absorbed: &p.absorbed,
-            absorbed_why: &p.absorbed_why,
-            extra,
-            rules: self.rules.usable(),
-            origins: self.control.options().tracing.then_some(&self.origins),
-        };
-        let test = Test {
-            expressivity: &ex,
-            unfolder: &p.unfolder,
-            roles: &p.roles,
-            ranges: &p.ranges,
-            datatypes: &self.datatypes,
-            concept: None,
-            individuals: Some(&individuals),
-        };
-        run(&mut self.terms, test, &mut p.carried, &self.control)
+        self.with_test(
+            &ex,
+            None,
+            Some(extra),
+            |terms, test, carried, _, control| run(terms, test, carried, control),
+        )
     }
 
     /// Does the ontology entail the TBox axiom `axiom`? As in Pellet an inconsistent ontology

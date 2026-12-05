@@ -32,6 +32,14 @@ pub enum Assertion {
     Different(Vec<IndividualId>),
 }
 
+/// How big an ABox is. What is prepared is kept when individuals and assertions are added, so
+/// what is made from the ABox (a completed one, a model) records this to know it is stale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AboxStamp {
+    pub individuals: usize,
+    pub assertions: usize,
+}
+
 /// The asserted individual axioms, in load order.
 #[derive(Clone, Debug, Default)]
 pub struct Assertions {

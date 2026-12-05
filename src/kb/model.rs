@@ -69,7 +69,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// when stopped; a tableau that declines gives `None`, and so no shortcuts.
     fn abox_model(&mut self) -> Result<Option<Arc<AboxModel>>, Unsupported> {
         self.ensure_prepared();
-        let stamp = self.abox.len();
+        let stamp = self.abox_stamp();
         if let Some((s, model)) = self.prepared.as_ref().and_then(|p| p.abox_model.as_ref()) {
             if *s == stamp {
                 return Ok(model.clone());

@@ -4,7 +4,7 @@
 
 use crate::datatypes::DatatypeReasoner;
 use crate::expressivity::Expressivity;
-use crate::kb::abox::{Assertion, Assertions};
+use crate::kb::abox::{AboxStamp, Assertion, Assertions};
 use crate::kb::rbox::RoleBox;
 use crate::kb::Origins;
 use crate::options::Control;
@@ -73,10 +73,8 @@ struct AboxBase {
     /// Of the tests it is for, [without names](Expressivity::without_names): each instance check
     /// with a nominal of its own would otherwise complete the ABox again.
     expressivity: Expressivity,
-    /// The size of the ABox it was made from: the knowledge base keeps what is prepared when
-    /// assertions are added.
-    individuals: usize,
-    assertions: usize,
+    /// The size of the ABox it was made from.
+    stamp: AboxStamp,
     /// None if the ABox cannot be reused: it is inconsistent.
     completed: Option<CompletedAbox>,
 }
@@ -96,11 +94,9 @@ impl Carried {
 
     fn base_for(&self, ex: &Expressivity, individuals: &Individuals<'_>) -> Option<&AboxBase> {
         let ex = ex.without_names();
-        self.bases.iter().find(|b| {
-            b.expressivity == ex
-                && b.individuals == individuals.count
-                && b.assertions == individuals.assertions.len()
-        })
+        self.bases
+            .iter()
+            .find(|b| b.expressivity == ex && b.stamp == individuals.stamp())
     }
 }
 
@@ -136,6 +132,14 @@ pub struct Individuals<'a> {
 }
 
 impl Individuals<'_> {
+    /// The size of the ABox, as [`AboxStamp`] has it.
+    fn stamp(&self) -> AboxStamp {
+        AboxStamp {
+            individuals: self.count,
+            assertions: self.assertions.len(),
+        }
+    }
+
     /// The set naming the ontology axiom of assertion `i`; empty unless tracing.
     fn assertion_why(&self, i: usize) -> DepSet {
         self.origins
@@ -298,8 +302,7 @@ fn abox_base(
     }
     carried.bases.push(AboxBase {
         expressivity: test.expressivity.without_names(),
-        individuals: individuals.count,
-        assertions: individuals.assertions.len(),
+        stamp: individuals.stamp(),
         completed: completed.clone(),
     });
     Ok(completed)

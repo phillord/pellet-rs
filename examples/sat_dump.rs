@@ -10,6 +10,7 @@
 //! answers would not be about the whole ontology.
 //! Usage: [SAT_DUMP_NO_CACHE=1] cargo run --release --example sat_dump FILE.ofn...
 //! (the variable turns the concept caches off, TASK-25; the output must not change)
+//! PELLET_LAZY_DOMAINS_MIN=n sets `KnowledgeBase::lazy_domains_min` (TASK-188).
 use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::RcStr;
 use pellet::kb::load::load;
@@ -43,6 +44,10 @@ fn run() {
             continue;
         }
         let mut kb = loaded.kb;
+        let lazy_domains_min = std::env::var("PELLET_LAZY_DOMAINS_MIN").ok();
+        if let Some(min) = lazy_domains_min.and_then(|v| v.parse().ok()) {
+            kb.lazy_domains_min = min;
+        }
         kb.set_options(pellet::Options {
             caching: std::env::var_os("SAT_DUMP_NO_CACHE").is_none(),
             ..Default::default()
