@@ -1,0 +1,9 @@
+# TASK-290: two values (XSD 1.1), so :A is satisfiable; Pellet says unsatisfiable.
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:A))
+Declaration(DataProperty(:p))
+SubClassOf(:A DataMinCardinality(2 :p DataOneOf("---02+12:00"^^xsd:gDay "---01-12:00"^^xsd:gDay)))
+)

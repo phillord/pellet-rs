@@ -13,8 +13,9 @@
 //! Values at one instant with different time zones are equal but not identical (XSD 1.1, OWL 2
 //! 4.7): facets compare instants, while counting, enumerations and the identity of values keep
 //! them apart. So an instant of a dense kind stands for one value in each of the [`WINDOW`]
-//! offsets ([`OffsetSet`]). Pellet takes them apart when they are asserted but one value in a
-//! functional property (docs/deviations.md).
+//! offsets ([`OffsetSet`]), and an instant that starts two adjacent days (`+12:00` and the day
+//! before at `-12:00`) for two dates. Pellet takes two such spellings as one value in some
+//! places and two in others (docs/deviations.md).
 //!
 //! `xsd:dateTime` and `xsd:time` have fractional seconds, so their points are dense. The others
 //! are discrete, which Pellet does not see (it takes every kind to be dense, so a range strictly
@@ -141,6 +142,9 @@ impl Kind {
     }
 }
 
+/// The minutes from the start of one period to the next of an [`Kind::overlapping`] kind.
+const DAY: i64 = 24 * 60;
+
 /// The points of a discrete kind (those with a time zone, or those without) numbered by
 /// consecutive integers, their *ordinals*, in the order of the time line, so that the set of a
 /// range is a discrete [`IntervalSet`] and adjacent values are one apart.
@@ -148,8 +152,9 @@ impl Kind {
 /// Without a zone the ordinal is the period (see [`Kind::period`]). With a zone a period is a
 /// start, the first second of the period without a zone, shifted by an offset of a whole
 /// number of minutes, -14:00 to +14:00. Where the periods are a day apart
-/// ([`Kind::overlapping`]) the shifted starts of consecutive periods overlap and every minute
-/// is a value: the ordinal is the minute. Otherwise the values of a period are a window of
+/// ([`Kind::overlapping`]) the shifted starts of consecutive periods overlap: every minute
+/// is a value, and a minute that two periods reach is two values, the earlier period's first, so
+/// the ordinal counts the values before it ([`Lattice::values_before`]). Otherwise the values of a period are a window of
 /// [`WINDOW`] minutes, no two windows touch, and the ordinal is `period * WINDOW + 840 - offset`
 /// in minutes. A dense kind has no ordinals: its points are its seconds.
 #[derive(Clone, Copy)]
@@ -165,11 +170,8 @@ impl Lattice {
         let (first, last) = (BigInt::from(first), BigInt::from(last));
         Some(match (self.zoned, self.kind.overlapping()) {
             (false, _) => (first, last),
-            (true, false) => (first * WINDOW, last * WINDOW + (WINDOW - 1)),
-            (true, true) => {
-                let minutes = |p: &BigInt| self.kind.period_start(p) / 60;
-                (minutes(&first) - WINDOW / 2, minutes(&last) + WINDOW / 2)
-            }
+            // Each period has its window of values, shared minutes or not.
+            (true, _) => (first * WINDOW, last * WINDOW + (WINDOW - 1)),
         })
     }
 
@@ -198,12 +200,67 @@ impl Lattice {
     fn seconds(self, ordinal: &BigInt) -> BigInt {
         match (self.zoned, self.kind.overlapping()) {
             (false, _) => self.kind.period_start(ordinal),
-            (true, true) => ordinal * 60,
+            (true, true) => self.minute_of(ordinal) * 60,
             (true, false) => {
                 let (period, place) = ordinal.div_mod_floor(&BigInt::from(WINDOW));
                 self.kind.period_start(&period) + (place - WINDOW / 2) * 60
             }
         }
+    }
+
+    /// How many zoned values of an overlapping kind are before `minute`.
+    fn values_before(self, minute: &BigInt) -> BigInt {
+        // Minutes from the start of period 0, without a zone.
+        let m = minute - self.kind.period_start(&BigInt::from(0)) / 60;
+        let limits = self.kind.period_limits();
+        // The periods whose window is all before `m`; those of date are counted from 0.
+        let before_m: BigInt = &m - (MAX_OFFSET + 1);
+        let mut full: BigInt = before_m.div_floor(&BigInt::from(DAY)) + 1;
+        if let Some((_, last)) = limits {
+            full = full.clamp(BigInt::from(0), BigInt::from(last + 1));
+        }
+        // At most two windows are partly before `m`.
+        let partial: BigInt = [0, 1]
+            .into_iter()
+            .map(|i| &full + i)
+            .filter(|p| limits.is_none_or(|(_, last)| *p <= BigInt::from(last)))
+            .map(|p| {
+                let before: BigInt = &m - &p * DAY + MAX_OFFSET;
+                before.clamp(BigInt::from(0), BigInt::from(WINDOW))
+            })
+            .sum();
+        full * WINDOW + partial
+    }
+
+    /// The minute of a zoned value of an overlapping kind: the last that has no more than
+    /// `ordinal` values before it.
+    fn minute_of(self, ordinal: &BigInt) -> BigInt {
+        // A day has `WINDOW` values on average, so this is within two days of the answer.
+        let estimate = self.kind.period_start(&BigInt::from(0)) / 60
+            + (ordinal * DAY).div_floor(&BigInt::from(WINDOW));
+        let (mut low, mut high) = (&estimate - 2 * DAY, estimate + 2 * DAY);
+        while &high - &low > BigInt::one() {
+            let sum: BigInt = &low + &high;
+            let middle = sum.div_floor(&BigInt::from(2));
+            if self.values_before(&middle) <= *ordinal {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        low
+    }
+
+    /// The ordinal of the zoned value of an overlapping kind that is the start of `period` at
+    /// `offset` minutes, at `minute`.
+    fn overlapping_ordinal(self, period: &BigInt, offset: i64, minute: &BigInt) -> BigInt {
+        // The period before, at an offset a day less, is the same minute.
+        let second = offset - DAY >= -MAX_OFFSET
+            && self
+                .kind
+                .period_limits()
+                .is_none_or(|(first, _)| *period > BigInt::from(first));
+        self.values_before(minute) + i64::from(second)
     }
 
     /// The offsets, in minutes, that tell apart the values at one point: those of the time
@@ -493,8 +550,11 @@ fn parse(kind: Kind, lexical: &str) -> Option<Point> {
         None => total.clone(),
         Some(period) => Number::from_int(match zone {
             None => period,
-            // Every minute between the first and the last zoned value is one.
-            Some(_) if kind.overlapping() => total.floor().div_floor(&BigInt::from(60)),
+            Some(offset) if kind.overlapping() => {
+                let lattice = Lattice { kind, zoned: true };
+                let minute = total.floor().div_floor(&BigInt::from(60));
+                lattice.overlapping_ordinal(&period, offset as i64 / 60, &minute)
+            }
             Some(offset) => period * WINDOW + (WINDOW / 2 - BigInt::from(offset / 60)),
         }),
     };
@@ -1048,10 +1108,11 @@ mod tests {
             size(between(Date, ("2000-01-01", true), ("2000-01-02", true))),
             2
         );
-        // Zoned bounds: every minute of the day is a zoned value.
+        // Zoned bounds: every minute of the day is a zoned value, and the 241 from 10:00 to
+        // 14:00 are two, the earlier day and the later.
         assert_eq!(
             size(between(Date, ("2000-01-01Z", true), ("2000-01-02Z", true))),
-            1441
+            1441 + 241
         );
         // The two years only: 2000-14:00 is just fourteen hours after the start of 2000, so it
         // is not ordered with 2000, and nor is 2001+14:00 with 2001.
@@ -1066,10 +1127,10 @@ mod tests {
             size(between(GYear, ("2000-14:00", false), ("2001+14:00", false))),
             0
         );
-        // The twelve months, with zones; the 31 days, from one zone before the first.
+        // Each period without a zone and with each of the 1681.
         assert_eq!(size(range_of(GMonth)), 12 + 12 * 1681);
-        assert_eq!(size(range_of(GDay)), 31 + 30 * 1440 + 1681);
-        assert_eq!(size(range_of(GMonthDay)), 366 + 365 * 1440 + 1681);
+        assert_eq!(size(range_of(GDay)), 31 + 31 * 1681);
+        assert_eq!(size(range_of(GMonthDay)), 366 + 366 * 1681);
         assert!(!range_of(Date).is_finite());
         assert!(!range_of(DateTime).is_finite());
     }
@@ -1120,11 +1181,59 @@ mod tests {
                 p.seconds,
                 "{kind:?} {text}"
             );
-            // Nothing between an ordinal and the next.
-            let next = lattice.seconds(&(&k + 1));
-            assert!(Number::from_int(next) > p.seconds);
-            assert_eq!(lattice.first(|s| *s >= p.seconds), k, "{text}");
-            assert_eq!(lattice.first(|s| *s > p.seconds), k + 1, "{text}");
+            // The ordinals of this instant: one, or two where two periods reach it.
+            let from = lattice.first(|s| *s >= p.seconds);
+            let after = lattice.first(|s| *s > p.seconds);
+            assert!(from <= k && k < after, "{text}");
+            assert!(&after - &from <= BigInt::from(2), "{text}");
+            if !(p.zoned && kind.overlapping()) {
+                assert_eq!((from, after), (k.clone(), k + 1), "{text}");
+            }
+        }
+    }
+
+    /// The zoned values of the kinds whose periods overlap are numbered by instant and then
+    /// period, one each.
+    #[test]
+    fn overlapping_periods_number_every_value_once() {
+        use Kind::*;
+        let offset = |minutes: i64| {
+            let sign = if minutes < 0 { '-' } else { '+' };
+            let m = minutes.abs();
+            format!("{sign}{:02}:{:02}", m / 60, m % 60)
+        };
+        let gday: Vec<String> = (1..=31).map(|d| format!("---{d:02}")).collect();
+        let date: Vec<String> = ["1969-12-30", "1969-12-31", "1970-01-01", "1970-01-02"]
+            .map(str::to_owned)
+            .to_vec();
+        for (kind, days) in [(GDay, gday), (Date, date)] {
+            let lattice = Lattice { kind, zoned: true };
+            let mut values = Vec::new();
+            for (day, text) in days.iter().enumerate() {
+                for minutes in -MAX_OFFSET..=MAX_OFFSET {
+                    let p = parse(kind, &format!("{text}{}", offset(minutes))).unwrap();
+                    values.push((p.seconds, day, p.ordinal.to_integer().unwrap().clone()));
+                }
+            }
+            values.sort();
+            // The days of date have neighbours not listed here: look away from the ends.
+            let (skip, take) = match kind {
+                GDay => (0, values.len()),
+                _ => (WINDOW as usize, 2 * WINDOW as usize),
+            };
+            let values = &values[skip..skip + take];
+            for (i, (seconds, _, ordinal)) in values.iter().enumerate() {
+                assert_eq!(*ordinal, &values[0].2 + i, "{kind:?}");
+                assert_eq!(Number::from_int(lattice.seconds(ordinal)), *seconds);
+            }
+        }
+        // Equal instants, two values (XSD 1.1: equal but not identical).
+        for (a, b) in [
+            ("2000-01-01+13:00", "1999-12-31-11:00"),
+            ("2000-01-02+12:00", "2000-01-01-12:00"),
+        ] {
+            let (x, y) = (parse(Date, a).unwrap(), parse(Date, b).unwrap());
+            assert!(x.seconds == y.seconds && x.ordinal != y.ordinal, "{a}");
         }
     }
 

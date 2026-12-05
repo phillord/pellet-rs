@@ -1057,6 +1057,21 @@ fn value_spaces_where_pellet_counts_otherwise() {
     assert!(consistent("datetime-instant-has-two-values"));
 }
 
+/// XSD 1.1: dates a day apart whose offsets make them start at one instant are equal but not
+/// identical, as are gDay and gMonthDay. Pellet takes them as one value here; HermiT has no
+/// such datatypes.
+#[test]
+fn days_that_start_at_one_instant_are_two_values() {
+    assert!(repro_unsat(
+        "date-offsets-a-day-apart-are-two-values-of-a-functional-property",
+        "A"
+    ));
+    assert!(!repro_unsat(
+        "date-offsets-a-day-apart-meet-a-minimum-of-two",
+        "A"
+    ));
+}
+
 #[test]
 fn where_pellet_is_wrong() {
     // Pellet merges the literals "a" and -2 of a functional property, as values of different
@@ -1541,14 +1556,15 @@ fn the_new_types_with_cardinalities_and_functional_properties() {
         &format!("SubClassOf(:A ObjectIntersectionOf(DataSomeValuesFrom(:p {d1}) DataSomeValuesFrom(:p {d3}) DataMaxCardinality(2 :p)))"),
         "A"
     ));
-    // Functional: the same instant in two zones is one value, a zoned and an unzoned date are two.
+    // Functional: two dates that start at one instant are two values (XSD 1.1, 3.3.9.1: equal but not
+    // identical; TASK-290), and so are a zoned and an unzoned date.
     let functional = "FunctionalDataProperty(:p)";
     let has = |a: &str, b: &str| {
         format!(
             "{functional} SubClassOf(:A ObjectIntersectionOf(DataHasValue(:p \"{a}\"^^xsd:date) DataHasValue(:p \"{b}\"^^xsd:date)))"
         )
     };
-    assert!(!unsat(&has("2000-01-02+14:00", "2000-01-01-10:00"), "A"));
+    assert!(unsat(&has("2000-01-02+14:00", "2000-01-01-10:00"), "A"));
     assert!(unsat(&has("2000-01-01", "2000-01-01Z"), "A"));
     assert!(unsat(&has("2000-01-01", "2000-01-02"), "A"));
     // Individuals: two different values need two, and the data range has two.

@@ -1,0 +1,12 @@
+# TASK-290: both start at 2000-01-01T12:00Z: equal but not identical (XSD 1.1, 3.3.9). So :A, which has
+# both, is unsatisfiable under a functional property; Pellet says satisfiable.
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:A))
+Declaration(DataProperty(:p))
+FunctionalDataProperty(:p)
+SubClassOf(:A DataHasValue(:p "2000-01-02+12:00"^^xsd:date))
+SubClassOf(:A DataHasValue(:p "2000-01-01-12:00"^^xsd:date))
+)
