@@ -540,6 +540,45 @@ fn where_pellet_is_wrong_random_forced() {
     );
 }
 
+/// TASK-307. `random_alc.py ... chaindr` (800 files, seed 277, 12 axioms) cut down: Pellet calls
+/// the first five inconsistent and `C4` of the last unsatisfiable. All have a model with every
+/// class non-empty (HermiT agrees; on the whole files too every class we call satisfiable has a
+/// model, found by a finite model search and checked by direct evaluation). Models of the cut
+/// down files: for 106, 376 and 516 one element in every class with a self loop
+/// on every role; for 401 one element in `C0` and `C4` with `r1` and `r2` loops; for 232
+/// elements 0 (in `C0`) and 1 with `r1 = {00, 11}`, `r2 = {10, 11}`; for 280 one element in `C1`,
+/// `C3`, `C4` with `r1` and `r2` loops.
+#[test]
+fn where_pellet_is_wrong_random_chaindr_self() {
+    for file in [
+        "pellet-reflexive-self-union-some-chaindr-106.ofn",
+        "pellet-reflexive-self-disjoint-chaindr-232.ofn",
+        "pellet-reflexive-self-sub-role-chaindr-376.ofn",
+        "pellet-reflexive-self-or-class-chaindr-401.ofn",
+        "pellet-reflexive-self-universal-chaindr-516.ofn",
+        "pellet-self-successor-chaindr-280.ofn",
+    ] {
+        assert!(consistent(file), "{file}");
+        assert!(unsat_classes(file).is_empty(), "{file}");
+    }
+}
+
+/// TASK-307, the other direction (HermiT agrees; Pellet misses both). 086: every element has an
+/// `r1`-successor `y` in `C1`, with `r1(y, y)`, and `y` has an `r0`-successor `z` in `C4`; `y`
+/// has no `r0` self edge (the chain would make `y` an `r2`-successor of itself, so not in `C1`),
+/// and the chain makes `r2(z, z)`, so `z` is both in `C1` and not: inconsistent. 736: `r1` is
+/// symmetric and asymmetric, so empty, and so is its sub-role `r0`: `C2` is unsatisfiable.
+#[test]
+fn where_pellet_misses_random_chaindr() {
+    assert!(!consistent(
+        "tableau-chain-range-and-restriction-chaindr-086.ofn"
+    ));
+    assert_eq!(
+        unsat_classes("asymmetric-sub-role-of-symmetric-chaindr-736.ofn"),
+        ["C2"]
+    );
+}
+
 /// TASK-185. `TOP subClassOf BOTTOM` makes the ontology inconsistent whether the ABox is empty, has
 /// only a declared individual or has a class assertion, as do other TBoxes with no model and no
 /// individuals; an empty TBox is consistent. All answers are Pellet 2.4's (`gold-standard/sat_crosscheck.sh`).
