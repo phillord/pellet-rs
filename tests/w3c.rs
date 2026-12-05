@@ -107,11 +107,11 @@ fn read_entries(tsv: &Path) -> (Arc<Value>, Vec<Value>) {
     (Arc::new(manifest), entries)
 }
 
-/// W3C cases that need longer than the default limit (release build): `(id, seconds, reason)`.
+/// W3C cases that need longer than the default limit: `(id, seconds, reason)`.
 const SLOW_CASES: &[(&str, u64, &str)] = &[(
     "WebOnt-description-logic-661",
-    120,
-    "one individual with 23 large class assertions, 110 classes: about 10 s to classify, more on a loaded machine (Pellet takes 2 minutes on it)",
+    if cfg!(debug_assertions) { 600 } else { 120 },
+    "one individual with 23 large class assertions, 110 classes: about 10 s to classify in release, about 200 s in debug, more on a loaded machine (Pellet takes 2 minutes on it)",
 )];
 
 fn time_limit() -> Duration {
