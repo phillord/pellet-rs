@@ -258,3 +258,25 @@ fn cd_classification_agrees_with_the_plain_one() {
         }
     }
 }
+
+/// A class that no axiom mentions is placed without tests, as the searches would place it: the
+/// answers are those with the same class mentioned in a tautology.
+#[test]
+fn unmentioned_classes() {
+    let thing = "<http://www.w3.org/2002/07/owl#Thing>";
+    // with `useCD`, and (a nominal) without it
+    for nominal in ["", "SubClassOf(:N ObjectOneOf(:i))"] {
+        let body = format!(
+            "Declaration(Class(:F)) Declaration(Class(:G)) \
+             SubClassOf({thing} :T) DisjointClasses(:U :T) SubClassOf(:A :B) \
+             EquivalentClasses(:D ObjectSomeValuesFrom(:r :A)) \
+             SubClassOf(:E ObjectSomeValuesFrom(:r :A)) {nominal}"
+        );
+        let mentioned = format!("{body} SubClassOf(:F {thing}) SubClassOf(:G {thing})");
+        assert_eq!(class_terms(&mut kb(&body)).1.len(), 2);
+        assert!(class_terms(&mut kb(&mentioned)).1.is_empty());
+        let got = tsv(&body);
+        assert_eq!(got, tsv(&mentioned));
+        assert!(lines(&got).contains(&"sub\tE\tD"));
+    }
+}

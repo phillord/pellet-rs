@@ -14,7 +14,10 @@
 //!    from the leaves under the supers found), so the class is also put above the classes
 //!    already placed that it subsumes.
 //!
-//! Subsumption is `kb.is_subclass_of`, the tableau (`sub and not(sup)` unsatisfiable).
+//! Subsumption is `kb.is_subclass_of`, the tableau (`sub and not(sup)` unsatisfiable). A class
+//! that no axiom mentions (as a deprecated class usually is) goes straight under top, with no
+//! search, and is never tested against another: it subsumes only what is unsatisfiable, and only
+//! what always holds subsumes it. Pellet tests it like any other.
 //!
 //! With `useCD` (the default, see [`crate::Options::cd_classification`]) the classes are
 //! flagged (`definition::concept_flags`) and placed in two phases: first the completely
@@ -45,7 +48,7 @@ pub fn classify<A: ForIRI>(
     if !kb.is_consistent()? {
         return Ok(None);
     }
-    let classes = kb.class_terms();
+    let (classes, unmentioned) = class_terms(kb);
     kb.ensure_prepared();
     let has_inverses = kb.expressivity_for(None).inverse;
     // Pellet `reset`: CD classification needs no general axioms left and no nominals.
@@ -54,8 +57,26 @@ pub fn classify<A: ForIRI>(
         && !kb.unfolds_top();
     let mut builder = Builder::new(kb, classes, use_cd);
     builder.has_inverses = has_inverses;
+    builder.unmentioned = unmentioned;
     builder.run()?;
     Ok(Some(builder.taxonomy))
+}
+
+/// The terms of the named classes, and those of them that no axiom mentions.
+fn class_terms<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> (Vec<TermId>, HashSet<TermId>) {
+    // An axiom holds the terms of the classes it mentions, so a class without a term is in
+    // none. Ask before `KnowledgeBase::class_terms` gives every class one.
+    let mentioned: Vec<bool> = kb
+        .classes()
+        .map(|(c, _)| kb.terms.find_class(c).is_some())
+        .collect();
+    let classes = kb.class_terms();
+    let unmentioned = classes
+        .iter()
+        .zip(mentioned)
+        .filter_map(|(&t, mentioned)| (!mentioned).then_some(t))
+        .collect();
+    (classes, unmentioned)
 }
 
 /// How a mark spreads to the neighbours of a node.
@@ -84,6 +105,10 @@ struct Builder<'a, A: ForIRI> {
     use_cd: bool,
     has_inverses: bool,
     flags: HashMap<TermId, ConceptFlag>,
+    /// The classes that no axiom mentions.
+    unmentioned: HashSet<TermId>,
+    /// Whether each node of `taxonomy` (by node index, as far as it goes) is of such a class.
+    isolated: Vec<bool>,
     /// The mark of each node of `taxonomy` (by node index): `Some(true)` is a known subsumer
     /// (or subsumee), `Some(false)` a known non-subsumer.
     marks: Vec<Option<bool>>,
@@ -103,6 +128,8 @@ impl<'a, A: ForIRI> Builder<'a, A> {
             use_cd,
             has_inverses: false,
             flags: HashMap::default(),
+            unmentioned: HashSet::default(),
+            isolated: Vec::new(),
             marks: Vec::new(),
             marked: Vec::new(),
         }
@@ -404,6 +431,10 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         c: TermId,
         top_down: bool,
     ) -> Result<bool, Unsupported> {
+        // `c` is satisfiable and not equivalent to top, or it would not be searched for.
+        if self.isolated.get(node.0) == Some(&true) {
+            return Ok(false);
+        }
         crate::prof::count(&crate::prof::QUERIES, 1);
         if let Some(m) = self.mark_of(node) {
             crate::prof::count(&crate::prof::QUERY_MARKED, 1);
@@ -473,6 +504,9 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         if let Some(node) = self.check_satisfiability(c)? {
             return Ok(node);
         }
+        if self.unmentioned.contains(&c) {
+            return Ok(self.add_isolated(c));
+        }
         self.clear_marks();
         let flag = self.flags.get(&c).copied().unwrap_or(ConceptFlag::Other);
         let skip_top_search =
@@ -515,6 +549,17 @@ impl<'a, A: ForIRI> Builder<'a, A> {
             }
         }
         Ok(node)
+    }
+
+    /// Put a class that no axiom mentions between top and bottom.
+    fn add_isolated(&mut self, c: TermId) -> NodeId {
+        let (top, bottom) = (self.kb.terms.top(), self.kb.terms.bottom());
+        let node = self.taxonomy.add_node(vec![c], &[top], &[bottom], false);
+        if self.isolated.len() <= node.0 {
+            self.isolated.resize(node.0 + 1, false);
+        }
+        self.isolated[node.0] = true;
+        node
     }
 
     /// The supers of a completely defined class: its told subsumers already in the taxonomy
