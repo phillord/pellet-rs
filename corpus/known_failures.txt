@@ -5,3 +5,5 @@ corpus/EPIP # as corpus/EPIE (TASK-86)
 corpus/NPDX # as corpus/EPIE; also gives a double slash in term IRIs (TASK-86)
 corpus/D3O # as corpus/EPIE: the owx reader joins `xml:base` and a relative IRI without the `/` (`schemaMolecularWeight`); classified since TASK-27 loads data property hierarchies (TASK-86)
 corpus/UO # Pellet's gold standard lacks the one type (UO_0000026, UO_0000026): the class is equivalent to its own nominal {UO_0000026}, so the individual is an instance, as for the other 275 UO individuals, which are all typed by their own class. Ours is the correct entailment; why Pellet drops this one is not known (TASK-72)
+# Not in the manifest, so nothing to expect to fail: ONTOPSYCARE (night stage `chain-dr`, over 8 MB) has
+# `xml:lang="r"`, no language tag; horned-owl rejects it, Pellet loads it. bench/night.py leaves it out (TASK-277).

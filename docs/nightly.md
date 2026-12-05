@@ -111,6 +111,8 @@ GALEN and NCIT, which none of the other budgets now needs the time of.
 State is in `$NIGHTLY_DIR` (default `~/.local/state/pellet-nightly`, outside git): `reports/`,
 `history.tsv`, `runs/<stamp>-<profile>/` (per job `.err`: with `PELLET_PROF=1`, set by default for
 pellet-rs, it holds the phase timers; `--no-prof` turns it off), `queue.txt`, `queue-done.tsv`.
+A job whose scope ran out of memory is `killed(oom?)`, read from the scope's `Result` (systemd ends what is left
+of the scope with SIGTERM, so before TASK-277 these showed as `error(-15)`).
 A job that is killed still has the progress line (classes placed, tests, expansions, backtracks)
 and the report so far that `PELLET_PROF` prints once a minute (TASK-178).
 The corpus data is read from `corpus/data` of the checkout (gitignored; in a worktree set
@@ -203,10 +205,23 @@ plus what the earlier stages left of theirs. All 40 at the limit would be about 
 longest ago come first (never run: smallest first) and the set is covered over several nights.
 
 Measured 2026-12-05 (the smallest ontologies, 9 to 12 MB): the conversions take 1 to 7 s each, about 2 min for
-all, once. CARO (4 s with, 1 s without) and CDNO (2 s, 2 s) finish; ENVO, PLANP and ODAE time out both ways,
-as does OAE without (600 s a pair; six minutes on average over the five pairs). The default 90 min is 9 pairs
-at worst and about 15 at that average. BIOMODELS, OCDARWNE and OCDARWN (invalid ontology), INBANCIDO and DINTO
-(dead import) do not convert; pellet-rs rejects a language tag of ONTOPSYCARE.
+all, once. CARO (3.8 s with, 1.2 s without) and CDNO (1.8 s, 1.7 s) finish, with the same answers both ways; ENVO,
+PLANP and ODAE time out both ways, as does OAE without (600 s a pair; six minutes on average over the five pairs).
+The default 90 min is 9 pairs at worst and about 15 at that average.
+
+**What the axioms cost (TASK-277).** Only CARO shows a cost. Each of its axioms is a disjunction that goes on every
+node (3.2 million unfoldings against 0.35 million), most of them over roles that no restriction or assertion uses
+(34 of its 158 object properties occur in one). A narrower form was tried, each disjunction a domain of the roles
+that can start the chain: 3.9 s to 3.2 s on CARO only, as nearly every node has such an edge, so it was not kept.
+Until TASK-277 the count included a universal restriction per range, which absorption turned into a range of the
+role (applied to built edges only, so of no effect): the counts of 2026-12-05 are twice what is reported now.
+
+`CHAIN_DR_UNUSABLE` in `night.py` lists the entries that are not tried, with the reason (`--chain-dr-ids` naming
+one tries it anyway): BIOMODELS, OCDARWNE and OCDARWN are zips of 121 to 281 MB, which robot reads as an invalid
+ontology; INBANCIDO and DINTO import documents that cannot be fetched; ONTOPSYCARE has `xml:lang="r"` in the
+download, which is not a language tag (BCP 47): robot copies it to the OFN, where horned-owl rejects the document
+(its RDF/XML reader rejects the original too). Pellet's parser accepts such a tag.
+
 `--chain-dr-ids CARO,ENVO` restricts the set. A first look by hand:
 `bench/nightly.sh --profile overnight --with-big --budget conformance=0,w3c=0,roundtrip=0,bioportal=0,queue=0,bench=0,compare=0,chain-dr=240`.
 

@@ -351,6 +351,24 @@ class NightTests(unittest.TestCase):
         self.assertEqual(night.order_disagreements(
             [row("chain-dr/X", "9", "a"), row("chain-dr/X-no-implied", "4", "b")]), [])
 
+    def test_chain_dr_leaves_out_unusable_inputs_unless_named(self):
+        class A: pass
+        a = A()
+        a.chain_dr_timeout, a.chain_dr_ids = 100, ""
+        jobs = night.chain_dr_jobs(a, [])
+        dinto = [j for j in jobs if j.name.startswith("chain-dr/DINTO")]
+        self.assertEqual([(j.tool, j.skip) for j in dinto],
+                         [("pellet-rs", night.CHAIN_DR_UNUSABLE["DINTO"])] * 2)
+        a.chain_dr_ids = "DINTO"
+        self.assertNotIn(night.CHAIN_DR_UNUSABLE["DINTO"], [j.skip for j in night.chain_dr_jobs(a, [])])
+
+    def test_oom_killed_reads_the_scope_result_and_clears_it(self):
+        from unittest import mock
+        for result, expected, calls in (("oom-kill\n", True, 2), ("success\n", False, 1)):
+            with mock.patch.object(night.subprocess, "run", return_value=mock.Mock(stdout=result)) as run:
+                self.assertEqual(night.oom_killed("x.scope"), expected)
+            self.assertEqual(run.call_count, calls)
+
     def test_w3c_extra_is_one_process_per_case(self):
         import tempfile
         rows = ["id\tkind\tstatus\tprofiles\tdir\tconcl\texport",

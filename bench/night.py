@@ -51,6 +51,16 @@ COMPARE_MEM_GB = 10  # the reasoners run in turn, but the reference answer stays
 # TASK-237: the ontologies of bench/select_chain_dr.py, classified with and without chain_implied.
 CHAIN_DR_FILE = os.path.join(ROOT, "bench/chain_dr.json")
 CHAIN_DR_CONVERT_MEM_GB = 10  # robot on a document of over 100 MB
+# Entries that cannot give a measurement (TASK-277): not tried unless --chain-dr-ids names them.
+ZIPPED = "the download is a zip, which robot cannot read ({} MB inside)"
+CHAIN_DR_UNUSABLE = {
+    "BIOMODELS": ZIPPED.format(253),
+    "OCDARWNE": ZIPPED.format(121),
+    "OCDARWN": ZIPPED.format(281),
+    "INBANCIDO": "imports a semanticweb.org ontology that cannot be fetched",
+    "DINTO": "imports ontology-metadata-slim.owl, which is gone from GitHub",
+    "ONTOPSYCARE": 'the input has an ill-formed language tag (xml:lang="r"), which horned-owl rejects',
+}
 NO_IMPLIED = "-no-implied"  # not " [..]": the answers may differ, so this is no order of the same job
 IMPLIED_LINE = re.compile(r"^chain-implied axioms: (\d+)", re.M)
 DEADLINE_MIN = {"nightly": 300, "overnight": 360}
@@ -385,8 +395,8 @@ def chain_dr_jobs(args, history):
     corpus = os.path.join(os.environ.get("ONT_CORPUS", os.path.expanduser("~/src/rust/ontology-corpus")), "corpus")
     with open(CHAIN_DR_FILE) as f:
         entries = json.load(f)["entries"]
-    if args.chain_dr_ids:
-        wanted = args.chain_dr_ids.split(",")
+    wanted = args.chain_dr_ids.split(",") if args.chain_dr_ids else []
+    if wanted:
         entries = [e for e in entries if e["name"] in wanted]
     last = last_runs(history, "pellet-rs")
     entries.sort(key=lambda e: (last.get(f"chain-dr/{e['name']}", ""), e["mb"]))
@@ -395,8 +405,10 @@ def chain_dr_jobs(args, history):
         name = f"chain-dr/{e['name']}"
         source = os.path.join(corpus, e["name"] + ".gz")  # robot reads gzip
         path = os.path.join(rb.DATA, "bench-corpus/chain-dr", e["name"] + ".ofn")
-        skip, convert = None, None
-        if not os.path.exists(rb.BINS["pellet-rs"]):
+        skip, convert = None if e["name"] in wanted else CHAIN_DR_UNUSABLE.get(e["name"]), None
+        if skip:
+            pass
+        elif not os.path.exists(rb.BINS["pellet-rs"]):
             skip = f"no binary {rb.BINS['pellet-rs']}"
         elif not os.path.exists(path):
             if not os.path.exists(source):
@@ -565,6 +577,18 @@ def checksum_lines(path):
         return hashlib.sha256(b"".join(sorted(f))).hexdigest()[:16]
 
 
+def oom_killed(scope):
+    """Whether systemd stopped `scope` because the kernel's OOM killer hit it; the failed unit is then
+    cleared. systemd ends the other processes of such a scope with SIGTERM, so the exit status does not say."""
+    systemctl = ["systemctl", "--user"]
+    result = subprocess.run(systemctl + ["show", "--property=Result", "--value", scope],
+                            capture_output=True, text=True).stdout.strip()
+    if result != "oom-kill":
+        return False
+    subprocess.run(systemctl + ["reset-failed", scope], capture_output=True)
+    return True
+
+
 def run_job(job, timeout, rundir, systemd=True):
     """Run `job` capped and timed out; returns a result dict."""
     stem = safe = f"{job.stage}-{job.tool}-{job.name}".replace("/", "_")
@@ -577,8 +601,9 @@ def run_job(job, timeout, rundir, systemd=True):
     # parent's size at fork time.
     rss_path = os.path.join(rundir, safe + ".rss")
     argv = ["/usr/bin/time", "-f", "%M", "-o", rss_path] + job.argv if os.path.exists("/usr/bin/time") else job.argv
+    scope = f"pellet-night-{os.getpid()}-{time.time_ns()}.scope"
     if systemd:
-        argv = ["systemd-run", "--user", "--scope", "--quiet", "-p", f"MemoryMax={job.mem_gb}G",
+        argv = ["systemd-run", "--user", "--scope", "--quiet", f"--unit={scope}", "-p", f"MemoryMax={job.mem_gb}G",
                 "-p", "MemorySwapMax=0", "--"] + argv
     env = {**os.environ, **{k: v for k, v in job.env.items() if v}}
     if "PELLET_PROF" in job.env and not job.env["PELLET_PROF"]:
@@ -600,7 +625,7 @@ def run_job(job, timeout, rundir, systemd=True):
     wall = time.time() - t0
     rc = -9 if killed else os.waitstatus_to_exitcode(st)
     status = "ok" if rc == 0 else "timeout" if killed or rc == 4 else f"error({rc})"
-    if status.startswith("error") and rc in (-9, 137):
+    if status.startswith("error") and (rc in (-9, 137) or systemd and oom_killed(scope)):
         status = "killed(oom?)"
     checksum = "-"
     if status == "ok" and job.hash_stdout:
