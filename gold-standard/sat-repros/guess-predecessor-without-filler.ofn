@@ -1,0 +1,15 @@
+# TASK-271. Consistent (HermiT): the inv(r)-predecessor of :o is not a :C and :o needs no
+# :C neighbour. Pellet 2.4 says inconsistent: its guess rule takes any blockable predecessor
+# and then makes at least one nominal :C neighbour, which the universal forbids.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:C))
+Declaration(ObjectProperty(:q))
+Declaration(ObjectProperty(:r))
+Declaration(NamedIndividual(:a))
+Declaration(NamedIndividual(:o))
+ClassAssertion(ObjectSomeValuesFrom(:q ObjectSomeValuesFrom(ObjectInverseOf(:r) ObjectOneOf(:o))) :a)
+ClassAssertion(ObjectMaxCardinality(1 :r :C) :o)
+ClassAssertion(ObjectAllValuesFrom(:r ObjectComplementOf(:C)) :o)
+)

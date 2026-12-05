@@ -1533,3 +1533,16 @@ fn a_maximum_of_another_filler_does_not_stop_a_guess() {
         ["C1"]
     );
 }
+
+/// TASK-271. Small forms of Pellet 2.4 defects (docs/reports/pellet-defects-draft.md); the
+/// expected answers are HermiT's, and Pellet gives the other answer on each.
+#[test]
+fn answers_pellet_gets_wrong_on_reduced_repros() {
+    assert!(consistent("guess-predecessor-without-filler.ofn"));
+    assert!(!consistent("guess-skipped-for-smaller-max.ofn"));
+    assert!(!consistent("guess-skipped-for-other-nominals.ofn"));
+    assert!(!consistent("negated-self-over-sub-role.ofn"));
+    assert_eq!(unsat_classes("ancestor-never-requeued.ofn"), ["A"]);
+    let successor = "negated-self-over-sub-role-successor.ofn";
+    assert_eq!(unsat_classes(successor), ["Z"]);
+}

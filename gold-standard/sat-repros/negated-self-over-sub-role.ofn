@@ -1,0 +1,12 @@
+# TASK-271. Inconsistent (HermiT): the s self loop is an r self loop. Pellet 2.4 says
+# consistent: adding a self edge looks for not(self) of the edge's own role only.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(ObjectProperty(:r))
+Declaration(ObjectProperty(:s))
+Declaration(NamedIndividual(:a))
+SubObjectPropertyOf(:s :r)
+ClassAssertion(ObjectComplementOf(ObjectHasSelf(:r)) :a)
+ClassAssertion(ObjectHasSelf(:s) :a)
+)

@@ -1,0 +1,16 @@
+# TASK-271. :Z is unsatisfiable (HermiT): the successor is an :A and a :B, so its s self loop
+# is an r self loop. Pellet 2.4 says satisfiable when :A and :B are tested before :Z.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:A))
+Declaration(Class(:B))
+Declaration(Class(:Z))
+Declaration(ObjectProperty(:r))
+Declaration(ObjectProperty(:s))
+Declaration(ObjectProperty(:t))
+SubObjectPropertyOf(:s :r)
+SubClassOf(:A ObjectComplementOf(ObjectHasSelf(:r)))
+SubClassOf(:B ObjectHasSelf(:s))
+SubClassOf(:Z ObjectSomeValuesFrom(:t ObjectIntersectionOf(:A :B)))
+)

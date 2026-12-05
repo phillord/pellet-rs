@@ -1,0 +1,23 @@
+# TASK-271. Inconsistent (HermiT): the :B chain from :a is infinite and distinct (:f is
+# inverse functional, :a has no :f-predecessor) and all of it is an r-predecessor of :o,
+# which allows two. Pellet 2.4 says consistent: the maximum of 1 over :D makes its guess
+# rule leave out the maximum of 2 over :B. Without that axiom Pellet says inconsistent.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:A))
+Declaration(Class(:B))
+Declaration(Class(:D))
+Declaration(ObjectProperty(:f))
+Declaration(ObjectProperty(:r))
+Declaration(NamedIndividual(:a))
+Declaration(NamedIndividual(:o))
+ClassAssertion(:A :a)
+InverseFunctionalObjectProperty(:f)
+SubClassOf(:A ObjectSomeValuesFrom(:f :B))
+SubClassOf(:A ObjectMaxCardinality(0 ObjectInverseOf(:f)))
+SubClassOf(:B ObjectSomeValuesFrom(:f :B))
+SubClassOf(:B ObjectSomeValuesFrom(ObjectInverseOf(:r) ObjectOneOf(:o)))
+ClassAssertion(ObjectMaxCardinality(2 :r :B) :o)
+ClassAssertion(ObjectMaxCardinality(1 :r :D) :o)
+)

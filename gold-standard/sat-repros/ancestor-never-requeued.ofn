@@ -1,0 +1,20 @@
+# TASK-271. :A is unsatisfiable (HermiT): the chain sends (E or F) from the third node to the
+# first, which has neither. Pellet 2.4 says :A is satisfiable: its strategy for concept
+# satisfiability requeues only the parent of the node it has expanded.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:A))
+Declaration(Class(:B))
+Declaration(Class(:C))
+Declaration(Class(:E))
+Declaration(Class(:F))
+Declaration(ObjectProperty(:p))
+Declaration(ObjectProperty(:q))
+SubObjectPropertyOf(ObjectPropertyChain(ObjectInverseOf(:p) ObjectInverseOf(:p)) :q)
+SubClassOf(:A ObjectSomeValuesFrom(:p :B))
+SubClassOf(:B ObjectSomeValuesFrom(:p :C))
+SubClassOf(:C ObjectAllValuesFrom(:q ObjectUnionOf(:E :F)))
+SubClassOf(:A ObjectComplementOf(:E))
+SubClassOf(:A ObjectComplementOf(:F))
+)
