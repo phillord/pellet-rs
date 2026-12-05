@@ -17,8 +17,8 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use horned_owl::io::ofn;
@@ -351,11 +351,38 @@ fn print_warnings(warnings: &[LoadWarning]) {
     }
 }
 
-/// Prints each report to standard error (`--progress`).
-struct PrintProgress;
+/// How often a `PELLET_PROF` run without `--progress` says where it is.
+const HEARTBEAT: Duration = Duration::from_secs(60);
+
+/// Prints reports to standard error: all of them (`--progress`), or one every [`HEARTBEAT`]
+/// with the phase timers and counters so far (`PELLET_PROF`), so that a run that is killed
+/// has said how far it got.
+struct PrintProgress {
+    /// When the last heartbeat was; `None` to print every report.
+    heartbeat: Option<Mutex<Instant>>,
+}
+
+impl PrintProgress {
+    /// The monitor a run wants, if any.
+    fn wanted(every_report: bool) -> Option<Arc<dyn ProgressMonitor>> {
+        let heartbeat = match (every_report, pellet::prof::is_on()) {
+            (true, _) => None,
+            (false, true) => Some(Mutex::new(Instant::now())),
+            (false, false) => return None,
+        };
+        Some(Arc::new(PrintProgress { heartbeat }))
+    }
+}
 
 impl ProgressMonitor for PrintProgress {
     fn progress(&self, p: &Progress) {
+        if let Some(last) = &self.heartbeat {
+            let mut last = last.lock().expect("heartbeat");
+            if last.elapsed() < HEARTBEAT {
+                return;
+            }
+            *last = Instant::now();
+        }
         eprintln!(
             "pellet-rs: {} of {} classes, {} tests, {} expansions, {} backtracks, \
              {} EL pairs, {} EL concepts",
@@ -367,6 +394,9 @@ impl ProgressMonitor for PrintProgress {
             p.el_pairs,
             p.el_concepts
         );
+        if self.heartbeat.is_some() {
+            eprint!("{}", pellet::prof::report());
+        }
     }
 }
 
@@ -415,9 +445,7 @@ impl Input {
             order_blockers: self.order_blockers,
             timeout: self.timeout,
             interrupt: sigint_interrupt(),
-            monitor: self
-                .progress
-                .then(|| Arc::new(PrintProgress) as Arc<dyn ProgressMonitor>),
+            monitor: PrintProgress::wanted(self.progress),
             ..Default::default()
         }
     }
@@ -454,23 +482,30 @@ impl Input {
     }
 }
 
+/// The `classify` command.
+fn classify(input: &Input, format: Output, out: &mut impl Write) -> Result<(), Failure> {
+    let hierarchy = input.classify()?;
+    let _t = pellet::prof::time(pellet::prof::Phase::Output);
+    match format {
+        Output::Tsv => write!(out, "{}", hierarchy.to_tsv())?,
+        Output::Tree => match hierarchy.to_tree() {
+            Some(tree) => write!(out, "{tree}")?,
+            None => return Err(input.inconsistent_failure()),
+        },
+    }
+    Ok(())
+}
+
 /// Run the command, writing its answer to `out` (never `print!`, which panics on a closed pipe).
 fn run(cli: Cli, out: &mut impl Write) -> Result<(), Failure> {
     match cli.command {
         Command::Classify { input, format } => {
-            let hierarchy = input.classify()?;
-            let _t = pellet::prof::time(pellet::prof::Phase::Output);
-            match format {
-                Output::Tsv => write!(out, "{}", hierarchy.to_tsv())?,
-                Output::Tree => match hierarchy.to_tree() {
-                    Some(tree) => write!(out, "{tree}")?,
-                    None => return Err(input.inconsistent_failure()),
-                },
-            }
-            drop(_t);
+            // Reported for a run that failed (`--timeout`, say) too.
+            let result = classify(&input, format, out);
             if pellet::prof::is_on() {
                 eprint!("{}", pellet::prof::report());
             }
+            result?;
         }
         Command::Realize { input } => {
             let hierarchy = input.classify()?;

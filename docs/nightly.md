@@ -111,6 +111,8 @@ GALEN and NCIT, which none of the other budgets now needs the time of.
 State is in `$NIGHTLY_DIR` (default `~/.local/state/pellet-nightly`, outside git): `reports/`,
 `history.tsv`, `runs/<stamp>-<profile>/` (per job `.err`: with `PELLET_PROF=1`, set by default for
 pellet-rs, it holds the phase timers; `--no-prof` turns it off), `queue.txt`, `queue-done.tsv`.
+A job that is killed still has the progress line (classes placed, tests, expansions, backtracks)
+and the report so far that `PELLET_PROF` prints once a minute (TASK-178).
 The corpus data is read from `corpus/data` of the checkout (gitignored; in a worktree set
 `PELLET_DATA`); a missing binary or input makes that job `skipped` with the reason.
 
