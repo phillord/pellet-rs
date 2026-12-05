@@ -114,7 +114,7 @@ failure of the corpus runner only: `corpus/known_failures.txt`.)
 gold standard TSV conventions (`gold-standard/PelletTsv.java`: `consistent`, `unsat`, `sub`, `type`) and reports
 the lines that differ from the Pellet gold standard TSV. Pellet is the ground truth, pellet-rs the system
 under test, the rest are cross-checks. A reasoner is judged only on the sections it provides: pellet-rs and
-ELK (`gold-standard/ElkTsv.java`) give `type` lines, whelk and `hermit -c` classes only. Where Pellet gives no
+ELK (`gold-standard/ElkTsv.java`) give `type` lines, whelk, `hermit -c` and rustdl classes only. Where Pellet gives no
 gold standard (GO, EFO, GALEN, NCIT), `--reference NAME` compares the others with reasoner NAME instead
 (the night job uses `--reference elk`, docs/nightly.md).
 
@@ -129,7 +129,7 @@ or beside the file; the script never runs Pellet itself (it needs docker and a J
 and ontology the outcome is `OK`, `DIFF`, `DECLINED` (outside what it supports, e.g. pellet-rs on
 non-EL), `UNAVAILABLE`, `ERROR` or `TIMEOUT`; exit status 1 when a
 reasoner named by `--fail-on` (default pellet-rs) has a `DIFF`. Binaries: `$PELLET_RS` (default
-`target/release/pellet-rs`, build with `cargo build --release`), `$WHELK`, `$ROBOT`, `$HERMIT`.
+`target/release/pellet-rs`, build with `cargo build --release`), `$WHELK`, `$ROBOT`, `$HERMIT`, `$RUSTDL`.
 
 | reasoner | how | notes |
 |---|---|---|
@@ -137,8 +137,8 @@ reasoner named by `--fail-on` (default pellet-rs) has a `DIFF`. Binaries: `$PELL
 | whelk | `whelk -i F --subsumptions --include-tautologies --include-owl-thing` | reads RDF/XML or OWL/XML only; other syntaxes are converted with ROBOT; its output has XML entities in IRIs, undone before comparing |
 | elk | `gold-standard/ElkTsv.java` (ELK through the OWL API, on the jar next to `robot`; compiled with `javac` on first use; `$ROBOT_JAR`), same TSV as the Pellet gold standard, with `type` lines | works on incoherent ontologies (unsatisfiable classes reported), which `robot reason` refuses; imports via a ROBOT merge |
 | hermit-rs | `hermit -c` (direct hierarchy, functional syntax), closed transitively | classes mentioned nowhere in its output are not judged |
-| rustdl | not implemented | no classify command (TASK-90) |
+| rustdl | `rustdl classify --json --pair-timeout-ms 0` (direct hierarchy, closed transitively) | reads OFN; other syntaxes are converted with ROBOT. Dropped axioms are `DECLINED`; a partial or `consistency_undetermined` result, a non-zero exit or a kill is `ERROR`. Killed if its resident and swapped memory exceeds `$RUSTDL_MAX_GB` GB (default 6). A class its output does not mention is not expected to have a `sub` line to owl:Thing |
 
 Gold standard TSVs for the W3C wg cases and whelk fixtures come from `gold-standard/run_fixtures.sh` (one docker container,
 `--memory=6g`, one java at a time); `whelk/go-extract` has none (Pellet runs out of memory). The full run and its
-triage are in `docs/reports/differential-triage.md`. Follow-ups: TASK-90 (rustdl).
+triage are in `docs/reports/differential-triage.md`.

@@ -36,7 +36,7 @@ BINS = {
     "whelk-rs": dr.BIN["whelk"],
     "elk": dr.robot_jar(),
     "hermit-rs": os.environ.get("HERMIT_RS", os.path.join(dr.ROOT, "hermit-rs/target/release/hermit")),
-    "rustdl": os.environ.get("RUSTDL", os.path.join(dr.ROOT, "rustdl/target/release/rustdl")),
+    "rustdl": dr.BIN["rustdl"],
 }
 # Tools that read few syntaxes: (extensions read, format converted to otherwise).
 INPUTS = {"whelk-rs": (("owl", "rdf"), "owl"), "hermit-rs": (("ofn", "owx"), "ofn")}

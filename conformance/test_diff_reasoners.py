@@ -1,5 +1,5 @@
 """Tests for diff_reasoners.py with fake reasoner binaries: python3 conformance/test_diff_reasoners.py"""
-import argparse, contextlib, io, os, stat, sys, tempfile, unittest
+import argparse, contextlib, io, json, os, stat, sys, tempfile, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -163,6 +163,94 @@ class OtherAdapters(Base):
         status, lines = d.check("elk", SMALL_OFN, truth(), ARGS, self.tmp.name, None)
         self.assertEqual(status, "DIFF")
         self.assertIn("unsat: unexpected http://x/A", lines)
+
+
+class Rustdl(Base):
+    A, B, C, LONE = ("http://x/" + n for n in ("A", "B", "C", "Lone"))
+
+    def check(self, truth, body=None, **fields):
+        """Outcome against `truth` of a fake rustdl printing the JSON `fields` give, or running `body`."""
+        out = {"schema_version": 1, "consistent": True, "incomplete": False, "prep_timed_out": False,
+               "conversion_timed_out": False, "parse_timed_out": False, "consistency_undetermined": False,
+               "unsatisfiable": [], "equivalent_groups": [], "direct_subsumptions": [], "dropped": {}, **fields}
+        d.BIN["rustdl"] = fake(self.tmp.name, "rustdl", body or "cat <<'END'\n%s\nEND\n" % json.dumps(out))
+        return d.check("rustdl", SMALL_OFN, truth, ARGS, self.tmp.name, None)
+
+    def full(self):
+        A, B, C, T = self.A, self.B, self.C, d.THING
+        return d.Classification(True, ["http://x/U"], [(A, B), (A, C), (B, C), (C, B), (A, T), (B, T), (C, T),
+                                                        (self.LONE, T)])
+
+    def test_hierarchy_equivalences_and_unsatisfiable_classes(self):
+        # Lone is only below owl:Thing, so rustdl does not mention it
+        self.assertEqual(self.check(self.full(), unsatisfiable=["http://x/U"], equivalent_groups=[[self.B, self.C]],
+                                    direct_subsumptions=[[self.A, self.B]]), ("OK", []))
+
+    def test_a_lost_superclass_of_an_unmentioned_class_is_missing(self):
+        status, lines = self.check(d.Classification(sub=[(self.A, self.B), (self.A, d.THING)]))
+        self.assertEqual((status, lines), ("DIFF", ["sub: missing %s %s" % (self.A, self.B)]))
+
+    def test_a_lost_unsatisfiable_class_is_missing(self):
+        self.assertEqual(self.check(d.Classification(unsat=["http://x/U"]))[0], "DIFF")
+
+    def test_rustdl_as_the_reference_leaves_the_same_lines_unsaid(self):
+        ref = d.from_rustdl_json(json.dumps({
+            "schema_version": 1, "consistent": True, "incomplete": False, "prep_timed_out": False,
+            "conversion_timed_out": False, "parse_timed_out": False, "consistency_undetermined": False,
+            "unsatisfiable": [], "equivalent_groups": [], "direct_subsumptions": [], "dropped": {}}))
+        self.assertEqual(d.Classification(sub=[(self.LONE, d.THING)]).diff(ref, "rustdl"), [])
+
+    def test_inconsistent(self):
+        none = d.Classification(consistent=False)
+        self.assertEqual(self.check(none, consistent=False, unsatisfiable=[self.A]), ("OK", []))
+        self.assertEqual(self.check(self.full(), consistent=False)[0], "DIFF")
+
+    def test_partial_answers_are_errors(self):
+        for flag in ("incomplete", "prep_timed_out", "conversion_timed_out", "parse_timed_out",
+                     "consistency_undetermined"):
+            status, lines = self.check(d.Classification(), **{flag: True})
+            self.assertEqual(status, "ERROR", flag)
+            self.assertIn(flag, lines[0])
+
+    def test_dropped_axioms_are_declined(self):
+        status, lines = self.check(d.Classification(), dropped={"HasKey: unsupported axiom (HasKey)": 1})
+        self.assertEqual(status, "DECLINED")
+        self.assertIn("HasKey", lines[0])
+
+    def test_failures_are_not_answers(self):
+        flat = d.Classification()
+        for body in ("exit 0\n", "echo unknown; exit 3\n", "echo hello\n", "echo '[]'\n",
+                     "echo '{\"schema_version\": 1, \"consistent\": true}'\n",
+                     "echo '{\"schema_version\": 2, \"consistent\": false}'\n",
+                     "echo 'memory allocation of 64 bytes failed' >&2; kill -ABRT $$\n", "kill -KILL $$\n"):
+            self.assertEqual(self.check(flat, body)[0], "ERROR", body)
+
+    def test_the_reason_for_a_crash_is_reported(self):
+        body = "printf \"thread 'main' panicked at x.rs:1:\\nboom\\nnote: RUST_BACKTRACE\\n\" >&2; exit 101\n"
+        status, lines = self.check(d.Classification(), body)
+        self.assertEqual(status, "ERROR")
+        self.assertIn("boom", lines[0])
+
+    def test_timeout(self):
+        args = argparse.Namespace(timeout=0.2)
+        d.BIN["rustdl"] = fake(self.tmp.name, "rustdl", "exec sleep 5\n")
+        self.assertEqual(d.check("rustdl", SMALL_OFN, truth(), args, self.tmp.name, None)[0], "TIMEOUT")
+
+    def test_memory_is_capped(self):
+        body = """exec python3 -I -c 'import time; x = b"x" * (300 << 20); time.sleep(20)'\n"""
+        with mock.patch.dict(os.environ, RUSTDL_MAX_GB="0.1"):
+            status, lines = self.check(d.Classification(), body)
+        self.assertEqual(status, "ERROR")
+        self.assertIn("exceeded its memory cap of 0.1 GB", lines[0])
+
+    def test_reserved_but_unused_memory_is_not_capped(self):
+        body = """exec python3 -I -c 'import mmap, sys; m = mmap.mmap(-1, 1 << 30); sys.exit(7)'\n"""
+        with mock.patch.dict(os.environ, RUSTDL_MAX_GB="0.1"):
+            self.assertIn("exit 7", self.check(d.Classification(), body)[1][0])
+
+    def test_missing_binary_is_unavailable(self):
+        d.BIN["rustdl"] = os.path.join(self.tmp.name, "nope")
+        self.assertEqual(d.check("rustdl", SMALL_OFN, truth(), ARGS, self.tmp.name, None)[0], "UNAVAILABLE")
 
 
 class Entailments(unittest.TestCase):

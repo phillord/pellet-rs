@@ -7,7 +7,7 @@ is normalised to the gold standard TSV conventions (full IRIs; lines `consistent
 `type`; `sub` = all entailed named superclasses incl. equivalents and owl:Thing, for
 satisfiable classes only, never reflexive) and compared section by section. A reasoner is
 only judged on the sections it provides: pellet-rs and ELK (gold-standard/ElkTsv.java) give `type` lines,
-whelk and hermit-rs none.
+whelk, hermit-rs and rustdl none.
 
 Usage:
   diff_reasoners.py [options] ONTOLOGY...      files; gold standard TSV from --gold-standard-dir/STEM.tsv
@@ -32,9 +32,14 @@ superclasses, and one that finds the ontology inconsistent has everything. Misma
 Imports: Pellet's gold standard TSV reads the local import closure (corpus/data/imports/catalog.xml, made by
 corpus/fetch_imports.py; data directory $PELLET_DATA, default corpus/data). Ontologies that declare imports (corpus/imports.lock.tsv, first_seen_in) are given
 the same closure for every reasoner: pellet-rs gets `--catalog`, and ELK, whelk and
-hermit-rs read a ROBOT merge of the closure (they do not follow imports themselves). rustdl is unavailable.
+hermit-rs and rustdl read a ROBOT merge of the closure (they do not follow imports themselves).
 ELK's java heap is $ELK_XMX (default 3g).
-Binaries: $PELLET_RS, $WHELK, $ROBOT (also $ROBOT_JAR), $HERMIT override the default locations (see BIN below).
+rustdl is run as `classify --json --pair-timeout-ms 0` on OFN (anything else is converted with ROBOT, as its
+own RDF reader does not report an incomplete parse), and is killed if its memory in use
+exceeds $RUSTDL_MAX_GB GB (default 6). Not an answer: dropped axioms (DECLINED); a cut or
+`consistency_undetermined` result, a non-zero exit or a kill (ERROR). Its output does not mention a class that is only below owl:Thing, so
+that one line is not expected of it.
+Binaries: $PELLET_RS, $WHELK, $ROBOT (also $ROBOT_JAR), $HERMIT, $RUSTDL override the default locations (see BIN below).
 Default pellet-rs: the newest of target/release/pellet-rs here and in ../main; a warning is
 printed if sources are newer than it. Build with `cargo build --release` in the worktree.
 Before the first pellet-rs run the binary must pass a sanity check (`--version`, and classifying
@@ -42,10 +47,10 @@ gold-standard/samples/small.ofn to the expected TSV), else pellet-rs is reported
 Output an adapter cannot recognise (no `consistent` line, no recognisable table) is ERROR, never
 an empty hierarchy.
 Outcomes per reasoner: OK, DIFF (n mismatching lines), DECLINED (outside what it supports),
-UNAVAILABLE (adapter not implemented or binary missing), ERROR, TIMEOUT.
+UNAVAILABLE (binary or tool missing), ERROR, TIMEOUT.
 Exit status: 0 no mismatch among --fail-on, 1 a mismatch, ERROR or UNAVAILABLE there, 2 usage or missing gold standard.
 """
-import argparse, atexit, csv, functools, html, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, atexit, csv, functools, html, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -90,6 +95,7 @@ BIN = {
     "whelk": os.environ.get("WHELK") or os.path.join(ROOT, "whelk-rs/master/target/release/whelk"),
     "robot": os.environ.get("ROBOT") or shutil.which("robot") or os.path.expanduser("~/bin/robot"),
     "hermit": os.environ.get("HERMIT") or os.path.join(ROOT, "hermit-rs/target/release/hermit"),
+    "rustdl": os.environ.get("RUSTDL") or os.path.join(ROOT, "rustdl/target/release/rustdl"),
 }
 
 
@@ -112,6 +118,10 @@ class Differences(list):
 
 class Classification:
     """consistent flag, unsat/sub sets, optional type set, optional vocabulary."""
+
+    # Set when the answer is silent about classes that are only below owl:Thing: the classes it does
+    # mention. `diff` then does not expect `sub X owl:Thing` for any other X.
+    listed = None
 
     def __init__(self, consistent=True, unsat=(), sub=(), types=None, vocab=None, empty=False):
         """`empty`: the reasoner printed nothing at all, which is the right answer only for a flat
@@ -172,10 +182,13 @@ class Classification:
             missing.append("no output, but %s has %d unsat and %d non-owl:Thing sub lines"
                            % (ref, len(truth.unsat), len(nonflat)))
         known = (lambda x: True) if self.vocab is None else (lambda x: x in self.vocab)
+        # whether answer `c` leaves the `sub` line `p` unsaid
+        implicit = lambda c, p: p[1] == THING and c.listed is not None and p[0] not in c.listed
         # (section, got, want, whether self entails a wanted line it lacks, whether truth entails one it lacks):
         # an unsatisfiable class has no `sub` lines, but is below every class.
         sections = [("unsat", self.unsat, {x for x in truth.unsat if known(x)}, None, None),
-                    ("sub", self.sub, {p for p in truth.sub if known(p[0]) and known(p[1])},
+                    ("sub", {p for p in self.sub if not implicit(truth, p)},
+                     {p for p in truth.sub if known(p[0]) and known(p[1]) and not implicit(self, p)},
                      lambda p: p[0] in self.unsat, lambda p: p[0] in truth.unsat)]
         if self.types is not None and truth.types is not None:
             sections.append(("type", self.types, truth.types, None, None))
@@ -234,14 +247,46 @@ def from_direct_axioms(equiv_groups, direct_subs):
 # ---------------------------------------------------------------- adapters
 # Each adapter: (path, timeout, workdir) -> Classification, or raises Skip.
 
-def run(cmd, timeout, name):
+def run(cmd, timeout, name, max_gb=None):
+    """Run `cmd` and return the CompletedProcess; with `max_gb`, under that memory cap (`watch`)."""
     if not os.path.exists(cmd[0]) and shutil.which(cmd[0]) is None:
         raise Skip("UNAVAILABLE", "%s not found (set its environment variable)" % cmd[0])
     try:
+        if max_gb:
+            return watch(cmd, timeout, name, max_gb)
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise Skip("TIMEOUT", "%s after %gs" % (name, timeout))
     return p
+
+
+def resident_kb(pid):
+    """Resident plus swapped memory of process `pid` in KB (0 once it has gone)."""
+    try:
+        with open("/proc/%d/status" % pid) as f:
+            return sum(int(l.split()[1]) for l in f if l.startswith(("VmRSS:", "VmSwap:")))
+    except OSError:
+        return 0
+
+
+def watch(cmd, timeout, name, max_gb):
+    """subprocess.run, killing `cmd` (Skip ERROR) if its memory in use exceeds `max_gb` GB, polled. Not a
+    ulimit: rustdl reserves 1 GB thread stacks that it hardly touches."""
+    with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+        deadline = time.monotonic() + timeout
+        with subprocess.Popen(cmd, stdout=out, stderr=err) as p:
+            try:
+                while p.poll() is None:
+                    if resident_kb(p.pid) > max_gb * 2**20:
+                        raise Skip("ERROR", "%s exceeded its memory cap of %g GB" % (name, max_gb))
+                    if time.monotonic() > deadline:
+                        raise subprocess.TimeoutExpired(cmd, timeout)
+                    time.sleep(0.02)
+            finally:
+                p.kill()  # nothing if it has exited
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(cmd, p.returncode, out.read(), err.read())
 
 
 def as_format(path, work, wanted, name):
@@ -430,9 +475,52 @@ def hermit_rs(path, timeout, work):
     return from_direct_axioms(equiv, subs)
 
 
+def rust_failure(stderr):
+    """The line of a Rust program's stderr that says why it died (with the next one, for a panic)."""
+    lines = stderr.strip().splitlines()
+    for i, l in enumerate(lines):
+        if re.search(r"^Error:|panicked|memory allocation|overflowed its stack", l):
+            return " ".join(lines[i:i + 2 if "panicked" in l else i + 1])[:200]
+    return last_line(stderr)
+
+
 def rustdl(path, timeout, work):
-    raise Skip("UNAVAILABLE", "rustdl has no classification command (only `consistent` and `subclass A B`); "
-                              "needs a classification front end, see backlog")
+    """`rustdl classify --json`: unsatisfiable classes, equivalence groups and direct subsumptions."""
+    path = as_format(path, work, ("ofn",), "rustdl")
+    max_gb = float(os.environ.get("RUSTDL_MAX_GB") or 6)
+    p = run([BIN["rustdl"], "classify", path, "--json", "--pair-timeout-ms", "0"], timeout, "rustdl", max_gb)
+    if p.returncode < 0:
+        raise Skip("ERROR", "rustdl killed by %s: %s" % (signal.Signals(-p.returncode).name, rust_failure(p.stderr)))
+    if p.returncode != 0:
+        raise Skip("ERROR", "rustdl exit %d: %s" % (p.returncode, rust_failure(p.stderr or p.stdout)))
+    return from_rustdl_json(p.stdout)
+
+
+def from_rustdl_json(text):
+    """The Classification in `rustdl classify --json` output (schema 1). Raises Skip if the output is not
+    that, or does not claim to be a whole answer about the whole ontology."""
+    try:
+        j = json.loads(text)
+        if j["schema_version"] != 1:
+            raise ValueError("schema_version %r" % j["schema_version"])
+        # An inconsistency stands even if rustdl skipped or cut something: more axioms cannot undo it.
+        if j["consistent"] is False:
+            return Classification(consistent=False)
+        if j["consistent"] is not True:
+            raise ValueError("consistent %r" % j["consistent"])
+        cut = [k for k in ("incomplete", "prep_timed_out", "conversion_timed_out", "parse_timed_out",
+                           "consistency_undetermined") if j[k]]
+        if cut:
+            raise Skip("ERROR", "rustdl gave only a partial answer (%s)" % ", ".join(cut))
+        if j["dropped"]:
+            raise Skip("DECLINED", "rustdl dropped axioms: " + ", ".join(
+                "%s x%s" % kv for kv in sorted(j["dropped"].items())))
+        unsat = [[NOTHING, *j["unsatisfiable"]]] if j["unsatisfiable"] else []
+        c = from_direct_axioms(j["equivalent_groups"] + unsat, [(a, b) for a, b in j["direct_subsumptions"]])
+    except (ValueError, KeyError, TypeError) as e:
+        raise Skip("ERROR", "rustdl output not recognised: %s %s" % (type(e).__name__, str(e)[:150]))
+    c.listed, c.vocab = c.vocab, None
+    return c
 
 
 ADAPTERS = {"pellet-rs": pellet_rs, "whelk": whelk, "elk": elk, "hermit-rs": hermit_rs, "rustdl": rustdl}
