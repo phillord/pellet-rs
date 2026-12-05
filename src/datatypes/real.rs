@@ -69,6 +69,10 @@ pub(super) struct NumericType {
 }
 
 impl Datatype for NumericType {
+    fn ill_typed_is_inconsistent(&self) -> bool {
+        true
+    }
+
     fn primitive(&self) -> DatatypeId {
         self.primitive
     }

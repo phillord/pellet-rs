@@ -53,14 +53,13 @@ impl<A: ForIRI> Loader<A> {
                 self.top_data_contradiction();
             }
             Component::DataPropertyAssertion(ax) if is_top_data(&ax.dp) => {
-                if let Err(why) = self.data_value(&ax.to) {
-                    self.skip(kind, why);
-                }
+                let from = self.kb.individual(&ax.from);
+                self.asserted_value(kind, from, &ax.to);
             }
             Component::NegativeDataPropertyAssertion(ax) if is_top_data(&ax.dp) => {
-                match self.data_value(&ax.to) {
-                    Ok(_) => self.top_data_contradiction(),
-                    Err(why) => self.skip(kind, why),
+                let from = self.kb.individual(&ax.from);
+                if self.asserted_value(kind, from, &ax.to).is_some() {
+                    self.top_data_contradiction();
                 }
             }
             _ => return false,

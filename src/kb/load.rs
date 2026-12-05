@@ -438,22 +438,18 @@ impl<A: ForIRI> Loader<A> {
             Component::DataPropertyAssertion(ax) => {
                 let role = self.data_property(&ax.dp);
                 let from = self.kb.individual(&ax.from);
-                match self.data_value(&ax.to) {
-                    Ok(value) => self.kb.abox.add(Assertion::Data { role, from, value }),
-                    Err(why) => self.skip(kind, why),
+                if let Some(value) = self.asserted_value(kind, from, &ax.to) {
+                    self.kb.abox.add(Assertion::Data { role, from, value });
                 }
             }
             // `from : not(some(p, {value}))`, as Pellet adds it.
             Component::NegativeDataPropertyAssertion(ax) => {
                 let role = self.data_property(&ax.dp);
                 let individual = self.kb.individual(&ax.from);
-                match self.data_value(&ax.to) {
-                    Ok(value) => {
-                        let has = self.kb.terms.some(role, value);
-                        let class = self.kb.terms.not(has);
-                        self.kb.abox.add(Assertion::Class { individual, class });
-                    }
-                    Err(why) => self.skip(kind, why),
+                if let Some(value) = self.asserted_value(kind, individual, &ax.to) {
+                    let has = self.kb.terms.some(role, value);
+                    let class = self.kb.terms.not(has);
+                    self.kb.abox.add(Assertion::Class { individual, class });
                 }
             }
             Component::SubAnnotationPropertyOf(_) => self.kb.has_annotation_hierarchy = true,
@@ -1274,7 +1270,20 @@ impl<A: ForIRI> Loader<A> {
 
     /// A literal of a datatype the reasoner knows, valid for it.
     fn literal(&mut self, l: &OwlLiteral<A>) -> Result<Literal, String> {
-        let literal = match l {
+        let literal = self.unchecked_literal(l)?;
+        match self.kb.datatypes.is_valid_literal(&literal) {
+            Ok(true) => Ok(literal),
+            Ok(false) => Err(format!(
+                "\"{}\" is not a valid literal of its datatype",
+                literal.lexical
+            )),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// A literal of a datatype the reasoner knows, which need not be valid for it.
+    fn unchecked_literal(&mut self, l: &OwlLiteral<A>) -> Result<Literal, String> {
+        Ok(match l {
             OwlLiteral::Simple { literal } => Literal {
                 lexical: literal.as_str().into(),
                 lang: "".into(),
@@ -1308,15 +1317,41 @@ impl<A: ForIRI> Loader<A> {
                 lang: "".into(),
                 datatype: self.datatype(datatype_iri.as_ref())?,
             },
-        };
-        match self.kb.datatypes.is_valid_literal(&literal) {
-            Ok(true) => Ok(literal),
-            Ok(false) => Err(format!(
-                "\"{}\" is not a valid literal of its datatype",
-                literal.lexical
-            )),
-            Err(e) => Err(e.to_string()),
+        })
+    }
+
+    /// The value term of the literal of a data assertion about `individual`, or `None` if there
+    /// is no assertion to add. An ill typed literal denotes nothing, so no model has an
+    /// individual it is asserted of (positively or negatively): `individual` is then put in
+    /// `owl:Nothing`, for the datatypes where Pellet finds the ontology inconsistent
+    /// ([`DatatypeReasoner::is_refuted_literal`]). What cannot be loaded is skipped.
+    fn asserted_value(
+        &mut self,
+        kind: ComponentKind,
+        individual: IndividualId,
+        l: &OwlLiteral<A>,
+    ) -> Option<TermId> {
+        if let Ok(literal) = self.unchecked_literal(l) {
+            if self.kb.datatypes.is_refuted_literal(&literal) {
+                self.contradiction_of(individual);
+                return None;
+            }
         }
+        match self.data_value(l) {
+            Ok(value) => Some(value),
+            Err(why) => {
+                self.skip(kind, why);
+                None
+            }
+        }
+    }
+
+    /// An assertion about `individual` that holds in no model.
+    fn contradiction_of(&mut self, individual: IndividualId) {
+        // Not EL: the gate declines what has data content.
+        self.kb.has_data_restrictions = true;
+        let class = self.kb.terms.bottom();
+        self.kb.abox.add(Assertion::Class { individual, class });
     }
 
     /// The term `value(literal)` of a literal.

@@ -53,6 +53,11 @@ pub(super) struct LexicalType {
 }
 
 impl Datatype for LexicalType {
+    // Pellet has no binary types, so it finds nothing wrong with their literals.
+    fn ill_typed_is_inconsistent(&self) -> bool {
+        matches!(self.kind, Lexical::AnyUri | Lexical::Duration)
+    }
+
     fn primitive(&self) -> DatatypeId {
         self.id
     }

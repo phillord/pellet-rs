@@ -1,0 +1,10 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(DataProperty(:p))
+Declaration(NamedIndividual(:i))
+# "1e3" is not in the lexical space of xsd:decimal (no exponent), so the ontology has no model.
+# Pellet parses it with java.math.BigDecimal and says consistent.
+DataPropertyAssertion(:p :i "1e3"^^xsd:decimal)
+)

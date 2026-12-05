@@ -985,11 +985,102 @@ fn durations_uris_and_binary() {
     assert!(consistent(
         "DataPropertyAssertion(:p :i \"P1Y\"^^xsd:duration)"
     ));
-    assert!(declined(
+    assert!(!consistent(
         "DataPropertyAssertion(:p :i \"1Y\"^^xsd:duration)"
     ));
     assert!(declined(
         "DataPropertyAssertion(:p :i \"abc\"^^xsd:hexBinary)"
+    ));
+}
+
+#[test]
+fn an_ill_typed_literal_in_a_data_assertion_is_inconsistent() {
+    // Pellet finds these inconsistent too.
+    for literal in [
+        "\"abc\"^^xsd:integer",
+        "\"300\"^^xsd:byte",
+        "\"1.5\"^^xsd:int",
+        "\"x\"^^xsd:float",
+        "\"2000-13-01T00:00:00\"^^xsd:dateTime",
+        "\"2000-01-01T00:00:00\"^^xsd:dateTimeStamp",
+        "\"2001-02-29\"^^xsd:date",
+        "\"1Y\"^^xsd:duration",
+        "\"a b\"^^xsd:anyURI",
+        "\"1\"^^owl:real",
+        "\"1/0\"^^owl:rational",
+        // Pellet accepts the next two (a deviation).
+        "\"1e3\"^^xsd:decimal",
+        "\"1.5f\"^^xsd:double",
+    ] {
+        for axiom in ["DataPropertyAssertion", "NegativeDataPropertyAssertion"] {
+            for property in [":p", "owl:topDataProperty", "owl:bottomDataProperty"] {
+                let body = format!("{axiom}({property} :i {literal})");
+                assert!(!consistent(&body), "{body}");
+            }
+        }
+    }
+}
+
+#[test]
+fn other_ill_typed_literals_are_declined() {
+    // Datatypes whose ill typed literals Pellet does not find inconsistent.
+    for literal in [
+        "\"maybe\"^^xsd:boolean",
+        "\"abc\"^^xsd:hexBinary",
+        "\"a\"^^xsd:base64Binary",
+        "\"a b\"^^xsd:NCName",
+        "\"<a>\"^^rdf:XMLLiteral",
+        "\"abc\"^^rdf:PlainLiteral",
+    ] {
+        assert!(
+            declined(&format!("DataPropertyAssertion(:p :i {literal})")),
+            "{literal}"
+        );
+    }
+    // Anywhere but a data assertion, where Pellet throws or does not follow the semantics.
+    let bad = "\"abc\"^^xsd:integer";
+    for body in [
+        format!("ClassAssertion(DataHasValue(:p {bad}) :i)"),
+        format!("ClassAssertion(ObjectUnionOf(DataHasValue(:p {bad}) :B) :i)"),
+        format!("DataPropertyRange(:p DataOneOf({bad}))"),
+        format!("DLSafeRule(Body(ClassAtom(:A Variable(:x))) Head(DataPropertyAtom(:p Variable(:x) {bad})))"),
+    ] {
+        assert!(declined(&body), "{body}");
+    }
+    // An annotation has no meaning here.
+    assert!(consistent(&format!(
+        "AnnotationAssertion(rdfs:comment :i {bad})"
+    )));
+}
+
+#[test]
+fn literals_of_a_union_or_intersection_are_of_an_unknown_datatype() {
+    for definition in [
+        "DataUnionOf(xsd:integer xsd:string)",
+        "DataIntersectionOf(xsd:integer DatatypeRestriction(xsd:integer xsd:minInclusive \"0\"^^xsd:integer))",
+        "DataComplementOf(DataUnionOf(xsd:integer xsd:string))",
+        ":u",
+    ] {
+        let body = format!(
+            "DatatypeDefinition(:u DataUnionOf(xsd:boolean xsd:string)) \
+             DatatypeDefinition(:t {definition}) DataPropertyAssertion(:p :i \"3\"^^:t)"
+        );
+        assert!(consistent(&body), "{body}");
+        // As Pellet reads it, it is in no range of integers, nor (but for the complement,
+        // which every unknown value is in) in its own datatype.
+        assert!(
+            !consistent(&format!("{body} DataPropertyRange(:p xsd:integer)")),
+            "{body}"
+        );
+        assert_eq!(
+            consistent(&format!("{body} DataPropertyRange(:p :t)")),
+            definition.starts_with("DataComplementOf"),
+            "{body}"
+        );
+    }
+    // A cycle is still declined.
+    assert!(declined(
+        "DatatypeDefinition(:t DataUnionOf(:t xsd:string)) DataPropertyAssertion(:p :i \"3\"^^:t)"
     ));
 }
 
@@ -1080,6 +1171,10 @@ fn where_pellet_is_wrong() {
         "functional-merges-values-of-different-types",
         "C3"
     ));
+    // "1e3" is no decimal, so the assertion of it holds in no model; Pellet accepts it (TASK-291).
+    assert!(!GoldStandardAdapter::default()
+        .is_consistent(&repro("lenient-number-form-is-ill-typed"))
+        .unwrap());
     // Two rdf:XMLLiteral literals that differ in the order of attributes and the spelling of
     // the tags are one value (TASK-222; WebOnt-miscellaneous-202). Pellet compares the lexical
     // forms, takes them as two values of a functional property, and finds A unsatisfiable.

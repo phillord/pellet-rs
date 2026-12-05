@@ -161,6 +161,10 @@ pub(super) struct FloatType {
 }
 
 impl Datatype for FloatType {
+    fn ill_typed_is_inconsistent(&self) -> bool {
+        true
+    }
+
     fn primitive(&self) -> DatatypeId {
         self.id
     }

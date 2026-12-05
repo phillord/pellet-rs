@@ -423,6 +423,10 @@ pub(super) struct TimeType {
 }
 
 impl Datatype for TimeType {
+    fn ill_typed_is_inconsistent(&self) -> bool {
+        true
+    }
+
     fn primitive(&self) -> DatatypeId {
         self.primitive
     }

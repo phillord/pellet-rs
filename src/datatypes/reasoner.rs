@@ -41,6 +41,12 @@ pub trait Datatype: Send + Sync {
     fn value(&self, literal: &Literal) -> Result<Value, DatatypeError>;
     /// The whole value space of the datatype.
     fn range(&self) -> Arc<dyn Restricted>;
+    /// Whether a data assertion with a literal outside the lexical space makes the ontology
+    /// inconsistent: so for the datatypes whose ill typed literals Pellet finds inconsistent.
+    /// For the others it is declined.
+    fn ill_typed_is_inconsistent(&self) -> bool {
+        false
+    }
 }
 
 /// A literal node of the completion graph, as the reasoner sees it (Pellet `Literal`).
@@ -248,13 +254,19 @@ impl DatatypeReasoner {
     /// read as a literal of that datatype and must be in the defined range. Pellet does so for
     /// a restriction (`NamedDatatype`); a plain synonym it takes for an unknown datatype, whose
     /// literals are in no range, not even the one the synonym names (a deviation).
+    /// A literal of any other defined datatype (a union, an intersection, a complement, an
+    /// enumeration) is read as one of an unknown datatype, as Pellet does.
     pub fn value(&self, literal: &Literal) -> Result<Value, DatatypeError> {
         let id = literal.datatype;
         match self.entry(id) {
             Entry::Core(dt) => dt.value(literal),
             Entry::Defined(def) => {
                 // This is also where a cyclic definition is found, so the recursion below ends.
-                let range = self.range(def, &mut vec![id])?;
+                let range = match self.range(def, &mut vec![id]) {
+                    // A union or an intersection is not the range of one datatype.
+                    Err(DatatypeError::NotADataRange) => return self.undefined_value(literal),
+                    range => range?,
+                };
                 let (
                     Range::Restricted(range),
                     DataExpr::Named(base) | DataExpr::Restricted(base, _),
@@ -293,6 +305,19 @@ impl DatatypeReasoner {
             UndefinedDatatypeHandling::Exception => {
                 Err(DatatypeError::UnrecognizedDatatype(literal.datatype))
             }
+        }
+    }
+
+    /// Whether a data assertion with this literal can hold in no model: it is outside the
+    /// lexical space of a built-in datatype which [refutes](Datatype::ill_typed_is_inconsistent)
+    /// such assertions.
+    pub fn is_refuted_literal(&self, literal: &Literal) -> bool {
+        match self.entry(literal.datatype) {
+            Entry::Core(dt) => {
+                dt.ill_typed_is_inconsistent()
+                    && matches!(dt.value(literal), Err(DatatypeError::InvalidLiteral { .. }))
+            }
+            _ => false,
         }
     }
 
