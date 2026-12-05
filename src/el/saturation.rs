@@ -169,6 +169,7 @@ fn run(
         wholes: Vec::new(),
         scratch: Vec::new(),
         edge_work: Vec::new(),
+        composed: Vec::new(),
         trace,
         ticker: Ticker::default(),
     };
@@ -210,12 +211,17 @@ struct Classifier<'a> {
     /// Scratch space for the super classes passed on per pair.
     scratch: Vec<ConceptId>,
     /// Scratch space for the edges [`Classifier::add_successor`] works through.
-    edge_work: Vec<(ConceptId, RoleExpr, ConceptId)>,
+    edge_work: Vec<Edge>,
+    /// Scratch space for [`Classifier::composed_edges`].
+    composed: Vec<Composed>,
     /// The axioms behind each fact, when tracing.
     trace: Option<Tracer>,
     /// Paces the looks at the control while setting up and while making edges.
     ticker: Ticker,
 }
+
+/// A composed edge and the two edges it is composed of.
+type Composed = (Edge, Edge, Edge);
 
 /// A fact that holds by the shape of the concepts alone.
 fn structural(_: &Tracer) -> DepSet {
@@ -577,7 +583,9 @@ impl Classifier<'_> {
                 }
             }
             if self.complex {
-                for ((pp, sup, ss), first, second) in self.composed_edges(pred, p, succ) {
+                let mut composed = std::mem::take(&mut self.composed);
+                self.composed_edges(pred, p, succ, &mut composed);
+                for ((pp, sup, ss), first, second) in composed.drain(..) {
                     let ss = self.with_range(sup, ss);
                     if self.concepts.add_successor(pp, sup, ss) {
                         if let Some(t) = &mut self.trace {
@@ -587,6 +595,7 @@ impl Classifier<'_> {
                         work.push((pp, sup, ss));
                     }
                 }
+                self.composed = composed;
             }
         }
         self.edge_work = work;
@@ -613,30 +622,43 @@ impl Classifier<'_> {
             .expect("a conjunction of EL concepts is EL")
     }
 
-    /// The edges that the new edge `pred -p-> succ` gives by composition
+    /// Push onto `edges` those that the new edge `pred -p-> succ` gives by composition
     /// with the edges into `pred` and out of `succ`, each with the two edges it is composed of.
+    ///
+    /// Edges that exist already are left out: in a transitive chain nearly all do (n^3 candidates
+    /// for n^2 edges), so they are dropped here, a set at a time where the sets are bitsets. Not
+    /// so for a role with a range, whose composed edges end elsewhere ([`Classifier::with_range`]).
+    /// Nor in a traced run: trying an edge again can grow the hash set it is in, which changes
+    /// the set's order and so which justification an explanation finds.
     fn composed_edges(
         &self,
         pred: ConceptId,
         p: RoleExpr,
         succ: ConceptId,
-    ) -> Vec<(Edge, Edge, Edge)> {
-        let mut edges = Vec::new();
-        for before in self.concepts.predecessor_roles(pred) {
+        edges: &mut Vec<Composed>,
+    ) {
+        let concepts = &self.concepts;
+        let keep_all = |r| self.trace.is_some() || self.restrictions.range(r).is_some();
+        for before in concepts.predecessor_roles(pred) {
             for sup in self.chains.super_roles(before, p) {
-                for pp in self.concepts.predecessors(pred, before) {
-                    edges.push(((pp, sup, succ), (pp, before, pred), (pred, p, succ)));
+                let push = |pp| edges.push(((pp, sup, succ), (pp, before, pred), (pred, p, succ)));
+                if keep_all(sup) {
+                    concepts.predecessors(pred, before).for_each(push);
+                } else {
+                    concepts.predecessors_without_edge(pred, before, sup, succ, push);
                 }
             }
         }
-        for after in self.concepts.successor_roles(succ) {
+        for after in concepts.successor_roles(succ) {
             for sup in self.chains.super_roles(p, after) {
-                for ss in self.concepts.successors(succ, after) {
-                    edges.push(((pred, sup, ss), (pred, p, succ), (succ, after, ss)));
+                let push = |ss| edges.push(((pred, sup, ss), (pred, p, succ), (succ, after, ss)));
+                if keep_all(sup) {
+                    concepts.successors(succ, after).for_each(push);
+                } else {
+                    concepts.successors_without_edge(succ, after, pred, sup, push);
                 }
             }
         }
-        edges
     }
 
     // ---- Helpers ----

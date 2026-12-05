@@ -202,6 +202,39 @@ impl Concepts {
             .is_some_and(|s| s.contains(succ))
     }
 
+    /// Call `f` on the `p`-predecessors of `c` that have no `q`-edge to `succ`.
+    pub fn predecessors_without_edge(
+        &self,
+        c: ConceptId,
+        p: RoleExpr,
+        q: RoleExpr,
+        succ: ConceptId,
+        f: impl FnMut(ConceptId),
+    ) {
+        let known = self.info(succ).predecessors.get(&q);
+        self.predecessors(c, p)
+            .filter(|pred| !known.is_some_and(|k| k.contains(pred)))
+            .for_each(f);
+    }
+
+    /// Call `f` on the `p`-successors of `c` to which `pred` has no `q`-edge.
+    pub fn successors_without_edge(
+        &self,
+        c: ConceptId,
+        p: RoleExpr,
+        pred: ConceptId,
+        q: RoleExpr,
+        mut f: impl FnMut(ConceptId),
+    ) {
+        let Some(successors) = self.info(c).successors.get(&p) else {
+            return;
+        };
+        match self.info(pred).successors.get(&q) {
+            Some(known) => successors.for_each_difference(known, f),
+            None => successors.iter().for_each(&mut f),
+        }
+    }
+
     /// Record, and push onto `work`, the edges `pred -p-> s` for each super class `s` of `succ`
     /// that is not already an edge of `pred`.
     pub fn add_edges_to_supers(
@@ -326,5 +359,23 @@ mod tests {
         assert_eq!(roles, [R, S]);
         assert_eq!(cs.successor_roles(c).collect::<Vec<_>>(), [R]);
         assert_eq!(cs.predecessors(a, R).count(), 0);
+    }
+
+    #[test]
+    fn edges_that_exist_are_left_out() {
+        let (mut cs, [a, b, c]) = three();
+        // b -R-> a and b -R-> c; a -S-> c.
+        cs.add_successor(b, R, a);
+        cs.add_successor(b, R, c);
+        cs.add_successor(a, S, c);
+        let mut succs = Vec::new();
+        cs.successors_without_edge(b, R, a, S, |s| succs.push(s));
+        assert_eq!(succs, [a]);
+        // a, c -R-> b, of which only a has an S-edge to c.
+        cs.add_successor(a, R, b);
+        cs.add_successor(c, R, b);
+        let mut preds = Vec::new();
+        cs.predecessors_without_edge(b, R, S, c, |p| preds.push(p));
+        assert_eq!(preds, [c]);
     }
 }
