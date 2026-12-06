@@ -667,7 +667,7 @@ impl<A: ForIRI> PelletReasoner<A> {
         Ok(self.hierarchy()?.is_subclass_of(sub, sup))
     }
 
-    /// One justification of `entailment` (see [`crate::explanation`]), or `None` if the
+    /// One justification of `entailment` (see [`explain`]), or `None` if the
     /// ontology does not entail it.
     pub fn explain(
         &self,

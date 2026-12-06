@@ -1,3 +1,5 @@
+//! Unstable, not part of the public API: it may change in any release (see the crate docs).
+//!
 //! Tableau algorithm (Pellet `tableau`).
 
 pub mod blocking;

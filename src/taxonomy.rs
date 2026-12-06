@@ -1,3 +1,5 @@
+//! Unstable, not part of the public API: it may change in any release (see the crate docs).
+//!
 //! Classification and taxonomy (Pellet `taxonomy`).
 //!
 //! A [`Taxonomy`] is a DAG of equivalence classes of elements of type `T`

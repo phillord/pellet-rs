@@ -1,3 +1,5 @@
+//! Unstable, not part of the public API: it may change in any release (see the crate docs).
+//!
 //! Options for a reasoning run, and the means to stop or watch it.
 //!
 //! Pellet keeps its switches in the static fields of `PelletOptions` and its timeouts in
@@ -23,8 +25,7 @@ use std::time::{Duration, Instant};
 /// so far).
 #[derive(Clone)]
 pub struct Options {
-    /// Use the concept caches and pseudo-models (`USE_CACHING`, `USE_ADVANCED_CACHING`; see
-    /// [`crate::kb::KnowledgeBase::caching`]).
+    /// Use the concept caches and pseudo-models (`USE_CACHING`, `USE_ADVANCED_CACHING`).
     pub caching: bool,
     /// Pellet's `USE_FULL_DATATYPE_REASONING` (on by default): a KB with data cardinalities or
     /// keys is not tested by the caching strategy (see [`crate::tableau::choice`]).

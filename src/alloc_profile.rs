@@ -1,3 +1,5 @@
+//! Unstable, not part of the public API: it may change in any release (see the crate docs).
+//!
 //! Counting allocator with call-site attribution (TASK-218), behind the `alloc-profile` feature.
 //!
 //! Install it in a binary or example with

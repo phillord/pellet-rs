@@ -2,27 +2,78 @@
 //!
 //! Modules mirror the Pellet Java packages (see `docs/plan.md`, section 1).
 //! Everything is generic over horned-owl's `ForIRI`.
+//!
+//! # Stable API
+//!
+//! Only the following is stable (semver-stable within a 0.x minor version); `docs/api.md` has the
+//! same list.
+//!
+//! - Classification: [`classify`], [`classify_with`], [`classify_properties`],
+//!   [`classify_properties_with`], [`ClassHierarchy`], [`PropertyHierarchy`], [`PropertyTaxonomy`].
+//! - Incremental use: [`PelletReasoner`], [`Refresh`].
+//! - Reports: [`expressivity`], [`axiom_report`], [`AxiomReport`].
+//! - Explanations: [`explain`], [`explain_all`], [`Entailment`], [`Explanations`],
+//!   [`Justification`].
+//! - Inferred axioms: [`AxiomGenerator`], [`AxiomSelection`].
+//! - Options and control: [`Options`], [`Interrupt`], [`Interruption`], [`Progress`],
+//!   [`ProgressMonitor`], [`OperandOrder`].
+//! - Failure: [`Unsupported`] (also `pellet::reasoner::Unsupported`).
+//! - [`imports`] (loading with an OASIS catalog) and [`syntax`] (reading ontologies).
+//!
+//! Everything else is unstable and may change in any release. Modules not listed above are
+//! either private or `pub` only so that this crate's binaries, tests and examples can use them,
+//! and are hidden from the documentation (`kb`, `tableau`, `terms`, `reasoner` apart from
+//! `Unsupported`, and so on).
+//!
+//! ```
+//! use horned_owl::io::{ofn, ParserConfiguration};
+//! use horned_owl::model::{Build, RcStr};
+//! use horned_owl::ontology::set::SetOntology;
+//!
+//! let text = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
+//!             SubClassOf(:A :B) SubClassOf(:B :C) ClassAssertion(:A :a))";
+//! let build = Build::<RcStr>::new();
+//! let (ontology, _): (SetOntology<RcStr>, _) =
+//!     ofn::reader::read(&mut text.as_bytes(), ParserConfiguration::new(Build::new())).unwrap();
+//!
+//! let hierarchy = pellet::classify(&ontology).unwrap();
+//! let a = build.iri("http://example.org/t#A");
+//! let c = build.iri("http://example.org/t#C");
+//! assert!(hierarchy.subsumers(&a, false).unwrap().contains(&c));
+//! let ind = build.iri("http://example.org/t#a");
+//! assert!(hierarchy.types(&ind, false).unwrap().contains(&c));
+//! ```
 
 #[cfg(feature = "alloc-profile")]
+#[doc(hidden)]
 pub mod alloc_profile;
-pub mod api;
+pub(crate) mod api;
+#[doc(hidden)]
 pub mod datatypes;
+#[doc(hidden)]
 pub mod el;
-pub mod explanation;
-pub mod expressivity;
-pub mod fsm;
+pub(crate) mod explanation;
+pub(crate) mod expressivity;
+pub(crate) mod fsm;
 pub mod imports;
-pub mod inferred;
+pub(crate) mod inferred;
+#[doc(hidden)]
 pub mod kb;
+#[doc(hidden)]
 pub mod options;
+#[doc(hidden)]
 pub mod prof;
-pub mod properties;
+pub(crate) mod properties;
+#[doc(hidden)]
 pub mod reasoner;
-pub mod rules;
+pub(crate) mod rules;
 pub mod syntax;
+#[doc(hidden)]
 pub mod tableau;
+#[doc(hidden)]
 pub mod taxonomy;
-pub mod tbox;
+pub(crate) mod tbox;
+#[doc(hidden)]
 pub mod terms;
 
 #[cfg(test)]

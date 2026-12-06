@@ -1,3 +1,5 @@
+//! Unstable, not part of the public API: it may change in any release (see the crate docs).
+//!
 //! EL fast path (Pellet `el`).
 //!
 //! Only the live branch of Pellet's `el` package is ported

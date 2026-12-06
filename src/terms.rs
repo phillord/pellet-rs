@@ -1,3 +1,5 @@
+//! Unstable, not part of the public API: it may change in any release (see the crate docs).
+//!
 //! Hash-consed concept terms, replacing Pellet's ATerm library.
 //!
 //! Terms live in a [`Terms`] arena and are named by `Copy` [`TermId`]s; two

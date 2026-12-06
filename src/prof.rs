@@ -1,3 +1,5 @@
+//! Unstable, not part of the public API: it may change in any release (see the crate docs).
+//!
 //! Phase timers (TASK-177), switched on by the environment variable `PELLET_PROF`; a run
 //! without it pays one relaxed load per timer.
 

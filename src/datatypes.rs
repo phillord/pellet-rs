@@ -1,3 +1,5 @@
+//! Unstable, not part of the public API: it may change in any release (see the crate docs).
+//!
 //! OWL 2 datatype reasoner (Pellet `datatypes`).
 //!
 //! Decides whether a conjunction of data ranges, or a set of literal nodes with

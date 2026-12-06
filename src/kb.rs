@@ -1,3 +1,5 @@
+//! Unstable, not part of the public API: it may change in any release (see the crate docs).
+//!
 //! Knowledge base, ABox and RBox (Pellet `org.mindswap.pellet`).
 //!
 //! The knowledge base owns the term arena, the interned names and the

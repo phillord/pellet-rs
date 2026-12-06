@@ -147,7 +147,7 @@ fn a_rule_pellet_ignores_is_a_warning_and_the_ontology_stays_answerable() {
         assert_eq!(kb.is_consistent(), Ok(true));
         assert_eq!(kb.rules.usable().len(), 1);
         // Through the public API, the warning is on the result.
-        let hierarchy = pellet::api::classify(&o).unwrap();
+        let hierarchy = pellet::classify(&o).unwrap();
         assert_eq!(hierarchy.warnings().len(), 1);
         assert!(hierarchy.warnings()[0].message.starts_with("rule ignored"));
     }

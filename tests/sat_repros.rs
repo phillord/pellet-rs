@@ -287,7 +287,7 @@ fn el_existential_over_a_filler_rewritten_by_a_range() {
     let text = std::fs::read_to_string(path).unwrap();
     let cfg = ParserConfiguration::<RcStr>::default();
     let (ontology, _): (Ontology, _) = ofn::reader::read(&mut text.as_bytes(), cfg).unwrap();
-    let hierarchy = pellet::api::classify(&ontology).unwrap();
+    let hierarchy = pellet::classify(&ontology).unwrap();
     let build = Build::<RcStr>::new();
     let class = |name: &str| build.iri(format!("http://example.org/t#{name}"));
     assert!(hierarchy.is_subclass_of(&class("A"), &class("D")));

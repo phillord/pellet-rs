@@ -1,3 +1,5 @@
+//! Unstable, not part of the public API: it may change in any release (see the crate docs).
+//!
 //! The reasoner interface used by the conformance runner, and the result model
 //! shared with the Pellet gold standard.
 //!
