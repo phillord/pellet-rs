@@ -27,6 +27,7 @@
 mod boolean;
 mod expr;
 mod float;
+pub(crate) mod inequalities;
 mod infinite;
 mod intervals;
 mod length;

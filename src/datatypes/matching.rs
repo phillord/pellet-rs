@@ -1,23 +1,29 @@
 //! Giving each of some things a value of its own, from a finite set for each (pigeonholes).
 
+use std::borrow::Borrow;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
 
 use crate::options::{Interruption, Watch};
 
-/// A set of pairwise adjacent vertices, grown from the vertex of highest degree. Each list of
-/// `adjacent` is in ascending order.
+/// A set of pairwise adjacent vertices of `0..n`, grown from the vertex of highest `degree`.
 pub(crate) fn greedy_clique(
-    adjacent: &[Vec<usize>],
+    n: usize,
+    degree: impl Fn(usize) -> usize,
+    adjacent: impl Fn(usize, usize) -> bool,
     watch: &mut Watch,
 ) -> Result<Vec<usize>, Interruption> {
-    let mut order: Vec<usize> = (0..adjacent.len()).collect();
-    order.sort_by_key(|&v| std::cmp::Reverse(adjacent[v].len()));
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&v| std::cmp::Reverse(degree(v)));
     let mut clique: Vec<usize> = Vec::new();
-    for v in order {
-        watch.now()?;
-        if clique.iter().all(|c| adjacent[v].binary_search(c).is_ok()) {
-            clique.push(v);
+    'vertices: for v in order {
+        for &c in &clique {
+            watch.step()?;
+            if !adjacent(v, c) {
+                continue 'vertices;
+            }
         }
+        clique.push(v);
     }
     Ok(clique)
 }
@@ -25,19 +31,27 @@ pub(crate) fn greedy_clique(
 /// Whether each of `vertices` can be given its own value from its domain (Hall's condition,
 /// by Kuhn's augmenting paths): `None` if so, else some of them with fewer values between them
 /// than there are of them.
-pub(crate) fn hall_violator(
+pub(crate) fn hall_violator<D: Borrow<BTreeSet<usize>>>(
     vertices: &[usize],
-    domains: &[BTreeSet<usize>],
+    domains: &[D],
     watch: &mut Watch,
 ) -> Result<Option<Vec<usize>>, Interruption> {
-    fn augment(
+    fn augment<D: Borrow<BTreeSet<usize>>>(
         v: usize,
-        domains: &[BTreeSet<usize>],
+        domains: &[D],
         owner: &mut HashMap<usize, usize>,
         seen: &mut BTreeSet<usize>,
         watch: &mut Watch,
     ) -> Result<bool, Interruption> {
-        for &value in &domains[v] {
+        // A free value first, which saves the walk down the owners of the others.
+        for &value in domains[v].borrow() {
+            watch.step()?;
+            if let Entry::Vacant(free) = owner.entry(value) {
+                free.insert(v);
+                return Ok(true);
+            }
+        }
+        for &value in domains[v].borrow() {
             watch.step()?;
             if !seen.insert(value) {
                 continue;

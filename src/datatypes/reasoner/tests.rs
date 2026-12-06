@@ -620,7 +620,9 @@ fn a_stopped_run_gets_no_answer() {
             timeout: Some(Duration::from_millis(timeout)),
             ..Options::default()
         });
-        f.r.is_satisfiable_nodes_watched(&nodes(n), neqs, &mut Watch::new(Some(&control)))
+        let mut watch = Watch::new(Some(&control));
+        let ne = Inequalities::from_pairs(n, neqs, &mut watch)?;
+        f.r.is_satisfiable_nodes_watched(&nodes(n), ne, &mut watch)
     };
     let timed_out = Err(DatatypeError::Interrupted(Interruption::TimedOut));
     // Neither a satisfiable nor an unsatisfiable set is answered once the time is up.
@@ -632,4 +634,51 @@ fn a_stopped_run_gets_no_answer() {
         (n, edges) = mycielskian(n, &edges);
     }
     assert_eq!(stopped(n, &edges, 100), timed_out);
+}
+
+#[test]
+fn blocks_of_inequalities_give_the_answers_of_their_pairs() {
+    let f = fixture();
+    let nodes = |n: usize, values: u32| {
+        let range = between(
+            &f,
+            "integer",
+            &[("minInclusive", "1"), ("maxInclusive", &values.to_string())],
+        );
+        vec![
+            DataNode {
+                value: None,
+                types: vec![range],
+            };
+            n
+        ]
+    };
+    let blocks = |n: usize| {
+        // Two cliques of n/2 and every node of one different from every node of the other.
+        let mut ne = Inequalities::new(n);
+        ne.add_clique((0..n / 2).collect());
+        ne.add_clique((n / 2..n).collect());
+        ne.add_bipartite((0..n / 2).collect(), (n / 2..n).collect());
+        ne
+    };
+    let answer = |n: usize, values: u32| {
+        f.r.is_satisfiable_nodes_watched(&nodes(n, values), blocks(n), &mut Watch::default())
+            .unwrap()
+    };
+    assert!(answer(2000, 2000));
+    assert!(!answer(2000, 1999));
+    // Without the bipartite block the two cliques may share their values.
+    let mut apart = Inequalities::new(6);
+    apart.add_clique(vec![0, 1, 2]);
+    apart.add_clique(vec![3, 4, 5]);
+    let sat = |ne: Inequalities| {
+        f.r.is_satisfiable_nodes_watched(&nodes(6, 3), ne, &mut Watch::default())
+            .unwrap()
+    };
+    assert!(sat(apart));
+    assert!(!sat(blocks(6)));
+    // A node on both sides of a bipartite block differs from itself.
+    let mut itself = Inequalities::new(2);
+    itself.add_bipartite(vec![0, 1], vec![1]);
+    assert!(!sat(itself));
 }

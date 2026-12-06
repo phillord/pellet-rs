@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
+use crate::datatypes::inequalities::Inequalities;
 use crate::datatypes::{DataExpr, DataNode, DatatypeError, DatatypeReasoner};
 use crate::options::{Ticker, Watch};
 use crate::reasoner::Unsupported;
@@ -226,8 +227,8 @@ pub(super) fn recheck(c: &mut Completion<'_>) {
 struct Unequal {
     /// In ascending order; the check refers to a literal by its position here.
     nodes: Vec<NodeId>,
-    /// How many members of each difference group are literals.
-    groups: BTreeMap<GroupId, usize>,
+    /// The members of each difference group that are literals.
+    groups: BTreeMap<GroupId, Vec<NodeId>>,
     /// The targets of `x` over each data role that has a disjoint role among them, and the
     /// roles (those with targets) disjoint with it.
     disjoint: BTreeMap<RoleExpr, (BTreeSet<NodeId>, BTreeSet<RoleExpr>)>,
@@ -268,7 +269,7 @@ impl Unequal {
         }
         let mut any = !disjoint.is_empty();
         let mut nodes: BTreeSet<NodeId> = BTreeSet::new();
-        let mut groups: BTreeMap<GroupId, usize> = BTreeMap::new();
+        let mut groups: BTreeMap<GroupId, Vec<NodeId>> = BTreeMap::new();
         while let Some(l) = pending.pop() {
             if !nodes.insert(l) {
                 continue;
@@ -285,10 +286,13 @@ impl Unequal {
                 continue;
             };
             groups.entry(group).or_insert_with(|| {
-                let before = pending.len();
-                pending.extend(members.iter().filter(|&&m| graph.node(m).is_literal()));
-                let literals = pending.len() - before;
-                if literals > 1 {
+                let literals: Vec<NodeId> = members
+                    .iter()
+                    .copied()
+                    .filter(|&m| graph.node(m).is_literal())
+                    .collect();
+                pending.extend(&literals);
+                if literals.len() > 1 {
                     any = true;
                     ds = ds.union(why);
                 }
@@ -304,45 +308,34 @@ impl Unequal {
         }
     }
 
-    /// The roles whose targets must differ from the targets `n` is among.
-    fn disjoint_from(&self, n: NodeId) -> impl Iterator<Item = RoleExpr> + '_ {
-        self.disjoint
-            .values()
-            .filter(move |(targets, _)| targets.contains(&n))
-            .flat_map(|(_, others)| others.iter().copied())
+    /// The positions in `nodes` of those of `of` that are there.
+    fn positions<'a>(&self, of: impl IntoIterator<Item = &'a NodeId>) -> Vec<usize> {
+        of.into_iter()
+            .filter_map(|n| self.nodes.binary_search(n).ok())
+            .collect()
     }
 
-    /// The literals `n` must differ from, `n` itself if it is the target of two disjoint
-    /// roles. One may be given more than once.
-    fn others<'a>(&'a self, graph: &'a Graph, n: NodeId) -> impl Iterator<Item = NodeId> + 'a {
-        let grouped = graph
-            .difference_group(n)
-            .into_iter()
-            .flat_map(move |(_, members, _)| members.iter().copied().filter(move |&m| m != n));
-        graph
-            .paired_differents(n)
-            .map(|(m, _)| m)
-            .chain(grouped)
-            .chain(
-                self.disjoint_from(n)
-                    .flat_map(|r| self.disjoint[&r].0.iter().copied()),
-            )
-    }
-
-    /// At least as many as the different literals [`Unequal::others`] gives for `n`.
-    fn degree(&self, graph: &Graph, n: NodeId) -> usize {
-        let grouped = graph
-            .difference_group(n)
-            .map_or(0, |(group, _, _)| self.groups[&group] - 1);
-        let disjoint: usize = self
-            .disjoint_from(n)
-            .map(|r| self.disjoint[&r].0.len())
-            .sum();
-        graph.paired_differents(n).count() + grouped + disjoint
-    }
-
-    fn position(&self, n: NodeId) -> Option<usize> {
-        self.nodes.binary_search(&n).ok()
+    /// Who must differ from whom, over the positions of `nodes`: pairs, a clique for each
+    /// difference group, and for each two disjoint roles the complete bipartite graph of their
+    /// targets (a target of both clashes with itself).
+    fn inequalities(&self, graph: &Graph) -> Inequalities {
+        let mut ne = Inequalities::new(self.nodes.len());
+        for (i, &n) in self.nodes.iter().enumerate() {
+            for (m, _) in graph.paired_differents(n) {
+                if let Some(&j) = self.positions([&m]).first() {
+                    ne.add_pair(i, j);
+                }
+            }
+        }
+        for members in self.groups.values() {
+            ne.add_clique(self.positions(members));
+        }
+        for (r, (targets, others)) in &self.disjoint {
+            for s in others.iter().filter(|&s| s > r) {
+                ne.add_bipartite(self.positions(targets), self.positions(&self.disjoint[s].0));
+            }
+        }
+        ne
     }
 }
 
@@ -359,53 +352,22 @@ fn satisfiability(c: &mut Completion<'_>, x: NodeId) {
     let mut ds = unequal.ds.clone();
     let mut ticker = Ticker::default();
     let mut data_nodes = Vec::with_capacity(unequal.nodes.len());
-    // The literals whose pairs the check can do without.
-    let mut spare = Vec::with_capacity(unequal.nodes.len());
     for &n in &unequal.nodes {
         if c.is_interrupted(x, &mut ticker) {
             return;
         }
         let (types, type_ds) = c.literal_ranges(n);
         ds = ds.union(&type_ds);
-        let node = DataNode {
+        data_nodes.push(DataNode {
             value: c.graph().node(n).value().cloned(),
             types,
-        };
-        let degree = unequal.degree(c.graph(), n);
-        match c.datatypes().has_value_to_spare(&node, degree) {
-            Ok(answer) => spare.push(answer),
-            Err(e) => return c.data_failure(x, e),
-        }
-        data_nodes.push(node);
+        });
     }
-    let mut neqs: Vec<(usize, usize)> = Vec::new();
-    for (i, &n) in unequal.nodes.iter().enumerate() {
-        if c.is_interrupted(x, &mut ticker) {
-            return;
-        }
-        // No value can differ from itself.
-        if unequal
-            .disjoint_from(n)
-            .any(|r| unequal.disjoint[&r].0.contains(&n))
-        {
-            neqs.push((i, i));
-        }
-        if spare[i] {
-            continue;
-        }
-        // Each pair from its first literal.
-        neqs.extend(
-            unequal
-                .others(c.graph(), n)
-                .filter_map(|m| unequal.position(m))
-                .filter(|&j| j > i && !spare[j])
-                .map(|j| (i, j)),
-        );
-    }
+    let ne = unequal.inequalities(c.graph());
     let mut watch = Watch::new(c.control());
     match c
         .datatypes()
-        .is_satisfiable_nodes_watched(&data_nodes, &neqs, &mut watch)
+        .is_satisfiable_nodes_watched(&data_nodes, ne, &mut watch)
     {
         Ok(true) => {}
         Ok(false) => c.graph_mut().set_clash(Clash::unexplained(x, ds)),

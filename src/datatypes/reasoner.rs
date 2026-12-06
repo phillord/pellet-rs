@@ -10,12 +10,14 @@
 //! a constant; what is left is matched (when all must differ) or searched.
 
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use num_bigint::BigInt;
 
 use super::boolean::XsdBoolean;
 use super::float::{FloatType, Width};
+use super::inequalities::Inequalities;
 use super::infinite::Undefined;
 use super::length::XSD;
 use super::lexical::{Lexical, LexicalType};
@@ -637,91 +639,78 @@ impl DatatypeReasoner {
         nodes: &[DataNode],
         neqs: &[(usize, usize)],
     ) -> Result<bool, DatatypeError> {
-        self.is_satisfiable_nodes_watched(nodes, neqs, &mut Watch::default())
+        let mut watch = Watch::default();
+        let ne = Inequalities::from_pairs(nodes.len(), neqs, &mut watch)?;
+        self.is_satisfiable_nodes_watched(nodes, ne, &mut watch)
     }
 
-    /// [`Self::is_satisfiable_nodes`] for a run that may be stopped: the answer is then
-    /// [`DatatypeError::Interrupted`].
+    /// [`Self::is_satisfiable_nodes`] for inequalities held as sets ([`Inequalities`]), and a
+    /// run that may be stopped: the answer is then [`DatatypeError::Interrupted`].
     pub(crate) fn is_satisfiable_nodes_watched(
         &self,
         nodes: &[DataNode],
-        neqs: &[(usize, usize)],
+        ne: Inequalities,
         watch: &mut Watch,
     ) -> Result<bool, DatatypeError> {
-        let n = nodes.len();
-        let mut ne: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
-        for &(a, b) in neqs {
-            watch.step()?;
-            if a == b {
-                return Ok(false);
-            }
-            ne[a].insert(b);
-            ne[b].insert(a);
+        if ne.has_clash() {
+            return Ok(false);
         }
-        let mut dnfs = Vec::with_capacity(n);
+        // Nodes with the same ranges share their normal form.
+        let mut shared: HashMap<&[DataExpr], Rc<[DataExpr]>> = HashMap::new();
+        let mut dnfs = Vec::with_capacity(nodes.len());
         for node in nodes {
             watch.now()?;
-            dnfs.push(self.dnf(&node.types)?);
+            if let Some(dnf) = shared.get(&node.types[..]) {
+                dnfs.push(dnf.clone());
+                continue;
+            }
+            let mut dnf = self.dnf(&node.types)?;
+            dnf.retain(|d| *d != DataExpr::Bottom);
+            let dnf: Rc<[DataExpr]> = dnf.into();
+            shared.insert(&node.types, dnf.clone());
+            dnfs.push(dnf);
         }
         let values: Vec<Option<Value>> = nodes.iter().map(|n| n.value.clone()).collect();
         self.solve(dnfs, values, ne, watch)
-    }
-
-    /// Whether `node` is a variable with more values in its ranges than the `differences` it
-    /// takes part in. It can then be given a value after all the nodes it must differ from, so
-    /// [`Self::is_satisfiable_nodes`] answers the same with its pairs left out of `neqs`, which
-    /// saves listing the pairs of a large set of values.
-    pub fn has_value_to_spare(
-        &self,
-        node: &DataNode,
-        differences: usize,
-    ) -> Result<bool, DatatypeError> {
-        if node.value.is_some() {
-            return Ok(false);
-        }
-        let mut disjuncts = self.dnf(&node.types)?;
-        disjuncts.retain(|d| *d != DataExpr::Bottom);
-        if disjuncts.is_empty() {
-            return Ok(false);
-        }
-        Ok(self
-            .union_range(&disjuncts)?
-            .contains_at_least(differences + 1))
     }
 
     /// Pellet's private `isSatisfiable(consts, vars, dnfTypes, constValues, ne)`: `values[i]`
     /// is the value of constant `i` and `None` for a variable.
     fn solve(
         &self,
-        mut dnfs: Vec<Vec<DataExpr>>,
+        dnfs: Vec<Rc<[DataExpr]>>,
         mut values: Vec<Option<Value>>,
-        mut ne: Vec<BTreeSet<usize>>,
+        mut ne: Inequalities,
         watch: &mut Watch,
     ) -> Result<bool, DatatypeError> {
         let n = dnfs.len();
 
         // 1. Obvious unsatisfiability: a node with no disjunct left.
-        for drs in &mut dnfs {
-            drs.retain(|d| *d != DataExpr::Bottom);
-            if drs.is_empty() {
-                return Ok(false);
-            }
+        if dnfs.iter().any(|drs| drs.is_empty()) {
+            return Ok(false);
         }
 
         // 2. The range of each variable; a constant must be in one of its node's disjuncts.
-        let mut normalized: Vec<Range> = Vec::with_capacity(n);
+        // Nodes with the same disjuncts share their range.
+        let trivial = Rc::new(Range::Trivial);
+        let mut ranges: HashMap<*const DataExpr, Rc<Range>> = HashMap::new();
+        let mut normalized: Vec<Rc<Range>> = Vec::with_capacity(n);
         for i in 0..n {
             watch.now()?;
             if let Some(value) = &values[i] {
                 if !self.contained_in_any(value, &dnfs[i])? {
                     return Ok(false);
                 }
-                normalized.push(Range::Trivial);
+                normalized.push(trivial.clone());
+            } else if let Some(range) = ranges.get(&dnfs[i].as_ptr()) {
+                normalized.push(range.clone());
             } else {
                 let range = self.union_range(&dnfs[i])?;
                 if matches!(range, Range::Empty) {
                     return Ok(false);
                 }
+                let range = Rc::new(range);
+                ranges.insert(dnfs[i].as_ptr(), range.clone());
                 normalized.push(range);
             }
         }
@@ -733,31 +722,24 @@ impl DatatypeReasoner {
         for i in vars.clone() {
             watch.now()?;
             let dr = &normalized[i];
-            if matches!(dr, Range::Trivial) || dr.contains_at_least(ne[i].len() + 1) {
+            if matches!(**dr, Range::Trivial) || dr.contains_at_least(ne.degree(i) + 1) {
                 vars.remove(&i);
-                remove_inequalities(&mut ne, i);
+                ne.remove(i);
             } else if dr.is_empty() {
                 return Ok(false);
             } else if dr.is_finite() && dr.is_enumerable() && !dr.contains_at_least(2) {
                 values[i] = dr.values().next();
                 vars.remove(&i);
-                normalized[i] = Range::Trivial;
+                normalized[i] = trivial.clone();
             }
         }
 
         // Constants differ from the constants they must differ from.
-        for i in 0..n {
-            if values[i].is_none() {
-                continue;
-            }
-            for j in ne[i].clone() {
+        for i in (0..n).filter(|&i| values[i].is_some()) {
+            for j in ne.neighbours(i) {
                 watch.step()?;
-                if values[j].is_some() {
-                    if values[i] == values[j] {
-                        return Ok(false);
-                    }
-                    ne[i].remove(&j);
-                    ne[j].remove(&i);
+                if values[j].is_some() && values[i] == values[j] {
+                    return Ok(false);
                 }
             }
         }
@@ -765,29 +747,20 @@ impl DatatypeReasoner {
         // The sizes may have changed with the constants taken out.
         for i in vars.clone() {
             watch.now()?;
-            if normalized[i].contains_at_least(ne[i].len() + 1) {
+            if normalized[i].contains_at_least(ne.degree(i) + 1) {
                 vars.remove(&i);
-                remove_inequalities(&mut ne, i);
+                ne.remove(i);
             }
         }
 
         // What is left are finite ranges, tied together by inequalities. Each connected group
         // is matched or searched.
+        let is_constant = |i: usize| values[i].is_some();
+        let constants = ne.constants_of_blocks(is_constant);
         let mut remaining = vars;
         while let Some(&first) = remaining.iter().next() {
-            let mut group = vec![first];
-            remaining.remove(&first);
-            let mut next = 0;
-            while next < group.len() {
-                for &j in &ne[group[next]] {
-                    watch.step()?;
-                    if remaining.remove(&j) {
-                        group.push(j);
-                    }
-                }
-                next += 1;
-            }
-            if !assignable(&group, &normalized, &ne, &values, watch)? {
+            let group = ne.component(first, &mut remaining, watch)?;
+            if !assignable(&group, &normalized, &ne, (&values, &constants), watch)? {
                 return Ok(false);
             }
         }
@@ -815,34 +788,45 @@ impl DatatypeReasoner {
     }
 }
 
-/// Take variable `x` out of the inequalities of the others (the inequalities are symmetric).
-fn remove_inequalities(ne: &mut [BTreeSet<usize>], x: usize) {
-    for y in std::mem::take(&mut ne[x]) {
-        ne[y].remove(&x);
-    }
-}
-
 /// Whether the variables of one connected `group` can take values from their finite ranges
-/// that differ from those of their neighbours, which are variables of the group or constants.
+/// that differ from those of their neighbours, which are variables of the group or constants
+/// (`consts`: the values, and the constants of each block of `ne`).
 ///
 /// Values are numbered and each domain loses the values of its constant neighbours. When
 /// every pair of variables must differ (the usual case: `min n` over a finite range) this is
 /// a bipartite matching, solved exactly by augmenting paths, so `min 53` over 52 values is
 /// refused at once. Otherwise a greedy clique of the group is matched, which is necessary,
 /// and the rest is searched with the smallest domain first and forward checking.
+///
+/// Nothing here is quadratic in the group while its inequalities are cliques and bipartite
+/// blocks that cover it: variables with the same range and no constant neighbour share a
+/// domain, and the adjacency lists the search needs are only made if it is reached.
 fn assignable(
     group: &[usize],
-    normalized: &[Range],
-    ne: &[BTreeSet<usize>],
-    consts: &[Option<Value>],
+    normalized: &[Rc<Range>],
+    ne: &Inequalities,
+    consts: (&[Option<Value>], &[[Vec<usize>; 2]]),
     watch: &mut Watch,
 ) -> Result<bool, Interruption> {
+    let (values, block_constants) = consts;
+    let is_constant = |j: usize| values[j].is_some();
     let mut numbers: HashMap<Value, usize> = HashMap::new();
-    let mut domains: Vec<BTreeSet<usize>> = Vec::with_capacity(group.len());
+    let mut shared: HashMap<*const Range, Rc<BTreeSet<usize>>> = HashMap::new();
+    let mut domains: Vec<Rc<BTreeSet<usize>>> = Vec::with_capacity(group.len());
     for &i in group {
-        let forbidden: Vec<&Value> = ne[i].iter().filter_map(|&j| consts[j].as_ref()).collect();
+        let forbidden: Vec<&Value> = ne
+            .constant_neighbours(i, is_constant, block_constants)
+            .filter_map(|j| values[j].as_ref())
+            .collect();
+        let range = &normalized[i];
+        if forbidden.is_empty() {
+            if let Some(domain) = shared.get(&Rc::as_ptr(range)) {
+                domains.push(domain.clone());
+                continue;
+            }
+        }
         let mut domain = BTreeSet::new();
-        for v in normalized[i].values() {
+        for v in range.values() {
             watch.step()?;
             if !forbidden.contains(&&v) {
                 let next = numbers.len();
@@ -852,27 +836,38 @@ fn assignable(
         if domain.is_empty() {
             return Ok(false);
         }
+        let domain = Rc::new(domain);
+        if forbidden.is_empty() {
+            shared.insert(Rc::as_ptr(range), domain.clone());
+        }
         domains.push(domain);
     }
     let position: HashMap<usize, usize> = group.iter().enumerate().map(|(p, &i)| (i, p)).collect();
+    // Each of the group is a variable, and so are its neighbours that are in the group.
+    let adjacent = |a: usize, b: usize| ne.adjacent(group[a], group[b]);
+    let degree = |a: usize| ne.degree(group[a]);
+    let clique = greedy_clique(group.len(), degree, adjacent, watch)?;
+    if clique.len() > numbers.len() || hall_violator(&clique, &domains, watch)?.is_some() {
+        return Ok(false);
+    }
+    if clique.len() == group.len() {
+        return Ok(true);
+    }
     let adjacent: Vec<Vec<usize>> = group
         .iter()
         .map(|&i| {
             watch.now()?;
-            let mut others: Vec<usize> = ne[i]
-                .iter()
-                .filter_map(|j| position.get(j).copied())
+            let mut others: Vec<usize> = ne
+                .neighbours(i)
+                .filter_map(|j| position.get(&j).copied())
                 .collect();
             others.sort_unstable();
+            others.dedup();
             Ok(others)
         })
         .collect::<Result<_, Interruption>>()?;
-    let clique = greedy_clique(&adjacent, watch)?;
-    if clique.len() > numbers.len() || hall_violator(&clique, &domains, watch)?.is_some() {
-        return Ok(false);
-    }
-    Ok(clique.len() == group.len()
-        || search(&adjacent, domains, &mut vec![false; group.len()], watch)?)
+    let domains = domains.iter().map(|d| (**d).clone()).collect();
+    search(&adjacent, domains, &mut vec![false; group.len()], watch)
 }
 
 /// Backtracking over the vertices not `done`: take the one with the fewest values left, try
