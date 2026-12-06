@@ -5,6 +5,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import night
 
 
+class RunCappedTests(unittest.TestCase):
+    """run_bench.run_capped: a polled resident-memory cap, not an address-space limit (TASK-319)."""
+
+    def run_py(self, code, seconds=20, max_gb=1):
+        with open(os.devnull, "w") as o:
+            st, ru, killed, oom = night.rb.run_capped([sys.executable, "-c", code], o, o, seconds, max_gb)
+        return os.waitstatus_to_exitcode(st), killed, oom
+
+    def test_large_address_space_with_little_resident_memory_is_fine(self):
+        # 4 GB reserved but untouched: RLIMIT_AS at 1 GB would make this fail.
+        self.assertEqual(self.run_py("import mmap; m = mmap.mmap(-1, 4 << 30); m[0] = 1"), (0, False, False))
+
+    def test_resident_memory_over_the_cap_is_killed(self):
+        rc, killed, oom = self.run_py("import time; b = bytearray(300 << 20); time.sleep(20)", max_gb=0.1)
+        self.assertEqual((rc, killed, oom), (-9, False, True))
+
+    def test_timeout(self):
+        self.assertEqual(self.run_py("import time; time.sleep(20)", seconds=0.3), (-9, True, False))
+
+
 class NightTests(unittest.TestCase):
     def test_queue_line(self):
         self.assertEqual(night.parse_queue_line('bench/GO tool=rustdl extra="--no-caches" # TASK-9'),

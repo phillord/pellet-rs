@@ -19,18 +19,18 @@ elk is gold-standard/ElkTsv.java on the ELK in ROBOT's jar (compiled before timi
 the JVM start, the OWL API load and writing the TSV). `--set corpus` is the EL corpus (corpus/manifest.json,
 ids `corpus/*`), `--set bench` the large ontologies (bench/manifest.json, ids `bench/*`). Env: PELLET_RS
 (binary, default target/release/pellet-rs), WHELK, HERMIT_RS and RUSTDL (binaries, default in the sibling
-checkouts), ROBOT_JAR, BENCH_MAX_GB (address-space cap, default 8; for elk the java heap is 2 GB less
+checkouts), ROBOT_JAR, BENCH_MAX_GB (resident-memory cap, polled, default 8; for elk the java heap is 2 GB less
 instead), BENCH_EXTRA (extra CLI args for pellet-rs, e.g. "--no-caches"), PELLET_DATA (corpus data dir).
 For the nightly, memory-capped runner see bench/night.py (docs/nightly.md).
 """
-import csv, json, os, resource, subprocess, sys, tempfile, time
+import csv, json, os, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "conformance"))
 import diff_reasoners as dr  # noqa: E402  (the sibling reasoners' locations, ELK's command line)
 
 DATA = os.environ.get("PELLET_DATA", os.path.join(ROOT, "corpus/data"))  # gitignored: set it in a worktree
-MAX_GB = int(os.environ.get("BENCH_MAX_GB", "8"))  # address-space cap per run
+MAX_GB = int(os.environ.get("BENCH_MAX_GB", "8"))  # memory cap per run (resident GB, polled)
 BINS = {
     "pellet-rs": os.environ.get("PELLET_RS", os.path.join(ROOT, "target/release/pellet-rs")),
     "whelk-rs": dr.BIN["whelk"],
@@ -55,6 +55,24 @@ def command(tool, path, timeout, heap_gb=MAX_GB - 2):
     if tool == "hermit-rs":
         return [BINS[tool], "-c", path]
     return [BINS[tool], "classify", path, "--pair-timeout-ms", "0"]
+
+
+def run_capped(cmd, stdout, stderr, seconds, max_gb):
+    """Run `cmd` to its end, killing it after `seconds` or when its resident memory exceeds `max_gb` GB
+    (polled, not RLIMIT_AS: rustdl and JVMs reserve far more address space than they use, as
+    diff_reasoners.watch). Returns (wait status, rusage, timed out, over the memory cap)."""
+    t0 = time.time()
+    p = subprocess.Popen(cmd, stdout=stdout, stderr=stderr)
+    killed = oom = False
+    while True:
+        pid, st, ru = os.wait4(p.pid, os.WNOHANG)
+        if pid:
+            return st, ru, killed, oom
+        if time.time() - t0 > seconds:
+            p.kill(); killed = True
+        elif dr.resident_kb(p.pid) > max_gb * 2**20:
+            p.kill(); oom = True
+        time.sleep(0.02)
 
 
 def tool_input(tool, path, name):
@@ -128,24 +146,14 @@ def main():
         out = os.path.join(ROOT, "target", f"bench-{os.getpid()}.out") if tsv else os.devnull
         t0 = time.time()
         with open(out, "w") as fo, tempfile.TemporaryFile() as err:
-            # A JVM reserves far more address space than it uses: elk is capped by its heap instead.
-            cap = None if tool == "elk" else lambda: resource.setrlimit(resource.RLIMIT_AS, (MAX_GB << 30,) * 2)
-            p = subprocess.Popen(cmd, stdout=fo, stderr=err, preexec_fn=cap)
-            killed = False
-            while True:
-                pid, st, ru = os.wait4(p.pid, os.WNOHANG)
-                if pid:
-                    break
-                if time.time() - t0 > timeout + (30 if tool == "pellet-rs" else 0):
-                    p.kill(); killed = True
-                time.sleep(0.02)
+            st, ru, killed, oom = run_capped(cmd, fo, err, timeout + (30 if tool == "pellet-rs" else 0), MAX_GB)
             err.seek(0)
             stderr = err.read(1 << 16).decode(errors="replace")
         wall = time.time() - t0
-        rc = -9 if killed else os.waitstatus_to_exitcode(st)
+        rc = -9 if killed or oom else os.waitstatus_to_exitcode(st)
         if rc == 0 and tool == "hermit-rs" and "pear-shaped" in stderr:
             rc = 1  # hermit-rs reports a parse failure and exits 0
-        status = "ok" if rc == 0 else "timeout" if rc in (4, -9) else f"error({rc})"
+        status = "ok" if rc == 0 else "oom" if oom else "timeout" if rc in (4, -9) else f"error({rc})"
         gold = os.path.join(DATA, "gold-standard", e["id"] + ".tsv")
         cmp = "-"
         if status == "ok":
