@@ -375,7 +375,7 @@ def pellet_rs(path, timeout, work):
     catalog = imports_catalog(path)
     p = run([BIN["pellet-rs"], "classify", "--format", "tsv"] + (["--catalog", catalog] if catalog else []) + [path],
             timeout, "pellet-rs")
-    if p.returncode == 2:
+    if p.returncode == 6:  # pellet-rs declined it (docs/exit-codes.md)
         raise Skip("DECLINED", last_line(p.stderr))
     if p.returncode != 0:
         raise Skip("ERROR", last_line(p.stderr))

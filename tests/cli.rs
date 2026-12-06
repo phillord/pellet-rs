@@ -198,7 +198,7 @@ fn individuals_answers_queries_about_individuals() {
 #[test]
 fn input_neither_classifier_handles_is_declined() {
     let o = run(&["classify"], &fixture("datarange.ofn", DATA_RANGE));
-    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(o.status.code(), Some(6));
     assert!(stderr(&o).contains("unsupported"), "{}", stderr(&o));
     assert!(stdout(&o).is_empty());
 }
@@ -256,7 +256,7 @@ fn incomplete_rdf_parse_is_declined_naming_the_file() {
     let file = fixture("partial.owl", rdf);
     for command in ["classify", "consistency"] {
         let o = run(&[command], &file);
-        assert_eq!(o.status.code(), Some(2), "{command}");
+        assert_eq!(o.status.code(), Some(6), "{command}");
         assert!(stdout(&o).is_empty(), "{command}");
         let err = stderr(&o);
         assert!(
@@ -517,7 +517,7 @@ fn a_declined_ontology_lists_every_unsupported_axiom() {
                 Head(ClassAtom(:C Variable(:x)))))\n";
     let file = fixture("rules.ofn", text);
     let o = run(&["classify"], &file);
-    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(o.status.code(), Some(6));
     assert!(
         stderr(&o).contains("unsupported: Rule (x2)"),
         "{}",

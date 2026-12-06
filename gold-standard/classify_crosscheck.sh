@@ -3,7 +3,7 @@
 # Compares Pellet's classification (gold-standard/TsvBatch.java, one JVM in one capped container)
 # with `pellet-rs classify --format tsv` on every DIR/*.ofn (or DIR/$PATTERN), e.g. those written by random_alc.py
 # (TASK-24). The TSV is PelletTsv's. A file Pellet cannot load or that takes over 60 s is
-# `error ...`; one pellet-rs declines (exit 2) is `unsupported`, a timeout (60 s) `error timeout`.
+# `error ...`; one pellet-rs declines (exit 6) is `unsupported`, a timeout (60 s) `error timeout`.
 # NO_CD=1 runs Pellet with USE_CD_CLASSIFICATION off, and pellet-rs with --no-cd (both default to CD on).
 # Prints the number of ontologies and the diff of the two outputs (empty when they agree);
 # the outputs stay in DIR/pellet.out and DIR/rust.out. Needs a release build (`cargo build --release`).
@@ -29,7 +29,7 @@ for f in $files; do
   timeout 60 systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 "$HERE/../target/release/pellet-rs" $RUST_COMMAND "$DIR/$f" 2>/dev/null || rc=$?
   case $rc in
     0) ;;
-    2) echo unsupported ;;
+    6) echo unsupported ;;
     124) printf 'error\ttimeout\n' ;;
     *) printf 'error\tfailed\n' ;;
   esac

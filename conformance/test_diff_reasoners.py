@@ -63,10 +63,10 @@ class PelletRs(Base):
         self.assertIn("cargo build", lines[0])
 
     def test_refused_incomplete_parse_is_declined_not_ok(self):
-        # as pellet-rs: exit 2 naming the file, nothing on stdout, for the sanity sample and the rest
+        # as pellet-rs: exit 6 naming the file, nothing on stdout, for the sanity sample and the rest
         refuses = fake(self.tmp.name, "refuses",
                        'case "$1" in --version) echo "pellet-rs 0.1.0";; *) case "$4" in *small.ofn) cat %s;; '
-                       '*) echo "pellet-rs: $4: incomplete RDF parse" >&2; exit 2;; esac;; esac\n' % SMALL_TSV)
+                       '*) echo "pellet-rs: $4: incomplete RDF parse" >&2; exit 6;; esac;; esac\n' % SMALL_TSV)
         other = os.path.join(self.tmp.name, "partial.owl")
         open(other, "w").close()
         d.BIN["pellet-rs"] = refuses
@@ -101,10 +101,10 @@ class PelletRs(Base):
         self.assertEqual(status, "ERROR")
         self.assertIn("not recognised", lines[0])
 
-    def test_exit_2_is_declined(self):
+    def test_exit_6_is_declined(self):
         dec = fake(self.tmp.name, "decl",
                    'case "$1" in --version) echo "pellet-rs 0.1.0";; *) '
-                   'case "$4" in *small.ofn) cat %s;; *) echo "outside EL" >&2; exit 2;; esac;; esac\n' % SMALL_TSV)
+                   'case "$4" in *small.ofn) cat %s;; *) echo "outside EL" >&2; exit 6;; esac;; esac\n' % SMALL_TSV)
         other = os.path.join(self.tmp.name, "other.ofn")
         open(other, "w").close()
         d.BIN["pellet-rs"] = dec
@@ -315,7 +315,7 @@ class Reference(Base):
         self.assertIn("type: missing", out)
 
     def test_reasoner_that_does_not_answer_has_a_compare_line_without_a_count(self):
-        _, out = self.run_main("cat %(tsv)s\n", "exit 2")
+        _, out = self.run_main("cat %(tsv)s\n", "exit 6")
         self.assertIn("compare big.ofn pellet-rs: DECLINED", out)
 
     def test_silent_reference_is_exit_2(self):

@@ -6,12 +6,13 @@
 //! `pellet-rs explain FILE --subclass A B` prints a minimal set of axioms that entail it. EL ontologies
 //! are classified with the EL classifier, the rest with the tableau; what neither handles is declined, not answered.
 //!
-//! Exit codes: 0 success, 1 file, parse or output error (or a query naming what the ontology
-//! lacks), 2 usage error, or an ontology neither classifier handles,
+//! Exit codes (the table, with the reasons, is `docs/exit-codes.md`): 0 success, 1 file, parse or
+//! output error (or a query naming what the ontology lacks), 2 usage error (clap's own code),
 //! 3 `classify`, `realize` or `individuals` (except `--tsv`) on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
-//! `--timeout` or Ctrl-C, 5 `explain` of something the ontology does not entail. A reader that
-//! closes standard output early (`| head`) ends the run quietly; diagnostics for a closed
-//! standard error are dropped.
+//! `--timeout` or Ctrl-C, 5 `explain` of something the ontology does not entail, 6 an ontology
+//! (or an incomplete RDF parse of one) that neither classifier handles: declined, no answer
+//! given. A reader that closes standard output early (`| head`) ends the run quietly;
+//! diagnostics for a closed standard error are dropped.
 
 // `eprintln!` panics when standard error is closed; use `diagnostic!`.
 #![deny(clippy::print_stderr)]
@@ -199,7 +200,7 @@ fn render(justification: &Justification<RcStr>) -> Result<String, Failure> {
     let ontology: ComponentMappedOntology<RcStr, Rc<AnnotatedComponent<RcStr>>> =
         justification.iter().cloned().collect();
     let bytes = ofn::writer::write(Vec::new(), &ontology, None)
-        .map_err(|e| Failure(1, format!("cannot write the justification: {e}")))?;
+        .map_err(|e| Failure(exit::FAILED, format!("cannot write the justification: {e}")))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -418,6 +419,16 @@ enum Output {
     Tsv,
 }
 
+/// The exit codes. `docs/exit-codes.md` has the table; keep the two in step. Usage errors exit
+/// 2 too, but clap does that itself.
+mod exit {
+    pub const FAILED: u8 = 1;
+    pub const INCONSISTENT: u8 = 3;
+    pub const STOPPED: u8 = 4;
+    pub const NOT_ENTAILED: u8 = 5;
+    pub const DECLINED: u8 = 6;
+}
+
 /// A failure, with the exit code it ends the program with.
 struct Failure(u8, String);
 
@@ -432,15 +443,24 @@ impl From<io::Error> for Failure {
 
 impl Input {
     fn load(&self) -> Result<Ontology, Failure> {
-        // an incomplete RDF parse is declined (2) like a non-EL ontology: no answer is given
-        let fail = |e: String| Failure(if is_incomplete_parse(&e) { 2 } else { 1 }, e);
+        // an incomplete RDF parse is declined like a non-EL ontology: no answer is given
+        let fail = |e: String| {
+            Failure(
+                if is_incomplete_parse(&e) {
+                    exit::DECLINED
+                } else {
+                    exit::FAILED
+                },
+                e,
+            )
+        };
         match &self.catalog {
             Some(catalog) => load_with_imports(&self.file, catalog),
             None => {
                 let syntax = match self.syntax {
                     Some(s) => s,
                     None => Syntax::from_path(&self.file)
-                        .map_err(|m| Failure(1, format!("{m}; use --input-format")))?,
+                        .map_err(|m| Failure(exit::FAILED, format!("{m}; use --input-format")))?,
                 };
                 read_file(&self.file, syntax)
             }
@@ -464,14 +484,18 @@ impl Input {
 
     /// The failure for a run that ended in `error`: a stop, or a decline.
     fn failure(&self, error: Unsupported) -> Failure {
-        let code = if error.interruption().is_some() { 4 } else { 2 };
+        let code = if error.interruption().is_some() {
+            exit::STOPPED
+        } else {
+            exit::DECLINED
+        };
         Failure(code, format!("{}: {error}", self.file.display()))
     }
 
     /// The failure for a query that needs a model, as Pellet's `InconsistentOntologyException`.
     fn inconsistent_failure(&self) -> Failure {
         Failure(
-            3,
+            exit::INCONSISTENT,
             format!("{}: ontology is inconsistent", self.file.display()),
         )
     }
@@ -560,7 +584,7 @@ fn run(cli: Cli, out: &mut impl Write) -> Result<(), Failure> {
             };
             if found.is_empty() {
                 return Err(Failure(
-                    5,
+                    exit::NOT_ENTAILED,
                     format!("{}: not entailed", input.file.display()),
                 ));
             }
@@ -600,7 +624,7 @@ fn run(cli: Cli, out: &mut impl Write) -> Result<(), Failure> {
                 }
                 None => {
                     return Err(Failure(
-                        1,
+                        exit::FAILED,
                         format!("{}: no such individual or property", input.file.display()),
                     ))
                 }
