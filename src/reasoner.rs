@@ -397,6 +397,24 @@ impl GoldStandardAdapter {
         self.with_premise(ontology, |c| f(c.kb.as_mut().map_err(|e| e.clone())?))
     }
 
+    /// Whether `query` holds of the named individuals `a` and `b`, on the cached knowledge base.
+    fn individual_pair(
+        &self,
+        ontology: &Ontology,
+        a: &str,
+        b: &str,
+        query: impl FnOnce(
+            &mut KnowledgeBase<RcStr>,
+            IndividualId,
+            IndividualId,
+        ) -> Result<bool, Unsupported>,
+    ) -> Result<bool, Unsupported> {
+        self.with_kb(ontology, |kb| {
+            let (a, b) = (individual_id(kb, a), individual_id(kb, b));
+            query(kb, a, b)
+        })
+    }
+
     /// The EL answer if the EL classifier accepts the ontology, else the tableau's. If both
     /// decline the error is the tableau's. A run that was stopped (timeout, interrupt) is not
     /// a decline: its error is returned, not retried.
@@ -493,10 +511,7 @@ impl Reasoner for GoldStandardAdapter {
         a: &str,
         b: &str,
     ) -> Result<bool, Unsupported> {
-        self.with_kb(ontology, |kb| {
-            let (a, b) = (individual_id(kb, a), individual_id(kb, b));
-            kb.is_same_individual(a, b)
-        })
+        self.individual_pair(ontology, a, b, KnowledgeBase::is_same_individual)
     }
 
     fn is_different_individual(
@@ -505,10 +520,7 @@ impl Reasoner for GoldStandardAdapter {
         a: &str,
         b: &str,
     ) -> Result<bool, Unsupported> {
-        self.with_kb(ontology, |kb| {
-            let (a, b) = (individual_id(kb, a), individual_id(kb, b));
-            kb.is_different_individual(a, b)
-        })
+        self.individual_pair(ontology, a, b, KnowledgeBase::is_different_individual)
     }
 
     fn has_object_property_value(

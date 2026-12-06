@@ -766,11 +766,7 @@ impl<A: ForIRI> PelletReasoner<A> {
         &mut self,
         individual: &IRI<A>,
     ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
-        let Abox { hierarchy, kb } = self.abox()?;
-        let Some(&i) = hierarchy.individuals.get(individual) else {
-            return Ok(None);
-        };
-        Ok(Some(hierarchy.named(kb.same_individuals(i)?)))
+        self.related_individuals(individual, KnowledgeBase::same_individuals)
     }
 
     /// The named individuals entailed to be different from `individual`.
@@ -778,11 +774,23 @@ impl<A: ForIRI> PelletReasoner<A> {
         &mut self,
         individual: &IRI<A>,
     ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
+        self.related_individuals(individual, KnowledgeBase::different_individuals)
+    }
+
+    /// The named individuals `query` finds for `individual`, `None` if there is no such one.
+    fn related_individuals(
+        &mut self,
+        individual: &IRI<A>,
+        query: impl FnOnce(
+            &mut KnowledgeBase<A>,
+            IndividualId,
+        ) -> Result<Vec<IndividualId>, Unsupported>,
+    ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
         let Abox { hierarchy, kb } = self.abox()?;
         let Some(&i) = hierarchy.individuals.get(individual) else {
             return Ok(None);
         };
-        Ok(Some(hierarchy.named(kb.different_individuals(i)?)))
+        Ok(Some(hierarchy.named(query(kb, i)?)))
     }
 
     /// Are the named individuals entailed to be the same? `None` if either is not in the
@@ -792,12 +800,7 @@ impl<A: ForIRI> PelletReasoner<A> {
         a: &IRI<A>,
         b: &IRI<A>,
     ) -> Result<Option<bool>, Unsupported> {
-        let Abox { hierarchy, kb } = self.abox()?;
-        let (Some(&a), Some(&b)) = (hierarchy.individuals.get(a), hierarchy.individuals.get(b))
-        else {
-            return Ok(None);
-        };
-        kb.is_same_individual(a, b).map(Some)
+        self.individual_pair(a, b, KnowledgeBase::is_same_individual)
     }
 
     /// Are the named individuals entailed to be different? `None` if either is not in the
@@ -807,12 +810,25 @@ impl<A: ForIRI> PelletReasoner<A> {
         a: &IRI<A>,
         b: &IRI<A>,
     ) -> Result<Option<bool>, Unsupported> {
+        self.individual_pair(a, b, KnowledgeBase::is_different_individual)
+    }
+
+    fn individual_pair(
+        &mut self,
+        a: &IRI<A>,
+        b: &IRI<A>,
+        query: impl FnOnce(
+            &mut KnowledgeBase<A>,
+            IndividualId,
+            IndividualId,
+        ) -> Result<bool, Unsupported>,
+    ) -> Result<Option<bool>, Unsupported> {
         let Abox { hierarchy, kb } = self.abox()?;
         let (Some(&a), Some(&b)) = (hierarchy.individuals.get(a), hierarchy.individuals.get(b))
         else {
             return Ok(None);
         };
-        kb.is_different_individual(a, b).map(Some)
+        query(kb, a, b).map(Some)
     }
 
     /// The named individuals `v` with `property(individual, v)` entailed (Pellet
