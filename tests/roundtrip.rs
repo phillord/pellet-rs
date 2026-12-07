@@ -4,7 +4,11 @@
 //! change cannot silently change reasoning results (TASK-250).
 //!
 //! Axioms are compared with `"x"^^xsd:string` read as the simple literal `"x"`: OWL 2 has them as one
-//! literal and horned-owl's writers or readers do not keep the difference (TASK-227).
+//! literal and horned-owl's writers or readers do not keep the difference (TASK-227). Two further
+//! normalisations, both applied to both sides (TASK-329): anonymous individuals are renamed canonically
+//! (their labels carry no meaning and the readers number them afresh), and for OFN only a one-operand
+//! `ObjectIntersectionOf`/`ObjectUnionOf` is read as its operand (the OFN writer prints it so by design,
+//! since the OFN grammar needs two operands; horned-owl d8830b62, issue 235). Nothing else is loosened.
 //!
 //! Opt-in: `ROUNDTRIP_FULL=1 cargo test --release --test roundtrip -- --nocapture`. Each document is read
 //! on its own (no imports: both sides of the comparison see the same document). Environment:
@@ -29,7 +33,7 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -40,7 +44,10 @@ use std::time::{Duration, Instant};
 use common::runner::known_failures;
 use common::{corpus_dir, env_u64, format_of, opt_in_corpus, read_manifest, resolve, selected};
 use horned_owl::io::{ofn, owx, rdf, ParserConfiguration, RDFParserConfiguration};
-use horned_owl::model::{AnnotatedComponent, Literal, RcAnnotatedComponent, RcStr};
+use horned_owl::model::{
+    AnnotatedComponent, AnonymousIndividual, ClassExpression, Component, Literal,
+    RcAnnotatedComponent, RcStr,
+};
 use horned_owl::ontology::component_mapped::ComponentMappedOntology;
 use horned_owl::visitor::mutable::{VisitMut, WalkMut};
 use pellet::datatypes::XSD_STRING;
@@ -79,16 +86,85 @@ impl VisitMut<RcStr> for SimpleStrings {
     }
 }
 
-/// The axioms of `o` in the form they are compared in.
-fn components(o: &Ontology) -> Components {
-    let mut walk = WalkMut::new(SimpleStrings);
-    o.iter()
-        .cloned()
-        .map(|mut c| {
-            walk.annotated_component(&mut c);
+/// Replaces a one-operand `ObjectIntersectionOf`/`ObjectUnionOf` by its operand, at any depth.
+struct SingleOperand;
+
+impl VisitMut<RcStr> for SingleOperand {
+    fn visit_class_expression(&mut self, ce: &mut ClassExpression<RcStr>) {
+        while let ClassExpression::ObjectIntersectionOf(ops) | ClassExpression::ObjectUnionOf(ops) =
+            ce
+        {
+            if ops.len() != 1 {
+                break;
+            }
+            let operand = ops.pop().unwrap();
+            *ce = operand;
+        }
+    }
+}
+
+/// Gives every anonymous individual one label, so that axioms can be sorted without regard to labels.
+struct BlankAnonymous;
+
+impl VisitMut<RcStr> for BlankAnonymous {
+    fn visit_anonymous_individual(&mut self, a: &mut AnonymousIndividual<RcStr>) {
+        *a = AnonymousIndividual(RcStr::from(""));
+    }
+}
+
+/// Numbers the anonymous individuals by first appearance (`anon0`, `anon1`, ...).
+struct NumberAnonymous<'a>(&'a mut BTreeMap<RcStr, usize>);
+
+impl VisitMut<RcStr> for NumberAnonymous<'_> {
+    fn visit_anonymous_individual(&mut self, a: &mut AnonymousIndividual<RcStr>) {
+        let next = self.0.len();
+        let n = *self.0.entry(a.0.clone()).or_insert(next);
+        *a = AnonymousIndividual(RcStr::from(format!("anon{n}")));
+    }
+}
+
+/// Renames the anonymous individuals of `axioms` by first appearance in the order of the axioms with
+/// all anonymous labels blanked. A bijective renaming per document, so isomorphic documents compare
+/// equal and different structure does not (axioms differing only in which anonymous individual they
+/// mention may be ordered either way; that can only make equal documents differ, never the reverse).
+fn canonical_anonymous(axioms: Vec<AnnotatedComponent<RcStr>>) -> Vec<AnnotatedComponent<RcStr>> {
+    let mut keyed: Vec<_> = axioms
+        .into_iter()
+        .map(|c| {
+            let mut blank = c.clone();
+            WalkMut::new(BlankAnonymous).annotated_component(&mut blank);
+            (blank, c)
+        })
+        .collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut seen = BTreeMap::new();
+    let mut number = WalkMut::new(NumberAnonymous(&mut seen));
+    keyed
+        .into_iter()
+        .map(|(_, mut c)| {
+            number.annotated_component(&mut c);
             c
         })
         .collect()
+}
+
+/// The axioms of `o` in the form they are compared in; `ofn` also reads a one-operand intersection or
+/// union as its operand.
+fn components(o: &Ontology, ofn: bool) -> Components {
+    let mut strings = WalkMut::new(SimpleStrings);
+    let mut single = WalkMut::new(SingleOperand);
+    let axioms = o
+        .iter()
+        .cloned()
+        .map(|mut c| {
+            strings.annotated_component(&mut c);
+            if ofn {
+                single.annotated_component(&mut c);
+            }
+            c
+        })
+        .collect();
+    canonical_anonymous(axioms).into_iter().collect()
 }
 
 /// Write `o` in `syntax`.
@@ -156,7 +232,8 @@ fn roundtrip(o: &Ontology, syntax: Syntax) -> (Step, Option<Vec<u8>>) {
         if !complete {
             return Err("re-read: incomplete RDF parse".to_string());
         }
-        let (before, after) = (components(o), components(&back));
+        let ofn = syntax == Syntax::Ofn;
+        let (before, after) = (components(o, ofn), components(&back, ofn));
         Ok((
             bytes,
             (before != after).then(|| describe_diff(&before, &after)),
@@ -559,10 +636,70 @@ fn xsd_string_literals_compare_as_simple() {
         read(text.as_bytes(), Syntax::Ofn).unwrap().0
     };
     let (typed, simple) = (parse("\"x\"^^xsd:string"), parse("\"x\""));
-    assert_eq!(components(&typed), components(&simple));
+    assert_eq!(components(&typed, false), components(&simple, false));
     for other in ["\"x\"^^xsd:token", "\"x\"@en", "\"y\""] {
-        assert_ne!(components(&parse(other)), components(&simple), "{other}");
+        assert_ne!(
+            components(&parse(other), false),
+            components(&simple, false),
+            "{other}"
+        );
     }
+}
+
+#[test]
+fn normalisations_are_narrow() {
+    let parse = |axioms: &str| {
+        let text = format!("Prefix(:=<urn:t#>)\nOntology(\n{axioms}\n)");
+        read(text.as_bytes(), Syntax::Ofn).unwrap().0
+    };
+    // `SubClassOf(:A :B)` with the subclass wrapped in a one-operand union or intersection, as the RDF
+    // and OWL/XML readers build it and the OFN writer prints it.
+    let bare = parse("SubClassOf(:A :B)");
+    let wrap = |union: bool| -> Ontology {
+        bare.iter()
+            .cloned()
+            .map(|mut c| {
+                if let Component::SubClassOf(ax) = &mut c.component {
+                    let one = vec![ax.sub.clone()];
+                    ax.sub = if union {
+                        ClassExpression::ObjectUnionOf(one)
+                    } else {
+                        ClassExpression::ObjectIntersectionOf(one)
+                    };
+                }
+                c
+            })
+            .collect()
+    };
+    for union in [false, true] {
+        assert_eq!(components(&bare, true), components(&wrap(union), true));
+        // Only for OFN.
+        assert_ne!(components(&bare, false), components(&wrap(union), false));
+    }
+    // Two operands, other constructors and different operands still differ.
+    let two = parse("SubClassOf(:A ObjectIntersectionOf(:B :C))");
+    let one = parse("SubClassOf(:A :B)");
+    assert_ne!(components(&two, true), components(&one, true));
+    let some = parse("SubClassOf(:A ObjectSomeValuesFrom(:r :B))");
+    let all = parse("SubClassOf(:A ObjectAllValuesFrom(:r :B))");
+    assert_ne!(components(&some, true), components(&all, true));
+    // Anonymous labels are renamed, structure is not.
+    let anon = |a: &str, b: &str| {
+        parse(&format!(
+            "ClassAssertion(:A _:{a})\nClassAssertion(:B _:{b})\nObjectPropertyAssertion(:r _:{a} _:{b})"
+        ))
+    };
+    assert_eq!(
+        components(&anon("x", "y"), false),
+        components(&anon("p", "q"), false)
+    );
+    let swapped = parse(
+        "ClassAssertion(:A _:x)\nClassAssertion(:B _:y)\nObjectPropertyAssertion(:r _:y _:x)",
+    );
+    assert_ne!(
+        components(&anon("x", "y"), false),
+        components(&swapped, false)
+    );
 }
 
 #[test]
