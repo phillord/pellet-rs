@@ -19,6 +19,108 @@ Stable within a 0.x minor version. Changing or removing any of these is a breaki
 The public structs and enums are not yet `non_exhaustive`; adding a variant or field before 1.0
 is allowed within a minor version.
 
+## Using it from another program
+
+Written for the `horned-reasoner` adapter (TASK-335); checked against the source on 2026-12-07.
+
+### Depending on it
+
+Package `pellet-rs`, library name `pellet`, AGPL-3.0-only, Rust 1.88. horned-owl and
+horned-catalog are pinned by `rev` to the local devel worktree; a caller redirecting them with
+`[patch]` must patch both. pellet-rs compiling against a patched horned-owl is not tested here.
+
+### Calls
+
+| Want | Call |
+|---|---|
+| classify once | `classify_with(&ontology, options)`, any horned-owl `Ontology<A>` |
+| keep a session | `PelletReasoner::with_options(SetOntology<A>, options)`; `insert`, `remove`, `flush` |
+| consistency | `is_consistent()` on the hierarchy or the reasoner |
+| classes and hierarchy | `ClassHierarchy::classes`, `unsatisfiable`, `subsumers`, `subclasses`, `equivalents` |
+| realisation | `ClassHierarchy::individuals`, `types`, `instances` |
+| property values, instances of an expression, entailed same or different individuals | `PelletReasoner` only: `property_values`, `data_property_values`, `has_property_value`, `instances`, `is_instance_of`, `same_individuals`, ... |
+| property hierarchies, domains, ranges | `classify_properties_with` (a classification of its own; not on `PelletReasoner`) |
+| justifications | `explain`, `explain_all` (inconsistency, unsatisfiability, subclass, class assertion) |
+
+- Merge the imports closure first: `Import` components are ignored.
+- The reasoner answers for the components it is given. A caller that reads files with horned-owl
+  itself must reject an incomplete RDF parse; `syntax` and `imports::load_with_imports` do.
+- Iteration over `classes()` and `individuals()` is in no fixed order (sets returned by queries
+  are sorted). Both of `owl:Thing` and `owl:Nothing` are classes. Anonymous individuals are not
+  reported.
+- Inconsistency is an answer, not an error: `is_consistent()` is false, queries entail everything
+  and `inferred_axioms` is `None`. (TASK-213, whether to make it an error, is still open.)
+- With `ArcStr` IRIs `PelletReasoner` is `Send + Sync`; with `RcStr` it is not. The library
+  starts no threads and installs no signal handler. Setting the environment variable
+  `PELLET_NO_CHAIN_IMPLIED` (a measuring switch) makes answers possibly incomplete.
+
+### Cancelling and bounding
+
+All through `Options` (start from `Options::default()` and set fields):
+
+- `timeout: Option<Duration>`. Covers one call: loading, classification, realisation.
+- `interrupt: Interrupt`. Clone it, `cancel()` from any thread. It stays set until `reset()`.
+- `monitor: Option<Arc<dyn ProgressMonitor>>`. Told `Progress` on the reasoning thread; its
+  `is_cancelled` also stops the run.
+
+Stopping is cooperative: the run notices at its next check. There is no bound on how long that
+takes.
+
+- On `PelletReasoner` the timeout restarts for each classification and each individual query, so
+  one query that also has to reclassify can take twice the timeout.
+- `PelletReasoner::explain` and `explain_all` take their own `Options`, not the reasoner's.
+- A failed query changes nothing: pending changes stay and the next query tries again.
+
+What cannot be stopped or bounded:
+
+- Parsing (horned-owl has no hook).
+- `expressivity` and `axiom_report` take no `Options`.
+- Queries on a finished `ClassHierarchy` or `PropertyHierarchy`, and `inferred_axioms`.
+- Some phases check rarely. Known: a large data `HasKey` overruns a 0.3 s timeout to about 1.4 s
+  (TASK-324).
+- Memory: there is no limit. Running out aborts the process, as does a stack overflow, and an
+  internal error can panic. A caller that must survive these, or needs a hard time limit, runs
+  pellet-rs in a child process.
+
+### Unsupported input and giving up
+
+Every failure is `Unsupported(String, Option<Interruption>)`; there are no partial results,
+except from `explain_all` (below).
+
+| `interruption()` | Meaning |
+|---|---|
+| `Some(TimedOut)` | the timeout ran out |
+| `Some(Cancelled)` | the interrupt or the monitor stopped it |
+| `None` | declined: the reasoner does not handle this ontology or query |
+
+- An axiom (or part of one) the loader cannot translate declines the whole ontology; nothing is
+  dropped silently at this stage. The message names only the first. `axiom_report(&ontology)`
+  lists all of them in `unsupported`, with `ignored` for what has no logical content
+  (annotations, imports). Its `loaded` counts by kind include unsupported occurrences.
+- Some declines come only during reasoning (for example a minimum cardinality too large to
+  build, or role chains that are not regular), so an empty `unsupported` does not promise an
+  answer.
+- Declines are told apart only by message text, which is not stable.
+- `explain_all` stopped after finding something returns `Ok`, with `Explanations::stopped` set.
+- `explain` returns `Ok(None)` for what is not entailed. Individual and property queries return
+  `Ok(None)` for a name the ontology lacks.
+
+**A successful answer is not always complete.** `ClassHierarchy::warnings()` (also
+`PelletReasoner::warnings()`, `AxiomReport::warnings`) holds `ComponentKind::Rule` entries whose
+`message` starts:
+
+- `rule ignored: ` for a rule Pellet cannot use either; the answer is Pellet's, but does not
+  reflect that rule;
+- `incomplete: ` for part of a data `HasKey` left out for its size; entailments may be missing.
+
+A caller reporting completeness should treat either as incomplete. One case gives no warning at
+all: outside OWL 2 DL, transitivity and property chain axioms of a role that must be simple (in a
+cardinality, functional, and so on) are dropped, as Pellet drops them. Check the profile first if
+that matters.
+
+The type of a warning (`LoadWarning`, fields `kind` and `message`) and of `expressivity`'s result
+(`Expressivity`) are not exported at the crate root: read them, but do not name them.
+
 ## Unstable
 
 Everything else. Modules are either `pub(crate)` (`api`, `explanation`, `expressivity`, `fsm`,

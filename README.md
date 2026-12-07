@@ -10,7 +10,8 @@ hierarchies, inverses, domains and ranges). What neither handles is declined, no
 
 `ClassHierarchy::inferred_axioms` gives what a classification entails (subclass, equivalent
 class and class assertion axioms) as horned-owl axioms to serialise, and `inferred_ontology`
-the same with declarations. No API stability is promised yet.
+the same with declarations. `docs/api.md` says which API is stable, how to bound or cancel a run
+and how unsupported input is reported.
 
 Layout: library crate `pellet` (`src/`), binary `pellet-rs`, modules mirroring
 the Pellet packages (see `docs/plan.md` and `docs/architecture.md`). Tests,
