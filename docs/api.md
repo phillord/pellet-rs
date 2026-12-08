@@ -12,6 +12,7 @@ Stable within a 0.x minor version. Changing or removing any of these is a breaki
   `Refresh`, `AxiomReport`, `Entailment`, `Explanations`, `Justification`, `AxiomGenerator`,
   `AxiomSelection`, `Options`, `Interrupt`, `Interruption`, `Progress`, `ProgressMonitor`,
   `OperandOrder`.
+- Crate root constant: `VERSION: &str`, the version of the pellet-rs package.
 - `Unsupported` (at the root, and as `pellet::reasoner::Unsupported`).
 - The module `imports` (`load_with_imports`, `load_with_imports_lenient`).
 - The module `syntax` (`Syntax`, `Read`, `read_file`, `read_file_lenient`, `is_incomplete_parse`).
@@ -42,6 +43,15 @@ horned-catalog are pinned by `rev` to the local devel worktree; a caller redirec
 | property hierarchies, domains, ranges | `classify_properties_with` (a classification of its own; not on `PelletReasoner`) |
 | justifications | `explain`, `explain_all` (inconsistency, unsatisfiability, subclass, class assertion) |
 
+- The property hierarchies (super, sub, equivalent and inverse properties) come from the
+  property axioms alone: `SubObjectPropertyOf` between two properties, `EquivalentObjectProperties`,
+  `InverseObjectProperties`, `SymmetricObjectProperty`, `SubDataPropertyOf`,
+  `EquivalentDataProperties` and the built-in top and bottom properties. What class axioms,
+  assertions, rules, domains, ranges or the other property axioms (chains, characteristics,
+  disjointness) entail about one property being below another is not looked for: a property that
+  class axioms leave empty (`SubClassOf(ObjectSomeValuesFrom(:p owl:Thing) owl:Nothing)`) is not
+  reported equivalent to `owl:bottomObjectProperty`, and an inconsistent ontology has the same
+  hierarchies as its property axioms alone. The domains and ranges do use the whole ontology.
 - Merge the imports closure first: `Import` components are ignored.
 - The reasoner answers for the components it is given. A caller that reads files with horned-owl
   itself must reject an incomplete RDF parse; `syntax` and `imports::load_with_imports` do.
@@ -132,4 +142,4 @@ ones may change or go in any release.
 ## Check
 
 `tests/stable_api.rs` and the doc test in `src/lib.rs` use only the stable items (load, classify,
-query, explain, update). Do not add unstable imports to them.
+query, explain, update, version). Do not add unstable imports to them.

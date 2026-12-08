@@ -223,6 +223,10 @@ struct Bounds<A: ForIRI> {
 
 /// The property hierarchies of an ontology, with the domains and ranges it entails.
 ///
+/// The hierarchies come from the sub-property, equivalent, inverse and symmetric property axioms
+/// (and the built-in properties) alone, not from what class axioms or assertions entail. The
+/// domains and ranges use the whole ontology.
+///
 /// If the ontology is inconsistent every class is a domain and a range.
 #[derive(Debug)]
 pub struct PropertyHierarchy<A: ForIRI> {

@@ -104,6 +104,12 @@ fn explain_and_update() {
 }
 
 #[test]
+fn version_is_the_package_version() {
+    let version: &str = pellet::VERSION;
+    assert_eq!(version, env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
 fn unsupported_is_the_error() {
     let error: Unsupported = Unsupported::new("x");
     assert_eq!(error.0, "x");

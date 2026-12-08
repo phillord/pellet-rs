@@ -19,6 +19,7 @@
 //!   [`ProgressMonitor`], [`OperandOrder`].
 //! - Failure: [`Unsupported`] (also `pellet::reasoner::Unsupported`).
 //! - [`imports`] (loading with an OASIS catalog) and [`syntax`] (reading ontologies).
+//! - [`VERSION`].
 //!
 //! Everything else is unstable and may change in any release. Modules not listed above are
 //! either private or `pub` only so that this crate's binaries, tests and examples can use them,
@@ -89,3 +90,6 @@ pub use options::{Interrupt, Interruption, Options, Progress, ProgressMonitor};
 pub use properties::{PropertyHierarchy, PropertyTaxonomy};
 pub use reasoner::Unsupported;
 pub use terms::OperandOrder;
+
+/// The version of pellet-rs, as in its `Cargo.toml`.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
