@@ -268,6 +268,42 @@ class NightTests(unittest.TestCase):
             first, second = (night.run_job(job, 10, d, systemd=False) for _ in range(2))
             self.assertNotEqual(first["err"], second["err"])
 
+    def test_peak_memory_of_a_job(self):
+        import subprocess, tempfile
+        if subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "true"]).returncode != 0:
+            self.skipTest("no systemd user scopes")
+        hold = "import time; b = bytearray(200 << 20); time.sleep({})"
+        with tempfile.TemporaryDirectory() as d:
+            def run(name, code, timeout=20, **kw):
+                job = night.Job(name, "pellet-rs", "s", [sys.executable, "-I", "-c", code], mem_gb=1, **kw)
+                return night.run_job(job, timeout, d)
+            ok, late = run("ok", hold.format(0)), run("late", hold.format(30), timeout=2)
+            self.assertEqual((ok["status"], ok["cgroup"]), ("ok", False))
+            self.assertEqual((late["status"], late["cgroup"]), ("timeout", True))
+            oom = run("oom", "b = bytearray(2 << 30)")
+            self.assertEqual((oom["status"], oom["cgroup"]), ("killed(oom?)", True))
+            for res, low, high in ((ok, 200, 300), (late, 200, 300), (oom, 900, 1025)):
+                self.assertTrue(low < res["rss"] < high, res)
+            # no cgroup to ask: the figures are absent, not the runner's own
+            job = night.Job("bare", "pellet-rs", "s", ["sleep", "30"])
+            bare = night.run_job(job, 0.2, d, systemd=False)
+            self.assertEqual((bare["rss"], bare["user"], night.figure(bare["rss"], 0)), (None, None, "-"))
+
+    def test_size_of_a_zipped_download_is_of_what_is_inside(self):
+        import gzip, io, tempfile, zipfile
+        import select_chain_dr as sel
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("a.owl", b" " * (3 << 20))
+            z.writestr("b.owl", b"rdfs:range" + b" " * (1 << 20))
+        with tempfile.TemporaryDirectory() as d:
+            for name, data, mb in (("zipped", packed.getvalue(), 4), ("plain", b" " * (2 << 20), 2)):
+                path = os.path.join(d, name + ".gz")
+                with gzip.open(path, "wb") as f:
+                    f.write(data)
+                self.assertAlmostEqual(sel.uncompressed_mb(path), mb, places=3)
+            self.assertEqual(sel.scan(os.path.join(d, "zipped.gz"))["range"], 1)
+
     def test_heavy_w3c_cases_run_last(self):
         from unittest import mock
         class A: pass

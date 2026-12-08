@@ -4,12 +4,12 @@
 
     python3 bench/select_chain_dr.py      # ONT_CORPUS: ontology-corpus checkout, default ~/src/rust/ontology-corpus
 
-Each `corpus/<name>.gz` whose uncompressed size is over the cap is searched as a byte stream for the spellings
+Each `corpus/<name>.gz` whose documents (those inside, for a zip) are over the cap is searched as a byte stream for the spellings
 of chains, domains and ranges in OFN, OWL/XML, RDF/XML, Turtle, Manchester and OBO; nothing is parsed, so memory
 stays flat. The counts are of spellings: a domain may be a data or annotation property's, or on a role no chain
 reaches, so a selected ontology need not get any chain-implied axiom (the job's `chain-implied axioms:` line says).
 """
-import gzip, json, os, struct, sys, tempfile, zipfile
+import contextlib, gzip, json, os, struct, sys, tempfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "chain_dr.json")
@@ -37,30 +37,45 @@ def count(stream, chunk=1 << 20):
     return found
 
 
-def scan(path):
-    """The counts for one corpus file: gzip of a document, or of a zip of documents (then summed)."""
+@contextlib.contextmanager
+def opened(path):
+    """(stream, None) for the gzip of a document, (None, zip) for the gzip of a zip of documents."""
     with gzip.open(path, "rb") as f:
         if f.peek(4)[:4] != b"PK\x03\x04":
-            return count(f)
+            yield f, None
+            return
         with tempfile.TemporaryFile(dir=HERE) as tmp:  # zipfile seeks; not /tmp, which is RAM
             while block := f.read(1 << 20):
                 tmp.write(block)
             with zipfile.ZipFile(tmp) as z:
-                total = dict.fromkeys(PATTERNS, 0)
-                for member in z.namelist():
-                    with z.open(member) as m:
-                        for k, n in count(m).items():
-                            total[k] += n
-                return total
+                yield None, z
+
+
+def scan(path):
+    """The counts for one corpus file, summed over the documents of a zip."""
+    with opened(path) as (f, z):
+        if z is None:
+            return count(f)
+        total = dict.fromkeys(PATTERNS, 0)
+        for member in z.namelist():
+            with z.open(member) as m:
+                for k, n in count(m).items():
+                    total[k] += n
+        return total
 
 
 def uncompressed_mb(path):
-    """The size gzip records (modulo 4 GB), in MB, or 0 if `path` is not gzip."""
+    """The size in MB of what `path` holds: that gzip records (modulo 4 GB), or of the documents of a zip;
+    0 if `path` is not gzip."""
     with open(path, "rb") as f:
         if f.read(2) != b"\x1f\x8b":
             return 0.0
         f.seek(-4, os.SEEK_END)
-        return struct.unpack("<I", f.read(4))[0] / (1 << 20)
+        size = struct.unpack("<I", f.read(4))[0]
+    with opened(path) as (_, z):
+        if z is not None:
+            size = sum(i.file_size for i in z.infolist())
+    return size / (1 << 20)
 
 
 def main():

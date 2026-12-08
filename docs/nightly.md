@@ -106,7 +106,7 @@ GALEN and NCIT, which none of the other budgets now needs the time of.
    left of the stage budget, what is left of the global deadline); a job is not started with
    less than `--min-job-s` left. Budgets: `--budget bench=120,queue=30` or
    `--budget w3c=60,roundtrip=60,bioportal=240` (minutes); `--deadline-min` is global.
-3. Records status, wall, user, peak RSS (`/usr/bin/time`) and, for pellet-rs classify, a checksum
+3. Records status, wall, user, peak RSS (`/usr/bin/time`; see below) and, for pellet-rs classify, a checksum
    (sha256 of the sorted output lines). Each job is compared with the last ok run of the same
    tool and job: `CHANGED` (checksum), `slower` (over 1.25x and 5 s), `faster`, `same`, `new`.
 4. Appends to `history.tsv` (one row per job per run; plot or `grep` it for regressions) and writes
@@ -118,6 +118,11 @@ State is in `$NIGHTLY_DIR` (default `~/.local/state/pellet-nightly`, outside git
 pellet-rs, it holds the phase timers; `--no-prof` turns it off), `queue.txt`, `queue-done.tsv`.
 A job whose scope ran out of memory is `killed(oom?)`, read from the scope's `Result` (systemd ends what is left
 of the scope with SIGTERM, so before TASK-277 these showed as `error(-15)`).
+`/usr/bin/time` dies with a job the runner kills (time limit) or the OOM killer ends, so such a row has the
+scope's cgroup figures instead and `peak=cgroup` in its note: `memory.peak` (page cache included, as the
+memory cap counts it; polled, so growth in the last 50 ms before the end can be missed) and the cgroup's user
+time. Without a figure both are `-`, as for `pellet-java` (the JVM is in a container). Before TASK-309 such
+rows held the size of the runner itself.
 A job that is killed still has the progress line (classes placed, tests, expansions, backtracks)
 and the report so far that `PELLET_PROF` prints once a minute (TASK-178).
 The corpus data is read from `corpus/data` of the checkout (gitignored; in a worktree set
@@ -208,7 +213,7 @@ job in front of it (its time is not whelk-rs's); delete the file if the source o
 implies; a general axiom holds of every node, so they can be costly. The `chain-dr` stage (`overnight
 --with-big`) times them on the 40 of the 112 BioPortal ontologies over 8 MB that spell both a property chain
 and a domain or range (`bench/chain_dr.json`, written by `bench/select_chain_dr.py`, a text search; the sizes
-are of the uncompressed download). Per ontology:
+are of the uncompressed download, or of the documents inside a zipped one). Per ontology:
 
 - a `robot` job converts the ontology-corpus download (`ONT_CORPUS`) to
   `corpus/data/bench-corpus/chain-dr/<name>.ofn`, once (10G; imports are fetched by ROBOT, so a dead one

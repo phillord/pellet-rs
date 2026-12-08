@@ -53,11 +53,11 @@ COMPARE_LIMIT = 100  # difference lines kept per reasoner: enough for all of GO'
 CHAIN_DR_FILE = os.path.join(ROOT, "bench/chain_dr.json")
 CHAIN_DR_CONVERT_MEM_GB = 10  # robot on a document of over 100 MB
 # Entries that cannot give a measurement (TASK-277): not tried unless --chain-dr-ids names them.
-ZIPPED = "the download is a zip, which robot cannot read ({} MB inside)"
+ZIPPED = "the download is a zip, which robot cannot read"
 CHAIN_DR_UNUSABLE = {
-    "BIOMODELS": ZIPPED.format(253),
-    "OCDARWNE": ZIPPED.format(121),
-    "OCDARWN": ZIPPED.format(281),
+    "BIOMODELS": ZIPPED,
+    "OCDARWNE": ZIPPED,
+    "OCDARWN": ZIPPED,
     "INBANCIDO": "imports a semanticweb.org ontology that cannot be fetched",
     "DINTO": "imports ontology-metadata-slim.owl, which is gone from GitHub",
     "ONTOPSYCARE": 'the input has an ill-formed language tag (xml:lang="r"), which horned-owl rejects',
@@ -590,8 +590,35 @@ def oom_killed(scope):
     return True
 
 
+def unit_peak(scope):
+    """The peak memory (bytes) systemd kept for `scope`, else 0: it keeps a failed unit (OOM-killed), not
+    one that was stopped."""
+    value = subprocess.run(["systemctl", "--user", "show", "--property=MemoryPeak", "--value", scope],
+                           capture_output=True, text=True).stdout.strip()
+    return int(value) if value.isdigit() else 0
+
+
+def cgroup_usage(pid, scope):
+    """(peak memory in bytes, user seconds) of `scope`'s cgroup, found through its process `pid`; None if
+    `pid` is not (or no longer) in it. The peak includes page cache, as the memory cap does."""
+    try:
+        with open(f"/proc/{pid}/cgroup") as f:
+            path = f.read().strip().rpartition("::")[2]
+        if os.path.basename(path) != scope:  # systemd-run has not moved into it yet
+            return None
+        with open(f"/sys/fs/cgroup{path}/memory.peak") as f:
+            peak = int(f.read())
+        with open(f"/sys/fs/cgroup{path}/cpu.stat") as f:
+            stat = dict(line.split() for line in f)
+        return peak, int(stat["user_usec"]) / 1e6
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def run_job(job, timeout, rundir, systemd=True):
-    """Run `job` capped and timed out; returns a result dict."""
+    """Run `job` capped and timed out; returns a result dict. `rss` (MB) and `user` (s) are /usr/bin/time's.
+    For a job that was killed or timed out here, or one it did not report on, they are the scope's cgroup
+    figures (`cgroup` is then True), or None."""
     stem = safe = f"{job.stage}-{job.tool}-{job.name}".replace("/", "_")
     n = 1
     while os.path.exists(os.path.join(rundir, safe + ".err")):  # queued requests can repeat a job
@@ -599,9 +626,9 @@ def run_job(job, timeout, rundir, systemd=True):
         safe = f"{stem}-{n}"
     out_path, err_path = os.path.join(rundir, safe + ".out"), os.path.join(rundir, safe + ".err")
     # /usr/bin/time reports the child's peak RSS; wait4 on our own fork would include the python
-    # parent's size at fork time.
+    # parent's size at fork time, so its figures are never used.
     rss_path = os.path.join(rundir, safe + ".rss")
-    argv = ["/usr/bin/time", "-f", "%M", "-o", rss_path] + job.argv if os.path.exists("/usr/bin/time") else job.argv
+    argv = ["/usr/bin/time", "-f", "%M %U", "-o", rss_path] + job.argv if os.path.exists("/usr/bin/time") else job.argv
     scope = f"pellet-night-{os.getpid()}-{time.time_ns()}.scope"
     if systemd:
         argv = ["systemd-run", "--user", "--scope", "--quiet", f"--unit={scope}", "-p", f"MemoryMax={job.mem_gb}G",
@@ -609,11 +636,13 @@ def run_job(job, timeout, rundir, systemd=True):
     env = {**os.environ, **{k: v for k, v in job.env.items() if v}}
     if "PELLET_PROF" in job.env and not job.env["PELLET_PROF"]:
         env.pop("PELLET_PROF", None)
-    t0, killed = time.time(), False
+    t0, killed, usage = time.time(), False, None
     with open(out_path, "w") as fo, open(err_path, "w") as fe:
         p = subprocess.Popen(argv, stdout=fo, stderr=fe, cwd=job.cwd, env=env, start_new_session=True)
         while True:
-            pid, st, ru = os.wait4(p.pid, os.WNOHANG)
+            if systemd:
+                usage = cgroup_usage(p.pid, scope) or usage  # gone with the scope, so read while it runs
+            pid, st, _ = os.wait4(p.pid, os.WNOHANG)
             if pid:
                 break
             if time.time() - t0 > timeout and not killed:
@@ -626,19 +655,30 @@ def run_job(job, timeout, rundir, systemd=True):
     wall = time.time() - t0
     rc = -9 if killed else os.waitstatus_to_exitcode(st)
     status = "ok" if rc == 0 else "timeout" if killed or rc == 4 else f"error({rc})"
-    if status.startswith("error") and (rc in (-9, 137) or systemd and oom_killed(scope)):
-        status = "killed(oom?)"
+    peak = usage[0] if usage else 0
+    if status.startswith("error"):
+        kept = unit_peak(scope) if systemd else 0  # asked first: oom_killed clears the unit
+        if systemd and oom_killed(scope) or rc in (-9, 137):
+            status, peak = "killed(oom?)", max(peak, kept)
     checksum = "-"
     if status == "ok" and job.hash_stdout:
         checksum = checksum_lines(out_path)
     if job.discard_stdout:
         os.remove(out_path)
         out_path = None
-    try:
-        rss_mb = int(open(rss_path).read().split()[-1]) / 1024
-    except (OSError, ValueError, IndexError):
-        rss_mb = ru.ru_maxrss / 1024
-    return dict(status=status, wall=wall, user=ru.ru_utime, rss=rss_mb, checksum=checksum,
+    rss_mb, user, cgroup = None, None, False
+    if not (killed or status == "killed(oom?)"):  # else it may be gone before its child, or report only that
+        try:
+            with open(rss_path) as f:
+                kb, user = f.read().split()[-2:]
+            rss_mb, user = int(kb) / 1024, float(user)
+        except (OSError, ValueError):
+            user = None
+    if job.tool == JAVA:  # the JVM is in a container: the scope and /usr/bin/time see only the docker client
+        rss_mb = user = None
+    elif rss_mb is None and usage:
+        rss_mb, user, cgroup = peak / 2**20, usage[1], True
+    return dict(status=status, wall=wall, user=user, rss=rss_mb, cgroup=cgroup, checksum=checksum,
                 out=out_path, err=err_path)
 
 
@@ -714,6 +754,11 @@ def compare(history, job_key, res):
     elif res["wall"] < 0.8 * old and old - res["wall"] > 5:
         flags.append("faster")
     return ",".join(flags) or "-"
+
+
+def figure(value, places):
+    """A measurement for the history and the report: `-` if there is none."""
+    return "-" if value is None else f"{value:.{places}f}"
 
 
 def append_history(path, rows):
@@ -1001,10 +1046,12 @@ def execute(args):
                 print(f"[{name}] {job.tool} {job.name} (timeout {limit:.0f}s)", flush=True)
                 res = job.result = run_job(job, limit, args.rundir)
                 ran += 1
-                row.update(status=res["status"], wall_s=f"{res['wall']:.2f}", user_s=f"{res['user']:.2f}",
-                           max_rss_mb=f"{res['rss']:.0f}", checksum=res["checksum"],
+                row.update(status=res["status"], wall_s=f"{res['wall']:.2f}", user_s=figure(res["user"], 2),
+                           max_rss_mb=figure(res["rss"], 0), checksum=res["checksum"],
                            change=compare(history, (job.tool, job.name), res))
                 row["note"] = f"{job.note} {os.path.relpath(res['err'], args.dir)}".strip()
+                if res.get("cgroup"):
+                    row["note"] += " peak=cgroup"
                 if job.tool == JAVA and res["status"] == "ok":
                     row["status"], jnote = parse_java_line(open(res["out"]).read())
                     row["note"] = f"{row['note']} {jnote}".strip()

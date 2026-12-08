@@ -1,15 +1,12 @@
-{"cap_mb": 8, "scanned": 112, "entries": [
+{"cap_mb": 8, "scanned": 113, "entries": [
   {"name": "ONTOPSYCARE", "mb": 9.1, "chain": 2, "domain": 205, "range": 215},
   {"name": "ENVO", "mb": 9.2, "chain": 139, "domain": 65, "range": 64},
   {"name": "CARO", "mb": 9.2, "chain": 166, "domain": 42, "range": 38},
   {"name": "PLANP", "mb": 10.0, "chain": 181, "domain": 69, "range": 63},
   {"name": "CDNO", "mb": 10.5, "chain": 114, "domain": 6, "range": 7},
   {"name": "ODAE", "mb": 11.2, "chain": 60, "domain": 23, "range": 43},
-  {"name": "BIOMODELS", "mb": 12.0, "chain": 2, "domain": 26, "range": 25},
-  {"name": "OCDARWNE", "mb": 12.1, "chain": 1, "domain": 10, "range": 15},
   {"name": "OAE", "mb": 12.3, "chain": 62, "domain": 9, "range": 10},
   {"name": "INBANCIDO", "mb": 13.7, "chain": 166, "domain": 137, "range": 158},
-  {"name": "OCDARWN", "mb": 14.1, "chain": 2, "domain": 14, "range": 17},
   {"name": "MAXO", "mb": 15.7, "chain": 138, "domain": 70, "range": 67},
   {"name": "TXPO", "mb": 17.5, "chain": 4, "domain": 18, "range": 31},
   {"name": "UPA", "mb": 18.5, "chain": 87, "domain": 18, "range": 17},
@@ -37,6 +34,9 @@
   {"name": "UBERON", "mb": 91.4, "chain": 158, "domain": 85, "range": 74},
   {"name": "XPO", "mb": 93.0, "chain": 202, "domain": 77, "range": 74},
   {"name": "DINTO", "mb": 108.3, "chain": 60, "domain": 78, "range": 76},
+  {"name": "OCDARWNE", "mb": 115.9, "chain": 1, "domain": 10, "range": 15},
   {"name": "OGG", "mb": 122.0, "chain": 6, "domain": 67, "range": 70},
-  {"name": "OGG-MM", "mb": 122.8, "chain": 6, "domain": 67, "range": 70}
+  {"name": "OGG-MM", "mb": 122.8, "chain": 6, "domain": 67, "range": 70},
+  {"name": "BIOMODELS", "mb": 241.5, "chain": 2, "domain": 26, "range": 25},
+  {"name": "OCDARWN", "mb": 268.3, "chain": 2, "domain": 14, "range": 17}
 ]}
