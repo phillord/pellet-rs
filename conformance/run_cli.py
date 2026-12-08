@@ -156,7 +156,8 @@ def main():
                 except Exception as e:
                     msg = str(e)
                     result = "PARSE_ERROR" if "parse" in msg.lower() else "ERROR"
-                    detail = msg.replace("\t", " ")
+                    # The results are committed, so name files relative to the repository.
+                    detail = msg.replace("\t", " ").replace(os.path.dirname(HERE) + os.sep, "")
             ms = int((time.time() - t0) * 1000)
             out.write("\t".join([row["id"], row["kind"], row["status"], "DIRECT", row["profiles"],
                                  reasoner, result, str(ms), detail]) + "\n")
