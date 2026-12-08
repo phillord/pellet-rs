@@ -17,12 +17,9 @@ name = "pellet-rs"
 path = "src/bin/pellet-rs.rs"
 
 [dependencies]
-# TASK-322 (Phil, 2026-12-06, D2): pellet-rs tracks horned-owl DEVEL for now, not the released
-# crates. All three horned crates come from one git source, pinned to one commit, so their types
-# unify without `[patch]`. The source is the LOCAL horned-owl devel worktree (it is 56 commits ahead
-# of origin/devel, so the GitHub URL would not contain this commit): the build is reproducible only
-# while commit 388058e1067ba048a420f106118726b4cd8a0a56 exists in that repo.
-# BEFORE RELEASE this must go back to released crates (version = "6.x", crates.io).
+# pellet-rs tracks horned-owl DEVEL for now, not the released crates. All three horned crates come
+# from one git source, pinned to one commit, so their types unify without `[patch]`.
+# Before a crates.io release these must become released crates (horned-owl 7.0).
 # `remote` (HTTP import resolver) is not needed.
 horned-owl = { git = "https://github.com/phillord/horned-owl", rev = "388058e1067ba048a420f106118726b4cd8a0a56", default-features = false }
 # The OASIS catalog that resolves imports locally (src/imports.rs); ParserConfiguration::catalog
