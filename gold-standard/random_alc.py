@@ -49,6 +49,11 @@ role, a Self or reflexive role, a chain whose only inverse is a step, the top ro
 individuals, an absorbed range, or a domain that reads a class name. A class has several told conjuncts and
 successors with unions and complements in their universals. Names are C0..C6; files cdback-NNN. Also compare
 `classify` with and without --no-cd (cd_crosscheck.sh).
+With `topabox` (TASK-349) owl:topObjectProperty ties the individuals i0..i2 to the classes C0..C3: universals over it,
+its inverse, a property equivalent to it, above it or fed by it through a chain, in assertions (also nested),
+domains, ranges, definitions and axioms, and existentials over it on the left. Four more classes D0..D3 are defined
+as `Ci and not Cj`, so that a subsumption shows as an unsatisfiable class; files topabox-NNN. Pellet leaves the
+individuals out of its class tests, so ask HermiT about every file (hermit_check.py --all).
 With `forced` (TASK-160) the `shiqf` mode over three roles deliberately breaks the OWL 2 DL simple-role
 restrictions: any role (inverted or not) may be transitive, the target of a role chain, or have sub-roles, and
 any role may then be used in a number restriction, ObjectHasSelf, FunctionalObjectProperty,
@@ -107,7 +112,7 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv", "finkey", "pigkey", "self", "selfpos", "cdloop", "cdback"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv", "finkey", "pigkey", "self", "selfpos", "cdloop", "cdback", "topabox"), mode
 selfs = mode in ("self", "selfpos")
 merge = mode == "merge"
 nom = mode in ("shoiq", "merge", "anon", "funcinv", "self", "selfpos")
@@ -443,8 +448,10 @@ def cls(depth):
 
 
 def write(n, axioms):
-    decls = ["Declaration(Class(:C%d))" % i for i in range({"cdloop": 8, "cdback": 7}.get(mode, 5))]
-    individuals = {"finkey": 4, "pigkey": 8, "cdloop": 3, "cdback": 2}.get(mode, 3 if nom or data else 0)
+    decls = ["Declaration(Class(:C%d))" % i for i in range({"cdloop": 8, "cdback": 7, "topabox": 4}.get(mode, 5))]
+    if mode == "topabox":
+        decls += ["Declaration(Class(:D%d))" % i for i in range(4)]
+    individuals = {"finkey": 4, "pigkey": 8, "cdloop": 3, "cdback": 2, "topabox": 3}.get(mode, 3 if nom or data else 0)
     decls += ["Declaration(NamedIndividual(:i%d))" % i for i in range(individuals)]
     decls += ["Declaration(ObjectProperty(:r%d))" % i for i in range(nroles)]
     if data or mode in ("finkey", "pigkey"):
@@ -726,6 +733,76 @@ def cdback_ontology():
     return axioms
 
 
+def topabox_ontology():
+    """TASK-349: one ontology of the `topabox` mode, as a list of axioms."""
+    # How the universal role is named: itself, inverted, or another property that is it.
+    how = rng.choice(["top", "top", "top", "inverse", "equivalent", "super", "chain"])
+    universal = {"top": "owl:topObjectProperty", "inverse": "ObjectInverseOf(owl:topObjectProperty)",
+                 "equivalent": ":r1", "super": ":r1", "chain": ":r1"}[how]
+    individuals = [":i0", ":i1", ":i2"]
+
+    def named():
+        return ":C%d" % rng.randrange(4)
+
+    def literal():
+        return named() if rng.randrange(2) else "ObjectComplementOf(%s)" % named()
+
+    def filler():
+        return literal() if rng.randrange(2) else "ObjectUnionOf(%s %s)" % (literal(), literal())
+
+    def everywhere():
+        """What an element says of every element (through the chain: of every `r0` successor)."""
+        return "ObjectAllValuesFrom(%s %s)" % (universal, filler())
+
+    def expr():
+        k = rng.randrange(8)
+        if k < 3:
+            return everywhere()
+        if k == 3:
+            return "ObjectSomeValuesFrom(:r0 %s)" % rng.choice([everywhere(), literal()])
+        if k == 4:
+            return "ObjectUnionOf(%s %s)" % (everywhere(), literal())
+        if k == 5:
+            return "ObjectComplementOf(ObjectSomeValuesFrom(%s %s))" % (universal, literal())
+        return literal()
+
+    axioms = []
+    if how == "equivalent":
+        axioms.append("EquivalentObjectProperties(:r1 owl:topObjectProperty)")
+    elif how == "super":
+        axioms.append("SubObjectPropertyOf(owl:topObjectProperty :r1)")
+    elif how == "chain":
+        axioms.append("SubObjectPropertyOf(ObjectPropertyChain(owl:topObjectProperty :r0) :r1)")
+        axioms.append("SubClassOf(%s ObjectSomeValuesFrom(:r0 owl:Thing))" % named())
+    for _ in range(rng.randrange(1, 4)):
+        axioms.append("ClassAssertion(%s %s)" % (expr(), rng.choice(individuals)))
+    if rng.randrange(3) == 0:
+        axioms.append("ObjectPropertyAssertion(:r0 %s %s)" % (rng.choice(individuals), rng.choice(individuals)))
+    for _ in range(rng.randrange(2, max_axioms + 1)):
+        k = rng.randrange(10)
+        if k == 0:
+            axioms.append("ObjectPropertyDomain(:r0 %s)" % everywhere())
+        elif k == 1:
+            axioms.append("ObjectPropertyRange(:r0 %s)" % everywhere())
+        elif k == 2:
+            axioms.append("EquivalentClasses(%s %s)" % (named(), everywhere()))
+        elif k == 3:
+            axioms.append("SubClassOf(%s %s)" % (named(), expr()))
+        elif k == 4:
+            axioms.append("SubClassOf(ObjectSomeValuesFrom(%s %s) %s)" % (universal, literal(), literal()))
+        elif k == 5:
+            axioms.append("DisjointClasses(%s %s)" % tuple(rng.sample([":C%d" % i for i in range(4)], 2)))
+        elif k == 6:
+            axioms.append("SubClassOf(%s ObjectSomeValuesFrom(%s %s))" % (named(), rng.choice([":r0", universal])
+                          if how != "chain" else ":r0", literal()))
+        else:
+            axioms.append("SubClassOf(%s %s)" % (named(), literal()))
+    for d in range(4):
+        axioms.append("EquivalentClasses(:D%d ObjectIntersectionOf(:C%d ObjectComplementOf(:C%d)))"
+                      % ((d,) + tuple(rng.sample(range(4), 2))))
+    return axioms
+
+
 SPELLINGS = {
     0: ['"0"^^xsd:integer', '"0"^^xsd:int', '"0"^^xsd:byte', '"+0"^^xsd:integer', '"00"^^xsd:long'],
     1: ['"1"^^xsd:integer', '"1"^^xsd:int', '"1"^^xsd:short', '"01"^^xsd:integer', '"+1"^^xsd:int'],
@@ -933,6 +1010,9 @@ for n in range(count):
         continue
     if mode == "cdloop":
         write(n, cdloop_ontology())
+        continue
+    if mode == "topabox":
+        write(n, topabox_ontology())
         continue
     if mode == "cdback":
         write(n, cdback_ontology())

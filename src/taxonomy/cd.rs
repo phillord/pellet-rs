@@ -52,12 +52,12 @@ pub fn classify<A: ForIRI>(
     let (classes, unmentioned) = class_terms(kb);
     kb.ensure_prepared();
     let expressivity = kb.expressivity_for(None);
-    // Pellet `reset`: CD classification needs no general axioms left and no nominals. A nominal
-    // absorbed onto its individual is in no term, but still brings the ABox into each test,
-    // where the top role reaches the class tested (TASK-347).
+    // Pellet `reset`: CD classification needs no general axioms left and no nominals. Nor can
+    // it be used when the ABox is part of each test (a nominal absorbed onto its individual is
+    // in no term): a subsumption may then come from the individuals alone.
     let use_cd = kb.control().options().cd_classification
         && expressivity.nominals.is_empty()
-        && !kb.has_nominal_expressions
+        && !kb.abox_constrains_classes()
         && !kb.unfolds_top();
     let mut builder = Builder::new(kb, classes, use_cd);
     builder.edges_back = edges_lead_back(builder.kb, &expressivity);

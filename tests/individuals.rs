@@ -562,3 +562,30 @@ fn types_with_unmentioned_classes() {
         [a, b]
     );
 }
+
+/// TASK-349. A query can be the first to use `owl:topObjectProperty`, by which one individual
+/// answers for another that nothing relates it to.
+#[test]
+fn a_query_over_the_top_role_sees_every_individual() {
+    let top = || property("http://www.w3.org/2002/07/owl#topObjectProperty");
+    let some_c = ClassExpression::ObjectSomeValuesFrom {
+        ope: top(),
+        bce: Box::new(class("C")),
+    };
+    let all_not_c = ClassExpression::ObjectAllValuesFrom {
+        ope: top(),
+        bce: Box::new(ClassExpression::ObjectComplementOf(Box::new(class("C")))),
+    };
+    let mut r = reasoner("SubClassOf(:D :E) ClassAssertion(:E :a) ClassAssertion(:C :b)");
+    // Asked first without it, so that what is kept was made without it.
+    assert_eq!(r.instances(&class("C"), false).unwrap(), names(&["b"]));
+    assert_eq!(r.instances(&some_c, false).unwrap(), names(&["a", "b"]));
+    assert_eq!(r.is_instance_of(&iri("a"), &some_c).unwrap(), Some(true));
+    assert_eq!(
+        r.is_instance_of(&iri("a"), &all_not_c).unwrap(),
+        Some(false)
+    );
+    assert_eq!(r.instances(&all_not_c, false).unwrap(), names(&[]));
+    // `b` is in `C`, so everything is `some(top, C)`: that is `Thing`, with no direct instance.
+    assert_eq!(r.instances(&some_c, true).unwrap(), names(&[]));
+}

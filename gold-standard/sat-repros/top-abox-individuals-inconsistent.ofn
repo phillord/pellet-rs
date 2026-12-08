@@ -1,0 +1,7 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:C)) Declaration(NamedIndividual(:a)) Declaration(NamedIndividual(:b))
+ClassAssertion(ObjectAllValuesFrom(owl:topObjectProperty ObjectComplementOf(:C)) :a)
+ClassAssertion(:C :b)
+)

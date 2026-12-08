@@ -1691,3 +1691,31 @@ fn cache_key_has_the_negated_self_restrictions() {
     let c = repro_class(&mut kb, "C");
     assert!(!kb.is_satisfiable(c).unwrap());
 }
+
+/// TASK-349. A universal over `owl:topObjectProperty`, or what is one (a negated existential, a
+/// property above it, a chain through it), says of every element what an individual says, so
+/// class tests need the ABox though no nominal names an individual. Pellet leaves it out and
+/// misses these (`docs/deviations.md`); HermiT agrees with the answers here.
+#[test]
+fn where_pellet_is_wrong_the_top_role_brings_in_the_abox() {
+    let subsumes = |file: &str, sub: &str, sup: &str| {
+        assert!(el_subsumes(file, sub, sup), "{file}: {sub} {sup}");
+    };
+    subsumes("pellet-top-abox-assertion.ofn", "C", "P");
+    // `a` is an `A`, so everything is a `B`.
+    for file in [
+        "pellet-top-abox-axiom.ofn",
+        "pellet-top-abox-super-role.ofn",
+        "pellet-top-abox-rule.ofn",
+    ] {
+        subsumes(file, "C", "B");
+    }
+    subsumes("pellet-top-abox-chain.ofn", "C", "X");
+    assert_eq!(unsat_classes("pellet-top-abox-not-some.ofn"), ["A", "B"]);
+}
+
+/// TASK-349. No role assertion relates `a` and `b`, but `a` says that nothing is a `C`.
+#[test]
+fn the_top_role_relates_individuals_asserted_nothing_of_each_other() {
+    assert!(!consistent("top-abox-individuals-inconsistent.ofn"));
+}

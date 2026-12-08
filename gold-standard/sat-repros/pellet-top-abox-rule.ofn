@@ -1,0 +1,7 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:A)) Declaration(Class(:B)) Declaration(Class(:C)) Declaration(NamedIndividual(:a))
+DLSafeRule(Body(ClassAtom(:A Variable(<urn:x>))) Head(ClassAtom(ObjectAllValuesFrom(owl:topObjectProperty :B) Variable(<urn:x>))))
+ClassAssertion(:A :a)
+)

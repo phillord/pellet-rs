@@ -641,9 +641,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
         let ex = self.expressivity_for(Some(c));
         drop(t_ex);
         let safety = self.cache_safety(&ex);
-        // A nominal is an individual of the ABox, so a test that may meet one, in the KB or in
-        // `c`, starts from it (Pellet `ABox.isConsistent`: `expr.hasNominal()` with `c`).
-        let from_abox = self.has_nominal_expressions || ex.has_nominal();
+        // A test that may meet a nominal in `c` starts from the ABox too.
+        let from_abox = self.abox_constrains_classes() || ex.has_nominal();
         // Such a test of an inconsistent ABox would only search for the clash again.
         if from_abox {
             if let Some(clash) = self.known_inconsistency() {
@@ -664,6 +663,17 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 session::run_with_clash(terms, test, carried, caches, Some(control))
             },
         )
+    }
+
+    /// Whether the individuals can constrain a class expression that names none, so that a test
+    /// of one starts from the ABox and individuals asserted nothing about each other are not
+    /// checked on their own. A nominal in the knowledge base names an individual (Pellet
+    /// `ABox.isConsistent`: `expr.hasNominal()`). `owl:topObjectProperty` reaches them all
+    /// from anywhere ([`Self::top_in_use`], set by a query that uses it too; Pellet does not
+    /// look). Without either, a model of the ABox and one of the class put side by side are a
+    /// model of both.
+    pub(crate) fn abox_constrains_classes(&self) -> bool {
+        self.has_nominal_expressions || self.top_in_use && self.individual_count() > 0
     }
 
     /// `run` a test of `concept` against what is prepared. With `extra`, the test has the
@@ -843,8 +853,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// Is the ontology consistent? With only class assertions (and `DifferentIndividuals`) the
     /// individuals are unrelated, so the ontology is consistent exactly when the TBox is and the
     /// classes asserted of each individual are jointly satisfiable. Role assertions,
-    /// `SameIndividual` and nominals tie the individuals together, so then the tableau starts
-    /// from all of them.
+    /// `SameIndividual`, nominals and `owl:topObjectProperty` tie the individuals together, so
+    /// then the tableau starts from all of them.
     pub fn is_consistent(&mut self) -> Result<bool, Unsupported> {
         self.is_consistent_with(&[])
     }
@@ -855,7 +865,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         // A nominal in the assertion ties its individual to the one it names.
         self.abox.links_individuals()
             || self.tracing()
-            || self.has_nominal_expressions
+            || self.abox_constrains_classes()
             || asserted.iter().any(|&c| self.terms.mentions_nominal(c))
             || !self.rules.usable().is_empty()
     }

@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+Declaration(Class(:C)) Declaration(Class(:B)) Declaration(Class(:X)) Declaration(NamedIndividual(:a)) Declaration(ObjectProperty(:r)) Declaration(ObjectProperty(:s))
+SubObjectPropertyOf(ObjectPropertyChain(owl:topObjectProperty :r) :s)
+ClassAssertion(ObjectAllValuesFrom(:s :B) :a)
+SubClassOf(:C ObjectSomeValuesFrom(:r owl:Thing))
+EquivalentClasses(:X ObjectSomeValuesFrom(:r :B))
+)
