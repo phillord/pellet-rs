@@ -48,7 +48,7 @@ With `cdback` (TASK-347) each file builds around one way for what a successor sa
 role, a Self or reflexive role, a chain whose only inverse is a step, the top role with nominals absorbed onto
 individuals, an absorbed range, or a domain that reads a class name. A class has several told conjuncts and
 successors with unions and complements in their universals. Names are C0..C6; files cdback-NNN. Also compare
-`classify` with and without --no-cd (cd_crosscheck.sh).
+`classify` with and without --no-cd (`option_crosscheck.py cd`).
 With `topabox` (TASK-349) owl:topObjectProperty ties the individuals i0..i2 to the classes C0..C3: universals over it,
 its inverse, a property equivalent to it, above it or fed by it through a chain, in assertions (also nested),
 domains, ranges, definitions and axioms, and existentials over it on the left. Four more classes D0..D3 are defined

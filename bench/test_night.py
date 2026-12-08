@@ -270,6 +270,7 @@ class NightTests(unittest.TestCase):
 
     def test_peak_memory_of_a_job(self):
         import subprocess, tempfile
+        from unittest import mock
         if subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "true"]).returncode != 0:
             self.skipTest("no systemd user scopes")
         hold = "import time; b = bytearray(200 << 20); time.sleep({})"
@@ -284,6 +285,11 @@ class NightTests(unittest.TestCase):
             self.assertEqual((oom["status"], oom["cgroup"]), ("killed(oom?)", True))
             for res, low, high in ((ok, 200, 300), (late, 200, 300), (oom, 900, 1025)):
                 self.assertTrue(low < res["rss"] < high, res)
+            # killed before any poll saw it: systemd's kept peak still counts, there is no user time
+            with mock.patch.object(night, "cgroup_usage", lambda *a: None):
+                unseen = run("unseen", "b = bytearray(2 << 30)")
+            self.assertEqual((unseen["status"], unseen["cgroup"], unseen["user"]), ("killed(oom?)", True, None))
+            self.assertTrue(900 < unseen["rss"] < 1025, unseen)
             # no cgroup to ask: the figures are absent, not the runner's own
             job = night.Job("bare", "pellet-rs", "s", ["sleep", "30"])
             bare = night.run_job(job, 0.2, d, systemd=False)

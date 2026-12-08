@@ -676,8 +676,8 @@ def run_job(job, timeout, rundir, systemd=True):
             user = None
     if job.tool == JAVA:  # the JVM is in a container: the scope and /usr/bin/time see only the docker client
         rss_mb = user = None
-    elif rss_mb is None and usage:
-        rss_mb, user, cgroup = peak / 2**20, usage[1], True
+    elif rss_mb is None and peak:  # an OOM kill can come before any poll: a peak but no user time
+        rss_mb, user, cgroup = peak / 2**20, usage[1] if usage else None, True
     return dict(status=status, wall=wall, user=user, rss=rss_mb, cgroup=cgroup, checksum=checksum,
                 out=out_path, err=err_path)
 

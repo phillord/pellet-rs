@@ -8,7 +8,7 @@ existentials, minima and Self on the right of SubClassOf, universals as conjunct
 InverseObjectProperties, sub-roles (inverted or not), domains and ranges, disjoint and reflexive
 properties and assertions, with a few of the things that observe an inverse (a universal or maximum
 elsewhere, an existential on the left, functional, irreflexive, asymmetric and transitive properties,
-chains, negative property assertions). Compare with inverse_crosscheck.sh.
+chains, negative property assertions). Compare with `option_crosscheck.py inverse`.
 """
 import os
 import random
