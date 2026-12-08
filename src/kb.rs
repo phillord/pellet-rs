@@ -703,8 +703,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
         rule_warnings("rule ignored", self.rules.ignored())
     }
 
-    /// [`Self::ignored_rule_warnings`] and a warning for the rules left out for their number
-    /// ([`crate::rules::Rules::incomplete`]), without which an answer may miss something.
+    /// [`Self::ignored_rule_warnings`] and a warning for each part of a data key left out for
+    /// its size ([`crate::rules::Rules::incomplete`]), without which an answer may miss something.
     pub fn rule_warnings(&self) -> Vec<LoadWarning> {
         let mut warnings = self.ignored_rule_warnings();
         warnings.extend(rule_warnings("incomplete", self.rules.incomplete()));

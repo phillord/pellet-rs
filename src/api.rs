@@ -51,7 +51,7 @@ pub struct AxiomReport {
     /// What the loader could not translate (or part of it), one per occurrence. Any of
     /// these makes [`classify`] decline the ontology.
     pub unsupported: Vec<LoadWarning>,
-    /// Rules ignored as Pellet ignores them; they do not stop an answer.
+    /// Warnings that do not stop an answer, as [`ClassHierarchy::warnings`].
     pub warnings: Vec<LoadWarning>,
 }
 
@@ -192,8 +192,12 @@ pub struct ClassHierarchy<A: ForIRI> {
 }
 
 impl<A: ForIRI> ClassHierarchy<A> {
-    /// What the reasoner ignored on purpose, as Pellet does (a rule it cannot use). The answers
-    /// are Pellet's: they do not depend on what was ignored.
+    /// What the answers leave out, as `ComponentKind::Rule` entries whose message starts:
+    ///
+    /// - `rule ignored: `: a rule that Pellet cannot use either, so the answers are Pellet's
+    ///   but do not reflect it;
+    /// - `incomplete: `: part of a data `HasKey` left out for its size, so entailments may be
+    ///   missing.
     pub fn warnings(&self) -> &[LoadWarning] {
         &self.warnings
     }
@@ -651,8 +655,8 @@ impl<A: ForIRI> PelletReasoner<A> {
         Ok(self.hierarchy.as_ref().expect("set just above or kept"))
     }
 
-    /// What was ignored on purpose in the current ontology, as Pellet ignores it
-    /// ([`ClassHierarchy::warnings`]); classifies first if out of date.
+    /// What the answers for the current ontology leave out ([`ClassHierarchy::warnings`]);
+    /// classifies first if out of date.
     pub fn warnings(&mut self) -> Result<&[LoadWarning], Unsupported> {
         Ok(self.hierarchy()?.warnings())
     }
