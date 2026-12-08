@@ -2,13 +2,8 @@
 //! (Pellet `JGraphBasedDefinitionOrder`) and the concept flags that let the "completely
 //! defined" (CD) classes skip searches.
 //!
-//! A search skipped must lose nothing, and Pellet's rules for it do (TASK-344):
-//!
-//! - a primitive class gets no bottom search, so whatever can come to be below it has to be
-//!   placed after it. Where the definition order does not see to that (a name reached through a
-//!   domain, a range or the definition of a negated name, and what those names lead to in turn),
-//!   the name gets the search;
-//! - a completely defined class gets no top search: see [`super::closure`].
+//! A search skipped must lose nothing, and Pellet's rules for it do (TASK-344, TASK-347):
+//! [`super::closure`] says why the ones skipped here lose nothing.
 //!
 //! The definition order lists every class after the classes its unfolded definition uses
 //! (primitives found by [`find_primitives`]), so a definition is classified once what it
@@ -23,10 +18,11 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use horned_owl::model::ForIRI;
 
-use super::closure::Closures;
+use super::closure::{find_primitives, Closures};
 use super::Taxonomy;
+use crate::expressivity::Expressivity;
 use crate::kb::KnowledgeBase;
-use crate::terms::{RoleExpr, RoleId, Term, TermId, Terms};
+use crate::terms::{Term, TermId, Terms};
 
 /// Pellet's `ConceptFlag`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,12 +111,15 @@ impl DefinitionOrder {
 }
 
 /// Whether what a restriction's filler says can come back to the node with the restriction:
-/// with inverse roles (`has_inverses`, from the expressivity), and with self loops, which
+/// with inverse roles ([`Expressivity::edges_go_up`]), and with self loops, which
 /// `ObjectHasSelf` and reflexive roles (the top role among them) make. Pellet counts only the
 /// inverses (TASK-344). `kb` must be prepared.
-pub(super) fn edges_lead_back<A: ForIRI>(kb: &KnowledgeBase<A>, has_inverses: bool) -> bool {
+pub(super) fn edges_lead_back<A: ForIRI>(
+    kb: &KnowledgeBase<A>,
+    expressivity: &Expressivity,
+) -> bool {
     let prepared = kb.prepared.as_ref().expect("prepared KB");
-    has_inverses
+    expressivity.edges_go_up(&prepared.roles)
         || kb.terms.has_self_restrictions()
         || !prepared.roles.entailed_reflexive_roles().is_empty()
 }
@@ -255,74 +254,6 @@ impl Graph {
     }
 }
 
-/// The names `term` mentions (Pellet `ATermUtils.findPrimitives`, over its normal form where
-/// `or` is `not(and(not ..))`, `some` is `not(all(.., not ..))` and `max` is `not(min)`):
-/// `skip_restrictions` leaves out what is under a restriction, `skip_top_level` leaves out the
-/// negated names directly in the term's conjunction.
-pub(super) fn find_primitives(
-    terms: &Terms,
-    term: TermId,
-    skip_restrictions: bool,
-    skip_top_level: bool,
-    found: &mut HashSet<TermId>,
-) {
-    let look = |t: TermId, found: &mut HashSet<TermId>| {
-        find_primitives(terms, t, skip_restrictions, false, found);
-    };
-    match terms.get(term) {
-        Term::Top | Term::Class(_) => {
-            found.insert(term);
-        }
-        Term::Not(arg) => {
-            if !is_name(terms, *arg) || !skip_top_level {
-                look(*arg, found);
-            }
-        }
-        Term::And(args) => {
-            for &arg in args.iter() {
-                let negated_name = matches!(terms.get(arg), Term::Not(a) if is_name(terms, *a));
-                if !negated_name || !skip_top_level {
-                    look(arg, found);
-                }
-            }
-        }
-        Term::Or(args) => args.iter().for_each(|&a| look(a, found)),
-        Term::Some(_, f)
-        | Term::All(_, f)
-        | Term::AllChain(_, f)
-        | Term::Min(_, _, f)
-        | Term::Max(_, _, f)
-            if !skip_restrictions =>
-        {
-            look(*f, found);
-        }
-        _ => {}
-    }
-}
-
-/// The names `term` can put on a node, or with `edges_back` on a node it leads back to. `term`
-/// is in negation normal form; a negated name puts no name on anything.
-fn find_reached(terms: &Terms, term: TermId, edges_back: bool, found: &mut HashSet<TermId>) {
-    match terms.get(term) {
-        Term::Class(_) => {
-            found.insert(term);
-        }
-        Term::And(args) | Term::Or(args) => {
-            for &arg in args.iter() {
-                find_reached(terms, arg, edges_back, found);
-            }
-        }
-        Term::Some(_, f) | Term::All(_, f) | Term::AllChain(_, f) | Term::Min(_, _, f)
-            if edges_back =>
-        {
-            find_reached(terms, *f, edges_back, found);
-        }
-        // The choose rule puts the filler or its complement on a neighbour.
-        Term::Max(_, _, f) if edges_back => find_primitives(terms, *f, false, false, found),
-        _ => {}
-    }
-}
-
 /// `ATermUtils.isPrimitive`, for what a definition can mention: a class or top.
 fn is_name(terms: &Terms, t: TermId) -> bool {
     matches!(terms.get(t), Term::Top | Term::Class(_))
@@ -354,37 +285,17 @@ pub(super) fn concept_flags<A: ForIRI>(
     // A class in a role domain is complex (the domain makes edges add to its instances). So is
     // a class the unfolding of a negated name leads to, and whatever the definitions of those
     // lead to.
-    let mut reached = HashSet::default();
-    for id in 0..kb.role_count() {
-        let role = RoleExpr::Named(RoleId(id as u32));
-        for r in [role, role.inverse()] {
-            for &domain in prepared.roles.domains(r) {
-                find_reached(terms, domain, edges_back, &mut reached);
-            }
-        }
-    }
-    for (name, unfolded) in prepared.unfolder.tu().unfoldings() {
-        if matches!(terms.get(name), Term::Not(_)) {
-            for &t in unfolded {
-                find_reached(terms, t, edges_back, &mut reached);
-            }
-        }
-    }
-    let mut pending: Vec<TermId> = reached.iter().copied().collect();
-    while let Some(c) = pending.pop() {
-        let mut next = HashSet::default();
-        for &t in prepared.unfolder.tu().unfold(c) {
-            find_reached(terms, t, edges_back, &mut next);
-        }
-        pending.extend(next.into_iter().filter(|&n| reached.insert(n)));
-    }
-    for c in reached {
-        if is_name(terms, c) {
-            flags.insert(c, ConceptFlag::Other);
-        }
+    let closures = Closures::new(
+        terms,
+        &prepared.unfolder,
+        &prepared.roles,
+        &prepared.ranges,
+        edges_back,
+    );
+    for c in closures.reached() {
+        flags.insert(c, ConceptFlag::Other);
     }
 
-    let closures = Closures::new(terms, &prepared.unfolder, &prepared.roles, edges_back);
     let unfolder = &prepared.unfolder;
     for &c in &order.order {
         if c == terms.top() || c == terms.bottom() {
@@ -447,8 +358,8 @@ mod tests {
         kb.ensure_prepared();
         let ids: Vec<_> = kb.classes().map(|(c, _)| c).collect();
         let classes: Vec<_> = ids.iter().map(|&c| kb.terms.class(c)).collect();
-        let has_inverses = kb.expressivity_for(None).inverse;
-        let edges_back = edges_lead_back(&kb, has_inverses);
+        let expressivity = kb.expressivity_for(None);
+        let edges_back = edges_lead_back(&kb, &expressivity);
         let order = DefinitionOrder::new(&kb, &classes, edges_back);
         let mut told = Taxonomy::new(kb.terms.top(), kb.terms.bottom());
         classes.iter().for_each(|&c| {

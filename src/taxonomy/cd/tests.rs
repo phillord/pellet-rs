@@ -376,6 +376,77 @@ fn cd_shortcuts_lose_nothing() {
             "A",
             "D",
         ),
+        // TASK-347. A disjunction in a filler comes back to the node, over a self loop, a
+        // reflexive role and an inverse.
+        (
+            "SubClassOf(:B ObjectIntersectionOf(ObjectHasSelf(:r) \
+             ObjectAllValuesFrom(:r ObjectUnionOf(:C :E)))) \
+             SubClassOf(:A :B) SubClassOf(:A ObjectComplementOf(:E))",
+            "A",
+            "C",
+        ),
+        (
+            "ReflexiveObjectProperty(:r) SubClassOf(:B ObjectAllValuesFrom(:r ObjectUnionOf(:C :E))) \
+             SubClassOf(:A :B) SubClassOf(:A ObjectComplementOf(:E))",
+            "A",
+            "C",
+        ),
+        (
+            "SubClassOf(:B ObjectSomeValuesFrom(:r \
+             ObjectAllValuesFrom(ObjectInverseOf(:r) ObjectUnionOf(:C :E)))) \
+             SubClassOf(:A :B) SubClassOf(:A ObjectComplementOf(:E))",
+            "A",
+            "C",
+        ),
+        // The only inverses are steps of a chain.
+        (
+            "SubObjectPropertyOf(ObjectPropertyChain(ObjectInverseOf(:r) :r ObjectInverseOf(:r)) :t) \
+             SubClassOf(:S ObjectSomeValuesFrom(:r <http://www.w3.org/2002/07/owl#Thing>)) \
+             SubClassOf(:T ObjectAllValuesFrom(:r ObjectAllValuesFrom(:t :B))) \
+             SubClassOf(:A :S) SubClassOf(:A :T)",
+            "A",
+            "B",
+        ),
+        // A conjunction that only the normal form shows is told.
+        (
+            "SubClassOf(:C ObjectComplementOf(ObjectUnionOf(ObjectComplementOf(:A) \
+             ObjectComplementOf(:B))))",
+            "C",
+            "A",
+        ),
+        // A successor's choice is settled by a name of the class that has no definition.
+        (
+            "SubClassOf(:C :N) SubClassOf(:C :M) SubClassOf(:M ObjectSomeValuesFrom(:r :X)) \
+             SubClassOf(:X ObjectUnionOf(ObjectAllValuesFrom(ObjectInverseOf(:r) :E) \
+             ObjectAllValuesFrom(ObjectInverseOf(:r) ObjectComplementOf(:N))))",
+            "C",
+            "E",
+        ),
+        // A successor reads the class itself, which is below one name only.
+        (
+            "SubClassOf(:E :F) SubClassOf(:C :N) \
+             SubClassOf(:N ObjectSomeValuesFrom(:r <http://www.w3.org/2002/07/owl#Thing>)) \
+             SubClassOf(ObjectSomeValuesFrom(ObjectInverseOf(:r) :C) \
+             ObjectAllValuesFrom(ObjectInverseOf(:r) :E))",
+            "C",
+            "E",
+        ),
+        // A range the TBox absorbed.
+        (
+            "SubClassOf(:C ObjectSomeValuesFrom(ObjectInverseOf(:r) \
+             <http://www.w3.org/2002/07/owl#Thing>)) \
+             SubClassOf(<http://www.w3.org/2002/07/owl#Thing> ObjectAllValuesFrom(:r :P))",
+            "C",
+            "P",
+        ),
+        // A nominal absorbed onto its individual, which is in no term.
+        (
+            "SubClassOf(ObjectOneOf(:a) ObjectAllValuesFrom(\
+             <http://www.w3.org/2002/07/owl#topObjectProperty> \
+             ObjectUnionOf(ObjectComplementOf(:C) :P))) SubClassOf(:C :C)",
+            "C",
+            "P",
+        ),
     ];
     for (body, sub, sup) in cases {
         let got = tsv(body);

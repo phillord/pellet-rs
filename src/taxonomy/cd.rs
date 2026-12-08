@@ -51,13 +51,16 @@ pub fn classify<A: ForIRI>(
     }
     let (classes, unmentioned) = class_terms(kb);
     kb.ensure_prepared();
-    let has_inverses = kb.expressivity_for(None).inverse;
-    // Pellet `reset`: CD classification needs no general axioms left and no nominals.
+    let expressivity = kb.expressivity_for(None);
+    // Pellet `reset`: CD classification needs no general axioms left and no nominals. A nominal
+    // absorbed onto its individual is in no term, but still brings the ABox into each test,
+    // where the top role reaches the class tested (TASK-347).
     let use_cd = kb.control().options().cd_classification
-        && kb.expressivity_for(None).nominals.is_empty()
+        && expressivity.nominals.is_empty()
+        && !kb.has_nominal_expressions
         && !kb.unfolds_top();
     let mut builder = Builder::new(kb, classes, use_cd);
-    builder.edges_back = edges_lead_back(builder.kb, has_inverses);
+    builder.edges_back = edges_lead_back(builder.kb, &expressivity);
     builder.unmentioned = unmentioned;
     builder.run()?;
     Ok(Some(builder.taxonomy))
@@ -172,10 +175,16 @@ impl<'a, A: ForIRI> Builder<'a, A> {
             .unfolder
             .derived_axioms();
         let axioms: Vec<Axiom> = self.kb.tbox.iter().chain(derived).cloned().collect();
+        // The names in a conjunction are told only in negation normal form, where a complement
+        // of a union is one.
         for axiom in axioms {
             match axiom {
-                Axiom::SubClassOf { sub, sup } => self.add_told_relation(sub, sup, false),
+                Axiom::SubClassOf { sub, sup } => {
+                    let (sub, sup) = (self.kb.terms.nnf(sub), self.kb.terms.nnf(sup));
+                    self.add_told_relation(sub, sup, false);
+                }
                 Axiom::EquivalentClasses(c1, c2) => {
+                    let (c1, c2) = (self.kb.terms.nnf(c1), self.kb.terms.nnf(c2));
                     let terms = &self.kb.terms;
                     if !is_primitive(terms, c1) && is_primitive(terms, c2) {
                         self.add_told_relation(c2, c1, true);
@@ -184,6 +193,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
                     }
                 }
                 Axiom::DisjointClasses(list) => {
+                    let list: Vec<TermId> = list.iter().map(|&c| self.kb.terms.nnf(c)).collect();
                     for (i, &c1) in list.iter().enumerate() {
                         for &c2 in &list[i + 1..] {
                             self.add_disjoint_axiom(c1, c2);

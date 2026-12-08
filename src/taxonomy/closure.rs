@@ -1,27 +1,112 @@
-//! What a node in a class gets from the class's definitions, as far as the shortcuts of CD
-//! classification care (TASK-344).
+//! What unfolding puts where, as far as the shortcuts of CD classification care (TASK-344,
+//! TASK-347): the walk over a term's parts that they share, and [`Closures`].
 //!
-//! A completely defined class is put under its told subsumers with no test. That is complete
-//! when a node in the class gets exactly what each of its told subsumers would give it alone,
-//! so nothing new can follow from having them together. Three things break it:
+//! CD classification leaves out two searches. Classes are placed in an order, and what has been
+//! placed is classified completely before the next class goes in.
 //!
-//! - a *choice*: a disjunction on the node, which another told subsumer can settle
-//!   (`B1 <= C or E`, `B2 <= not E`);
-//! - the definition of a negated name, which is not among the told subsumers
-//!   (`A <= not N` and `N = not C` give `A <= C`);
-//! - an *edge back* to the node, over which one told subsumer's successors or self loops meet
-//!   another's universals (inverse roles, `ObjectHasSelf`, reflexive roles).
+//! # No bottom search for a primitive class `P`
 //!
-//! Pellet's `computeConceptFlags` looks only at the class's own definition and misses them.
+//! This loses nothing if no class placed before `P` is below it. `P` has no equivalence
+//! definition, so a model of the class `A` can be read off a completion graph, with `P` holding
+//! where a label has it: `A` is below `P` only if every graph for `A` has `P` at the root. A label
+//! gets a name only out of the definitions of its names and negated names, the domains and ranges
+//! of roles, and, if an edge can lead back to where it starts ([`edges_lead_back`]), what is under
+//! the restrictions of those. The definition order puts `P` before `A` where `A`'s definitions
+//! lead to `P`; where a domain, a range or the definition of a negated name does
+//! ([`Closures::reached`]), `P` gets the search.
 //!
-//! [`Closures`] follows the names on the node through their unfoldings, and the domains of the
-//! roles the node has edges over; restriction fillers are not on the node.
+//! # No top search for a completely defined class `C`
+//!
+//! `C` goes under its told subsumers. That loses nothing if every name above `C` that is already
+//! placed is above one of them. Those names are primitive: the search is only skipped in the first
+//! phase, and every class that phase places is. [`Closures::parts_are_independent`] accepts two
+//! cases.
+//!
+//! *`C` is no more than one name.* Its definitions are names, nothing reads `C` (it is under no
+//! complement and in no maximum, so making it hold of more elements keeps a model a model), and
+//! all the names but one, `N`, are free the same way and have no definition. Take a model with an
+//! element in `N` and not in `E`, and add it to `C` and the free names: it is still a model. So
+//! `C` is below `E` only if `N` is, or `E` is one of the names.
+//!
+//! *Nothing is chosen at the root, and nothing comes back to it.* The root of a graph for `C` has
+//! no disjunction and no negated defined name, and either no edge can lead back, or the root has
+//! no neighbour and no universal restriction applies to its self loops. Then the root's label is
+//! the same in every graph, and is the union of what each of `C`'s names gives alone, so a name
+//! in it is above one of them.
+//!
+//! Anything else gets a top search. Pellet's `computeConceptFlags` skips it for more.
+//!
+//! [`edges_lead_back`]: super::definition::edges_lead_back
 
-use rustc_hash::FxHashMap as HashMap;
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::kb::rbox::RoleBox;
 use crate::tbox::unfolder::Unfolder;
 use crate::terms::{RoleExpr, Term, TermId, Terms};
+
+/// Where in a term (in negation normal form) a part of it is.
+#[derive(Clone, Copy, Default)]
+struct Place {
+    /// Under a restriction: not on the node that has the term.
+    filler: bool,
+    /// Under a union.
+    disjunct: bool,
+    /// Under a complement.
+    negated: bool,
+    /// Under a maximum cardinality, whose choose rule puts the filler or its complement on a
+    /// neighbour.
+    maximum: bool,
+}
+
+/// `visit` `term` and every part of it.
+fn parts(terms: &Terms, term: TermId, place: Place, visit: &mut impl FnMut(TermId, Place)) {
+    visit(term, place);
+    let mut inside = place;
+    match terms.get(term) {
+        Term::Not(arg) => {
+            inside.negated = true;
+            parts(terms, *arg, inside, visit);
+        }
+        Term::And(args) => {
+            args.iter().for_each(|&a| parts(terms, a, inside, visit));
+        }
+        Term::Or(args) => {
+            inside.disjunct = true;
+            args.iter().for_each(|&a| parts(terms, a, inside, visit));
+        }
+        Term::Some(_, f) | Term::All(_, f) | Term::AllChain(_, f) | Term::Min(_, _, f) => {
+            inside.filler = true;
+            parts(terms, *f, inside, visit);
+        }
+        Term::Max(_, _, f) => {
+            inside.filler = true;
+            inside.maximum = true;
+            parts(terms, *f, inside, visit);
+        }
+        _ => {}
+    }
+}
+
+/// The names `term` mentions (Pellet `ATermUtils.findPrimitives`):
+/// `skip_restrictions` leaves out what is under a restriction, `skip_top_level` leaves out the
+/// negated names directly in the term's conjunction.
+pub(super) fn find_primitives(
+    terms: &Terms,
+    term: TermId,
+    skip_restrictions: bool,
+    skip_top_level: bool,
+    found: &mut HashSet<TermId>,
+) {
+    parts(terms, term, Place::default(), &mut |t, at| {
+        let top_level_negation = at.negated && !at.filler && !at.disjunct;
+        if matches!(terms.get(t), Term::Top | Term::Class(_))
+            && !(skip_restrictions && at.filler)
+            && !(skip_top_level && top_level_negation)
+        {
+            found.insert(t);
+        }
+    });
+}
 
 /// Something that puts more on a node: a name or negated name with an unfolding, or an edge
 /// over a role with a domain.
@@ -51,35 +136,71 @@ pub(super) struct Closures<'a> {
     terms: &'a Terms,
     unfolder: &'a Unfolder,
     roles: &'a RoleBox,
-    brings: HashMap<Source, Brings>,
-    /// Whether an edge can lead back to the node it starts from: inverse roles or self loops.
+    /// Whether an edge can lead back to the node it starts from.
     edges_back: bool,
-    /// A reflexive role has a domain or range with something untold, which every node then has.
-    untold_everywhere: bool,
+    /// What each source puts on a node: the definitions of names and negated names, and the
+    /// domains of roles, the ranges absorbed from the TBox among them.
+    bodies: HashMap<Source, Vec<TermId>>,
+    brings: HashMap<Source, Brings>,
+    /// What every node has, from the domains and ranges of reflexive roles.
+    everywhere: Brings,
+    /// The names some body reads: under a complement or in a maximum.
+    read: HashSet<TermId>,
 }
 
 impl<'a> Closures<'a> {
+    /// `ranges` are the ones the TBox absorbed, which the role box does not hold.
     pub(super) fn new(
         terms: &'a Terms,
         unfolder: &'a Unfolder,
         roles: &'a RoleBox,
+        ranges: &[(RoleExpr, TermId)],
         edges_back: bool,
     ) -> Self {
+        let mut bodies: HashMap<Source, Vec<TermId>> = unfolder
+            .tu()
+            .unfoldings()
+            .map(|(name, body)| (Source::Name(name), body.to_vec()))
+            .collect();
+        for r in roles.role_exprs() {
+            let mut body = roles.domains(r).to_vec();
+            // A range of `s` is on a node with an edge over a sub-role of the inverse of `s`.
+            body.extend(
+                ranges
+                    .iter()
+                    .filter(|&&(s, _)| roles.is_sub_role_of(r.inverse(), s))
+                    .map(|&(_, c)| c),
+            );
+            if !body.is_empty() {
+                bodies.insert(Source::Domains(r), body);
+            }
+        }
+        let mut read = HashSet::default();
+        for &t in bodies.values().flatten() {
+            parts(terms, t, Place::default(), &mut |t, at| {
+                if matches!(terms.get(t), Term::Class(_)) && (at.negated || at.maximum) {
+                    read.insert(t);
+                }
+            });
+        }
         let mut closures = Closures {
             terms,
             unfolder,
             roles,
-            brings: HashMap::default(),
             edges_back,
-            untold_everywhere: false,
+            bodies,
+            brings: HashMap::default(),
+            everywhere: Brings::default(),
+            read,
         };
         closures.propagate();
-        closures.untold_everywhere = roles.entailed_reflexive_roles().iter().any(|&r| {
+        for &r in roles.entailed_reflexive_roles() {
             let r = RoleExpr::Named(r);
-            [r, r.inverse()]
-                .iter()
-                .any(|&r| closures.of(Source::Domains(r)).untold)
-        });
+            for r in [r, r.inverse()] {
+                let brings = closures.of(Source::Domains(r));
+                closures.everywhere.add(brings);
+            }
+        }
         closures
     }
 
@@ -89,22 +210,13 @@ impl<'a> Closures<'a> {
 
     /// What each source brings itself, then what it gets from the sources it leads to.
     fn propagate(&mut self) {
-        let names = self
-            .unfolder
-            .tu()
-            .unfoldings()
-            .map(|(name, body)| (Source::Name(name), body));
-        let domains = self
-            .roles
-            .role_exprs()
-            .map(|r| (Source::Domains(r), self.roles.domains(r)));
         let mut users: HashMap<Source, Vec<Source>> = HashMap::default();
         let mut brings: HashMap<Source, Brings> = HashMap::default();
-        for (source, body) in names.chain(domains) {
+        for (&source, body) in &self.bodies {
             let mut own = Brings::default();
             let mut leads_to = Vec::new();
             for &t in body {
-                self.walk(t, &mut own, &mut leads_to);
+                self.on_node(t, &mut own, &mut leads_to);
             }
             brings.insert(source, own);
             for to in leads_to {
@@ -126,52 +238,89 @@ impl<'a> Closures<'a> {
         self.brings = brings;
     }
 
-    /// What `t`, on a node, brings by itself, and the sources it leads to.
-    fn walk(&self, t: TermId, own: &mut Brings, leads_to: &mut Vec<Source>) {
-        match self.terms.get(t) {
-            Term::Class(_) => leads_to.push(Source::Name(t)),
-            Term::Not(_) => own.untold |= !self.unfolder.tu().unfold(t).is_empty(),
-            Term::And(args) => args.iter().for_each(|&a| self.walk(a, own, leads_to)),
-            Term::Or(_) => own.untold = true,
-            Term::Some(r, _) | Term::Min(_, r, _) => {
-                own.edge = true;
-                leads_to.push(Source::Domains(*r));
+    /// What `term`, on a node, brings by itself, and the sources it leads to.
+    fn on_node(&self, term: TermId, own: &mut Brings, leads_to: &mut Vec<Source>) {
+        parts(self.terms, term, Place::default(), &mut |t, at| {
+            if at.filler {
+                return;
             }
-            Term::SelfRestriction(r) => {
-                own.edge = true;
-                leads_to.extend([Source::Domains(*r), Source::Domains(r.inverse())]);
+            match self.terms.get(t) {
+                Term::Class(_) if !at.negated => leads_to.push(Source::Name(t)),
+                Term::Not(_) => own.untold |= !self.unfolder.tu().unfold(t).is_empty(),
+                Term::Or(_) => own.untold = true,
+                Term::Some(r, _) | Term::Min(_, r, _) => {
+                    own.edge = true;
+                    leads_to.push(Source::Domains(*r));
+                }
+                Term::SelfRestriction(r) if !at.negated => {
+                    own.edge = true;
+                    leads_to.extend([Source::Domains(*r), Source::Domains(r.inverse())]);
+                }
+                Term::All(..) | Term::AllChain(..) | Term::Max(..) => {
+                    own.edge |= !self.roles.entailed_reflexive_roles().is_empty();
+                }
+                _ => {}
             }
-            Term::All(..) | Term::AllChain(..) | Term::Max(..) => {
-                own.edge |= !self.roles.entailed_reflexive_roles().is_empty();
-            }
-            _ => {}
+        });
+    }
+
+    /// The names that a domain, a range or the definition of a negated name can put on a node
+    /// (with edges back, on a node it leads back to), and the names their definitions can.
+    pub(super) fn reached(&self) -> HashSet<TermId> {
+        let mut pending: Vec<TermId> = self
+            .bodies
+            .iter()
+            .filter(|&(&source, _)| match source {
+                Source::Name(name) => matches!(self.terms.get(name), Term::Not(_)),
+                Source::Domains(_) => true,
+            })
+            .flat_map(|(_, body)| body.iter().copied())
+            .collect();
+        let mut found = HashSet::default();
+        while let Some(term) = pending.pop() {
+            parts(self.terms, term, Place::default(), &mut |t, at| {
+                if matches!(self.terms.get(t), Term::Class(_))
+                    && (!at.negated || at.maximum)
+                    && (!at.filler || self.edges_back)
+                    && found.insert(t)
+                {
+                    pending.extend(self.unfolder.tu().unfold(t));
+                }
+            });
         }
+        found
     }
 
-    /// Whether what `c`'s definitions put on a node can only give together what each part
-    /// gives alone. With edges back, that is so only if nothing is put together: at most one
-    /// told subsumer has anything to say, and `c` has no restriction of its own.
+    /// Whether nothing can follow from `c`'s definitions together that does not follow from
+    /// one of the names in them alone: see the module notes.
     pub(super) fn parts_are_independent(&self, c: TermId) -> bool {
-        let brings = self.of(Source::Name(c));
-        !self.untold_everywhere
-            && !brings.untold
-            && (!self.edges_back || !brings.edge || self.is_one_name(c))
+        if self.is_one_name(c) {
+            return true;
+        }
+        let mut brings = self.of(Source::Name(c));
+        brings.add(self.everywhere);
+        !brings.untold && (!self.edges_back || !brings.edge)
     }
 
-    /// Whether the conjuncts of `c`'s definitions that put more on a node are at most one name.
+    /// Whether `c`'s definitions are names, nothing reads `c`, and at most one of the names has
+    /// a definition or is read.
     fn is_one_name(&self, c: TermId) -> bool {
+        if self.read.contains(&c) {
+            return false;
+        }
         let mut pending: Vec<TermId> = self.unfolder.unfold(self.terms, c).collect();
-        let mut names = 0;
+        let mut bound = HashSet::default();
         while let Some(t) = pending.pop() {
             match self.terms.get(t) {
                 Term::And(args) => pending.extend(args.iter().copied()),
-                // A name with no definition adds nothing but itself.
-                Term::Class(_) => names += usize::from(!self.unfolder.tu().unfold(t).is_empty()),
-                // A negated name with a definition is already ruled out as untold.
-                Term::Not(_) => {}
+                Term::Class(_) => {
+                    if !self.unfolder.tu().unfold(t).is_empty() || self.read.contains(&t) {
+                        bound.insert(t);
+                    }
+                }
                 _ => return false,
             }
         }
-        names <= 1
+        bound.len() <= 1
     }
 }

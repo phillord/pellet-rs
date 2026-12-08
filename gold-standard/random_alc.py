@@ -44,6 +44,11 @@ With `cdloop` (TASK-344) the ontologies are for CD classification: class names o
 reflexive roles and the top role (self loops), inverse roles, unions and complements, equivalences, number
 restrictions, domains and ranges (also complex ones), role chains and (in half the files) assertions; files
 cdloop-NNN. Compare `classify` with and without --no-cd, and with Pellet (classify_crosscheck.sh, NO_CD=1 too).
+With `cdback` (TASK-347) each file builds around one way for what a successor says to come back: an inverse
+role, a Self or reflexive role, a chain whose only inverse is a step, the top role with nominals absorbed onto
+individuals, an absorbed range, or a domain that reads a class name. A class has several told conjuncts and
+successors with unions and complements in their universals. Names are C0..C6; files cdback-NNN. Also compare
+`classify` with and without --no-cd (cd_crosscheck.sh).
 With `forced` (TASK-160) the `shiqf` mode over three roles deliberately breaks the OWL 2 DL simple-role
 restrictions: any role (inverted or not) may be transitive, the target of a role chain, or have sub-roles, and
 any role may then be used in a number restriction, ObjectHasSelf, FunctionalObjectProperty,
@@ -102,7 +107,7 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv", "finkey", "pigkey", "self", "selfpos", "cdloop"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv", "finkey", "pigkey", "self", "selfpos", "cdloop", "cdback"), mode
 selfs = mode in ("self", "selfpos")
 merge = mode == "merge"
 nom = mode in ("shoiq", "merge", "anon", "funcinv", "self", "selfpos")
@@ -117,7 +122,7 @@ card = mode in ("card", "shiq", "func", "shiqf", "shoiq", "data", "dataf", "data
 func = mode in ("func", "shiqf", "shoiq", "anon", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "degen", "degend", "self", "selfpos")
 sroiq = mode in ("sroiq", "chaindr")
 chaindr = mode == "chaindr"
-nroles = 3 if sroiq or forced or mode == "funcinv" else 2
+nroles = 3 if sroiq or forced or mode in ("funcinv", "cdback") else 2
 os.makedirs(out, exist_ok=True)
 
 
@@ -438,8 +443,8 @@ def cls(depth):
 
 
 def write(n, axioms):
-    decls = ["Declaration(Class(:C%d))" % i for i in range(8 if mode == "cdloop" else 5)]
-    individuals = {"finkey": 4, "pigkey": 8, "cdloop": 3}.get(mode, 3 if nom or data else 0)
+    decls = ["Declaration(Class(:C%d))" % i for i in range({"cdloop": 8, "cdback": 7}.get(mode, 5))]
+    individuals = {"finkey": 4, "pigkey": 8, "cdloop": 3, "cdback": 2}.get(mode, 3 if nom or data else 0)
     decls += ["Declaration(NamedIndividual(:i%d))" % i for i in range(individuals)]
     decls += ["Declaration(ObjectProperty(:r%d))" % i for i in range(nroles)]
     if data or mode in ("finkey", "pigkey"):
@@ -603,6 +608,121 @@ def cdloop_ontology():
             else:
                 axioms.append("ObjectPropertyAssertion(:r%d %s %s)" % (
                     rng.randrange(3), rng.choice(individuals), rng.choice(individuals)))
+    return axioms
+
+
+def cdback_ontology():
+    """TASK-347: one ontology of the `cdback` mode, as a list of axioms."""
+    names = rng.sample([":C%d" % i for i in range(7)], 7)
+    how = rng.choice(["inverse", "self", "reflexive", "chain", "chain", "nominal", "range", "domain"])
+    r, s, t = ":r0", ":r1", ":r2"
+    inv = "ObjectInverseOf(%s)"
+    thing = "owl:Thing"
+
+    def named():
+        # Few names, so that what comes back meets what a class says itself; mostly not the
+        # child's or the parent's, which would close a cycle.
+        return rng.choice(names[rng.choice([2, 2, 2, 0]):rng.choice([4, 5, 7])])
+
+    def literal():
+        return named() if rng.randrange(3) else "ObjectComplementOf(%s)" % named()
+
+    def back():
+        if how == "inverse" or how == "domain":
+            return inv % r
+        if how in ("self", "reflexive", "range"):
+            return rng.choice([r, r, inv % r]) if how != "reflexive" else r
+        if how == "chain":
+            return t
+        return "owl:topObjectProperty"
+
+    def returning():
+        """What a successor can say that reaches its predecessor."""
+        k = rng.randrange(6)
+        if k == 0:
+            return "ObjectUnionOf(ObjectAllValuesFrom(%s %s) ObjectAllValuesFrom(%s %s))" % (back(), literal(), back(), literal())
+        if k == 1:
+            return "ObjectAllValuesFrom(%s ObjectUnionOf(%s %s))" % (back(), literal(), literal())
+        if k == 2:
+            return "ObjectAllValuesFrom(%s ObjectAllValuesFrom(%s %s))" % (back(), r, literal())
+        return "ObjectAllValuesFrom(%s %s)" % (back(), literal())
+
+    def edge():
+        k = rng.randrange(6)
+        if how == "self" and k < 3:
+            return "ObjectHasSelf(%s)" % r
+        if k == 5:
+            return literal()
+        filler = rng.choice([thing, named(), returning()])
+        return "ObjectSomeValuesFrom(%s %s)" % (r, filler)
+
+    def parent_body():
+        k = rng.randrange(6)
+        if k == 0:
+            return edge()
+        if k == 5:
+            return "ObjectIntersectionOf(%s ObjectAllValuesFrom(%s ObjectUnionOf(%s %s)))" % (edge(), back(), literal(), literal())
+        if k == 1:
+            return "ObjectAllValuesFrom(%s %s)" % (r, returning())
+        if k == 2:
+            return "ObjectAllValuesFrom(%s ObjectUnionOf(%s %s))" % (back(), literal(), literal())
+        if k == 3:
+            # A conjunction written so that only its normal form shows it.
+            return "ObjectComplementOf(ObjectUnionOf(ObjectComplementOf(%s) ObjectComplementOf(%s)))" % (named(), edge())
+        return "ObjectIntersectionOf(%s ObjectAllValuesFrom(%s %s))" % (edge(), r, returning())
+
+    child, parent, other = names[0], names[1], names[2]
+    axioms = ["SubClassOf(%s %s)" % (child, parent)]
+    for _ in range(rng.randrange(0, 3)):
+        k = rng.randrange(5)
+        if k == 0:
+            axioms.append("SubClassOf(%s ObjectComplementOf(%s))" % (child, named()))
+        elif k == 1:
+            axioms.append("SubClassOf(%s ObjectAllValuesFrom(%s %s))" % (child, r, returning()))
+        elif k == 2:
+            axioms.append("SubClassOf(%s %s)" % (child, other))
+        elif k == 3:
+            axioms.append("DisjointClasses(%s %s)" % (child, rng.choice(names[2:4])))
+        else:
+            axioms.append("SubClassOf(%s %s)" % (child, literal()))
+    if rng.randrange(2):
+        # What the child says against one of the choices that come back.
+        axioms.append("SubClassOf(%s ObjectComplementOf(%s))" % (child, rng.choice(names[2:4])))
+    for _ in range(rng.randrange(1, 4)):
+        axioms.append("SubClassOf(%s %s)" % (rng.choice([parent, parent, other, named()]), parent_body()))
+    for _ in range(rng.randrange(0, 3)):
+        axioms.append("SubClassOf(%s %s)" % (named(), rng.choice([edge(), returning(), literal(), named()])))
+    if how == "reflexive":
+        axioms.append("ReflexiveObjectProperty(%s)" % r)
+        if rng.randrange(3) == 0:
+            axioms.append("ObjectPropertyDomain(%s %s)" % (r, "ObjectSomeValuesFrom(%s %s)" % (s, named())))
+    if how == "chain":
+        chain = rng.choice([[inv % r, r, inv % r], [inv % r, r, inv % r], [inv % r, r], [r, inv % r], [inv % r, inv % r]])
+        axioms.append("SubObjectPropertyOf(ObjectPropertyChain(%s) %s)" % (" ".join(chain), t))
+        # The universals over the chain's role usually sit a step down.
+        for _ in range(rng.randrange(1, 3)):
+            deep = "ObjectAllValuesFrom(%s %s)" % (t, literal())
+            if rng.randrange(2):
+                deep = "ObjectAllValuesFrom(%s %s)" % (r, deep)
+            axioms.append("SubClassOf(%s %s)" % (rng.choice([child, parent, other]), deep))
+        axioms.append("SubClassOf(%s ObjectSomeValuesFrom(%s %s))" % (parent, r, rng.choice([thing, other, named()])))
+        if rng.randrange(2):
+            # Deeper successors of a kind, for blocking.
+            axioms.append("SubClassOf(%s ObjectSomeValuesFrom(%s %s))" % (other, r, other))
+    if how == "nominal":
+        for _ in range(rng.randrange(1, 4)):
+            left = rng.choice(["ObjectOneOf(:i0)", "ObjectOneOf(:i0 :i1)", "ObjectSomeValuesFrom(%s ObjectOneOf(:i0))" % r])
+            right = rng.choice([returning(), "ObjectAllValuesFrom(owl:topObjectProperty ObjectUnionOf(%s %s))" % (literal(), literal()), literal()])
+            axioms.append("SubClassOf(%s %s)" % (left, right))
+    if how == "range":
+        for _ in range(rng.randrange(1, 3)):
+            axioms.append("SubClassOf(owl:Thing ObjectAllValuesFrom(%s %s))" % (rng.choice([r, r, inv % r]), literal()))
+        axioms.append("SubClassOf(%s ObjectSomeValuesFrom(%s %s))" % (parent, rng.choice([r, inv % r]), thing))
+    if how == "domain":
+        for _ in range(rng.randrange(1, 3)):
+            axioms.append("SubClassOf(ObjectSomeValuesFrom(%s %s) ObjectAllValuesFrom(%s %s))" % (back(), named(), back(), literal()))
+        axioms.append("SubClassOf(%s ObjectSomeValuesFrom(%s %s))" % (parent, r, thing))
+    rng.shuffle(axioms)
     return axioms
 
 
@@ -813,6 +933,9 @@ for n in range(count):
         continue
     if mode == "cdloop":
         write(n, cdloop_ontology())
+        continue
+    if mode == "cdback":
+        write(n, cdback_ontology())
         continue
     if kinds:
         kind_pair = rng.sample(sorted(KINDS), 2)
