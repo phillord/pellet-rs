@@ -194,7 +194,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -269,8 +269,9 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "horned-catalog"
-version = "1.1.0"
-source = "git+https://github.com/phillord/horned-owl?rev=388058e1067ba048a420f106118726b4cd8a0a56#388058e1067ba048a420f106118726b4cd8a0a56"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad0125a52d17d2c58315ebd87e0a2379428ba2351d93bd136800e6c72e8082f7"
 dependencies = [
  "quick-xml 0.41.0",
  "thiserror 1.0.69",
@@ -278,8 +279,9 @@ dependencies = [
 
 [[package]]
 name = "horned-owl"
-version = "6.0.0"
-source = "git+https://github.com/phillord/horned-owl?rev=388058e1067ba048a420f106118726b4cd8a0a56#388058e1067ba048a420f106118726b4cd8a0a56"
+version = "7.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "332df6a00da9ca21de437f4c817c2e11659740539f66b31be9a5806ab544d1da"
 dependencies = [
  "curie",
  "enum_meta",
@@ -301,8 +303,9 @@ dependencies = [
 
 [[package]]
 name = "horned-pretty-rdf"
-version = "2.0.2"
-source = "git+https://github.com/phillord/horned-owl?rev=388058e1067ba048a420f106118726b4cd8a0a56#388058e1067ba048a420f106118726b4cd8a0a56"
+version = "2.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c743837e7a57aa1351f65c467de218f4e95a675f5499ab3eedc34242a689deca"
 dependencies = [
  "indexmap 1.9.3",
  "oxrdf",
@@ -313,8 +316,9 @@ dependencies = [
 
 [[package]]
 name = "horned-profile"
-version = "6.0.0"
-source = "git+https://github.com/phillord/horned-owl?rev=388058e1067ba048a420f106118726b4cd8a0a56#388058e1067ba048a420f106118726b4cd8a0a56"
+version = "7.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78242210bd42d084cfc0a87dafa4ea308ae3fef0544615ba2a0ef4aa4beb8f27"
 dependencies = [
  "horned-owl",
 ]
@@ -711,7 +715,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -847,7 +851,7 @@ dependencies = [
  "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -2,7 +2,7 @@
 
 A port of the [Pellet](https://github.com/stardog-union/pellet) OWL 2 reasoner
 (Java) to Rust, built on [horned-owl](https://github.com/phillord/horned-owl)
-(its devel branch, pinned by commit in `Cargo.toml`).
+7.0.
 
 Status: EL ontologies are classified with the EL fast path, all others (individuals,
 nominals, datatypes and SWRL rules included) with the tableau, which also realises the

@@ -26,9 +26,9 @@ Written for the `horned-reasoner` adapter (TASK-335); checked against the source
 
 ### Depending on it
 
-Package `pellet-rs`, library name `pellet`, AGPL-3.0-only, Rust 1.88. horned-owl and
-horned-catalog are pinned by `rev` to the local devel worktree; a caller redirecting them with
-`[patch]` must patch both. pellet-rs compiling against a patched horned-owl is not tested here.
+Package `pellet-rs`, library name `pellet`, AGPL-3.0-only, Rust 1.88. It uses the released
+horned-owl 7.0 and horned-catalog 2.0; a caller redirecting them with `[patch]` must patch both.
+pellet-rs compiling against a patched horned-owl is not tested here.
 
 ### Calls
 

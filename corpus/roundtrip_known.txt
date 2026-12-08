@@ -1,5 +1,5 @@
 # Roundtrip differences expected by tests/roundtrip.rs: one manifest id per line, optional "# reason".
-# The test fails on any other difference, and on a listed id that now round-trips. All are horned-owl devel
+# The test fails on any other difference, and on a listed id that now round-trips. All are horned-owl
 # reader/writer behaviour; none changes pellet-rs's classification (the classification column is "same").
 corpus/ARO # rdf writer/reader drops or changes three annotation assertions
 wg/FS2RDF-equivalent-classes-3-annotation-ar # rdf writer output is rejected on re-read: unknown entity in equivalent class statement (undeclared a, b)

@@ -251,8 +251,8 @@ fn rdf_xml_and_owl_xml_inputs_load() {
 #[test]
 fn incomplete_rdf_parse_is_declined_naming_the_file() {
     // horned-owl does not map an `owl:intersectionOf` whose object is no list (as in GALEN). It
-    // used to leave the bare `owl:Nothing` individual (WebOnt-Nothing-001) unmapped, until devel
-    // fixed that (TASK-322).
+    // used to leave the bare `owl:Nothing` individual (WebOnt-Nothing-001) unmapped; 7.0 maps it
+    // (TASK-322).
     let rdf = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:owl="http://www.w3.org/2002/07/owl#" xml:base="http://example.org/t">
 <owl:Ontology/><owl:Class rdf:about="http://example.org/t#A"><owl:intersectionOf rdf:resource="http://example.org/t#Dangling"/></owl:Class></rdf:RDF>"#;
     let file = fixture("partial.owl", rdf);

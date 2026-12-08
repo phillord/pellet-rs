@@ -17,14 +17,11 @@ name = "pellet-rs"
 path = "src/bin/pellet-rs.rs"
 
 [dependencies]
-# pellet-rs tracks horned-owl DEVEL for now, not the released crates. All three horned crates come
-# from one git source, pinned to one commit, so their types unify without `[patch]`.
-# Before a crates.io release these must become released crates (horned-owl 7.0).
 # `remote` (HTTP import resolver) is not needed.
-horned-owl = { git = "https://github.com/phillord/horned-owl", rev = "388058e1067ba048a420f106118726b4cd8a0a56", default-features = false }
+horned-owl = { version = "7.0", default-features = false }
 # The OASIS catalog that resolves imports locally (src/imports.rs); ParserConfiguration::catalog
-# takes its Catalog, so it must come from the same source as horned-owl.
-horned-catalog = { git = "https://github.com/phillord/horned-owl", rev = "388058e1067ba048a420f106118726b4cd8a0a56" }
+# takes its Catalog, so it must be the horned-catalog that horned-owl uses.
+horned-catalog = "2.0"
 # Command line parsing for the pellet-rs binary (MIT OR Apache-2.0).
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 
@@ -42,7 +39,7 @@ backtrace = { version = "0.3", optional = true }
 [dev-dependencies]
 serde_json = "1"
 # Only for examples/profile_compare.rs (TASK-87), which compares its EL verdicts with the EL gate.
-horned-profile = { git = "https://github.com/phillord/horned-owl", rev = "388058e1067ba048a420f106118726b4cd8a0a56" }
+horned-profile = "7.0"
 
 [features]
 # Counting allocator with call-site attribution (src/alloc_profile.rs, TASK-218). Off by default;
