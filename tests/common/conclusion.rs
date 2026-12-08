@@ -41,7 +41,8 @@ use horned_owl::model::{
     AnnotatedComponent, Build, ClassExpression, Component, Individual, Kinded, MutableOntology,
     ObjectPropertyExpression, RcStr, SubObjectPropertyExpression,
 };
-use pellet::reasoner::{Classification, Ontology, Reasoner, Unsupported, OWL_NOTHING, OWL_THING};
+use pellet::reasoner::{Classification, Ontology, Reasoner, OWL_NOTHING, OWL_THING};
+use pellet::Error;
 
 type Ce = ClassExpression<RcStr>;
 type Ope = ObjectPropertyExpression<RcStr>;
@@ -390,7 +391,7 @@ impl Check {
         reasoner: &mut dyn Reasoner,
         premise: &Ontology,
         base: Option<&Classification>,
-    ) -> Result<bool, Unsupported> {
+    ) -> Result<bool, Error> {
         if let Check::Sub(a, b) = self {
             if let (Some(a), Some(b)) = (named(a), named(b)) {
                 return match base {

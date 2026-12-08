@@ -10,9 +10,9 @@
 use horned_owl::model::ForIRI;
 
 use super::KnowledgeBase;
-use crate::reasoner::Unsupported;
 use crate::tableau::depset::DepSet;
 use crate::terms::TermId;
+use crate::Error;
 
 /// The ontology axioms behind a contradiction.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -38,10 +38,10 @@ impl Trace {
 }
 
 impl<A: ForIRI> KnowledgeBase<A> {
-    fn require_tracing(&self) -> Result<(), Unsupported> {
+    fn require_tracing(&self) -> Result<(), Error> {
         match self.tracing() {
             true => Ok(()),
-            false => Err(Unsupported::new(
+            false => Err(Error::unsupported(
                 "tracing is off: set Options::tracing".to_string(),
             )),
         }
@@ -50,7 +50,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// The axioms behind the unsatisfiability of `c`, or `None` if `c` is satisfiable. Needs
     /// [`Options::tracing`]. Once the ABox is known to be inconsistent, a test that would start
     /// from it (nominals about) names the inconsistency's axioms.
-    pub fn trace_unsatisfiable(&mut self, c: TermId) -> Result<Option<Trace>, Unsupported> {
+    pub fn trace_unsatisfiable(&mut self, c: TermId) -> Result<Option<Trace>, Error> {
         self.require_tracing()?;
         let (_, clash) = self.satisfiable_with_clash(c, false)?;
         Ok(Trace::of(clash))
@@ -58,11 +58,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
 
     /// The axioms behind `sub subClassOf sup` (the unsatisfiability of `sub and not(sup)`), or
     /// `None` if it does not hold.
-    pub fn trace_subclass(
-        &mut self,
-        sub: TermId,
-        sup: TermId,
-    ) -> Result<Option<Trace>, Unsupported> {
+    pub fn trace_subclass(&mut self, sub: TermId, sup: TermId) -> Result<Option<Trace>, Error> {
         self.require_tracing()?;
         let (sub, sup) = (self.terms.nnf(sub), self.terms.nnf(sup));
         let not_sup = self.terms.not(sup);
@@ -72,7 +68,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
 
     /// The axioms behind the inconsistency of the ontology (TBox, RBox and ABox), or `None` if
     /// it is consistent.
-    pub fn trace_inconsistent(&mut self) -> Result<Option<Trace>, Unsupported> {
+    pub fn trace_inconsistent(&mut self) -> Result<Option<Trace>, Error> {
         self.require_tracing()?;
         self.check_rules_supported()?;
         self.ensure_prepared();

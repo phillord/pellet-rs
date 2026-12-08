@@ -14,11 +14,11 @@
 //! of one individual's classes and the candidates are tested one by one.
 
 use super::KnowledgeBase;
-use crate::reasoner::Unsupported;
 use crate::terms::{IndividualId, RoleExpr, TermId};
+use crate::Error;
 use horned_owl::model::ForIRI;
 
-type SetTest<'a, A, T> = dyn FnMut(&mut KnowledgeBase<A>, &[T]) -> Result<bool, Unsupported> + 'a;
+type SetTest<'a, A, T> = dyn FnMut(&mut KnowledgeBase<A>, &[T]) -> Result<bool, Error> + 'a;
 
 /// Whether `hits` of `of` members make a region where testing sets costs more than it saves: a
 /// set test pays only when a good part of the sets it tests have nothing to find.
@@ -33,7 +33,7 @@ fn narrow<A: ForIRI, T: Copy>(
     kb: &mut KnowledgeBase<A>,
     candidates: &[T],
     any: &mut SetTest<'_, A, T>,
-) -> Result<Vec<T>, Unsupported> {
+) -> Result<Vec<T>, Error> {
     let mut found = Vec::new();
     if !candidates.is_empty() && any(kb, candidates)? {
         descend(kb, candidates, Some(true), any, &mut found)?;
@@ -50,7 +50,7 @@ fn descend<A: ForIRI, T: Copy>(
     known: Option<bool>,
     any: &mut SetTest<'_, A, T>,
     found: &mut Vec<T>,
-) -> Result<(), Unsupported> {
+) -> Result<(), Error> {
     kb.control().check()?;
     if let [one] = set {
         if known.unwrap_or(false) || any(kb, set)? {
@@ -93,7 +93,7 @@ fn collect_all<A: ForIRI, T: Copy>(
     dense: bool,
     all: &mut SetTest<'_, A, T>,
     found: &mut Vec<T>,
-) -> Result<(), Unsupported> {
+) -> Result<(), Error> {
     kb.control().check()?;
     if set.is_empty() {
         return Ok(());
@@ -129,7 +129,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         individuals: &[IndividualId],
         class: TermId,
-    ) -> Result<bool, Unsupported> {
+    ) -> Result<bool, Error> {
         let not_class = self.terms.not(class);
         let asserted: Vec<_> = individuals.iter().map(|&i| (i, not_class)).collect();
         self.is_consistent_with(&asserted).map(|c| !c)
@@ -140,7 +140,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         candidates: &[IndividualId],
         class: TermId,
-    ) -> Result<Vec<IndividualId>, Unsupported> {
+    ) -> Result<Vec<IndividualId>, Error> {
         // The model of the ABox settles what it can of a named class.
         let mut unknown = Vec::new();
         let mut instances = Vec::new();
@@ -165,7 +165,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         a: IndividualId,
         candidates: &[IndividualId],
-    ) -> Result<Vec<IndividualId>, Unsupported> {
+    ) -> Result<Vec<IndividualId>, Error> {
         narrow(self, candidates, &mut |kb, set| match set {
             [b] => kb.is_same_individual(a, *b),
             _ => {
@@ -181,7 +181,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         a: IndividualId,
         candidates: &[IndividualId],
-    ) -> Result<Vec<IndividualId>, Unsupported> {
+    ) -> Result<Vec<IndividualId>, Error> {
         let mut found = Vec::new();
         collect_all(
             self,
@@ -204,7 +204,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         role: RoleExpr,
         from: IndividualId,
         candidates: &[IndividualId],
-    ) -> Result<Vec<IndividualId>, Unsupported> {
+    ) -> Result<Vec<IndividualId>, Error> {
         narrow(self, candidates, &mut |kb, set| match set {
             [to] => kb.has_property_value(role, from, *to),
             _ => {

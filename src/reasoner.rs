@@ -18,9 +18,10 @@ use crate::api;
 use crate::el::classifier;
 use crate::kb::load::load_kb;
 use crate::kb::KnowledgeBase;
-use crate::options::{Interrupt, Interruption, Options};
+use crate::options::{Interrupt, Options};
 use crate::tbox::Axiom;
 use crate::terms::{IndividualId, RoleExpr, TermId};
+use crate::Error;
 
 pub const OWL_THING: &str = "http://www.w3.org/2002/07/owl#Thing";
 pub const OWL_NOTHING: &str = "http://www.w3.org/2002/07/owl#Nothing";
@@ -127,43 +128,10 @@ impl Classification {
     }
 }
 
-/// The reasoner cannot handle this ontology (for example an axiom outside its profile).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unsupported(pub String, pub Option<Interruption>);
-
-impl Unsupported {
-    pub fn new(message: impl Into<String>) -> Self {
-        Unsupported(message.into(), None)
-    }
-
-    /// Set if the run was stopped (by the timeout, the interrupt or the monitor) rather than
-    /// declined: the ontology may well be supported, given more time.
-    pub fn interruption(&self) -> Option<Interruption> {
-        self.1
-    }
-}
-
-impl From<Interruption> for Unsupported {
-    fn from(why: Interruption) -> Self {
-        Unsupported(format!("run {why}"), Some(why))
-    }
-}
-
-impl fmt::Display for Unsupported {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.1 {
-            Some(_) => f.write_str(&self.0),
-            None => write!(f, "unsupported: {}", self.0),
-        }
-    }
-}
-
-impl std::error::Error for Unsupported {}
-
 /// What the conformance runner drives. One call classifies one ontology.
 pub trait Reasoner {
     fn name(&self) -> &str;
-    fn classify(&mut self, ontology: &Ontology) -> Result<Classification, Unsupported>;
+    fn classify(&mut self, ontology: &Ontology) -> Result<Classification, Error>;
 
     /// A handle that stops this reasoner's runs from another thread, if it has one. A harness
     /// that abandons a run at its time limit triggers it so the abandoned thread ends.
@@ -172,18 +140,13 @@ pub trait Reasoner {
     }
 
     /// Is the ontology consistent? Defaults to the classification's verdict.
-    fn is_consistent(&mut self, ontology: &Ontology) -> Result<bool, Unsupported> {
+    fn is_consistent(&mut self, ontology: &Ontology) -> Result<bool, Error> {
         self.classify(ontology).map(|c| c.consistent)
     }
 
     /// Does the ontology entail `sub SubClassOf sup`, for class IRIs? Defaults to reading the
     /// classification.
-    fn is_subclass_of(
-        &mut self,
-        ontology: &Ontology,
-        sub: &str,
-        sup: &str,
-    ) -> Result<bool, Unsupported> {
+    fn is_subclass_of(&mut self, ontology: &Ontology, sub: &str, sup: &str) -> Result<bool, Error> {
         self.classify(ontology)
             .map(|c| c.entails_subclass(sub, sup))
     }
@@ -195,29 +158,23 @@ pub trait Reasoner {
         ontology: &Ontology,
         individual: &str,
         class: &str,
-    ) -> Result<bool, Unsupported> {
+    ) -> Result<bool, Error> {
         self.classify(ontology)
             .map(|c| c.entails_type(individual, class))
     }
 
     /// Is the class IRI unsatisfiable (every class is, in an inconsistent ontology)?
-    fn is_unsatisfiable(&mut self, ontology: &Ontology, class: &str) -> Result<bool, Unsupported> {
+    fn is_unsatisfiable(&mut self, ontology: &Ontology, class: &str) -> Result<bool, Error> {
         self.classify(ontology)
             .map(|c| !c.consistent || c.unsat.contains(class))
     }
 
     /// The named individuals that are instances of the class IRI (Pellet `getInstances`).
     /// Defaults to reading the classification; an inconsistent ontology has no answer there.
-    fn instances(
-        &mut self,
-        ontology: &Ontology,
-        class: &str,
-    ) -> Result<BTreeSet<String>, Unsupported> {
+    fn instances(&mut self, ontology: &Ontology, class: &str) -> Result<BTreeSet<String>, Error> {
         let c = self.classify(ontology)?;
         if !c.consistent {
-            return Err(Unsupported::new(
-                "an inconsistent ontology: every individual",
-            ));
+            return Err(Error::Inconsistent);
         }
         let mut found: BTreeSet<String> = c
             .types
@@ -238,8 +195,8 @@ pub trait Reasoner {
         _ontology: &Ontology,
         _a: &str,
         _b: &str,
-    ) -> Result<bool, Unsupported> {
-        Err(Unsupported::new("same-individual queries"))
+    ) -> Result<bool, Error> {
+        Err(Error::unsupported("same-individual queries"))
     }
 
     /// Does the ontology entail that the named individuals `a` and `b` are different?
@@ -248,8 +205,8 @@ pub trait Reasoner {
         _ontology: &Ontology,
         _a: &str,
         _b: &str,
-    ) -> Result<bool, Unsupported> {
-        Err(Unsupported::new("different-individual queries"))
+    ) -> Result<bool, Error> {
+        Err(Error::unsupported("different-individual queries"))
     }
 
     /// Does the ontology entail the object property assertion `property(individual, value)`,
@@ -260,8 +217,8 @@ pub trait Reasoner {
         _individual: &str,
         _property: &str,
         _value: &str,
-    ) -> Result<bool, Unsupported> {
-        Err(Unsupported::new("object property value queries"))
+    ) -> Result<bool, Error> {
+        Err(Error::unsupported("object property value queries"))
     }
 }
 
@@ -275,7 +232,7 @@ impl Reasoner for NullReasoner {
         "null"
     }
 
-    fn classify(&mut self, _ontology: &Ontology) -> Result<Classification, Unsupported> {
+    fn classify(&mut self, _ontology: &Ontology) -> Result<Classification, Error> {
         Ok(Classification {
             consistent: true,
             ..Classification::default()
@@ -283,11 +240,21 @@ impl Reasoner for NullReasoner {
     }
 }
 
+/// [`api::classify_with`] as the gold standard reports it, which for an inconsistent ontology is
+/// just that it is one.
+fn classification(ontology: &Ontology, options: &Options) -> Result<Classification, Error> {
+    match api::classify_with(ontology, options.clone()) {
+        Ok(hierarchy) => hierarchy.to_classification(),
+        Err(Error::Inconsistent) => Ok(Classification::default()),
+        Err(e) => Err(e),
+    }
+}
+
 /// pellet-rs as the conformance runner's [`Reasoner`]: [`api::classify`]
 /// with the hierarchy printed as the gold standard TSV and parsed back, so the result
 /// is exactly what `gold-standard/PelletTsv.java` would print. Classification is EL only. The
 /// consistency and subsumption queries use the EL classifier where it accepts the ontology and
-/// otherwise the DL tableau ([`KnowledgeBase`]), which is [`Unsupported`] for what it has no
+/// otherwise the DL tableau ([`KnowledgeBase`]), which is [`Error`] for what it has no
 /// rules for (datatype ranges, ...) or for any axiom the loader skipped.
 ///
 /// The last premise asked about is kept (per thread, as its knowledge base holds `Rc`s, so
@@ -323,12 +290,12 @@ struct PremiseCache {
     ontology: u64,
     /// `Debug` of the options the knowledge base was loaded with (`Options` has no `Eq`).
     options: String,
-    kb: Result<KnowledgeBase<RcStr>, Unsupported>,
-    classification: Option<Result<Classification, Unsupported>>,
+    kb: Result<KnowledgeBase<RcStr>, Error>,
+    classification: Option<Result<Classification, Error>>,
 }
 
 /// Load `ontology` for the tableau, refusing it if the loader left anything out.
-fn tableau_kb(ontology: &Ontology, options: &Options) -> Result<KnowledgeBase<RcStr>, Unsupported> {
+fn tableau_kb(ontology: &Ontology, options: &Options) -> Result<KnowledgeBase<RcStr>, Error> {
     load_kb(ontology, options)
 }
 
@@ -394,8 +361,8 @@ impl GoldStandardAdapter {
     fn with_kb<R>(
         &self,
         ontology: &Ontology,
-        f: impl FnOnce(&mut KnowledgeBase<RcStr>) -> Result<R, Unsupported>,
-    ) -> Result<R, Unsupported> {
+        f: impl FnOnce(&mut KnowledgeBase<RcStr>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
         self.with_premise(ontology, |c| f(c.kb.as_mut().map_err(|e| e.clone())?))
     }
 
@@ -405,12 +372,8 @@ impl GoldStandardAdapter {
         ontology: &Ontology,
         a: &str,
         b: &str,
-        query: impl FnOnce(
-            &mut KnowledgeBase<RcStr>,
-            IndividualId,
-            IndividualId,
-        ) -> Result<bool, Unsupported>,
-    ) -> Result<bool, Unsupported> {
+        query: impl FnOnce(&mut KnowledgeBase<RcStr>, IndividualId, IndividualId) -> Result<bool, Error>,
+    ) -> Result<bool, Error> {
         self.with_kb(ontology, |kb| {
             let (a, b) = (individual_id(kb, a), individual_id(kb, b));
             query(kb, a, b)
@@ -424,8 +387,8 @@ impl GoldStandardAdapter {
         &self,
         ontology: &Ontology,
         el: impl FnOnce(&Classification) -> T,
-        tableau: impl FnOnce(&mut KnowledgeBase<RcStr>) -> Result<T, Unsupported>,
-    ) -> Result<T, Unsupported> {
+        tableau: impl FnOnce(&mut KnowledgeBase<RcStr>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         self.with_premise(ontology, |cache| {
             // Classifying a DL ontology costs far more than the one test a query needs.
             if let Ok(kb) = cache.kb.as_mut() {
@@ -433,11 +396,10 @@ impl GoldStandardAdapter {
                     return tableau(kb);
                 }
             }
-            let classification = cache.classification.get_or_insert_with(|| {
-                api::classify_with(ontology, self.options.clone())
-                    .and_then(|c| c.to_classification())
-            });
-            match classification {
+            let classified = cache
+                .classification
+                .get_or_insert_with(|| classification(ontology, &self.options));
+            match classified {
                 Ok(c) => Ok(el(c)),
                 Err(e) if e.interruption().is_some() => Err(e.clone()),
                 Err(_) => tableau(cache.kb.as_mut().map_err(|e| e.clone())?),
@@ -465,20 +427,15 @@ impl Reasoner for GoldStandardAdapter {
         Some(self.options.interrupt.clone())
     }
 
-    fn classify(&mut self, ontology: &Ontology) -> Result<Classification, Unsupported> {
-        api::classify_with(ontology, self.options.clone())?.to_classification()
+    fn classify(&mut self, ontology: &Ontology) -> Result<Classification, Error> {
+        classification(ontology, &self.options)
     }
 
-    fn is_consistent(&mut self, ontology: &Ontology) -> Result<bool, Unsupported> {
+    fn is_consistent(&mut self, ontology: &Ontology) -> Result<bool, Error> {
         self.answer(ontology, |c| c.consistent, |kb| kb.is_consistent())
     }
 
-    fn is_subclass_of(
-        &mut self,
-        ontology: &Ontology,
-        sub: &str,
-        sup: &str,
-    ) -> Result<bool, Unsupported> {
+    fn is_subclass_of(&mut self, ontology: &Ontology, sub: &str, sup: &str) -> Result<bool, Error> {
         self.answer(
             ontology,
             |c| c.entails_subclass(sub, sup),
@@ -494,7 +451,7 @@ impl Reasoner for GoldStandardAdapter {
         ontology: &Ontology,
         individual: &str,
         class: &str,
-    ) -> Result<bool, Unsupported> {
+    ) -> Result<bool, Error> {
         self.answer(
             ontology,
             |c| c.entails_type(individual, class),
@@ -507,12 +464,7 @@ impl Reasoner for GoldStandardAdapter {
         )
     }
 
-    fn is_same_individual(
-        &mut self,
-        ontology: &Ontology,
-        a: &str,
-        b: &str,
-    ) -> Result<bool, Unsupported> {
+    fn is_same_individual(&mut self, ontology: &Ontology, a: &str, b: &str) -> Result<bool, Error> {
         self.individual_pair(ontology, a, b, KnowledgeBase::is_same_individual)
     }
 
@@ -521,7 +473,7 @@ impl Reasoner for GoldStandardAdapter {
         ontology: &Ontology,
         a: &str,
         b: &str,
-    ) -> Result<bool, Unsupported> {
+    ) -> Result<bool, Error> {
         self.individual_pair(ontology, a, b, KnowledgeBase::is_different_individual)
     }
 
@@ -531,7 +483,7 @@ impl Reasoner for GoldStandardAdapter {
         individual: &str,
         property: &str,
         value: &str,
-    ) -> Result<bool, Unsupported> {
+    ) -> Result<bool, Error> {
         self.with_kb(ontology, |kb| {
             let role = RoleExpr::Named(kb.role(&Build::new_rc().iri(property)));
             let (a, b) = (individual_id(kb, individual), individual_id(kb, value));
@@ -539,7 +491,7 @@ impl Reasoner for GoldStandardAdapter {
         })
     }
 
-    fn is_unsatisfiable(&mut self, ontology: &Ontology, class: &str) -> Result<bool, Unsupported> {
+    fn is_unsatisfiable(&mut self, ontology: &Ontology, class: &str) -> Result<bool, Error> {
         self.answer(
             ontology,
             |c| !c.consistent || c.unsat.contains(class),
@@ -557,6 +509,7 @@ impl Reasoner for GoldStandardAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::options::Interruption;
     use crate::test_support::parse_ofn;
 
     const SAMPLE: &str = include_str!("../gold-standard/samples/unsat.tsv");
@@ -589,7 +542,7 @@ mod tests {
         assert!(d[3].contains("more differences"));
     }
 
-    fn pellet(body: &str) -> Result<Classification, Unsupported> {
+    fn pellet(body: &str) -> Result<Classification, Error> {
         GoldStandardAdapter::default().classify(&parse_ofn(body))
     }
 

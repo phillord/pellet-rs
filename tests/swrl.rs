@@ -52,7 +52,9 @@ fn rule_ontologies_give_the_expected_consistency() {
             "consistent" => assert_eq!(result, Ok(true), "{name}"),
             "inconsistent" => assert_eq!(result, Ok(false), "{name}"),
             "declined" => assert!(
-                result.as_ref().is_err_and(|e| e.0.contains("rule")),
+                result
+                    .as_ref()
+                    .is_err_and(|e| e.to_string().contains("rule")),
                 "{name}: {result:?}"
             ),
             other => panic!("{name}: unknown expectation {other}"),
@@ -114,7 +116,7 @@ fn a_declined_rule_is_reported_not_ignored() {
     assert!(loaded.warnings[0].message.contains("data property atoms"));
     let mut kb = loaded.kb;
     let err = kb.is_consistent().unwrap_err();
-    assert!(err.0.contains("SWRL rule declined"), "{err}");
+    assert!(err.to_string().contains("SWRL rule declined"), "{err}");
 }
 
 #[test]
@@ -255,7 +257,7 @@ fn a_key_with_too_many_value_combinations_is_declined() {
     assert!(
         result
             .as_ref()
-            .is_err_and(|e| e.0.contains("candidate value combinations")),
+            .is_err_and(|e| e.to_string().contains("candidate value combinations")),
         "{result:?}"
     );
 }

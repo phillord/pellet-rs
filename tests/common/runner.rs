@@ -20,8 +20,9 @@ use std::time::Duration;
 
 use super::conclusion::{checks, Check};
 use super::{corpus_data_dir, corpus_dir, format_of, load, load_with_imports, resolve};
-use pellet::reasoner::{Classification, Ontology, Reasoner, Unsupported};
+use pellet::reasoner::{Classification, Ontology, Reasoner};
 use pellet::syntax::is_incomplete_parse;
+use pellet::Error;
 use serde_json::Value;
 
 pub enum Verdict {
@@ -204,7 +205,7 @@ impl Runner {
         premise: &Ontology,
         base: Option<&Classification>,
         check: &Check,
-    ) -> Result<bool, Unsupported> {
+    ) -> Result<bool, Error> {
         check.entailed(&mut *self.reasoner, premise, base)
     }
 
@@ -215,7 +216,7 @@ impl Runner {
         premise: &Ontology,
         gold_standard: Option<Classification>,
     ) -> Result<Verdict, String> {
-        let unsupported = |u: Unsupported| Ok(Verdict::Skip(format!("unsupported: {}", u.0)));
+        let unsupported = |e: Error| Ok(Verdict::Skip(e.to_string()));
         let verdict = |problems: Vec<String>| match problems.is_empty() {
             true => Verdict::Pass,
             false => Verdict::Fail(problems),

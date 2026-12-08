@@ -10,7 +10,7 @@ use horned_owl::model::{
 };
 use horned_owl::ontology::component_mapped::ComponentMappedOntology;
 use horned_owl::ontology::set::SetOntology;
-use pellet::{classify, AxiomGenerator, AxiomSelection, ClassHierarchy};
+use pellet::{classify, AxiomGenerator, AxiomSelection, ClassHierarchy, Error};
 
 type Axioms = BTreeSet<AnnotatedComponent<RcStr>>;
 
@@ -29,9 +29,9 @@ fn axioms(body: &str) -> Axioms {
     normalised(logical(&parse(body)))
 }
 
-/// The inferred axioms of a consistent `hierarchy`, [`normalised`].
+/// The inferred axioms of `hierarchy`, [`normalised`].
 fn inferred(hierarchy: &ClassHierarchy<RcStr>, selection: &AxiomSelection) -> Axioms {
-    normalised(hierarchy.inferred_axioms(selection).unwrap())
+    normalised(hierarchy.inferred_axioms(selection))
 }
 
 /// The axioms of `ontology`, leaving out declarations and the ontology's own name.
@@ -130,11 +130,9 @@ fn a_class_equivalent_to_thing_is_stated_as_an_equivalence() {
 
 #[test]
 fn an_inconsistent_ontology_has_no_inferred_axioms() {
-    let h = hierarchy("SubClassOf(:A owl:Nothing) ClassAssertion(:A :a)");
-    assert!(!h.is_consistent());
-    let selection = AxiomSelection::every_category();
-    assert_eq!(h.inferred_axioms(&selection), None);
-    assert!(h.inferred_ontology(&selection).is_none());
+    // There is no hierarchy to ask for them.
+    let o = parse("SubClassOf(:A owl:Nothing) ClassAssertion(:A :a)");
+    assert_eq!(classify(&o).unwrap_err(), Error::Inconsistent);
 }
 
 /// `ontology` written in each syntax and read back.
@@ -179,8 +177,8 @@ fn inferred_axioms_survive_writing_and_reloading() {
     let selection = AxiomSelection::every_category();
     for premise in [EL, NOT_EL] {
         let h = hierarchy(premise);
-        let expected = h.inferred_axioms(&selection).unwrap();
-        let ontology = h.inferred_ontology(&selection).unwrap();
+        let expected = h.inferred_axioms(&selection);
+        let ontology = h.inferred_ontology(&selection);
         assert_eq!(logical(&ontology), expected);
         for (syntax, read) in reloaded(&ontology) {
             assert_eq!(
@@ -206,7 +204,7 @@ fn the_input_with_its_inferred_axioms_classifies_the_same() {
     let before = classify(&ontology).unwrap();
     // Every entity of the premise is in an inferred axiom, so this declares them all, which
     // RDF needs.
-    for ac in before.inferred_ontology(&selection).unwrap() {
+    for ac in before.inferred_ontology(&selection) {
         ontology.insert(ac);
     }
     for (syntax, read) in reloaded(&ontology) {
@@ -233,7 +231,7 @@ fn a_larger_equivalence_set_keeps_its_entailments() {
     let h = hierarchy("EquivalentClasses(:A :B :C)");
     let expected = inferred(&h, &selection);
     assert_eq!(expected, axioms("EquivalentClasses(:A :B :C)"));
-    for (syntax, read) in reloaded(&h.inferred_ontology(&selection).unwrap()) {
+    for (syntax, read) in reloaded(&h.inferred_ontology(&selection)) {
         assert_eq!(
             inferred(&classify(&read).unwrap(), &selection),
             expected,

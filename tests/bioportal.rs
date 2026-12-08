@@ -107,7 +107,7 @@ fn child(id: &str) {
                 &format!("{:.3}", t.elapsed().as_secs_f64()),
             );
             say("VERDICT", "declined");
-            say("DETAIL", &u.0);
+            say("DETAIL", &u.to_string());
             return;
         }
     };

@@ -1,4 +1,4 @@
-//! The stable API (crate root, `Unsupported`, `imports`, `syntax`; see `docs/api.md`) used end to
+//! The stable API (crate root, `imports`, `syntax`; see `docs/api.md`) used end to
 //! end: load, classify, query, explain, update incrementally. This file must use nothing else
 //! from `pellet`, so that narrowing that removes a stable item fails here.
 
@@ -8,8 +8,8 @@ use horned_owl::model::{AnnotatedComponent, Build, ClassExpression, Component, R
 use pellet::syntax::{self, Syntax};
 use pellet::{
     axiom_report, classify, classify_properties, classify_with, explain, expressivity,
-    AxiomGenerator, AxiomSelection, Entailment, Interrupt, Options, PelletReasoner, Refresh,
-    Unsupported,
+    AxiomGenerator, AxiomSelection, Entailment, Error, Interrupt, Interruption, Options,
+    PelletReasoner, Refresh,
 };
 
 const ONTOLOGY: &str = "Prefix(:=<http://example.org/t#>)\n\
@@ -46,7 +46,6 @@ fn load_classify_query() {
     let _ = axiom_report(&ontology);
 
     let hierarchy = classify(&ontology).unwrap();
-    assert!(hierarchy.is_consistent());
     assert!(hierarchy.is_subclass_of(&iri("A"), &iri("C")));
     assert_eq!(hierarchy.subsumers(&iri("A"), true).unwrap().len(), 1);
     assert!(hierarchy
@@ -71,7 +70,7 @@ fn load_classify_query() {
     assert!(with.is_subclass_of(&iri("A"), &iri("B")));
 
     let selection = AxiomSelection::new([AxiomGenerator::SubClass]);
-    assert!(hierarchy.inferred_axioms(&selection).is_some());
+    assert!(!hierarchy.inferred_axioms(&selection).is_empty());
 }
 
 #[test]
@@ -110,7 +109,14 @@ fn version_is_the_package_version() {
 }
 
 #[test]
-fn unsupported_is_the_error() {
-    let error: Unsupported = Unsupported::new("x");
-    assert_eq!(error.0, "x");
+fn the_error_tells_its_cases_apart() {
+    for (error, text) in [
+        (Error::Inconsistent, "ontology is inconsistent"),
+        (Error::Unsupported("x".into()), "unsupported: x"),
+        (Error::from(Interruption::TimedOut), "run "),
+    ] {
+        assert!(error.to_string().starts_with(text), "{error}");
+        let stopped = matches!(error, Error::Interrupted(_));
+        assert_eq!(error.interruption().is_some(), stopped);
+    }
 }

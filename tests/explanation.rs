@@ -8,7 +8,8 @@ use horned_owl::model::{
     AnnotatedComponent, Build, ClassExpression, Component, Individual, MutableOntology, RcStr,
 };
 use horned_owl::ontology::set::SetOntology;
-use pellet::{classify, explain, explain_all, Entailment, Interruption, Options};
+use pellet::reasoner::{OWL_NOTHING, OWL_THING};
+use pellet::{classify, explain, explain_all, Entailment, Error, Interruption, Options};
 
 type Ont = SetOntology<RcStr>;
 type Justification = BTreeSet<AnnotatedComponent<RcStr>>;
@@ -173,17 +174,50 @@ fn inconsistency_and_instances() {
 }
 
 #[test]
-fn an_inconsistent_ontology_explains_every_entailment_with_its_inconsistency() {
+fn an_inconsistent_ontology_explains_only_its_inconsistency() {
+    // As Pellet, which throws for every other question (both explanation methods).
     let o = parse(
         "ClassAssertion(:A :a) ClassAssertion(:B :a) DisjointClasses(:A :B) SubClassOf(:X :Y)",
     );
-    let j = explain(&o, &sub("X", "Q"), Options::default())
-        .unwrap()
-        .unwrap();
-    same(
-        &j,
-        "ClassAssertion(:A :a) ClassAssertion(:B :a) DisjointClasses(:A :B)",
-    );
+    let thing = ClassExpression::Class(Build::<RcStr>::new().class(OWL_THING));
+    let nothing = ClassExpression::Class(Build::<RcStr>::new().class(OWL_NOTHING));
+    let a = Individual::Named(Build::<RcStr>::new().named_individual("http://example.org/t#a"));
+    for options in [Options::default(), black_box()] {
+        for target in [
+            Entailment::Inconsistent,
+            Entailment::Unsatisfiable(thing.clone()),
+            Entailment::SubClassOf {
+                sub: thing.clone(),
+                sup: nothing.clone(),
+            },
+        ] {
+            let j = explain(&o, &target, options.clone()).unwrap().unwrap();
+            same(
+                &j,
+                "ClassAssertion(:A :a) ClassAssertion(:B :a) DisjointClasses(:A :B)",
+            );
+        }
+        for target in [
+            sub("X", "Y"),
+            sub("X", "Q"),
+            Entailment::Unsatisfiable(class("X")),
+            Entailment::ClassAssertion {
+                individual: a.clone(),
+                class: class("Y"),
+            },
+        ] {
+            assert_eq!(
+                explain(&o, &target, options.clone()),
+                Err(Error::Inconsistent),
+                "{target:?}"
+            );
+            assert_eq!(
+                explain_all(&o, &target, None, options.clone()),
+                Err(Error::Inconsistent),
+                "{target:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -301,7 +335,7 @@ fn random_ontology(seed: u64) -> String {
 #[test]
 fn glass_box_and_black_box_agree() {
     let mut explained = 0;
-    for seed in 0..120 {
+    for seed in 0..200 {
         let body = random_ontology(seed);
         let o = parse(&body);
         let mut targets = vec![Entailment::Inconsistent, sub("A0", "A1"), sub("A2", "A3")];
@@ -321,7 +355,7 @@ fn glass_box_and_black_box_agree() {
             };
             let (glass, black) = (run(Options::default()), run(black_box()));
             let (Ok(glass), Ok(black)) = (glass, black) else {
-                continue; // declined or timed out
+                continue; // declined, timed out or an inconsistent ontology
             };
             if glass.stopped.is_some() || black.stopped.is_some() {
                 continue;
@@ -449,7 +483,7 @@ fn glass_box_and_black_box_agree_on_el() {
             };
             let (glass, black) = (run(Options::default()), run(black_box()));
             let (Ok(glass), Ok(black)) = (glass, black) else {
-                continue; // declined or timed out
+                continue; // declined, timed out or an inconsistent ontology
             };
             if glass.stopped.is_some() || black.stopped.is_some() {
                 continue;

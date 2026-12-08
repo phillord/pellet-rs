@@ -8,7 +8,8 @@
 //!
 //! Exit codes (the table, with the reasons, is `docs/exit-codes.md`): 0 success, 1 file, parse or
 //! output error (or a query naming what the ontology lacks), 2 usage error (clap's own code),
-//! 3 `classify`, `realize` or `individuals` (except `--tsv`) on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
+//! 3 `classify`, `realize`, `individuals` (except `--tsv`) or `explain` (except of the
+//! inconsistency) on an inconsistent ontology (as Pellet, which reports an error), 4 stopped by
 //! `--timeout` or Ctrl-C, 5 `explain` of something the ontology does not entail, 6 an ontology
 //! (or an incomplete RDF parse of one) that neither classifier handles: declined, no answer
 //! given. A reader that closes standard output early (`| head`) ends the run quietly;
@@ -41,8 +42,8 @@ use pellet::syntax::{is_incomplete_parse, read_file, Syntax};
 use pellet::OperandOrder;
 use pellet::{
     axiom_report, classify_properties_with, classify_with, explain, explain_all, expressivity,
-    ClassHierarchy, Entailment, Interrupt, Justification, Options, PelletReasoner, Progress,
-    ProgressMonitor, Unsupported,
+    ClassHierarchy, Entailment, Error, Interrupt, Justification, Options, PelletReasoner, Progress,
+    ProgressMonitor,
 };
 
 #[derive(Parser)]
@@ -80,7 +81,8 @@ enum Command {
         input: Input,
     },
     /// Print a minimal set of axioms (a justification) for an entailment, in functional syntax
-    /// (exit code 5 if the ontology does not entail it)
+    /// (exit code 5 if the ontology does not entail it, 3 if it is inconsistent and the question
+    /// is not `--inconsistent`)
     Explain {
         #[command(flatten)]
         input: Input,
@@ -204,6 +206,9 @@ fn render(justification: &Justification<RcStr>) -> Result<String, Failure> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// The gold standard TSV of an inconsistent ontology.
+const INCONSISTENT_TSV: &str = "consistent\tfalse\n";
+
 /// The answer to a [`Query`].
 enum Answer {
     Flag(bool),
@@ -214,11 +219,7 @@ enum Answer {
 
 impl Query {
     /// Run the query; `None` if it names an individual or property the ontology lacks.
-    fn run(
-        &self,
-        r: &mut PelletReasoner<RcStr>,
-        direct: bool,
-    ) -> Result<Option<Answer>, Unsupported> {
+    fn run(&self, r: &mut PelletReasoner<RcStr>, direct: bool) -> Result<Option<Answer>, Error> {
         let build = Build::<RcStr>::new();
         let iri = |s: &String| build.iri(s.as_str());
         let property = |s: &String| {
@@ -227,7 +228,12 @@ impl Query {
         let flag = |b: Option<bool>| b.map(Answer::Flag);
         let names = |n: Option<BTreeSet<IRI<RcStr>>>| n.map(Answer::Names);
         Ok(if self.tsv {
-            return r.individuals_tsv().map(|t| Some(Answer::Text(t)));
+            // like the other gold standard TSVs, which record an inconsistent ontology
+            let text = match r.individuals_tsv() {
+                Err(Error::Inconsistent) => INCONSISTENT_TSV.to_string(),
+                other => other?,
+            };
+            return Ok(Some(Answer::Text(text)));
         } else if let Some(c) = &self.instances {
             let class = ClassExpression::Class(build.class(c.as_str()));
             Some(Answer::Names(r.instances(&class, direct)?))
@@ -482,39 +488,44 @@ impl Input {
         }
     }
 
-    /// The failure for a run that ended in `error`: a stop, or a decline.
-    fn failure(&self, error: Unsupported) -> Failure {
-        let code = if error.interruption().is_some() {
-            exit::STOPPED
-        } else {
-            exit::DECLINED
+    /// The failure for a run that ended in `error`: inconsistency, a stop, or a decline.
+    fn failure(&self, error: Error) -> Failure {
+        let code = match error {
+            Error::Inconsistent => exit::INCONSISTENT,
+            Error::Interrupted(_) => exit::STOPPED,
+            _ => exit::DECLINED,
         };
         Failure(code, format!("{}: {error}", self.file.display()))
     }
 
-    /// The failure for a query that needs a model, as Pellet's `InconsistentOntologyException`.
-    fn inconsistent_failure(&self) -> Failure {
-        Failure(
-            exit::INCONSISTENT,
-            format!("{}: ontology is inconsistent", self.file.display()),
-        )
-    }
-
-    /// Load and classify, declining what neither classifier handles.
-    fn classify(&self) -> Result<ClassHierarchy<horned_owl::model::RcStr>, Failure> {
+    /// Load and classify, declining what neither classifier handles. `None` if the ontology is
+    /// inconsistent.
+    fn classify(&self) -> Result<Option<ClassHierarchy<RcStr>>, Failure> {
         let t = pellet::prof::time(pellet::prof::Phase::Load);
         let ontology = self.load()?;
         drop(t);
         let _t = pellet::prof::time(pellet::prof::Phase::ClassifyAll);
-        let hierarchy = classify_with(&ontology, self.options()).map_err(|e| {
-            if e.interruption().is_none() {
-                // the error names the first thing declined; say all of it
-                print_unsupported(&axiom_report(&ontology).unsupported);
+        let hierarchy = match classify_with(&ontology, self.options()) {
+            Ok(hierarchy) => Some(hierarchy),
+            Err(Error::Inconsistent) => None,
+            Err(e) => {
+                if e.interruption().is_none() {
+                    // the error names the first thing declined; say all of it
+                    print_unsupported(&axiom_report(&ontology).unsupported);
+                }
+                return Err(self.failure(e));
             }
-            self.failure(e)
-        })?;
-        print_warnings(hierarchy.warnings());
+        };
+        print_classification_warnings(hierarchy.as_ref(), &ontology);
         Ok(hierarchy)
+    }
+}
+
+/// The warnings of the classification of `ontology`, which an inconsistent one does not have.
+fn print_classification_warnings(hierarchy: Option<&ClassHierarchy<RcStr>>, ontology: &Ontology) {
+    match hierarchy {
+        Some(h) => print_warnings(h.warnings()),
+        None => print_warnings(&axiom_report(ontology).warnings),
     }
 }
 
@@ -522,12 +533,11 @@ impl Input {
 fn classify(input: &Input, format: Output, out: &mut impl Write) -> Result<(), Failure> {
     let hierarchy = input.classify()?;
     let _t = pellet::prof::time(pellet::prof::Phase::Output);
-    match format {
-        Output::Tsv => write!(out, "{}", hierarchy.to_tsv())?,
-        Output::Tree => match hierarchy.to_tree() {
-            Some(tree) => write!(out, "{tree}")?,
-            None => return Err(input.inconsistent_failure()),
-        },
+    match (format, hierarchy) {
+        (Output::Tsv, Some(h)) => write!(out, "{}", h.to_tsv())?,
+        (Output::Tsv, None) => write!(out, "{INCONSISTENT_TSV}")?,
+        (Output::Tree, Some(h)) => write!(out, "{}", h.to_tree())?,
+        (Output::Tree, None) => return Err(input.failure(Error::Inconsistent)),
     }
     Ok(())
 }
@@ -544,20 +554,20 @@ fn run(cli: Cli, out: &mut impl Write) -> Result<(), Failure> {
             result?;
         }
         Command::Realize { input } => {
-            let hierarchy = input.classify()?;
-            match hierarchy.to_realized_tree() {
-                Some(tree) => write!(out, "{tree}")?,
-                None => return Err(input.inconsistent_failure()),
-            }
+            let Some(hierarchy) = input.classify()? else {
+                return Err(input.failure(Error::Inconsistent));
+            };
+            write!(out, "{}", hierarchy.to_realized_tree())?;
         }
         Command::Properties { input } => {
-            let (classes, properties) = classify_properties_with(&input.load()?, input.options())
+            let ontology = input.load()?;
+            let (classes, properties) = classify_properties_with(&ontology, input.options())
                 .map_err(|e| input.failure(e))?;
-            print_warnings(classes.warnings());
-            write!(out, "{}", properties.to_tsv(classes.is_consistent()))?;
+            print_classification_warnings(classes.as_ref(), &ontology);
+            write!(out, "{}", properties.to_tsv())?;
         }
         Command::Consistency { input } => {
-            let consistent = input.classify()?.is_consistent();
+            let consistent = input.classify()?.is_some();
             let answer = if consistent { "Yes" } else { "No" };
             writeln!(out, "Consistent: {answer}")?;
         }
@@ -598,12 +608,7 @@ fn run(cli: Cli, out: &mut impl Write) -> Result<(), Failure> {
             direct,
         } => {
             let mut reasoner = PelletReasoner::with_options(input.load()?, input.options());
-            // Pellet throws InconsistentOntologyException for every individual query; `--tsv` records the
-            // `consistent false` line like the other gold standard TSVs.
             if !query.tsv {
-                if !reasoner.is_consistent().map_err(|e| input.failure(e))? {
-                    return Err(input.inconsistent_failure());
-                }
                 print_warnings(reasoner.warnings().map_err(|e| input.failure(e))?);
             }
             let answer = query

@@ -36,16 +36,14 @@ use horned_owl::model::ForIRI;
 use super::definition::{concept_flags, edges_lead_back, ConceptFlag, DefinitionOrder};
 use super::{NodeId, Taxonomy};
 use crate::kb::KnowledgeBase;
-use crate::reasoner::Unsupported;
 use crate::tbox::Axiom;
 use crate::terms::{Term, TermId};
+use crate::Error;
 
 /// Classify the named classes of `kb`: `None` if the ontology has no model, else the taxonomy
 /// with `Top` and `Bottom` as its own top and bottom. `Err` for what the tableau has no rules
 /// for. The individuals' types are found separately, by [`super::realise`].
-pub fn classify<A: ForIRI>(
-    kb: &mut KnowledgeBase<A>,
-) -> Result<Option<Taxonomy<TermId>>, Unsupported> {
+pub fn classify<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Result<Option<Taxonomy<TermId>>, Error> {
     if !kb.is_consistent()? {
         return Ok(None);
     }
@@ -137,7 +135,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         }
     }
 
-    fn run(&mut self) -> Result<(), Unsupported> {
+    fn run(&mut self) -> Result<(), Error> {
         self.compute_told_information();
         let order = DefinitionOrder::new(self.kb, &self.classes, self.edges_back);
         // The order has top and bottom too, and each is counted as placed.
@@ -319,12 +317,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
     /// Mark `node` (and, going `Up` to the supers or `Down` to the subs, all it reaches that
     /// is not marked yet) with `value`. Whether `node` was newly marked; the bottom node is
     /// never marked this way. A node already marked the other way is an error.
-    fn mark(
-        &mut self,
-        node: NodeId,
-        value: bool,
-        propagate: Propagate,
-    ) -> Result<bool, Unsupported> {
+    fn mark(&mut self, node: NodeId, value: bool, propagate: Propagate) -> Result<bool, Error> {
         let mut first = None;
         let mut pending = vec![node];
         while let Some(n) = pending.pop() {
@@ -332,7 +325,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
                 true
             } else if let Some(old) = self.mark_of(n) {
                 if old != value {
-                    return Err(Unsupported::new(format!(
+                    return Err(Error::unsupported(format!(
                         "inconsistent classification result for {:?}: {old} and {value}",
                         self.taxonomy.node(n).name()
                     )));
@@ -357,23 +350,18 @@ impl<'a, A: ForIRI> Builder<'a, A> {
     }
 
     /// Mark the told subsumers of `c` as subsumers, as far as they are in the taxonomy.
-    fn mark_told_subsumers(&mut self, c: TermId) -> Result<(), Unsupported> {
+    fn mark_told_subsumers(&mut self, c: TermId) -> Result<(), Error> {
         self.mark_told(c, true, Propagate::Up)
     }
 
     /// Mark the told subsumees of `c` with `value`, as far as they are in the taxonomy.
-    fn mark_told_subsumeds(&mut self, c: TermId, value: bool) -> Result<(), Unsupported> {
+    fn mark_told_subsumeds(&mut self, c: TermId, value: bool) -> Result<(), Error> {
         self.mark_told(c, value, Propagate::Down)
     }
 
     /// Walk the told taxonomy from `c` up or down, marking the nodes the taxonomy has. A node
     /// that already has the mark ends the walk on that path.
-    fn mark_told(
-        &mut self,
-        c: TermId,
-        value: bool,
-        propagate: Propagate,
-    ) -> Result<(), Unsupported> {
+    fn mark_told(&mut self, c: TermId, value: bool, propagate: Propagate) -> Result<(), Error> {
         let mut seen = HashSet::from_iter([c]);
         let mut pending = vec![c];
         while let Some(t) = pending.pop() {
@@ -395,7 +383,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
 
     /// For a top search: the classes disjoint with `c`, with a told super of `c`, or with a
     /// super of it in the taxonomy, are not subsumers.
-    fn mark_told_disjoints(&mut self, c: TermId) -> Result<(), Unsupported> {
+    fn mark_told_disjoints(&mut self, c: TermId) -> Result<(), Error> {
         let mut related = BTreeSet::from([c]);
         if self.taxonomy.contains(&c) {
             related.extend(self.taxonomy.flattened_supers(&c, false));
@@ -420,7 +408,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
     // Subsumption tests.
 
     /// Does `sup` subsume `sub`, by the tableau?
-    fn subsumes(&mut self, sup: TermId, sub: TermId) -> Result<bool, Unsupported> {
+    fn subsumes(&mut self, sup: TermId, sub: TermId) -> Result<bool, Error> {
         self.kb.is_subclass_of(sub, sup)
     }
 
@@ -439,7 +427,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         node: NodeId,
         c: TermId,
         top_down: bool,
-    ) -> Result<bool, Unsupported> {
+    ) -> Result<bool, Error> {
         // `c` is satisfiable and not equivalent to top, or it would not be searched for.
         if self.taxonomy.node(node).is_isolated() {
             return Ok(false);
@@ -495,7 +483,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
 
     /// Put `c` in the taxonomy if the tests of its satisfiability and of its negation's say it
     /// is bottom or top. The node `c` is in, if it is.
-    fn check_satisfiability(&mut self, c: TermId) -> Result<Option<NodeId>, Unsupported> {
+    fn check_satisfiability(&mut self, c: TermId) -> Result<Option<NodeId>, Error> {
         if !self.kb.is_satisfiable(c)? {
             self.taxonomy.add_equivalent(&self.kb.terms.bottom(), c);
         }
@@ -506,7 +494,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         Ok(self.taxonomy.node_of(&c))
     }
 
-    fn classify(&mut self, c: TermId, require_top_search: bool) -> Result<NodeId, Unsupported> {
+    fn classify(&mut self, c: TermId, require_top_search: bool) -> Result<NodeId, Error> {
         if let Some(node) = self.taxonomy.node_of(&c) {
             return Ok(node);
         }
@@ -562,7 +550,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
 
     /// The supers of a completely defined class: its told subsumers already in the taxonomy
     /// that are not above another of them (top if there are none).
-    fn cd_supers(&mut self, c: TermId) -> Result<Vec<NodeId>, Unsupported> {
+    fn cd_supers(&mut self, c: TermId) -> Result<Vec<NodeId>, Error> {
         let told_top = self.told.top();
         let defs: Vec<NodeId> = self
             .told
@@ -606,7 +594,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         Ok(supers)
     }
 
-    fn top_search(&mut self, c: TermId) -> Result<Vec<NodeId>, Unsupported> {
+    fn top_search(&mut self, c: TermId) -> Result<Vec<NodeId>, Error> {
         let (top, bottom) = (self.taxonomy.top(), self.taxonomy.bottom());
         self.mark(top, true, Propagate::None)?;
         // Set without being recorded, so `clear_marks` leaves it.
@@ -619,7 +607,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
     }
 
     /// The most general nodes `c` subsumes, below `supers`: the bottom node if none.
-    fn bottom_search(&mut self, c: TermId, supers: &[NodeId]) -> Result<Vec<NodeId>, Unsupported> {
+    fn bottom_search(&mut self, c: TermId, supers: &[NodeId]) -> Result<Vec<NodeId>, Error> {
         let bottom = self.taxonomy.bottom();
         // A sub of `c` is under every super of `c`: start from the leaves under all of them.
         let mut search_from: Option<BTreeSet<NodeId>> = None;
@@ -685,7 +673,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         x: NodeId,
         visited: &mut HashSet<NodeId>,
         result: &mut Vec<NodeId>,
-    ) -> Result<(), Unsupported> {
+    ) -> Result<(), Error> {
         // each frame: the candidates that passed the test, and how many were walked
         let mut stack: Vec<(Vec<NodeId>, usize)> = Vec::new();
         self.enter(top_search, c, x, visited, result, &mut stack)?;
@@ -712,7 +700,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
         visited: &mut HashSet<NodeId>,
         result: &mut Vec<NodeId>,
         stack: &mut Vec<(Vec<NodeId>, usize)>,
-    ) -> Result<(), Unsupported> {
+    ) -> Result<(), Error> {
         visited.insert(x);
         let mut possible = Vec::new();
         for n in self.relatives(x, !top_search) {

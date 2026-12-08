@@ -20,10 +20,10 @@ use horned_owl::model::{Build, ForIRI, IRI};
 use crate::api::ClassHierarchy;
 use crate::kb::rbox::RoleBox;
 use crate::kb::{KnowledgeBase, BOTTOM_OBJECT_PROPERTY, TOP_OBJECT_PROPERTY};
-use crate::reasoner::Unsupported;
 use crate::taxonomy::builder::{PoTaxonomyBuilder, Subsumption, SubsumptionOrder, TaxonomyBuilder};
 use crate::taxonomy::{NodeId, Taxonomy};
 use crate::terms::{RoleExpr, RoleId, TermId};
+use crate::Error;
 
 pub use crate::kb::{BOTTOM_DATA_PROPERTY, TOP_DATA_PROPERTY};
 
@@ -227,21 +227,28 @@ struct Bounds<A: ForIRI> {
 /// (and the built-in properties) alone, not from what class axioms or assertions entail. The
 /// domains and ranges use the whole ontology.
 ///
-/// If the ontology is inconsistent every class is a domain and a range.
+/// An inconsistent ontology has the hierarchies of its property axioms, but its domains and
+/// ranges are [`Error::Inconsistent`], as in Pellet.
 #[derive(Debug)]
 pub struct PropertyHierarchy<A: ForIRI> {
     objects: PropertyTaxonomy<A>,
     data: PropertyTaxonomy<A>,
+    /// `None` if the ontology is inconsistent.
+    domains_and_ranges: Option<DomainsAndRanges<A>>,
+}
+
+#[derive(Debug)]
+struct DomainsAndRanges<A: ForIRI> {
     domains: HashMap<IRI<A>, Bounds<A>>,
     ranges: HashMap<IRI<A>, Bounds<A>>,
 }
 
 impl<A: ForIRI> PropertyHierarchy<A> {
-    /// The hierarchies of `kb`, whose classification is `classes`.
+    /// The hierarchies of `kb`, whose classification is `classes` (`None` if inconsistent).
     pub(crate) fn new(
         kb: &mut KnowledgeBase<A>,
-        classes: &ClassHierarchy<A>,
-    ) -> Result<Self, Unsupported> {
+        classes: Option<&ClassHierarchy<A>>,
+    ) -> Result<Self, Error> {
         let roles = kb.prepare_roles();
         let named: Vec<(RoleId, IRI<A>)> = kb.roles().map(|(id, iri)| (id, iri.clone())).collect();
         let data_ids: BTreeSet<RoleId> = named
@@ -264,20 +271,25 @@ impl<A: ForIRI> PropertyHierarchy<A> {
             (TOP_DATA_PROPERTY, BOTTOM_DATA_PROPERTY),
         );
 
-        let mut domains = HashMap::new();
-        let mut ranges = HashMap::new();
-        for (id, iri) in &named {
-            let r = RoleExpr::Named(*id);
-            domains.insert(iri.clone(), bounds(kb, classes, r)?);
-            if !data_ids.contains(id) {
-                ranges.insert(iri.clone(), bounds(kb, classes, r.inverse())?);
+        let domains_and_ranges = match classes {
+            None => None,
+            Some(classes) => {
+                let mut domains = HashMap::new();
+                let mut ranges = HashMap::new();
+                for (id, iri) in &named {
+                    let r = RoleExpr::Named(*id);
+                    domains.insert(iri.clone(), bounds(kb, classes, r)?);
+                    if !data_ids.contains(id) {
+                        ranges.insert(iri.clone(), bounds(kb, classes, r.inverse())?);
+                    }
+                }
+                Some(DomainsAndRanges { domains, ranges })
             }
-        }
+        };
         Ok(PropertyHierarchy {
             objects,
             data,
-            domains,
-            ranges,
+            domains_and_ranges,
         })
     }
 
@@ -333,14 +345,30 @@ impl<A: ForIRI> PropertyHierarchy<A> {
 
     /// The named classes that every subject of `property` is in: the entailed superclasses of
     /// `some(property, Top)`, or only the direct ones. `None` if `property` is not in the
-    /// ontology. Works for data properties too.
-    pub fn domains(&self, property: &IRI<A>, direct: bool) -> Option<BTreeSet<IRI<A>>> {
-        self.domains.get(property).map(|b| b.get(direct).clone())
+    /// ontology. Works for data properties too. [`Error::Inconsistent`] if the ontology is.
+    pub fn domains(
+        &self,
+        property: &IRI<A>,
+        direct: bool,
+    ) -> Result<Option<BTreeSet<IRI<A>>>, Error> {
+        let found = self.entailed()?.domains.get(property);
+        Ok(found.map(|b| b.get(direct).clone()))
     }
 
-    /// The named classes that every value of the object property `property` is in.
-    pub fn ranges(&self, property: &IRI<A>, direct: bool) -> Option<BTreeSet<IRI<A>>> {
-        self.ranges.get(property).map(|b| b.get(direct).clone())
+    /// The named classes that every value of the object property `property` is in, as
+    /// [`domains`](Self::domains).
+    pub fn ranges(
+        &self,
+        property: &IRI<A>,
+        direct: bool,
+    ) -> Result<Option<BTreeSet<IRI<A>>>, Error> {
+        let found = self.entailed()?.ranges.get(property);
+        Ok(found.map(|b| b.get(direct).clone()))
+    }
+
+    /// The domains and ranges, which an inconsistent ontology does not have.
+    fn entailed(&self) -> Result<&DomainsAndRanges<A>, Error> {
+        self.domains_and_ranges.as_ref().ok_or(Error::Inconsistent)
     }
 }
 
@@ -361,14 +389,8 @@ fn bounds<A: ForIRI>(
     kb: &mut KnowledgeBase<A>,
     classes: &ClassHierarchy<A>,
     r: RoleExpr,
-) -> Result<Bounds<A>, Unsupported> {
-    let Some(taxonomy) = &classes.taxonomy else {
-        let everything: BTreeSet<_> = classes.classes().cloned().collect();
-        return Ok(Bounds {
-            all: everything.clone(),
-            direct: everything,
-        });
-    };
+) -> Result<Bounds<A>, Error> {
+    let taxonomy = &classes.taxonomy;
     let top = kb.terms.top();
     let expr = kb.terms.some(r, top);
     let (subsumers, minimal) = subsumers(kb, taxonomy, expr)?;
@@ -405,7 +427,7 @@ fn subsumers<A: ForIRI>(
     kb: &mut KnowledgeBase<A>,
     taxonomy: &Taxonomy<TermId>,
     expr: TermId,
-) -> Result<(Vec<NodeId>, Vec<NodeId>), Unsupported> {
+) -> Result<(Vec<NodeId>, Vec<NodeId>), Error> {
     let mut tested: HashMap<NodeId, bool> = HashMap::from([(taxonomy.top(), true)]);
     let mut found = vec![taxonomy.top()];
     let mut minimal = Vec::new();
@@ -484,8 +506,8 @@ impl<A: ForIRI> PropertyHierarchy<A> {
             Sub { direct } => taxonomy.sub_properties(p, direct),
             Equivalent => taxonomy.equivalents(p),
             Inverse => taxonomy.inverses(p),
-            Domain { direct } => self.domains(p, direct),
-            Range { direct } => self.ranges(p, direct),
+            Domain { direct } => self.domains(p, direct).ok().flatten(),
+            Range { direct } => self.ranges(p, direct).ok().flatten(),
         }
     }
 
@@ -497,7 +519,8 @@ impl<A: ForIRI> PropertyHierarchy<A> {
     /// range), each sorted. If the ontology is inconsistent (`consistent TAB false`), the domain and
     /// range sections are replaced by a line `exception TAB property TAB InconsistentOntologyException`
     /// for each property, as Pellet's OWL API throws for those queries and answers the rest.
-    pub fn to_tsv(&self, consistent: bool) -> String {
+    pub fn to_tsv(&self) -> String {
+        let consistent = self.domains_and_ranges.is_some();
         let mut out = format!("consistent\t{consistent}\n");
         let kinds = [
             ("op", &self.objects, &OBJECT_SECTIONS[..]),

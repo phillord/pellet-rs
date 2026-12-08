@@ -20,8 +20,8 @@ use super::{NodeId, Taxonomy};
 use crate::el::classifier::Types;
 use crate::kb::abox::{Assertion, Identities};
 use crate::kb::KnowledgeBase;
-use crate::reasoner::Unsupported;
 use crate::terms::{IndividualId, TermId};
+use crate::Error;
 
 /// The types of every named individual of `kb`, which must be consistent, as terms with `Top`
 /// among them. `taxonomy` is the classification of `kb`. `Err` if the run is stopped or the
@@ -29,7 +29,7 @@ use crate::terms::{IndividualId, TermId};
 pub fn realise<A: ForIRI>(
     kb: &mut KnowledgeBase<A>,
     taxonomy: &Taxonomy<TermId>,
-) -> Result<Types, Unsupported> {
+) -> Result<Types, Error> {
     let identities = Identities::new(&kb.abox, kb.individual_count());
     let named: Vec<IndividualId> = kb
         .individuals()
@@ -85,7 +85,7 @@ fn types_of<A: ForIRI>(
     taxonomy: &Taxonomy<TermId>,
     individual: IndividualId,
     told: &HashSet<NodeId>,
-) -> Result<std::collections::BTreeSet<TermId>, Unsupported> {
+) -> Result<std::collections::BTreeSet<TermId>, Error> {
     let bottom = taxonomy.bottom();
     let mut positive: HashSet<NodeId> = told.clone();
     let mut tested = told.clone();

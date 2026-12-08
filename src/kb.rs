@@ -17,7 +17,6 @@ use crate::datatypes::DatatypeReasoner;
 use crate::expressivity::{self, Expressivity};
 use crate::kb::load::LoadWarning;
 use crate::options::{Control, Options};
-use crate::reasoner::Unsupported;
 use crate::rules::Rules;
 use crate::tableau::cache::{self, ConceptCache, Safety};
 use crate::tableau::depset::DepSet;
@@ -28,6 +27,7 @@ use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
 use crate::tbox::{Axiom, Axioms};
 use crate::terms::{ClassId, IndividualId, Literal, RoleExpr, RoleId, TermId, Terms};
+use crate::Error;
 use abox::{AboxStamp, Assertion, Assertions};
 use rbox::{RoleAxiom, RoleAxioms, RoleBox};
 
@@ -609,13 +609,13 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// `KnowledgeBase.isSatisfiable`). `Err` for what the tableau has no rules for yet (see
     /// [`session::is_satisfiable`]). Axioms the loader skipped with a warning are not part of
     /// the KB, so the answer holds for the loaded part.
-    pub fn is_satisfiable(&mut self, c: TermId) -> Result<bool, Unsupported> {
+    pub fn is_satisfiable(&mut self, c: TermId) -> Result<bool, Error> {
         self.satisfiable(c, true)
     }
 
     /// [`Self::is_satisfiable`]; `cache_model` is whether to look the concept up in the cache
     /// and cache its pseudo-model (Pellet `ABox.isSatisfiable(c, cacheModel)`).
-    fn satisfiable(&mut self, c: TermId, cache_model: bool) -> Result<bool, Unsupported> {
+    fn satisfiable(&mut self, c: TermId, cache_model: bool) -> Result<bool, Error> {
         self.satisfiable_with_clash(c, cache_model)
             .map(|(satisfiable, _)| satisfiable)
     }
@@ -626,7 +626,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         c: TermId,
         cache_model: bool,
-    ) -> Result<(bool, Option<DepSet>), Unsupported> {
+    ) -> Result<(bool, Option<DepSet>), Error> {
         let _total = crate::prof::time(crate::prof::Phase::SatTotal);
         let t_prep = crate::prof::time(crate::prof::Phase::KbPrep);
         self.check_rules_supported()?;
@@ -719,7 +719,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// to be `Top`, which holds only if `Top` is satisfiable, so a TBox without a model must be
     /// found before any other concept is tested (Pellet's `KnowledgeBase.isSatisfiable` starts
     /// with `ensureConsistency`).
-    fn tbox_has_no_model(&mut self) -> Result<bool, Unsupported> {
+    fn tbox_has_no_model(&mut self) -> Result<bool, Error> {
         if !self.caches_usable() {
             return Ok(false);
         }
@@ -750,9 +750,9 @@ impl<A: ForIRI> KnowledgeBase<A> {
 
     /// `Err` if a rule was declined at load time (an atom Pellet supports and the port does not):
     /// an answer would ignore it.
-    fn check_rules_supported(&self) -> Result<(), Unsupported> {
+    fn check_rules_supported(&self) -> Result<(), Error> {
         match self.rules.unsupported().first() {
-            Some(why) => Err(Unsupported::new(format!("SWRL rule declined: {why}"))),
+            Some(why) => Err(Error::unsupported(format!("SWRL rule declined: {why}"))),
             None => Ok(()),
         }
     }
@@ -811,7 +811,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// Does the TBox entail `sub subClassOf sup`, that is, is `sub and not(sup)` unsatisfiable?
     /// As in Pellet (`ABox.isSubClassOf`) the cached models of `sub` and `not(sup)` answer first
     /// if they can, and the tableau is the fallback.
-    pub fn is_subclass_of(&mut self, sub: TermId, sup: TermId) -> Result<bool, Unsupported> {
+    pub fn is_subclass_of(&mut self, sub: TermId, sup: TermId) -> Result<bool, Error> {
         self.ensure_prepared();
         let (sub, sup) = (self.terms.nnf(sub), self.terms.nnf(sup));
         if sub == sup {
@@ -855,7 +855,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// classes asserted of each individual are jointly satisfiable. Role assertions,
     /// `SameIndividual`, nominals and `owl:topObjectProperty` tie the individuals together, so
     /// then the tableau starts from all of them.
-    pub fn is_consistent(&mut self) -> Result<bool, Unsupported> {
+    pub fn is_consistent(&mut self) -> Result<bool, Error> {
         self.is_consistent_with(&[])
     }
 
@@ -871,10 +871,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     }
 
     /// [`Self::is_consistent`] with the class assertions `extra` added.
-    fn is_consistent_with(
-        &mut self,
-        extra: &[(IndividualId, TermId)],
-    ) -> Result<bool, Unsupported> {
+    fn is_consistent_with(&mut self, extra: &[(IndividualId, TermId)]) -> Result<bool, Error> {
         self.check_rules_supported()?;
         let extra: Vec<_> = extra.iter().map(|&(i, c)| (i, self.terms.nnf(c))).collect();
         if !extra.is_empty() {
@@ -907,7 +904,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     fn all_satisfiable(
         &mut self,
         classes: impl IntoIterator<Item = Vec<TermId>>,
-    ) -> Result<bool, Unsupported> {
+    ) -> Result<bool, Error> {
         for classes in classes {
             let conjunction = self.terms.and(classes);
             if !self.is_satisfiable(conjunction)? {
@@ -919,7 +916,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
 
     /// [`UnlinkedAbox`] for the axioms as they stand, checked once for what is prepared: a test
     /// of one individual must not cost a test of every one.
-    fn unlinked_abox(&mut self) -> Result<Arc<UnlinkedAbox>, Unsupported> {
+    fn unlinked_abox(&mut self) -> Result<Arc<UnlinkedAbox>, Error> {
         self.ensure_prepared();
         let assertions = self.abox.len();
         let known = self.prepared.as_ref().and_then(|p| p.unlinked.as_ref());
@@ -948,10 +945,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     }
 
     /// The consistency check by the tableau, starting from every asserted individual.
-    fn is_consistent_tableau(
-        &mut self,
-        extra: &[(IndividualId, TermId)],
-    ) -> Result<bool, Unsupported> {
+    fn is_consistent_tableau(&mut self, extra: &[(IndividualId, TermId)]) -> Result<bool, Error> {
         // With more asserted an inconsistent ABox stays so.
         self.ensure_prepared();
         if self.known_inconsistency().is_some() {
@@ -969,7 +963,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     fn abox_tableau(
         &mut self,
         extra: &[(IndividualId, TermId)],
-    ) -> Result<(bool, Option<Graph>), Unsupported> {
+    ) -> Result<(bool, Option<Graph>), Error> {
         let (consistent, graph) = self.with_abox_test(extra, |terms, test, carried, control| {
             session::run_graph(terms, test, carried, None, Some(control))
         })?;
@@ -985,7 +979,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
 
     /// A clash-free completed graph of the ABox, none if it is inconsistent; the later tests
     /// start from it (see [`session::completed_abox`]).
-    fn completed_abox(&mut self) -> Result<Option<Graph>, Unsupported> {
+    fn completed_abox(&mut self) -> Result<Option<Graph>, Error> {
         self.with_abox_test(&[], |terms, test, carried, control| {
             session::completed_abox(terms, test, carried, Some(control))
         })
@@ -1011,7 +1005,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// Does the ontology entail the TBox axiom `axiom`? As in Pellet an inconsistent ontology
     /// entails everything; otherwise each `sub subClassOf sup` is the unsatisfiability of
     /// `sub and not(sup)`, and `DisjointClasses` that of each pair's conjunction.
-    pub fn is_entailed(&mut self, axiom: &Axiom) -> Result<bool, Unsupported> {
+    pub fn is_entailed(&mut self, axiom: &Axiom) -> Result<bool, Error> {
         if !self.is_consistent()? {
             return Ok(true);
         }
@@ -1041,7 +1035,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         individual: IndividualId,
         class: TermId,
-    ) -> Result<bool, Unsupported> {
+    ) -> Result<bool, Error> {
         if let Some(known) = self.known_instance_of(individual, class)? {
             return Ok(known);
         }
@@ -1053,11 +1047,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// Does the ontology entail `a SameIndividual b`? That is `a : {b}`, so it holds when `b` is
     /// forced by cardinalities or nominals, not only when asserted. Everything is entailed by an
     /// inconsistent ontology.
-    pub fn is_same_individual(
-        &mut self,
-        a: IndividualId,
-        b: IndividualId,
-    ) -> Result<bool, Unsupported> {
+    pub fn is_same_individual(&mut self, a: IndividualId, b: IndividualId) -> Result<bool, Error> {
         let nominal = self.terms.nominal(b);
         self.is_instance_of(a, nominal)
     }
@@ -1067,7 +1057,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         a: IndividualId,
         b: IndividualId,
-    ) -> Result<bool, Unsupported> {
+    ) -> Result<bool, Error> {
         let nominal = self.terms.nominal(b);
         let not_b = self.terms.not(nominal);
         self.is_instance_of(a, not_b)
@@ -1081,7 +1071,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         role: RoleExpr,
         from: IndividualId,
         to: IndividualId,
-    ) -> Result<bool, Unsupported> {
+    ) -> Result<bool, Error> {
         let nominal = self.terms.nominal(to);
         let some = self.terms.some(role, nominal);
         self.is_instance_of(from, some)
@@ -1092,8 +1082,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
     fn filter_individuals(
         &mut self,
         candidates: impl IntoIterator<Item = IndividualId>,
-        mut test: impl FnMut(&mut Self, IndividualId) -> Result<bool, Unsupported>,
-    ) -> Result<Vec<IndividualId>, Unsupported> {
+        mut test: impl FnMut(&mut Self, IndividualId) -> Result<bool, Error>,
+    ) -> Result<Vec<IndividualId>, Error> {
         let mut found = Vec::new();
         for i in candidates {
             self.control.check()?;
@@ -1107,7 +1097,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// The individuals (named and anonymous) that are instances of `class` (Pellet
     /// `KnowledgeBase.getInstances(c, false)`): every individual `i` with `i : class` entailed.
     /// Where each test is a tableau run over the ABox, sets of candidates are tested at once.
-    pub fn instances(&mut self, class: TermId) -> Result<Vec<IndividualId>, Unsupported> {
+    pub fn instances(&mut self, class: TermId) -> Result<Vec<IndividualId>, Error> {
         let all = self.individual_ids();
         if self.partition_pays(class) {
             return self.partition_instances(&all, class);
@@ -1120,7 +1110,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         role: RoleExpr,
         from: IndividualId,
-    ) -> Result<Vec<IndividualId>, Unsupported> {
+    ) -> Result<Vec<IndividualId>, Error> {
         let all = self.individual_ids();
         self.partition_property_values(role, from, &all)
     }
@@ -1134,7 +1124,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         role: RoleExpr,
         from: IndividualId,
-    ) -> Result<Vec<Literal>, Unsupported> {
+    ) -> Result<Vec<Literal>, Error> {
         let mut found = Vec::new();
         for literal in self.terms.data_literals() {
             self.control.check()?;
@@ -1150,16 +1140,13 @@ impl<A: ForIRI> KnowledgeBase<A> {
     }
 
     /// The individuals other than `a` entailed to be the same as it (Pellet `getSames`).
-    pub fn same_individuals(&mut self, a: IndividualId) -> Result<Vec<IndividualId>, Unsupported> {
+    pub fn same_individuals(&mut self, a: IndividualId) -> Result<Vec<IndividualId>, Error> {
         let others = self.individuals_but(a);
         self.partition_sames(a, &others)
     }
 
     /// The individuals entailed to be different from `a`.
-    pub fn different_individuals(
-        &mut self,
-        a: IndividualId,
-    ) -> Result<Vec<IndividualId>, Unsupported> {
+    pub fn different_individuals(&mut self, a: IndividualId) -> Result<Vec<IndividualId>, Error> {
         let others = self.individuals_but(a);
         self.partition_differents(a, &others)
     }

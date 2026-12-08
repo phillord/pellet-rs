@@ -10,7 +10,7 @@ mod common;
 use common::chain_axioms;
 use pellet::reasoner::{GoldStandardAdapter, Reasoner};
 use pellet::reasoner::{OWL_NOTHING as NOTHING, OWL_THING as THING};
-use pellet::{classify, PelletReasoner};
+use pellet::{classify, Error, PelletReasoner};
 
 fn parse<A: ForIRI>(body: &str) -> SetOntology<A> {
     let text =
@@ -41,7 +41,6 @@ const CHAIN: &str = "SubClassOf(:A :B) SubClassOf(:B :C) EquivalentClasses(:C :D
 
 fn queries<A: ForIRI>() {
     let h = classify(&parse::<A>(CHAIN)).unwrap();
-    assert!(h.is_consistent());
     assert_eq!(h.subsumers(&iri("A"), false), set(&["B", "C", "D", THING]));
     assert_eq!(h.subsumers(&iri("A"), true), set(&["B"]));
     assert_eq!(h.subsumers(&iri("B"), true), set(&["C", "D"]));
@@ -77,17 +76,28 @@ fn classify_is_generic_over_the_iri_type() {
 }
 
 #[test]
-fn an_inconsistent_ontology_entails_everything() {
-    let h = classify(&parse::<RcStr>(
+fn an_inconsistent_ontology_has_no_classification() {
+    let mut r = PelletReasoner::new(parse::<RcStr>(
         "SubClassOf(<http://www.w3.org/2002/07/owl#Thing> :A) SubClassOf(:A :B) DisjointClasses(:A :B)",
-    ))
-    .unwrap();
-    assert!(!h.is_consistent());
-    assert!(h.is_subclass_of(&iri("B"), &iri("A")));
-    assert_eq!(h.subsumers(&iri("A"), false), set(&["B", THING, NOTHING]));
-    assert_eq!(h.unsatisfiable(), set(&["A", "B", THING]).unwrap());
-    assert!(h.is_unsatisfiable(&iri("B")));
-    assert_eq!(h.to_classification().unwrap(), Default::default());
+    ));
+    assert_eq!(classify(r.ontology()).unwrap_err(), Error::Inconsistent);
+    assert_eq!(r.is_consistent(), Ok(false));
+    assert_eq!(r.flush(), Ok(()));
+    assert!(r.warnings().unwrap().is_empty());
+    assert!(!r.is_dirty());
+    assert_eq!(r.hierarchy().unwrap_err(), Error::Inconsistent);
+    assert_eq!(
+        r.is_subclass_of(&iri("B"), &iri("A")),
+        Err(Error::Inconsistent)
+    );
+    assert_eq!(r.subsumers(&iri("A"), false), Err(Error::Inconsistent));
+    // The verdict goes when the ontology does.
+    let all: Vec<_> = r.ontology().iter().cloned().collect();
+    for ax in all {
+        r.remove(&ax);
+    }
+    assert_eq!(r.is_consistent(), Ok(true));
+    assert!(r.hierarchy().is_ok());
 }
 
 #[test]
@@ -145,11 +155,11 @@ fn the_bottom_role_has_no_edges() {
 #[test]
 fn an_individual_with_a_bottom_role_edge_is_inconsistent() {
     // W3C New-Feature-BottomObjectProperty-001.
-    let h = classify(&parse::<RcStr>(&format!(
+    let error = classify(&parse::<RcStr>(&format!(
         "ClassAssertion(ObjectSomeValuesFrom({BOTTOM} <http://www.w3.org/2002/07/owl#Thing>) :i)"
     )))
-    .unwrap();
-    assert!(!h.is_consistent());
+    .unwrap_err();
+    assert_eq!(error, Error::Inconsistent);
 }
 
 #[test]
@@ -163,7 +173,6 @@ fn the_top_role_is_above_the_other_roles() {
          SubClassOf(ObjectSomeValuesFrom(:r :C) :X) SubClassOf(:B :C)"
     )))
     .unwrap();
-    assert!(h.is_consistent());
     assert!(h.is_subclass_of(&iri("A"), &iri("X")));
     assert!(h.is_subclass_of(&iri("B"), &iri("Z")));
     assert!(h.is_subclass_of(&iri("A"), &iri("Z")));
@@ -347,8 +356,8 @@ fn contradictory_individuals_are_inconsistent() {
         "SubClassOf(:A ObjectSomeValuesFrom(:r :B)) DisjointClasses(:A :B) ObjectPropertyDomain(:r :A) \
          ObjectPropertyAssertion(:r :i :j) ClassAssertion(:B :j) ClassAssertion(:A :j)",
     ] {
-        let h = classify(&parse::<RcStr>(&body.replace("owl:Nothing", "<http://www.w3.org/2002/07/owl#Nothing>"))).unwrap();
-        assert!(!h.is_consistent(), "{body}");
+        let found = classify(&parse::<RcStr>(&body.replace("owl:Nothing", "<http://www.w3.org/2002/07/owl#Nothing>")));
+        assert_eq!(found.unwrap_err(), Error::Inconsistent, "{body}");
     }
 }
 
@@ -370,7 +379,7 @@ fn public_types_are_send_sync() {
     assert_send_sync::<pellet::options::Control>();
     assert_send_sync::<pellet::kb::KnowledgeBase<ArcStr>>();
     assert_send_sync::<pellet::PelletReasoner<ArcStr>>();
-    assert_send_sync::<pellet::Unsupported>();
+    assert_send_sync::<pellet::Error>();
     assert_send_sync::<pellet::taxonomy::Taxonomy<String>>();
     assert_send_sync::<pellet::PropertyTaxonomy<ArcStr>>();
     assert_send_sync::<pellet::Explanations<ArcStr>>();
@@ -414,7 +423,6 @@ fn a_concept_test_can_backtrack_into_the_branches_of_the_abox() {
          EquivalentClasses(:CAB ObjectIntersectionOf(ObjectOneOf(:a) :A :B))",
     ))
     .unwrap();
-    assert!(h.is_consistent());
     assert_eq!(h.unsatisfiable(), set(&["CAB"]).unwrap());
 }
 

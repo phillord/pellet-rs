@@ -3,7 +3,7 @@
 use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{AnnotatedComponent, Build, HigherKinded, RcStr, IRI};
 use horned_owl::ontology::set::SetOntology;
-use pellet::{classify, Options, PelletReasoner, Refresh};
+use pellet::{classify, Error, Options, PelletReasoner, Refresh};
 use std::time::Duration;
 
 fn parse(body: &str) -> SetOntology<RcStr> {
@@ -29,13 +29,13 @@ fn iri(name: &str) -> IRI<RcStr> {
     Build::<RcStr>::new().iri(format!("http://example.org/t#{name}"))
 }
 
-/// What a from-scratch run says, as text (`Err` for a declined ontology).
-fn scratch(r: &PelletReasoner<RcStr>) -> Result<String, ()> {
-    classify(r.ontology()).map(|h| h.to_tsv()).map_err(|_| ())
+/// What a from-scratch run says, as text (`Err` for a declined or inconsistent ontology).
+fn scratch(r: &PelletReasoner<RcStr>) -> Result<String, Error> {
+    classify(r.ontology()).map(|h| h.to_tsv())
 }
 
-fn incremental(r: &mut PelletReasoner<RcStr>) -> Result<String, ()> {
-    r.hierarchy().map(|h| h.to_tsv()).map_err(|_| ())
+fn incremental(r: &mut PelletReasoner<RcStr>) -> Result<String, Error> {
+    r.hierarchy().map(|h| h.to_tsv())
 }
 
 /// Axioms for the random walk: EL, beyond EL (tableau), a declined one, and ones without

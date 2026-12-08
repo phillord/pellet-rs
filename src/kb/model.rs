@@ -17,9 +17,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::KnowledgeBase;
-use crate::reasoner::Unsupported;
 use crate::tableau::graph::Graph;
 use crate::terms::{IndividualId, Term, TermId, Terms};
+use crate::Error;
 use horned_owl::model::ForIRI;
 
 /// The classes and negated classes in the label of each named individual's node, each with
@@ -67,7 +67,7 @@ impl AboxModel {
 impl<A: ForIRI> KnowledgeBase<A> {
     /// A model of the ABox, found by the first call (`None` for an inconsistent ontology). `Err`
     /// when stopped; a tableau that declines gives `None`, and so no shortcuts.
-    fn abox_model(&mut self) -> Result<Option<Arc<AboxModel>>, Unsupported> {
+    fn abox_model(&mut self) -> Result<Option<Arc<AboxModel>>, Error> {
         self.ensure_prepared();
         let stamp = self.abox_stamp();
         if let Some((s, model)) = self.prepared.as_ref().and_then(|p| p.abox_model.as_ref()) {
@@ -99,7 +99,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         &mut self,
         individual: IndividualId,
         class: TermId,
-    ) -> Result<Option<bool>, Unsupported> {
+    ) -> Result<Option<bool>, Error> {
         if !self.terms.is_class(class) {
             return Ok(None);
         }

@@ -17,14 +17,14 @@
 //! - Inferred axioms: [`AxiomGenerator`], [`AxiomSelection`].
 //! - Options and control: [`Options`], [`Interrupt`], [`Interruption`], [`Progress`],
 //!   [`ProgressMonitor`], [`OperandOrder`].
-//! - Failure: [`Unsupported`] (also `pellet::reasoner::Unsupported`).
+//! - Failure: [`Error`], which tells an inconsistent ontology from unsupported input and from a
+//!   run that was stopped.
 //! - [`imports`] (loading with an OASIS catalog) and [`syntax`] (reading ontologies).
 //! - [`VERSION`].
 //!
 //! Everything else is unstable and may change in any release. Modules not listed above are
 //! either private or `pub` only so that this crate's binaries, tests and examples can use them,
-//! and are hidden from the documentation (`kb`, `tableau`, `terms`, `reasoner` apart from
-//! `Unsupported`, and so on).
+//! and are hidden from the documentation (`kb`, `tableau`, `terms`, `reasoner`, and so on).
 //!
 //! ```
 //! use horned_owl::io::{ofn, ParserConfiguration};
@@ -53,6 +53,7 @@ pub(crate) mod api;
 pub mod datatypes;
 #[doc(hidden)]
 pub mod el;
+pub(crate) mod error;
 pub(crate) mod explanation;
 pub(crate) mod expressivity;
 pub(crate) mod fsm;
@@ -84,11 +85,11 @@ pub use api::{
     axiom_report, classify, classify_properties, classify_properties_with, classify_with,
     expressivity, AxiomReport, ClassHierarchy, PelletReasoner, Refresh,
 };
+pub use error::Error;
 pub use explanation::{explain, explain_all, Entailment, Explanations, Justification};
 pub use inferred::{AxiomGenerator, AxiomSelection};
 pub use options::{Interrupt, Interruption, Options, Progress, ProgressMonitor};
 pub use properties::{PropertyHierarchy, PropertyTaxonomy};
-pub use reasoner::Unsupported;
 pub use terms::OperandOrder;
 
 /// The version of pellet-rs, as in its `Cargo.toml`.

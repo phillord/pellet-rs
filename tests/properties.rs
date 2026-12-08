@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{Build, RcStr, IRI};
 use horned_owl::ontology::set::SetOntology;
-use pellet::{classify_properties, PropertyHierarchy};
+use pellet::{classify_properties, Error, PropertyHierarchy};
 
 const NS: &str = "http://example.org/t#";
 const OWL: &str = "http://www.w3.org/2002/07/owl#";
@@ -140,18 +140,27 @@ fn domains_and_ranges_are_entailed() {
          Declaration(ObjectProperty(:e)) SubClassOf(:E :F)",
     );
     // The domain of a sub property includes those of its super properties.
-    assert_eq!(h.domains(&iri("r"), true), set(&["A"]));
-    assert_eq!(h.domains(&iri("r"), false), set(&["A", "C", "owl:Thing"]));
-    assert_eq!(h.domains(&iri("s"), true), set(&["A"]));
-    assert_eq!(h.ranges(&iri("r"), true), set(&["B"]));
-    assert_eq!(h.ranges(&iri("s"), true), set(&["owl:Thing"]));
-    assert_eq!(h.ranges(&iri("r"), false), set(&["B", "D", "owl:Thing"]));
+    assert_eq!(h.domains(&iri("r"), true).unwrap(), set(&["A"]));
+    assert_eq!(
+        h.domains(&iri("r"), false).unwrap(),
+        set(&["A", "C", "owl:Thing"])
+    );
+    assert_eq!(h.domains(&iri("s"), true).unwrap(), set(&["A"]));
+    assert_eq!(h.ranges(&iri("r"), true).unwrap(), set(&["B"]));
+    assert_eq!(h.ranges(&iri("s"), true).unwrap(), set(&["owl:Thing"]));
+    assert_eq!(
+        h.ranges(&iri("r"), false).unwrap(),
+        set(&["B", "D", "owl:Thing"])
+    );
     // The range of p is the domain of its inverse q.
-    assert_eq!(h.ranges(&iri("q"), true), set(&["A"]));
+    assert_eq!(h.ranges(&iri("q"), true).unwrap(), set(&["A"]));
     // A class equivalent to the restriction is the whole direct answer.
-    assert_eq!(h.domains(&iri("e"), true), set(&["E"]));
-    assert_eq!(h.domains(&iri("e"), false), set(&["E", "F", "owl:Thing"]));
-    assert_eq!(h.domains(&iri("nope"), true), None);
+    assert_eq!(h.domains(&iri("e"), true).unwrap(), set(&["E"]));
+    assert_eq!(
+        h.domains(&iri("e"), false).unwrap(),
+        set(&["E", "F", "owl:Thing"])
+    );
+    assert_eq!(h.domains(&iri("nope"), true).unwrap(), None);
 }
 
 #[test]
@@ -160,22 +169,30 @@ fn data_property_domains() {
         "SubDataPropertyOf(:d :e) DataPropertyDomain(:e :A) SubClassOf(:A :B) \
          Declaration(DataProperty(:g))",
     );
-    assert_eq!(h.domains(&iri("d"), true), set(&["A"]));
-    assert_eq!(h.domains(&iri("d"), false), set(&["A", "B", "owl:Thing"]));
-    assert_eq!(h.domains(&iri("g"), true), set(&["owl:Thing"]));
+    assert_eq!(h.domains(&iri("d"), true).unwrap(), set(&["A"]));
+    assert_eq!(
+        h.domains(&iri("d"), false).unwrap(),
+        set(&["A", "B", "owl:Thing"])
+    );
+    assert_eq!(h.domains(&iri("g"), true).unwrap(), set(&["owl:Thing"]));
     // Data properties have no range here.
-    assert_eq!(h.ranges(&iri("d"), true), None);
+    assert_eq!(h.ranges(&iri("d"), true).unwrap(), None);
 }
 
 #[test]
 fn tsv_has_one_line_per_relation() {
     let h = hierarchy("SubObjectPropertyOf(:r :s) ObjectPropertyDomain(:s :A)");
-    let tsv = h.to_tsv(true);
+    let tsv = h.to_tsv();
     assert!(tsv.starts_with("consistent\ttrue\n"));
     assert!(tsv.contains(&format!("opdsup\t{NS}r\t{NS}s\n")));
     assert!(tsv.contains(&format!("opddom\t{NS}r\t{NS}A\n")));
     // Inconsistent: hierarchies stay, domains and ranges become `exception` lines (TASK-214).
-    let tsv = h.to_tsv(false);
+    let h = hierarchy(
+        "SubObjectPropertyOf(:r :s) ObjectPropertyDomain(:s :A) ClassAssertion(owl:Nothing :a)",
+    );
+    assert_eq!(h.domains(&iri("r"), true), Err(Error::Inconsistent));
+    assert_eq!(h.ranges(&iri("nope"), true), Err(Error::Inconsistent));
+    let tsv = h.to_tsv();
     assert!(tsv.starts_with("consistent\tfalse\n"));
     assert!(tsv.contains(&format!("opdsup\t{NS}r\t{NS}s\n")));
     assert!(!tsv.contains("dom\t"));

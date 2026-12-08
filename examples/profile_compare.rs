@@ -80,7 +80,7 @@ fn main() {
                 // The gate is whatever makes GoldStandardAdapter decline: load warnings or the classifier.
                 let (gate, why) = match GoldStandardAdapter::default().classify(&o) {
                     Ok(_) => (1, String::new()),
-                    Err(u) => (0, u.0),
+                    Err(u) => (0, u.to_string()),
                 };
                 let first = |r: &horned_profile::ProfileReport<RcStr>| {
                     r.violations()

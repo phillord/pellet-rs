@@ -8,7 +8,7 @@ use horned_owl::model::{
     Build, ClassExpression, DataProperty, Literal, ObjectPropertyExpression, RcStr, IRI,
 };
 use pellet::reasoner::OWL_THING as THING;
-use pellet::{Options, PelletReasoner};
+use pellet::{Error, Options, PelletReasoner};
 
 /// Alice and Carol are the same, since `dan` has two parents and `hasParent` is functional.
 const FAMILY: &str = "\
@@ -218,7 +218,8 @@ fn object_property_values() {
 
 /// A linked ABox of 40 individuals in a ring: `r` to the next, every fifth an `A`, every seventh a
 /// `B`, `f` (functional) from every eighth to its two successors (so they are the same), and
-/// `A`, `B` and `D` disjoint (so most are entailed different).
+/// `A`, `B` and `D` disjoint (so most are entailed different). No individual, nor two that are the
+/// same, is in two of them: the ring is consistent.
 fn ring() -> (PelletReasoner<RcStr>, Vec<IRI<RcStr>>) {
     let n = 40;
     let mut body = String::from(
@@ -230,13 +231,12 @@ fn ring() -> (PelletReasoner<RcStr>, Vec<IRI<RcStr>>) {
         if i % 3 == 0 {
             body += &format!("ObjectPropertyAssertion(:s :i{i} :i{}) ", (i + 5) % n);
         }
+        // `i % 8 == 4` is made the same as its predecessor, so gets no `B`.
         if i % 5 == 0 {
             body += &format!("ClassAssertion(:A2 :i{i}) ");
-        }
-        if i % 7 == 1 {
+        } else if i % 7 == 1 && i % 8 != 4 {
             body += &format!("ClassAssertion(:B :i{i}) ");
-        }
-        if i % 8 == 2 {
+        } else if i % 8 == 2 {
             body += &format!("ClassAssertion(:D :i{i}) ");
         }
         if i % 8 == 0 {
@@ -317,17 +317,25 @@ fn set_queries_give_the_answers_of_the_one_by_one_queries() {
 }
 
 #[test]
-fn an_inconsistent_ontology_entails_everything() {
+fn an_inconsistent_ontology_answers_no_individual_query() {
     let mut r = reasoner("ClassAssertion(:A :i) ClassAssertion(:B :j) DisjointClasses(:A :A)");
-    assert_eq!(r.instances(&class("B"), true).unwrap(), names(&["i", "j"]));
+    let (i, j, no) = (iri("i"), iri("j"), Error::Inconsistent);
+    assert_eq!(r.is_consistent(), Ok(false));
+    assert_eq!(r.instances(&class("B"), true), Err(no.clone()));
+    assert_eq!(r.is_instance_of(&i, &class("B")), Err(no.clone()));
+    assert_eq!(r.types(&i, false), Err(no.clone()));
+    assert_eq!(r.same_individuals(&i), Err(no.clone()));
+    assert_eq!(r.different_individuals(&i), Err(no.clone()));
+    assert_eq!(r.is_same_individual(&i, &j), Err(no.clone()));
+    assert_eq!(r.is_different_individual(&i, &j), Err(no.clone()));
+    assert_eq!(r.property_values(&i, &property("r")), Err(no.clone()));
     assert_eq!(
-        r.is_same_individual(&iri("i"), &iri("j")).unwrap(),
-        Some(true)
+        r.has_property_value(&i, &property("r"), &j),
+        Err(no.clone())
     );
-    assert_eq!(
-        r.is_different_individual(&iri("i"), &iri("j")).unwrap(),
-        Some(true)
-    );
+    let data = Build::<RcStr>::new().data_property("http://example.org/t#d");
+    assert_eq!(r.data_property_values(&i, &data), Err(no.clone()));
+    assert_eq!(r.individuals_tsv(), Err(no));
 }
 
 #[test]

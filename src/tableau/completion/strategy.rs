@@ -14,7 +14,6 @@ use crate::datatypes::DatatypeReasoner;
 use crate::expressivity::Expressivity;
 use crate::kb::rbox::RoleBox;
 use crate::options::{Control, Interruption, Ticker};
-use crate::reasoner::Unsupported;
 use crate::tableau::blocking::Blocking;
 use crate::tableau::branch::{Branch, DisjunctStats};
 use crate::tableau::clash::Clash;
@@ -30,6 +29,7 @@ use crate::tableau::label::Bucket;
 use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
 use crate::terms::{IndividualId, RoleExpr, Term, TermId, Terms};
+use crate::Error;
 
 /// The buckets that make `expand` go round again before the existential and minimum rules ...
 const ATOMIC: [Bucket; 3] = [Bucket::Atom, Bucket::Or, Bucket::Nom];
@@ -112,7 +112,7 @@ pub struct Completion<'a> {
     /// with data cardinalities, user defined datatypes or keys).
     pub(super) data_cardinality: bool,
     /// Why the datatype reasoner could not decide, which ends the run.
-    pub(super) failure: Option<Unsupported>,
+    pub(super) failure: Option<Error>,
     /// The only nodes to expand first, when the graph is a completed ABox the test added to;
     /// the sweep for nodes with work finds the others the addition changed. Empty otherwise.
     start: Vec<NodeId>,
@@ -637,7 +637,7 @@ impl<'a> Completion<'a> {
     /// Run the rules to completion. True if a clash-free graph was built, false if every
     /// clash is unavoidable (Pellet `EmptySRIQStrategy.complete`). `Err` if the control stopped
     /// the run first, or something it met could not be decided.
-    pub fn complete(&mut self) -> Result<bool, Unsupported> {
+    pub fn complete(&mut self) -> Result<bool, Error> {
         let answer = self.search()?;
         // A refusal closes its branch, so a run that saw one has no answer, wherever it was seen
         // (loading, a branch being retried, a rule).
@@ -647,7 +647,7 @@ impl<'a> Completion<'a> {
         }
     }
 
-    fn search(&mut self) -> Result<bool, Unsupported> {
+    fn search(&mut self) -> Result<bool, Error> {
         self.queue = if self.start.is_empty() {
             self.graph
                 .node_ids()

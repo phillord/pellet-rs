@@ -7,8 +7,10 @@
 //!
 //! EL ontologies are classified with the EL classifier (Pellet's choice for EL), the rest
 //! with the tableau (top-down search, [`crate::taxonomy::cd`]). Input neither handles (nominals,
-//! datatypes, individuals outside EL, ...) is declined with [`Unsupported`], never answered
-//! wrongly. Everything is generic over horned-owl's [`ForIRI`].
+//! datatypes, individuals outside EL, ...) is declined with [`Error::Unsupported`], never answered
+//! wrongly. An inconsistent ontology has no classification: as Pellet, which throws
+//! `InconsistentOntologyException`, the queries answer [`Error::Inconsistent`]. Everything is
+//! generic over horned-owl's [`ForIRI`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -29,10 +31,11 @@ use crate::kb::load::{class_term, coverage, load, load_kb, Coverage, LoadWarning
 use crate::kb::KnowledgeBase;
 use crate::options::Options;
 use crate::properties::PropertyHierarchy;
-use crate::reasoner::{Classification, Unsupported, OWL_NOTHING, OWL_THING};
+use crate::reasoner::{Classification, OWL_NOTHING, OWL_THING};
 use crate::taxonomy::realise::realise;
 use crate::taxonomy::{cd, printer, NodeId, Taxonomy};
 use crate::terms::{IndividualId, Literal, RoleExpr, TermId};
+use crate::Error;
 
 /// The expressivity of `ontology` (Pellet's `KnowledgeBase.getExpressivity`), and the axioms
 /// the loader left out, which the flags do not cover.
@@ -79,8 +82,9 @@ pub fn axiom_report<A: ForIRI, O: Ontology<A>>(ontology: &O) -> AxiomReport {
 
 /// Classify `ontology`: the named classes arranged by entailed subsumption.
 ///
-/// Returns [`Unsupported`] if the ontology has an axiom the reasoner has no rules for.
-pub fn classify<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Result<ClassHierarchy<A>, Unsupported> {
+/// Returns [`Error::Inconsistent`] if the ontology has no model, [`Error::Unsupported`] if it
+/// has an axiom the reasoner has no rules for.
+pub fn classify<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Result<ClassHierarchy<A>, Error> {
     classify_with(ontology, Options::default())
 }
 
@@ -88,16 +92,22 @@ pub fn classify<A: ForIRI, O: Ontology<A>>(ontology: &O) -> Result<ClassHierarch
 pub fn classify_with<A: ForIRI, O: Ontology<A>>(
     ontology: &O,
     options: Options,
-) -> Result<ClassHierarchy<A>, Unsupported> {
-    classify_kb(ontology, options).map(|(_, hierarchy)| hierarchy)
+) -> Result<ClassHierarchy<A>, Error> {
+    classify_kb(ontology, options)?
+        .1
+        .map_err(|_| Error::Inconsistent)
 }
 
 /// Classify `ontology` and also give the property hierarchies (object and data property
 /// taxonomies, inverses, and the entailed domains and ranges). The domains and ranges cost
 /// subsumption tests for every property, so this is separate from [`classify`].
+///
+/// An inconsistent ontology is not an error here, as Pellet still answers the property
+/// hierarchies of one: there is no class hierarchy (`None`), and the domains and ranges are
+/// [`Error::Inconsistent`].
 pub fn classify_properties<A: ForIRI, O: Ontology<A>>(
     ontology: &O,
-) -> Result<(ClassHierarchy<A>, PropertyHierarchy<A>), Unsupported> {
+) -> Result<(Option<ClassHierarchy<A>>, PropertyHierarchy<A>), Error> {
     classify_properties_with(ontology, Options::default())
 }
 
@@ -105,17 +115,21 @@ pub fn classify_properties<A: ForIRI, O: Ontology<A>>(
 pub fn classify_properties_with<A: ForIRI, O: Ontology<A>>(
     ontology: &O,
     options: Options,
-) -> Result<(ClassHierarchy<A>, PropertyHierarchy<A>), Unsupported> {
-    let (mut kb, classes) = classify_kb(ontology, options)?;
-    let properties = PropertyHierarchy::new(&mut kb, &classes)?;
+) -> Result<(Option<ClassHierarchy<A>>, PropertyHierarchy<A>), Error> {
+    let (mut kb, classified) = classify_kb(ontology, options)?;
+    let classes = classified.ok();
+    let properties = PropertyHierarchy::new(&mut kb, classes.as_ref())?;
     Ok((classes, properties))
 }
+
+/// The classification of an ontology or, for an inconsistent one, which has none, its warnings.
+type Verdict<A> = Result<ClassHierarchy<A>, Vec<LoadWarning>>;
 
 /// Load and classify, keeping the knowledge base.
 fn classify_kb<A: ForIRI, O: Ontology<A>>(
     ontology: &O,
     options: Options,
-) -> Result<(KnowledgeBase<A>, ClassHierarchy<A>), Unsupported> {
+) -> Result<(KnowledgeBase<A>, Verdict<A>), Error> {
     let mut kb = load_kb(ontology, &options)?;
     kb.control().check()?;
     let classified = if classifier::is_el(&kb) {
@@ -131,6 +145,10 @@ fn classify_kb<A: ForIRI, O: Ontology<A>>(
             None => Classified::Inconsistent,
         }
     };
+    let Classified::Taxonomy(taxonomy, types) = classified else {
+        let warnings = kb.rule_warnings();
+        return Ok((kb, Err(warnings)));
+    };
 
     let build = Build::<A>::new();
     let thing = build.iri(OWL_THING);
@@ -144,10 +162,6 @@ fn classify_kb<A: ForIRI, O: Ontology<A>>(
         terms.insert(iri, kb.terms.class(c));
     }
     let names = terms.iter().map(|(i, &t)| (t, i.clone())).collect();
-    let (taxonomy, types) = match classified {
-        Classified::Inconsistent => (None, Types::new()),
-        Classified::Taxonomy(t, types) => (Some(t), types),
-    };
     let individuals = kb
         .individuals()
         .filter_map(|(id, i)| match i {
@@ -166,26 +180,22 @@ fn classify_kb<A: ForIRI, O: Ontology<A>>(
         nothing,
         warnings: kb.rule_warnings(),
     };
-    Ok((kb, hierarchy))
+    Ok((kb, Ok(hierarchy)))
 }
 
 /// The classification of an ontology: its named classes and their entailed
 /// subsumption relations.
 ///
-/// `owl:Thing` and `owl:Nothing` are always classes of the hierarchy. If the
-/// ontology is inconsistent everything is entailed: [`is_subclass_of`]
-/// holds for every pair, and the set queries return every other class.
-///
-/// [`is_subclass_of`]: ClassHierarchy::is_subclass_of
+/// `owl:Thing` and `owl:Nothing` are always classes of the hierarchy. Only a consistent
+/// ontology has one.
 #[derive(Debug)]
 pub struct ClassHierarchy<A: ForIRI> {
-    /// `None` when the ontology is inconsistent.
-    pub(crate) taxonomy: Option<Taxonomy<TermId>>,
+    pub(crate) taxonomy: Taxonomy<TermId>,
     terms: HashMap<IRI<A>, TermId>,
     pub(crate) names: HashMap<TermId, IRI<A>>,
     /// The named individuals; anonymous ones are not reported.
     individuals: HashMap<IRI<A>, IndividualId>,
-    /// Every individual's named classes, empty if inconsistent.
+    /// Every individual's named classes.
     types: Types,
     identities: Identities,
     thing: IRI<A>,
@@ -204,44 +214,28 @@ impl<A: ForIRI> ClassHierarchy<A> {
         &self.warnings
     }
 
-    /// Does the ontology have a model?
-    pub fn is_consistent(&self) -> bool {
-        self.taxonomy.is_some()
-    }
-
     /// The classes of the ontology, with `owl:Thing` and `owl:Nothing`.
     pub fn classes(&self) -> impl Iterator<Item = &IRI<A>> {
         self.terms.keys()
     }
 
-    /// Is the class unsatisfiable? Classes absent from the ontology are satisfiable,
-    /// unless the ontology is inconsistent, when every class is.
+    /// Is the class unsatisfiable? Classes absent from the ontology are satisfiable.
     pub fn is_unsatisfiable(&self, class: &IRI<A>) -> bool {
-        !self.is_consistent()
-            || self
-                .relative(class, |t, x| t.node_of(&x) == Some(t.bottom()))
-                .unwrap_or(false)
+        let t = &self.taxonomy;
+        self.terms
+            .get(class)
+            .is_some_and(|x| t.node_of(x) == Some(t.bottom()))
     }
 
-    /// The unsatisfiable classes, not counting `owl:Nothing`. If the ontology is inconsistent,
-    /// every other class, `owl:Thing` included (agreeing with [`is_unsatisfiable`]). Pellet
-    /// itself has no answer there: its `getUnsatisfiableClasses` throws
-    /// `InconsistentOntologyException`, and the gold standard TSV prints only the consistent line.
-    ///
-    /// [`is_unsatisfiable`]: ClassHierarchy::is_unsatisfiable
+    /// The unsatisfiable classes, not counting `owl:Nothing`.
     pub fn unsatisfiable(&self) -> BTreeSet<IRI<A>> {
-        match &self.taxonomy {
-            None => self.others(Some(&self.nothing)),
-            Some(t) => {
-                let bottom = t.node(t.bottom());
-                bottom
-                    .equivalents()
-                    .iter()
-                    .filter(|&x| x != bottom.name())
-                    .map(|x| self.names[x].clone())
-                    .collect()
-            }
-        }
+        let bottom = self.taxonomy.node(self.taxonomy.bottom());
+        bottom
+            .equivalents()
+            .iter()
+            .filter(|&x| x != bottom.name())
+            .map(|x| self.names[x].clone())
+            .collect()
     }
 
     /// Is `sub SubClassOf sup` entailed, for named classes? Classes absent
@@ -283,18 +277,14 @@ impl<A: ForIRI> ClassHierarchy<A> {
     /// The named classes `individual` is an instance of, or only the direct
     /// ones (the most specific; classes equivalent to a direct type are
     /// all included). `owl:Thing` is a type of every individual. `None` if
-    /// `individual` is not in the ontology. If the ontology is inconsistent
-    /// every class is a type.
+    /// `individual` is not in the ontology.
     pub fn types(&self, individual: &IRI<A>, direct: bool) -> Option<BTreeSet<IRI<A>>> {
         let id = self.individuals.get(individual)?;
-        let Some(taxonomy) = &self.taxonomy else {
-            return Some(self.others(None));
-        };
         let all = &self.types[id];
         let kept: BTreeSet<_> = if direct {
             let below_another: BTreeSet<TermId> = all
                 .iter()
-                .flat_map(|t| taxonomy.flattened_supers(t, false))
+                .flat_map(|t| self.taxonomy.flattened_supers(t, false))
                 .collect();
             all.difference(&below_another).copied().collect()
         } else {
@@ -330,15 +320,12 @@ impl<A: ForIRI> ClassHierarchy<A> {
 
     /// The named individuals that are instances of the named class `class`, or only those
     /// with it among their direct types (Pellet `getInstances`). `None` if `class` is not in
-    /// the ontology. If the ontology is inconsistent every individual is an instance.
+    /// the ontology.
     pub fn instances(&self, class: &IRI<A>, direct: bool) -> Option<BTreeSet<IRI<A>>> {
         if *class == self.thing && !direct {
             return Some(self.individuals.keys().cloned().collect());
         }
         self.terms.get(class)?;
-        if !self.is_consistent() {
-            return Some(self.individuals.keys().cloned().collect());
-        }
         Some(
             self.individuals
                 .keys()
@@ -356,10 +343,8 @@ impl<A: ForIRI> ClassHierarchy<A> {
         &self,
         kb: &mut KnowledgeBase<A>,
         term: TermId,
-    ) -> Result<BTreeSet<IRI<A>>, Unsupported> {
-        let Some(taxonomy) = &self.taxonomy else {
-            return Ok(self.individuals.keys().cloned().collect());
-        };
+    ) -> Result<BTreeSet<IRI<A>>, Error> {
+        let taxonomy = &self.taxonomy;
         let term = kb.terms.nnf(term);
         // The named classes `term` subsumes: a set closed downwards, found top down.
         let mut below: HashSet<NodeId> = HashSet::new();
@@ -412,47 +397,40 @@ impl<A: ForIRI> ClassHierarchy<A> {
     }
 
     /// The hierarchy as the gold-standard-shaped result the conformance runner compares.
-    pub fn to_classification(&self) -> Result<Classification, Unsupported> {
-        Classification::from_tsv(&self.to_tsv()).map_err(Unsupported::new)
+    pub fn to_classification(&self) -> Result<Classification, Error> {
+        Classification::from_tsv(&self.to_tsv()).map_err(Error::unsupported)
     }
 
     /// The normalised gold standard TSV (`gold-standard/PelletTsv.java`), for diffing with
-    /// Pellet's. Just `consistent<TAB>false` if inconsistent.
+    /// Pellet's.
     pub fn to_tsv(&self) -> String {
-        match &self.taxonomy {
-            None => "consistent\tfalse\n".to_string(),
-            Some(t) => {
-                let mut out = printer::tsv(t, |x| self.names[x].to_string());
-                let mut types: Vec<_> = self
-                    .individuals
+        let mut out = printer::tsv(&self.taxonomy, |x| self.names[x].to_string());
+        let mut types: Vec<_> = self
+            .individuals
+            .iter()
+            .flat_map(|(i, id)| {
+                self.types[id]
                     .iter()
-                    .flat_map(|(i, id)| {
-                        self.types[id]
-                            .iter()
-                            .map(move |c| format!("type\t{i}\t{}", self.names[c]))
-                    })
-                    .collect();
-                types.sort();
-                for line in types {
-                    out.push_str(&line);
-                    out.push('\n');
-                }
-                out
-            }
+                    .map(move |c| format!("type\t{i}\t{}", self.names[c]))
+            })
+            .collect();
+        types.sort();
+        for line in types {
+            out.push_str(&line);
+            out.push('\n');
         }
+        out
     }
 
-    /// Pellet's indented class tree, or `None` if the ontology is inconsistent.
-    pub fn to_tree(&self) -> Option<String> {
-        let t = self.taxonomy.as_ref()?;
-        Some(printer::tree_with(t, |x| self.names[x].to_string()))
+    /// Pellet's indented class tree.
+    pub fn to_tree(&self) -> String {
+        printer::tree_with(&self.taxonomy, |x| self.names[x].to_string())
     }
 
     /// [`to_tree`](Self::to_tree) with each class's direct instances after it, ` - (a, b)`, as
     /// Pellet's `realize` prints it (named individuals only, sorted; Pellet's order is a hash
     /// order, and it counts anonymous individuals, which are not realised here).
-    pub fn to_realized_tree(&self) -> Option<String> {
-        let t = self.taxonomy.as_ref()?;
+    pub fn to_realized_tree(&self) -> String {
         // Each individual's direct types once, not once for each class.
         let mut direct: HashMap<IRI<A>, BTreeSet<&IRI<A>>> = HashMap::new();
         for i in self.individuals.keys() {
@@ -467,28 +445,7 @@ impl<A: ForIRI> ClassHierarchy<A> {
                 format!(" - ({})", names.join(", "))
             }
         };
-        Some(printer::tree_annotated(
-            t,
-            |x| self.names[x].to_string(),
-            annotate,
-        ))
-    }
-
-    /// Every class but `except`.
-    fn others(&self, except: Option<&IRI<A>>) -> BTreeSet<IRI<A>> {
-        self.terms
-            .keys()
-            .filter(|&c| Some(c) != except)
-            .cloned()
-            .collect()
-    }
-
-    fn relative<T>(
-        &self,
-        class: &IRI<A>,
-        f: impl FnOnce(&Taxonomy<TermId>, TermId) -> T,
-    ) -> Option<T> {
-        Some(f(self.taxonomy.as_ref()?, *self.terms.get(class)?))
+        printer::tree_annotated(&self.taxonomy, |x| self.names[x].to_string(), annotate)
     }
 
     /// Run a taxonomy query for `class` and name the resulting terms.
@@ -498,10 +455,8 @@ impl<A: ForIRI> ClassHierarchy<A> {
         f: impl FnOnce(&Taxonomy<TermId>, &TermId) -> BTreeSet<TermId>,
     ) -> Option<BTreeSet<IRI<A>>> {
         let term = self.terms.get(class)?;
-        match &self.taxonomy {
-            None => Some(self.others(Some(class))),
-            Some(t) => Some(f(t, term).iter().map(|x| self.names[x].clone()).collect()),
-        }
+        let found = f(&self.taxonomy, term);
+        Some(found.iter().map(|x| self.names[x].clone()).collect())
     }
 }
 
@@ -532,8 +487,13 @@ pub enum Refresh {
 /// classified again from scratch, so the result is always what [`classify`] gives for the
 /// current ontology.
 ///
-/// A query that fails ([`Unsupported`], including a timeout from [`Options`]) changes nothing:
-/// the changes stay pending and the next query tries again.
+/// On an inconsistent ontology [`is_consistent`](Self::is_consistent) is false,
+/// [`flush`](Self::flush), [`warnings`](Self::warnings) and
+/// [`explain`](Self::explain) of the inconsistency work, and every other query is
+/// [`Error::Inconsistent`], as Pellet throws `InconsistentOntologyException`.
+///
+/// A query that fails to classify (unsupported input, a timeout from [`Options`]) changes
+/// nothing: the changes stay pending and the next query tries again.
 ///
 /// A class expression of a query does not make a role simple, as in Pellet: a number
 /// restriction over a transitive role is not declined but tested against the transitive role.
@@ -542,10 +502,9 @@ pub enum Refresh {
 #[derive(Debug)]
 pub struct PelletReasoner<A: ForIRI> {
     ontology: SetOntology<A>,
-    /// The classification of the ontology as it was when `baseline` was empty.
-    hierarchy: Option<ClassHierarchy<A>>,
-    /// The knowledge base `hierarchy` was made from, which the individual queries ask.
-    kb: Option<KnowledgeBase<A>>,
+    /// The classification of the ontology as it was when `baseline` was empty, and the
+    /// knowledge base it was made from, which the individual queries ask.
+    current: Option<(KnowledgeBase<A>, Verdict<A>)>,
     /// Each component touched since then, with whether it was in the ontology at that time.
     baseline: HashMap<AnnotatedComponent<A>, bool>,
     options: Options,
@@ -569,8 +528,7 @@ impl<A: ForIRI> PelletReasoner<A> {
     pub fn with_options(ontology: SetOntology<A>, options: Options) -> Self {
         Self {
             ontology,
-            hierarchy: None,
-            kb: None,
+            current: None,
             baseline: HashMap::new(),
             options,
             last_refresh: None,
@@ -582,8 +540,7 @@ impl<A: ForIRI> PelletReasoner<A> {
     /// query classifies again.
     pub fn set_options(&mut self, options: Options) {
         self.options = options;
-        self.hierarchy = None;
-        self.kb = None;
+        self.current = None;
     }
 
     /// The ontology as it stands, including changes not yet classified.
@@ -624,7 +581,7 @@ impl<A: ForIRI> PelletReasoner<A> {
 
     /// Is the classification out of date?
     pub fn is_dirty(&self) -> bool {
-        self.hierarchy.is_none() || self.pending_changes() > 0
+        self.current.is_none() || self.pending_changes() > 0
     }
 
     /// How the latest successful query got its classification, `None` before the first.
@@ -632,21 +589,21 @@ impl<A: ForIRI> PelletReasoner<A> {
         self.last_refresh
     }
 
-    /// Bring the classification up to date with every change so far.
-    pub fn flush(&mut self) -> Result<(), Unsupported> {
-        self.hierarchy().map(|_| ())
+    /// Bring the classification up to date with every change so far. An inconsistent ontology
+    /// is not an error here.
+    pub fn flush(&mut self) -> Result<(), Error> {
+        self.refresh().map(|_| ())
     }
 
-    /// The classification of the current ontology, computed if out of date.
-    /// A failure to classify (non-EL input, a timeout) is not cached.
-    pub fn hierarchy(&mut self) -> Result<&ClassHierarchy<A>, Unsupported> {
-        let inert = self.hierarchy.is_some()
+    /// The knowledge base and classification of the current ontology, computed if out of date.
+    /// A failure to classify (unsupported input, a timeout) is not cached.
+    fn refresh(&mut self) -> Result<(&mut KnowledgeBase<A>, &Verdict<A>), Error> {
+        let inert = self.current.is_some()
             && self
                 .net_changes()
                 .all(|ax| matches!(coverage(ax.component.kind()), Coverage::Ignored(_)));
         if !inert {
-            let (kb, hierarchy) = classify_kb(&self.ontology, self.options.clone())?;
-            (self.kb, self.hierarchy) = (Some(kb), Some(hierarchy));
+            self.current = Some(classify_kb(&self.ontology, self.options.clone())?);
         }
         self.baseline.clear();
         self.last_refresh = Some(if inert {
@@ -654,22 +611,31 @@ impl<A: ForIRI> PelletReasoner<A> {
         } else {
             Refresh::Reclassified
         });
-        Ok(self.hierarchy.as_ref().expect("set just above or kept"))
+        let (kb, classified) = self.current.as_mut().expect("set just above or kept");
+        Ok((kb, classified))
+    }
+
+    /// The classification of the current ontology, computed if out of date.
+    pub fn hierarchy(&mut self) -> Result<&ClassHierarchy<A>, Error> {
+        self.refresh()?.1.as_ref().map_err(|_| Error::Inconsistent)
     }
 
     /// What the answers for the current ontology leave out ([`ClassHierarchy::warnings`]);
-    /// classifies first if out of date.
-    pub fn warnings(&mut self) -> Result<&[LoadWarning], Unsupported> {
-        Ok(self.hierarchy()?.warnings())
+    /// classifies first if out of date. Given for an inconsistent ontology too.
+    pub fn warnings(&mut self) -> Result<&[LoadWarning], Error> {
+        Ok(match self.refresh()?.1 {
+            Ok(hierarchy) => hierarchy.warnings(),
+            Err(warnings) => warnings,
+        })
     }
 
     /// Does the ontology have a model?
-    pub fn is_consistent(&mut self) -> Result<bool, Unsupported> {
-        Ok(self.hierarchy()?.is_consistent())
+    pub fn is_consistent(&mut self) -> Result<bool, Error> {
+        Ok(self.refresh()?.1.is_ok())
     }
 
     /// Is `sub SubClassOf sup` entailed, for named classes?
-    pub fn is_subclass_of(&mut self, sub: &IRI<A>, sup: &IRI<A>) -> Result<bool, Unsupported> {
+    pub fn is_subclass_of(&mut self, sub: &IRI<A>, sup: &IRI<A>) -> Result<bool, Error> {
         Ok(self.hierarchy()?.is_subclass_of(sub, sup))
     }
 
@@ -679,7 +645,7 @@ impl<A: ForIRI> PelletReasoner<A> {
         &self,
         entailment: &Entailment<A>,
         options: Options,
-    ) -> Result<Option<Justification<A>>, Unsupported> {
+    ) -> Result<Option<Justification<A>>, Error> {
         explain(&self.ontology, entailment, options)
     }
 
@@ -690,7 +656,7 @@ impl<A: ForIRI> PelletReasoner<A> {
         entailment: &Entailment<A>,
         max: Option<usize>,
         options: Options,
-    ) -> Result<Explanations<A>, Unsupported> {
+    ) -> Result<Explanations<A>, Error> {
         explain_all(&self.ontology, entailment, max, options)
     }
 
@@ -699,7 +665,7 @@ impl<A: ForIRI> PelletReasoner<A> {
         &mut self,
         class: &IRI<A>,
         direct: bool,
-    ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
+    ) -> Result<Option<BTreeSet<IRI<A>>>, Error> {
         Ok(self.hierarchy()?.subsumers(class, direct))
     }
 
@@ -707,14 +673,11 @@ impl<A: ForIRI> PelletReasoner<A> {
     /// [`Options::timeout`] restarted for the query that follows. The knowledge base has the
     /// reasoner's options ([`Self::set_options`] drops it), and keeps what earlier queries
     /// prepared: the completed ABox, the concept cache.
-    fn abox(&mut self) -> Result<Abox<'_, A>, Unsupported> {
-        self.hierarchy()?;
-        let kb = self.kb.as_mut().expect("set with the hierarchy");
+    fn abox(&mut self) -> Result<Abox<'_, A>, Error> {
+        let (kb, classified) = self.refresh()?;
+        let hierarchy = classified.as_ref().map_err(|_| Error::Inconsistent)?;
         kb.restart_clock();
-        Ok(Abox {
-            hierarchy: self.hierarchy.as_ref().expect("just made"),
-            kb,
-        })
+        Ok(Abox { hierarchy, kb })
     }
 
     /// The named classes `individual` is an instance of, or only the direct ones (see
@@ -723,27 +686,26 @@ impl<A: ForIRI> PelletReasoner<A> {
         &mut self,
         individual: &IRI<A>,
         direct: bool,
-    ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
+    ) -> Result<Option<BTreeSet<IRI<A>>>, Error> {
         Ok(self.hierarchy()?.types(individual, direct))
     }
 
     /// The named individuals that are instances of `class` (Pellet `getInstances`), or only
-    /// the direct instances (those with `class` among their most specific types). Every
-    /// individual if the ontology is inconsistent. The direct instances of a class expression
+    /// the direct instances (those with `class` among their most specific types). The direct instances of a class expression
     /// are those that are not instances of a named class it subsumes, or of the named class
     /// it is equivalent to when there is one (Pellet classifies the expression first).
     pub fn instances(
         &mut self,
         class: &ClassExpression<A>,
         direct: bool,
-    ) -> Result<BTreeSet<IRI<A>>, Unsupported> {
+    ) -> Result<BTreeSet<IRI<A>>, Error> {
         let Abox { hierarchy, kb } = self.abox()?;
         if let ClassExpression::Class(c) = class {
             if let Some(found) = hierarchy.instances(&c.0, direct) {
                 return Ok(found);
             }
         }
-        let term = class_term(kb, class).map_err(Unsupported::new)?;
+        let term = class_term(kb, class).map_err(Error::unsupported)?;
         if direct {
             return hierarchy.direct_instances_of_expression(kb, term);
         }
@@ -756,12 +718,12 @@ impl<A: ForIRI> PelletReasoner<A> {
         &mut self,
         individual: &IRI<A>,
         class: &ClassExpression<A>,
-    ) -> Result<Option<bool>, Unsupported> {
+    ) -> Result<Option<bool>, Error> {
         let Abox { hierarchy, kb } = self.abox()?;
         let Some(&i) = hierarchy.individuals.get(individual) else {
             return Ok(None);
         };
-        let term = class_term(kb, class).map_err(Unsupported::new)?;
+        let term = class_term(kb, class).map_err(Error::unsupported)?;
         kb.is_instance_of(i, term).map(Some)
     }
 
@@ -771,7 +733,7 @@ impl<A: ForIRI> PelletReasoner<A> {
     pub fn same_individuals(
         &mut self,
         individual: &IRI<A>,
-    ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
+    ) -> Result<Option<BTreeSet<IRI<A>>>, Error> {
         self.related_individuals(individual, KnowledgeBase::same_individuals)
     }
 
@@ -779,7 +741,7 @@ impl<A: ForIRI> PelletReasoner<A> {
     pub fn different_individuals(
         &mut self,
         individual: &IRI<A>,
-    ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
+    ) -> Result<Option<BTreeSet<IRI<A>>>, Error> {
         self.related_individuals(individual, KnowledgeBase::different_individuals)
     }
 
@@ -787,11 +749,8 @@ impl<A: ForIRI> PelletReasoner<A> {
     fn related_individuals(
         &mut self,
         individual: &IRI<A>,
-        query: impl FnOnce(
-            &mut KnowledgeBase<A>,
-            IndividualId,
-        ) -> Result<Vec<IndividualId>, Unsupported>,
-    ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
+        query: impl FnOnce(&mut KnowledgeBase<A>, IndividualId) -> Result<Vec<IndividualId>, Error>,
+    ) -> Result<Option<BTreeSet<IRI<A>>>, Error> {
         let Abox { hierarchy, kb } = self.abox()?;
         let Some(&i) = hierarchy.individuals.get(individual) else {
             return Ok(None);
@@ -801,11 +760,7 @@ impl<A: ForIRI> PelletReasoner<A> {
 
     /// Are the named individuals entailed to be the same? `None` if either is not in the
     /// ontology.
-    pub fn is_same_individual(
-        &mut self,
-        a: &IRI<A>,
-        b: &IRI<A>,
-    ) -> Result<Option<bool>, Unsupported> {
+    pub fn is_same_individual(&mut self, a: &IRI<A>, b: &IRI<A>) -> Result<Option<bool>, Error> {
         self.individual_pair(a, b, KnowledgeBase::is_same_individual)
     }
 
@@ -815,7 +770,7 @@ impl<A: ForIRI> PelletReasoner<A> {
         &mut self,
         a: &IRI<A>,
         b: &IRI<A>,
-    ) -> Result<Option<bool>, Unsupported> {
+    ) -> Result<Option<bool>, Error> {
         self.individual_pair(a, b, KnowledgeBase::is_different_individual)
     }
 
@@ -823,12 +778,8 @@ impl<A: ForIRI> PelletReasoner<A> {
         &mut self,
         a: &IRI<A>,
         b: &IRI<A>,
-        query: impl FnOnce(
-            &mut KnowledgeBase<A>,
-            IndividualId,
-            IndividualId,
-        ) -> Result<bool, Unsupported>,
-    ) -> Result<Option<bool>, Unsupported> {
+        query: impl FnOnce(&mut KnowledgeBase<A>, IndividualId, IndividualId) -> Result<bool, Error>,
+    ) -> Result<Option<bool>, Error> {
         let Abox { hierarchy, kb } = self.abox()?;
         let (Some(&a), Some(&b)) = (hierarchy.individuals.get(a), hierarchy.individuals.get(b))
         else {
@@ -845,7 +796,7 @@ impl<A: ForIRI> PelletReasoner<A> {
         &mut self,
         individual: &IRI<A>,
         property: &ObjectPropertyExpression<A>,
-    ) -> Result<Option<BTreeSet<IRI<A>>>, Unsupported> {
+    ) -> Result<Option<BTreeSet<IRI<A>>>, Error> {
         let Abox { hierarchy, kb } = self.abox()?;
         let (Some(&i), Some(role)) = (hierarchy.individuals.get(individual), role_of(kb, property))
         else {
@@ -862,7 +813,7 @@ impl<A: ForIRI> PelletReasoner<A> {
         &mut self,
         individual: &IRI<A>,
         property: &DataProperty<A>,
-    ) -> Result<Option<BTreeSet<OwlLiteral<A>>>, Unsupported> {
+    ) -> Result<Option<BTreeSet<OwlLiteral<A>>>, Error> {
         let Abox { hierarchy, kb } = self.abox()?;
         let (Some(&i), Some(role)) = (
             hierarchy.individuals.get(individual),
@@ -885,7 +836,7 @@ impl<A: ForIRI> PelletReasoner<A> {
         individual: &IRI<A>,
         property: &ObjectPropertyExpression<A>,
         value: &IRI<A>,
-    ) -> Result<Option<bool>, Unsupported> {
+    ) -> Result<Option<bool>, Error> {
         let Abox { hierarchy, kb } = self.abox()?;
         let (Some(&i), Some(&v), Some(role)) = (
             hierarchy.individuals.get(individual),
@@ -900,13 +851,10 @@ impl<A: ForIRI> PelletReasoner<A> {
     /// What Pellet's individual queries answer, as the gold standard TSV of
     /// `gold-standard/AboxTsv.java` (direct types, direct instances of each class, same and
     /// different individuals, object and data property values; named individuals only), for diffing
-    /// with Pellet's. Just `consistent<TAB>false` if inconsistent. A tableau run for each pair of
+    /// with Pellet's. A tableau run for each pair of
     /// individuals and property, so for small ontologies.
-    pub fn individuals_tsv(&mut self) -> Result<String, Unsupported> {
+    pub fn individuals_tsv(&mut self) -> Result<String, Error> {
         let Abox { hierarchy, kb } = self.abox()?;
-        if !hierarchy.is_consistent() {
-            return Ok("consistent\tfalse\n".into());
-        }
         let ids: Vec<_> = hierarchy.individuals.iter().collect();
         let roles: Vec<_> = kb
             .roles()

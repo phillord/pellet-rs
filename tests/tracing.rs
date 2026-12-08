@@ -25,7 +25,7 @@ use horned_owl::ontology::set::SetOntology;
 use pellet::kb::load::{load, source_order};
 use pellet::kb::trace::Trace;
 use pellet::kb::KnowledgeBase;
-use pellet::reasoner::Unsupported;
+use pellet::Error;
 use pellet::{Interruption, Options};
 
 type Ontology = SetOntology<RcStr>;
@@ -529,7 +529,7 @@ fn sub_ontology(ontology: &Ontology, trace: &Trace) -> Ontology {
 
 /// Whether an ontology has the contradiction a trace is for. A test that does not finish is an
 /// error, not a "no": the trace of FuncInv 10856 was taken to miss an axiom so (TASK-266).
-type Holds<'a> = dyn Fn(&Ontology) -> Result<bool, Unsupported> + 'a;
+type Holds<'a> = dyn Fn(&Ontology) -> Result<bool, Error> + 'a;
 
 /// The size of a subset of the trace's axioms that is minimal for `holds`: shrunk by deletion,
 /// then checked: the whole set entails, and no axiom can be left out.
@@ -587,8 +587,8 @@ impl From<&str> for Failure {
     }
 }
 
-impl From<Unsupported> for Failure {
-    fn from(why: Unsupported) -> Self {
+impl From<Error> for Failure {
+    fn from(why: Error) -> Self {
         match why.interruption() {
             Some(Interruption::TimedOut) => Failure::TimedOut,
             _ => Failure::Wrong(why.to_string()),

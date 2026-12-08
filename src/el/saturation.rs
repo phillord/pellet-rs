@@ -50,10 +50,10 @@ use super::role_restrictions::RoleRestrictionCache;
 use super::trace::{Edge, Tracer};
 use crate::kb::rbox::RoleBox;
 use crate::options::{Control, Interruption, Ticker};
-use crate::reasoner::Unsupported;
 use crate::tableau::depset::DepSet;
 use crate::tbox::{Axiom, Axioms};
 use crate::terms::{ClassId, RoleExpr, Term, TermId, Terms};
+use crate::Error;
 
 pub use crate::expressivity::NotEl;
 
@@ -78,10 +78,10 @@ impl From<Interruption> for ElError {
     }
 }
 
-impl From<ElError> for Unsupported {
+impl From<ElError> for Error {
     fn from(e: ElError) -> Self {
         match e {
-            ElError::NotEl(e) => Unsupported::new(e.0),
+            ElError::NotEl(e) => Error::unsupported(e.0),
             ElError::Interrupted(why) => why.into(),
         }
     }

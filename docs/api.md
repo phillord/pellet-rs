@@ -13,12 +13,12 @@ Stable within a 0.x minor version. Changing or removing any of these is a breaki
   `AxiomSelection`, `Options`, `Interrupt`, `Interruption`, `Progress`, `ProgressMonitor`,
   `OperandOrder`.
 - Crate root constant: `VERSION: &str`, the version of the pellet-rs package.
-- `Unsupported` (at the root, and as `pellet::reasoner::Unsupported`).
+- `Error`, the error of every call that can fail (`#[non_exhaustive]`).
 - The module `imports` (`load_with_imports`, `load_with_imports_lenient`).
 - The module `syntax` (`Syntax`, `Read`, `read_file`, `read_file_lenient`, `is_incomplete_parse`).
 
-The public structs and enums are not yet `non_exhaustive`; adding a variant or field before 1.0
-is allowed within a minor version.
+Apart from `Error` the public structs and enums are not yet `non_exhaustive`; adding a variant or
+field before 1.0 is allowed within a minor version.
 
 ## Using it from another program
 
@@ -36,7 +36,7 @@ pellet-rs compiling against a patched horned-owl is not tested here.
 |---|---|
 | classify once | `classify_with(&ontology, options)`, any horned-owl `Ontology<A>` |
 | keep a session | `PelletReasoner::with_options(SetOntology<A>, options)`; `insert`, `remove`, `flush` |
-| consistency | `is_consistent()` on the hierarchy or the reasoner |
+| consistency | `PelletReasoner::is_consistent()`; or `classify` failing with `Error::Inconsistent` |
 | classes and hierarchy | `ClassHierarchy::classes`, `unsatisfiable`, `subsumers`, `subclasses`, `equivalents` |
 | realisation | `ClassHierarchy::individuals`, `types`, `instances` |
 | property values, instances of an expression, entailed same or different individuals | `PelletReasoner` only: `property_values`, `data_property_values`, `has_property_value`, `instances`, `is_instance_of`, `same_individuals`, ... |
@@ -58,11 +58,31 @@ pellet-rs compiling against a patched horned-owl is not tested here.
 - Iteration over `classes()` and `individuals()` is in no fixed order (sets returned by queries
   are sorted). Both of `owl:Thing` and `owl:Nothing` are classes. Anonymous individuals are not
   reported.
-- Inconsistency is an answer, not an error: `is_consistent()` is false, queries entail everything
-  and `inferred_axioms` is `None`. (TASK-213, whether to make it an error, is still open.)
+- An inconsistent ontology: see [Inconsistent ontologies](#inconsistent-ontologies).
 - With `ArcStr` IRIs `PelletReasoner` is `Send + Sync`; with `RcStr` it is not. The library
   starts no threads and installs no signal handler. Setting the environment variable
   `PELLET_NO_CHAIN_IMPLIED` (a measuring switch) makes answers possibly incomplete.
+
+### Inconsistent ontologies
+
+As Pellet, which throws `InconsistentOntologyException`, pellet-rs does not answer queries of an
+ontology with no model (it does not say that everything follows): they fail with
+`Error::Inconsistent`. A `ClassHierarchy` therefore always belongs to a consistent ontology.
+
+| Call | On an inconsistent ontology |
+|---|---|
+| `classify`, `classify_with` | `Err(Error::Inconsistent)` |
+| `PelletReasoner::is_consistent` | `Ok(false)` |
+| `PelletReasoner::flush`, `warnings` | `Ok` |
+| `PelletReasoner::hierarchy`, `is_subclass_of`, `subsumers`, `types`, `instances`, `is_instance_of`, `same_individuals`, `different_individuals`, `is_same_individual`, `is_different_individual`, `property_values`, `data_property_values`, `has_property_value`, `individuals_tsv` | `Err(Error::Inconsistent)`, also for names the ontology lacks |
+| `classify_properties`, `classify_properties_with` | `Ok((None, properties))`: the property hierarchies and inverses answer |
+| `PropertyHierarchy::domains`, `ranges` | `Err(Error::Inconsistent)` |
+| `explain`, `explain_all` (also on `PelletReasoner`) of `Entailment::Inconsistent` (or of `owl:Thing` unsatisfiable) | the justifications of the inconsistency |
+| `explain`, `explain_all` of anything else | `Err(Error::Inconsistent)` |
+| `expressivity`, `axiom_report` | as for any ontology |
+
+To tell the last two rows apart `explain` and `explain_all` first test the ontology for
+consistency, within the same timeout.
 
 ### Cancelling and bounding
 
@@ -92,16 +112,20 @@ What cannot be stopped or bounded:
   internal error can panic. A caller that must survive these, or needs a hard time limit, runs
   pellet-rs in a child process.
 
-### Unsupported input and giving up
+### Errors, unsupported input and giving up
 
-Every failure is `Unsupported(String, Option<Interruption>)`; there are no partial results,
-except from `explain_all` (below).
+Every failure is a `pellet::Error`; there are no partial results, except from `explain_all`
+(below).
 
-| `interruption()` | Meaning |
+| Variant | Meaning |
 |---|---|
-| `Some(TimedOut)` | the timeout ran out |
-| `Some(Cancelled)` | the interrupt or the monitor stopped it |
-| `None` | declined: the reasoner does not handle this ontology or query |
+| `Inconsistent` | the ontology has no model, so the query has no answer (above) |
+| `Unsupported(String)` | declined: the reasoner does not handle this ontology or query |
+| `Interrupted(Interruption::TimedOut)` | the timeout ran out |
+| `Interrupted(Interruption::Cancelled)` | the interrupt or the monitor stopped it |
+
+`Error::interruption()` gives the `Interruption` of the last two, else `None`. The enum is
+`#[non_exhaustive]`: match with a wildcard arm.
 
 - An axiom (or part of one) the loader cannot translate declines the whole ontology; nothing is
   dropped silently at this stage. The message names only the first. `axiom_report(&ontology)`
@@ -110,7 +134,7 @@ except from `explain_all` (below).
 - Some declines come only during reasoning (for example a minimum cardinality too large to
   build, or role chains that are not regular), so an empty `unsupported` does not promise an
   answer.
-- Declines are told apart only by message text, which is not stable.
+- Declines (`Unsupported`) are told apart only by message text, which is not stable.
 - `explain_all` stopped after finding something returns `Ok`, with `Explanations::stopped` set.
 - `explain` returns `Ok(None)` for what is not entailed. Individual and property queries return
   `Ok(None)` for a name the ontology lacks.

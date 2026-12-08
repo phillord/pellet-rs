@@ -17,14 +17,15 @@
 //!
 //! As in Pellet every target is reduced to a satisfiability or consistency test (Pellet's
 //! `SatisfiabilityConverter`): `C SubClassOf D` is the unsatisfiability of `C and not(D)`, and
-//! `a : C` the inconsistency of the ontology with `a : not(C)`. An inconsistent subset therefore
-//! entails everything, and the justification of an entailment may be a justification of
-//! inconsistency.
+//! `a : C` the inconsistency of the ontology with `a : not(C)`.
+//!
+//! As in Pellet an inconsistent ontology explains only its inconsistency
+//! ([`Entailment::Inconsistent`], or `owl:Thing` unsatisfiable): anything else is
+//! [`Error::Inconsistent`], which costs a consistency test before the search.
 //!
 //! [`Options::timeout`] and [`Options::interrupt`] cover the whole call. If they stop
 //! [`explain_all`] after the first justification it returns what it has, with
-//! [`Explanations::stopped`] set; stopped before the first, it is an [`Unsupported`] with an
-//! [`interruption`](Unsupported::interruption).
+//! [`Explanations::stopped`] set; stopped before the first, it is [`Error::Interrupted`].
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Instant;
@@ -42,8 +43,9 @@ use crate::kb::load::{coverage, load_kb, source_order, Coverage};
 use crate::kb::trace::Trace;
 use crate::kb::KnowledgeBase;
 use crate::options::{Interruption, Options};
-use crate::reasoner::Unsupported;
+use crate::reasoner::{OWL_NOTHING, OWL_THING};
 use crate::terms::TermId;
+use crate::Error;
 
 /// IRI of the class standing for the target in the test ontologies.
 const TARGET: &str = "urn:pellet-rs:explanation#target";
@@ -73,6 +75,18 @@ pub enum Entailment<A: ForIRI> {
     },
 }
 
+/// Is `entailment` the inconsistency of the ontology, in one of the forms Pellet's
+/// `SatisfiabilityConverter` reduces to `owl:Thing`?
+fn asks_for_inconsistency<A: ForIRI>(entailment: &Entailment<A>) -> bool {
+    let is = |c: &ClassExpression<A>, iri: &str| matches!(c, ClassExpression::Class(c) if c.0.as_ref() == iri);
+    match entailment {
+        Entailment::Inconsistent => true,
+        Entailment::Unsatisfiable(c) => is(c, OWL_THING),
+        Entailment::SubClassOf { sub, sup } => is(sub, OWL_THING) && is(sup, OWL_NOTHING),
+        Entailment::ClassAssertion { .. } => false,
+    }
+}
+
 /// Justifications found by [`explain_all`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Explanations<A: ForIRI> {
@@ -83,11 +97,12 @@ pub struct Explanations<A: ForIRI> {
 }
 
 /// One justification of `entailment` in `ontology`, or `None` if it is not entailed.
+/// [`Error::Inconsistent`] if the ontology is and `entailment` asks about something else.
 pub fn explain<A: ForIRI, O: Ontology<A>>(
     ontology: &O,
     entailment: &Entailment<A>,
     options: Options,
-) -> Result<Option<Justification<A>>, Unsupported> {
+) -> Result<Option<Justification<A>>, Error> {
     let explainer = Explainer::new(ontology, entailment, options)?;
     let all: Vec<usize> = (0..explainer.axioms.len()).collect();
     let found = explainer.justification(&all)?;
@@ -95,13 +110,13 @@ pub fn explain<A: ForIRI, O: Ontology<A>>(
 }
 
 /// Every justification of `entailment` in `ontology`, or the first `max` found. Empty if it is
-/// not entailed, or if `max` is 0.
+/// not entailed, or if `max` is 0. Errors as [`explain`] does.
 pub fn explain_all<A: ForIRI, O: Ontology<A>>(
     ontology: &O,
     entailment: &Entailment<A>,
     max: Option<usize>,
     options: Options,
-) -> Result<Explanations<A>, Unsupported> {
+) -> Result<Explanations<A>, Error> {
     let explainer = Explainer::new(ontology, entailment, options)?;
     let mut found: Vec<Vec<usize>> = Vec::new();
     let stopped = match explainer.hitting_set_tree(max, &mut found) {
@@ -150,7 +165,7 @@ impl<A: ForIRI> Explainer<A> {
         ontology: &O,
         entailment: &Entailment<A>,
         options: Options,
-    ) -> Result<Self, Unsupported> {
+    ) -> Result<Self, Error> {
         let mut axioms: Vec<_> = ontology
             .iter()
             .filter(|ac| is_logical(ac.component.kind()))
@@ -159,6 +174,35 @@ impl<A: ForIRI> Explainer<A> {
         axioms.sort();
         let signatures = axioms.iter().map(signature_of).collect();
 
+        let deadline = options.timeout.and_then(|t| Instant::now().checked_add(t));
+        // Asking for the inconsistency, which needs nothing added to the test ontologies.
+        let mut explainer = Explainer {
+            axioms,
+            signatures,
+            extra: vec![],
+            el: ElTarget {
+                extra: vec![],
+                individual: None,
+                sup_bottom: true,
+                inconsistent: true,
+            },
+            target_signature: HashSet::new(),
+            target_class: false,
+            options,
+            deadline,
+        };
+        if !asks_for_inconsistency(entailment) {
+            let all: Vec<usize> = (0..explainer.axioms.len()).collect();
+            if explainer.entailed(&all)? {
+                return Err(Error::Inconsistent);
+            }
+        }
+        explainer.ask(entailment);
+        Ok(explainer)
+    }
+
+    /// Turn the question from the inconsistency of the ontology to `entailment`.
+    fn ask(&mut self, entailment: &Entailment<A>) {
         let build = Build::<A>::new();
         let target = ClassExpression::Class(build.class(TARGET));
         let target_sup = ClassExpression::Class(build.class(TARGET_SUP));
@@ -171,11 +215,7 @@ impl<A: ForIRI> Explainer<A> {
             inconsistent: false,
         };
         let (extra, target_class, target_signature, el) = match entailment {
-            Entailment::Inconsistent => {
-                let mut el = el(vec![], None, true);
-                el.inconsistent = true;
-                (vec![], false, HashSet::new(), el)
-            }
+            Entailment::Inconsistent => return,
             Entailment::Unsatisfiable(c) => {
                 let definition = equivalent(target, c.clone());
                 let el = el(vec![definition.clone()], None, true);
@@ -207,17 +247,11 @@ impl<A: ForIRI> Explainer<A> {
                 (vec![assertion.into()], false, signature, el)
             }
         };
-        let deadline = options.timeout.and_then(|t| Instant::now().checked_add(t));
-        Ok(Explainer {
-            axioms,
-            signatures,
-            extra,
-            el,
-            target_signature,
-            target_class,
-            options,
-            deadline,
-        })
+
+        self.extra = extra;
+        self.el = el;
+        self.target_signature = target_signature;
+        self.target_class = target_class;
     }
 
     fn to_set(&self, indices: &[usize]) -> Justification<A> {
@@ -225,7 +259,7 @@ impl<A: ForIRI> Explainer<A> {
     }
 
     /// Is the target entailed by the axioms at `indices`?
-    fn entailed(&self, indices: &[usize]) -> Result<bool, Unsupported> {
+    fn entailed(&self, indices: &[usize]) -> Result<bool, Error> {
         if self.options.glass_box {
             if let Some(found) = self.el_trace(indices, false)? {
                 return Ok(found.is_some());
@@ -267,7 +301,7 @@ impl<A: ForIRI> Explainer<A> {
     }
 
     /// The options of one test: what is left of the clock, or an error if it has run out.
-    fn test_options(&self) -> Result<Options, Unsupported> {
+    fn test_options(&self) -> Result<Options, Error> {
         let mut options = self.options.clone();
         if let Some(deadline) = self.deadline {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -302,7 +336,7 @@ impl<A: ForIRI> Explainer<A> {
     /// contradiction. `Ok(None)` if the tracing run finds none (the target is not entailed) or
     /// cannot say (a path it does not cover took part); then the black box decides. The set
     /// entails the target, but it need not be minimal and the caller checks it.
-    fn traced(&self, pool: &[usize]) -> Result<Option<Vec<usize>>, Unsupported> {
+    fn traced(&self, pool: &[usize]) -> Result<Option<Vec<usize>>, Error> {
         let mut options = self.test_options()?;
         options.tracing = true;
         let test = self.test_ontology(pool);
@@ -342,11 +376,7 @@ impl<A: ForIRI> Explainer<A> {
     /// which of them it used (a sufficient set). `Ok(None)` if the saturation cannot say (not
     /// EL, or a trace it cannot complete), and the tableau must; otherwise `Some(None)` is "not
     /// entailed" and `Some(Some(set))` the set (empty when not traced).
-    fn el_trace(
-        &self,
-        pool: &[usize],
-        traced: bool,
-    ) -> Result<Option<Option<Vec<usize>>>, Unsupported> {
+    fn el_trace(&self, pool: &[usize], traced: bool) -> Result<Option<Option<Vec<usize>>>, Error> {
         let target = &self.el;
         let options = self.test_options()?;
         let test = self.test_ontology_with(pool, &target.extra);
@@ -381,7 +411,7 @@ impl<A: ForIRI> Explainer<A> {
     }
 
     /// One justification within `pool`, or `None` if `pool` does not entail the target.
-    fn justification(&self, pool: &[usize]) -> Result<Option<Vec<usize>>, Unsupported> {
+    fn justification(&self, pool: &[usize]) -> Result<Option<Vec<usize>>, Error> {
         if self.options.glass_box {
             // EL: the saturation names the axioms (and so also decides whether it is entailed).
             // Otherwise the tracing tableau does.
@@ -406,7 +436,7 @@ impl<A: ForIRI> Explainer<A> {
     }
 
     /// A justification within `entailing`, a set that entails the target.
-    fn shrink(&self, entailing: &[usize]) -> Result<Vec<usize>, Unsupported> {
+    fn shrink(&self, entailing: &[usize]) -> Result<Vec<usize>, Error> {
         let mut justification = Vec::new();
         // QuickXplain takes it that no axioms at all do not entail the target.
         if entailing.is_empty() || self.entailed(&[])? {
@@ -419,7 +449,7 @@ impl<A: ForIRI> Explainer<A> {
 
     /// A subset of `pool` that entails the target, grown from the axioms that mention the
     /// target's symbols, then those that mention theirs, and so on. `pool` must entail it.
-    fn expand(&self, pool: &[usize]) -> Result<Vec<usize>, Unsupported> {
+    fn expand(&self, pool: &[usize]) -> Result<Vec<usize>, Error> {
         let mut signature = self.target_signature.clone();
         let mut chosen = Vec::new();
         let mut rest = pool.to_vec();
@@ -457,7 +487,7 @@ impl<A: ForIRI> Explainer<A> {
         grown: bool,
         candidates: &[usize],
         out: &mut Vec<usize>,
-    ) -> Result<(), Unsupported> {
+    ) -> Result<(), Error> {
         if grown && self.entailed(background)? {
             return Ok(());
         }
@@ -488,7 +518,7 @@ impl<A: ForIRI> Explainer<A> {
         &self,
         max: Option<usize>,
         found: &mut Vec<Vec<usize>>,
-    ) -> Result<(), Unsupported> {
+    ) -> Result<(), Error> {
         if max == Some(0) {
             return Ok(());
         }

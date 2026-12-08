@@ -22,13 +22,13 @@ use std::sync::OnceLock;
 use crate::datatypes::inequalities::Inequalities;
 use crate::datatypes::{DataExpr, DataNode, DatatypeError, DatatypeReasoner};
 use crate::options::{Ticker, Watch};
-use crate::reasoner::Unsupported;
 use crate::tableau::clash::{Clash, ClashKind};
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::{Graph, GroupId, NodeId};
 use crate::tableau::label::Bucket;
 use crate::terms::{RoleExpr, Term, TermId};
+use crate::Error;
 
 /// The datatype reasoner of a test that was not given one: the core datatypes.
 pub(super) fn default_reasoner() -> &'static DatatypeReasoner {
@@ -56,7 +56,7 @@ impl<'a> Completion<'a> {
 
     /// Decline to go on: end this branch and remember why (the run reports it as unsupported).
     pub(super) fn refuse(&mut self, node: NodeId, ds: DepSet, why: String) {
-        self.failure.get_or_insert_with(|| Unsupported::new(why));
+        self.failure.get_or_insert_with(|| Error::unsupported(why));
         self.graph_mut().set_clash(Clash::unexplained(node, ds));
     }
 

@@ -28,12 +28,12 @@
 use std::borrow::Cow;
 
 use crate::kb::rbox::RoleBox;
-use crate::reasoner::Unsupported;
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::NodeId;
 use crate::tableau::label::Bucket;
 use crate::terms::{RoleExpr, TermId, Terms};
+use crate::Error;
 
 /// How many terms closing a role box under its chains may add before it is called non-regular.
 const CLOSURE_LIMIT: usize = 200_000;
@@ -76,7 +76,7 @@ pub fn close_under_chains(
     roles: &RoleBox,
     closed: &mut usize,
     over_top: &mut bool,
-) -> Result<(), Unsupported> {
+) -> Result<(), Error> {
     let start = terms.len();
     let mut role_count = 0;
     while *closed < terms.len() {
@@ -88,12 +88,12 @@ pub fn close_under_chains(
                 terms.all_chain(&rest, filler);
             }
             if role_count > CLOSURE_ROLES_LIMIT {
-                return Err(Unsupported::new("role chains that are not regular"));
+                return Err(Error::unsupported("role chains that are not regular"));
             }
         }
         *closed = end;
         if terms.len() - start > CLOSURE_LIMIT {
-            return Err(Unsupported::new("role chains that are not regular"));
+            return Err(Error::unsupported("role chains that are not regular"));
         }
     }
     Ok(())

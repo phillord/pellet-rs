@@ -11,7 +11,8 @@
 //!   equivalent, inverse; object and data) answer as for a consistent ontology; domains and ranges throw.
 //!
 //! pellet-rs: the command line errors (exit 3) where Pellet's does (`realize` too); the class and individual
-//! gold standard TSVs print only `consistent false`, `properties` also the hierarchies and an `exception` line per property. The library API does not error but entails everything (docs/deviations.md).
+//! gold standard TSVs print only `consistent false`, `properties` also the hierarchies and an `exception` line per property. The library API answers [`Error::Inconsistent`] where Pellet's throws (TASK-213); so does explaining
+//! anything but the inconsistency, where Pellet (glass and black box) throws too.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -20,7 +21,7 @@ use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{Build, RcStr};
 use horned_owl::ontology::set::SetOntology;
 use pellet::kb::load::load;
-use pellet::{classify, Options};
+use pellet::{classify, classify_properties, Error, Options};
 
 const INCONSISTENT: [&str; 7] = [
     "tbox-top-bottom",
@@ -67,6 +68,9 @@ fn the_command_line_errors_where_pellet_does() {
             vec!["individuals", "--types", A_IND],
             vec!["individuals", "--same-as", A_IND],
             vec!["individuals", "--is-different", A_IND, A_IND],
+            vec!["explain", "--unsatisfiable", A],
+            vec!["explain", "--subclass", A, A],
+            vec!["explain", "--instance", A_IND, A, "--all"],
         ] {
             let o = run(&args, name);
             assert_eq!(o.status.code(), Some(3), "{name} {args:?}: {}", err(&o));
@@ -174,7 +178,7 @@ fn a_consistent_ontology_with_an_unsatisfiable_class_still_answers() {
 }
 
 #[test]
-fn the_library_entails_everything_instead_of_throwing() {
+fn the_library_errors_where_pellet_throws() {
     for name in INCONSISTENT {
         let text = std::fs::read_to_string(repro(name)).unwrap();
         let (ontology, _): (SetOntology<RcStr>, _) = ofn::reader::read(
@@ -182,11 +186,19 @@ fn the_library_entails_everything_instead_of_throwing() {
             ParserConfiguration::new(Build::<RcStr>::new()),
         )
         .unwrap();
-        let h = classify(&ontology).unwrap();
-        assert!(!h.is_consistent(), "{name}");
-        assert!(h.to_tree().is_none(), "{name}");
-        assert_eq!(h.to_tsv(), "consistent\tfalse\n", "{name}");
-        assert!(h.is_unsatisfiable(&Build::<RcStr>::new().iri(A)), "{name}");
+        assert_eq!(
+            classify(&ontology).unwrap_err(),
+            Error::Inconsistent,
+            "{name}"
+        );
+        let (classes, properties) = classify_properties(&ontology).unwrap();
+        assert!(classes.is_none(), "{name}");
+        let iri = Build::<RcStr>::new().iri(A);
+        assert_eq!(
+            properties.domains(&iri, false),
+            Err(Error::Inconsistent),
+            "{name}"
+        );
     }
 }
 

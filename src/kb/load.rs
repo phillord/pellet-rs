@@ -27,12 +27,12 @@ use crate::datatypes::{
     XSD_STRING,
 };
 use crate::options::{Interruption, Options, Ticker};
-use crate::reasoner::Unsupported;
 use crate::rules::{explain_not_usable, Arg, Atom, DataKey, Rule};
 use crate::tbox::Axiom;
 use crate::terms::{
     DatatypeId, Facet, IndividualId, Literal, OperandOrder, RoleExpr, Term, TermId,
 };
+use crate::Error;
 
 mod top_data;
 
@@ -126,18 +126,18 @@ pub struct Loaded<A: ForIRI> {
 }
 
 impl<A: ForIRI> Loaded<A> {
-    /// The knowledge base set up with `options`, or [`Unsupported`] if the loader left anything
+    /// The knowledge base set up with `options`, or [`Error`] if the loader left anything
     /// out.
-    pub fn into_kb(self, options: Options) -> Result<KnowledgeBase<A>, Unsupported> {
+    pub fn into_kb(self, options: Options) -> Result<KnowledgeBase<A>, Error> {
         let mut kb = self.complete()?;
         kb.set_options(options);
         Ok(kb)
     }
 
-    /// The knowledge base as loaded, or [`Unsupported`] if the loader left anything out.
-    fn complete(self) -> Result<KnowledgeBase<A>, Unsupported> {
+    /// The knowledge base as loaded, or [`Error`] if the loader left anything out.
+    fn complete(self) -> Result<KnowledgeBase<A>, Error> {
         match self.warnings.first() {
-            Some(w) => Err(Unsupported::new(format!("{:?}: {}", w.kind, w.message))),
+            Some(w) => Err(Error::unsupported(format!("{:?}: {}", w.kind, w.message))),
             None => Ok(self.kb),
         }
     }
@@ -170,12 +170,12 @@ pub fn load_with<A: ForIRI, O: Ontology<A>>(ontology: &O, order: OperandOrder) -
 }
 
 /// The knowledge base of `ontology` set up with `options`, which also stop the loading (the
-/// timeout, the interrupt, the monitor), or [`Unsupported`] if the loader left anything out.
+/// timeout, the interrupt, the monitor), or [`Error`] if the loader left anything out.
 /// The clock of the timeout starts here, so it includes the loading.
 pub fn load_kb<A: ForIRI, O: Ontology<A>>(
     ontology: &O,
     options: &Options,
-) -> Result<KnowledgeBase<A>, Unsupported> {
+) -> Result<KnowledgeBase<A>, Error> {
     load_controlled(ontology, options.clone())?.complete()
 }
 

@@ -7,9 +7,8 @@
 //!
 //! An unsatisfiable class `C` is stated once, not as a subclass of every class:
 //! `C SubClassOf owl:Nothing` among the subclass axioms, and as a member of the
-//! `owl:Nothing` set among the equivalences. An inconsistent ontology entails every axiom,
-//! so it has no useful set of them and the answer is `None`, as for
-//! [`ClassHierarchy::to_tree`].
+//! `owl:Nothing` set among the equivalences. An inconsistent ontology has no
+//! [`ClassHierarchy`], so no set of inferred axioms either.
 
 use std::collections::BTreeSet;
 
@@ -72,14 +71,8 @@ impl AxiomSelection {
 
 impl<A: ForIRI> ClassHierarchy<A> {
     /// The entailed axioms of the categories in `selection`, without annotations, in a fixed
-    /// order. `None` if the ontology is inconsistent.
-    pub fn inferred_axioms(
-        &self,
-        selection: &AxiomSelection,
-    ) -> Option<BTreeSet<AnnotatedComponent<A>>> {
-        if !self.is_consistent() {
-            return None;
-        }
+    /// order.
+    pub fn inferred_axioms(&self, selection: &AxiomSelection) -> BTreeSet<AnnotatedComponent<A>> {
         let build = Build::<A>::new();
         let thing = build.iri(OWL_THING);
         let nothing = build.iri(OWL_NOTHING);
@@ -133,15 +126,15 @@ impl<A: ForIRI> ClassHierarchy<A> {
                 }
             }
         }
-        Some(axioms)
+        axioms
     }
 
     /// [`inferred_axioms`](Self::inferred_axioms) as an ontology of their own, with a
     /// declaration of each class and individual they mention (which the RDF syntaxes need to
     /// read them back). To write the input together with what it entails, insert the axioms
     /// into it instead.
-    pub fn inferred_ontology(&self, selection: &AxiomSelection) -> Option<SetOntology<A>> {
-        let axioms = self.inferred_axioms(selection)?;
+    pub fn inferred_ontology(&self, selection: &AxiomSelection) -> SetOntology<A> {
+        let axioms = self.inferred_axioms(selection);
         let build = Build::<A>::new();
         let built_in = [build.iri(OWL_THING), build.iri(OWL_NOTHING)];
         let mut ontology = SetOntology::default();
@@ -167,6 +160,6 @@ impl<A: ForIRI> ClassHierarchy<A> {
             }
             ontology.insert(ac);
         }
-        Some(ontology)
+        ontology
     }
 }

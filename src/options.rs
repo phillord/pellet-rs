@@ -12,8 +12,8 @@
 //! - an [`Interrupt`] handle to cancel it from another thread (Pellet `Timeout`/`isCanceled`),
 //! - a [`ProgressMonitor`] that is told how far it has got (Pellet `ProgressMonitor`).
 //!
-//! A run that is stopped ends with an [`Unsupported`](crate::Unsupported) whose
-//! [`interruption`](crate::Unsupported::interruption) says why; nothing partial is returned.
+//! A run that is stopped ends with [`Error::Interrupted`](crate::Error::Interrupted), which says
+//! why; nothing partial is returned.
 
 use crate::terms::OperandOrder;
 use std::fmt;

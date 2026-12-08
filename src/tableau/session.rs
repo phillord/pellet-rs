@@ -8,7 +8,6 @@ use crate::kb::abox::{AboxStamp, Assertion, Assertions};
 use crate::kb::rbox::RoleBox;
 use crate::kb::Origins;
 use crate::options::Control;
-use crate::reasoner::Unsupported;
 use crate::rules::{DataKey, Rule};
 use crate::tableau::branch::{Branch, DisjunctStats};
 use crate::tableau::cache::{key_of, CachedNode, ConceptCache, Safety};
@@ -21,6 +20,7 @@ use crate::tableau::graph::Graph;
 use crate::tbox::tu::Range;
 use crate::tbox::unfolder::Unfolder;
 use crate::terms::{IndividualId, TermId, Terms};
+use crate::Error;
 
 /// Is `concept`, in negation normal form, satisfiable with respect to the TBox, the role box
 /// and the ranges the TBox absorbed?
@@ -29,7 +29,7 @@ use crate::terms::{IndividualId, TermId, Terms};
 /// inverse, transitive, reflexive, irreflexive, asymmetric and disjoint roles, role chains,
 /// `Self`, qualified number restrictions, functional roles and nominals. A nominal is the
 /// individual it names, so a test that mentions one needs the asserted individuals too (see
-/// [`Individuals`]); this function has none. Role chains that are not regular are `Unsupported`.
+/// [`Individuals`]); this function has none. Role chains that are not regular are `Error`.
 pub fn is_satisfiable(
     expressivity: &Expressivity,
     terms: &mut Terms,
@@ -37,7 +37,7 @@ pub fn is_satisfiable(
     roles: &RoleBox,
     ranges: &[Range],
     concept: TermId,
-) -> Result<bool, Unsupported> {
+) -> Result<bool, Error> {
     let test = Test {
         expressivity,
         unfolder,
@@ -188,7 +188,7 @@ pub fn run(
     carried: &mut Carried,
     caches: Option<Caches<'_>>,
     control: Option<&Control>,
-) -> Result<bool, Unsupported> {
+) -> Result<bool, Error> {
     run_with_clash(terms, test, carried, caches, control).map(|(satisfiable, _)| satisfiable)
 }
 
@@ -202,7 +202,7 @@ pub(crate) fn run_with_clash(
     carried: &mut Carried,
     caches: Option<Caches<'_>>,
     control: Option<&Control>,
-) -> Result<(bool, Option<DepSet>), Unsupported> {
+) -> Result<(bool, Option<DepSet>), Error> {
     let (satisfiable, graph) = run_graph(terms, test, carried, caches, control)?;
     let clash = graph
         .and_then(|g| g.clash().map(|c| c.ds.clone()))
@@ -218,7 +218,7 @@ pub(crate) fn run_graph(
     carried: &mut Carried,
     caches: Option<Caches<'_>>,
     control: Option<&Control>,
-) -> Result<(bool, Option<Graph>), Unsupported> {
+) -> Result<(bool, Option<Graph>), Error> {
     if let Some(control) = control {
         control.test_started()?;
     }
@@ -252,7 +252,7 @@ pub(crate) fn completed_abox(
     test: Test<'_>,
     carried: &mut Carried,
     control: Option<&Control>,
-) -> Result<Option<Graph>, Unsupported> {
+) -> Result<Option<Graph>, Error> {
     match test.individuals.filter(|i| can_complete_once(i)) {
         Some(individuals) => {
             if let Some(control) = control {
@@ -275,7 +275,7 @@ fn abox_base(
     individuals: &Individuals<'_>,
     carried: &mut Carried,
     control: Option<&Control>,
-) -> Result<Option<CompletedAbox>, Unsupported> {
+) -> Result<Option<CompletedAbox>, Error> {
     if let Some(base) = carried.base_for(test.expressivity, individuals) {
         return Ok(base.completed.clone());
     }
@@ -320,7 +320,7 @@ fn run_on(
     mut caches: Option<Caches<'_>>,
     control: Option<&Control>,
     base: Option<CompletedAbox>,
-) -> Result<(bool, Option<Graph>, Vec<Branch>), Unsupported> {
+) -> Result<(bool, Option<Graph>, Vec<Branch>), Error> {
     let individuals = test.individuals;
     let t_prepare = crate::prof::time(crate::prof::Phase::Prepare);
     let strategy = Strategy::choose(
@@ -595,10 +595,10 @@ mod tests {
         fn sub(&mut self, a: TermId, b: TermId) {
             self.axioms.add(Axiom::SubClassOf { sub: a, sup: b });
         }
-        fn sat(&mut self, c: TermId) -> Result<bool, Unsupported> {
+        fn sat(&mut self, c: TermId) -> Result<bool, Error> {
             self.sat_with(&RoleAxioms::default(), c)
         }
-        fn sat_with(&mut self, role_axioms: &RoleAxioms, c: TermId) -> Result<bool, Unsupported> {
+        fn sat_with(&mut self, role_axioms: &RoleAxioms, c: TermId) -> Result<bool, Error> {
             let (u, absorbed) = Unfolder::from_axioms(&mut self.t, &self.axioms, None);
             let ranges = absorbed.ranges;
             let roles = RoleBox::prepare(role_axioms, 5);
