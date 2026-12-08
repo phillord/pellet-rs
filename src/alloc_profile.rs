@@ -66,7 +66,7 @@ unsafe impl GlobalAlloc for Profiler {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let n = CALLS.fetch_add(1, Relaxed);
         BYTES.fetch_add(layout.size() as u64, Relaxed);
-        if n % SAMPLE_EVERY == 0 {
+        if n.is_multiple_of(SAMPLE_EVERY) {
             sample(layout.size());
         }
         System.alloc(layout)
@@ -74,7 +74,7 @@ unsafe impl GlobalAlloc for Profiler {
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         let n = CALLS.fetch_add(1, Relaxed);
         BYTES.fetch_add(layout.size() as u64, Relaxed);
-        if n % SAMPLE_EVERY == 0 {
+        if n.is_multiple_of(SAMPLE_EVERY) {
             sample(layout.size());
         }
         System.alloc_zeroed(layout)
@@ -85,7 +85,7 @@ unsafe impl GlobalAlloc for Profiler {
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let n = REALLOCS.fetch_add(1, Relaxed);
         BYTES.fetch_add(new_size as u64, Relaxed);
-        if n % SAMPLE_EVERY == 0 {
+        if n.is_multiple_of(SAMPLE_EVERY) {
             sample(new_size);
         }
         System.realloc(ptr, layout, new_size)
