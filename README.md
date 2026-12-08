@@ -30,7 +30,7 @@ the conformance runner and the gold standard are described in `corpus/README.md`
 
 ## Licence
 
-Copyright (c) 2026 Phil Lord and Newcastle University. Licensed under the GNU
+Copyright (c) 2026 Phillip Lord and Newcastle University. Licensed under the GNU
 Affero General Public License v3.0 only (AGPL-3.0-only); see `LICENSE`.
 pellet-rs is derived from Pellet, Copyright (c) Clark & Parsia, LLC; `NOTICE`
 has Pellet's copyright and MIT notices and says that it has been modified. Do

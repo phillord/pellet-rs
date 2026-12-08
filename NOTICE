@@ -1,6 +1,6 @@
 pellet-rs
 
-Copyright (c) 2026 Phil Lord and Newcastle University
+Copyright (c) 2026 Phillip Lord and Newcastle University
 
 pellet-rs is derived from Pellet, the OWL 2 reasoner for Java
 (https://github.com/stardog-union/pellet, commit
