@@ -2,6 +2,14 @@
 //! (Pellet `JGraphBasedDefinitionOrder`) and the concept flags that let the "completely
 //! defined" (CD) classes skip searches.
 //!
+//! A search skipped must lose nothing, and Pellet's rules for it do (TASK-344):
+//!
+//! - a primitive class gets no bottom search, so whatever can come to be below it has to be
+//!   placed after it. Where the definition order does not see to that (a name reached through a
+//!   domain, a range or the definition of a negated name, and what those names lead to in turn),
+//!   the name gets the search;
+//! - a completely defined class gets no top search: see [`super::closure`].
+//!
 //! The definition order lists every class after the classes its unfolded definition uses
 //! (primitives found by [`find_primitives`]), so a definition is classified once what it
 //! mentions is in the taxonomy. A cycle of definitions is collapsed into one vertex and its
@@ -15,6 +23,7 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use horned_owl::model::ForIRI;
 
+use super::closure::Closures;
 use super::Taxonomy;
 use crate::kb::KnowledgeBase;
 use crate::terms::{RoleExpr, RoleId, Term, TermId, Terms};
@@ -53,12 +62,12 @@ pub(super) struct DefinitionOrder {
 
 impl DefinitionOrder {
     /// The order for `classes` (named classes of `kb`, neither top nor bottom): top, then the
-    /// classes, then bottom. `kb` must be prepared; `has_inverses` is whether its expressivity
-    /// has inverse roles (then restrictions count as uses too).
+    /// classes, then bottom. `kb` must be prepared; `edges_back` is [`edges_lead_back`] (then
+    /// restrictions count as uses too).
     pub(super) fn new<A: ForIRI>(
         kb: &KnowledgeBase<A>,
         classes: &[TermId],
-        has_inverses: bool,
+        edges_back: bool,
     ) -> Self {
         let prepared = kb.prepared.as_ref().expect("prepared KB");
         let index: HashMap<TermId, usize> =
@@ -67,7 +76,7 @@ impl DefinitionOrder {
         for (i, &c) in classes.iter().enumerate() {
             for unfolded in prepared.unfolder.unfold(&kb.terms, c) {
                 let mut used = HashSet::default();
-                find_primitives(&kb.terms, unfolded, !has_inverses, true, &mut used);
+                find_primitives(&kb.terms, unfolded, !edges_back, true, &mut used);
                 for u in used {
                     if let Some(&j) = index.get(&u) {
                         graph.add_edge(i, j);
@@ -103,6 +112,17 @@ impl DefinitionOrder {
     pub(super) fn is_cyclic(&self, c: TermId) -> bool {
         self.cyclic.contains(&c)
     }
+}
+
+/// Whether what a restriction's filler says can come back to the node with the restriction:
+/// with inverse roles (`has_inverses`, from the expressivity), and with self loops, which
+/// `ObjectHasSelf` and reflexive roles (the top role among them) make. Pellet counts only the
+/// inverses (TASK-344). `kb` must be prepared.
+pub(super) fn edges_lead_back<A: ForIRI>(kb: &KnowledgeBase<A>, has_inverses: bool) -> bool {
+    let prepared = kb.prepared.as_ref().expect("prepared KB");
+    has_inverses
+        || kb.terms.has_self_restrictions()
+        || !prepared.roles.entailed_reflexive_roles().is_empty()
 }
 
 /// A directed graph over `0..n` that can drop vertices.
@@ -280,6 +300,29 @@ pub(super) fn find_primitives(
     }
 }
 
+/// The names `term` can put on a node, or with `edges_back` on a node it leads back to. `term`
+/// is in negation normal form; a negated name puts no name on anything.
+fn find_reached(terms: &Terms, term: TermId, edges_back: bool, found: &mut HashSet<TermId>) {
+    match terms.get(term) {
+        Term::Class(_) => {
+            found.insert(term);
+        }
+        Term::And(args) | Term::Or(args) => {
+            for &arg in args.iter() {
+                find_reached(terms, arg, edges_back, found);
+            }
+        }
+        Term::Some(_, f) | Term::All(_, f) | Term::AllChain(_, f) | Term::Min(_, _, f)
+            if edges_back =>
+        {
+            find_reached(terms, *f, edges_back, found);
+        }
+        // The choose rule puts the filler or its complement on a neighbour.
+        Term::Max(_, _, f) if edges_back => find_primitives(terms, *f, false, false, found),
+        _ => {}
+    }
+}
+
 /// `ATermUtils.isPrimitive`, for what a definition can mention: a class or top.
 fn is_name(terms: &Terms, t: TermId) -> bool {
     matches!(terms.get(t), Term::Top | Term::Class(_))
@@ -302,31 +345,46 @@ pub(super) fn concept_flags<A: ForIRI>(
     kb: &KnowledgeBase<A>,
     order: &DefinitionOrder,
     told: &Taxonomy<TermId>,
+    edges_back: bool,
 ) -> HashMap<TermId, ConceptFlag> {
     let prepared = kb.prepared.as_ref().expect("prepared KB");
     let terms = &kb.terms;
     let mut flags: HashMap<TermId, ConceptFlag> = HashMap::default();
 
-    // A class in a role domain is complex (the domain makes edges add to its instances).
-    let other = |flags: &mut HashMap<TermId, ConceptFlag>, c: TermId| {
-        if is_name(terms, c) {
-            flags.insert(c, ConceptFlag::Other);
-        }
-    };
+    // A class in a role domain is complex (the domain makes edges add to its instances). So is
+    // a class the unfolding of a negated name leads to, and whatever the definitions of those
+    // lead to.
+    let mut reached = HashSet::default();
     for id in 0..kb.role_count() {
         let role = RoleExpr::Named(RoleId(id as u32));
         for r in [role, role.inverse()] {
             for &domain in prepared.roles.domains(r) {
-                match terms.get(domain) {
-                    Term::And(members) | Term::Or(members) => {
-                        members.iter().for_each(|&m| other(&mut flags, m));
-                    }
-                    _ => other(&mut flags, domain),
-                }
+                find_reached(terms, domain, edges_back, &mut reached);
             }
         }
     }
+    for (name, unfolded) in prepared.unfolder.tu().unfoldings() {
+        if matches!(terms.get(name), Term::Not(_)) {
+            for &t in unfolded {
+                find_reached(terms, t, edges_back, &mut reached);
+            }
+        }
+    }
+    let mut pending: Vec<TermId> = reached.iter().copied().collect();
+    while let Some(c) = pending.pop() {
+        let mut next = HashSet::default();
+        for &t in prepared.unfolder.tu().unfold(c) {
+            find_reached(terms, t, edges_back, &mut next);
+        }
+        pending.extend(next.into_iter().filter(|&n| reached.insert(n)));
+    }
+    for c in reached {
+        if is_name(terms, c) {
+            flags.insert(c, ConceptFlag::Other);
+        }
+    }
 
+    let closures = Closures::new(terms, &prepared.unfolder, &prepared.roles, edges_back);
     let unfolder = &prepared.unfolder;
     for &c in &order.order {
         if c == terms.top() || c == terms.bottom() {
@@ -362,7 +420,8 @@ pub(super) fn concept_flags<A: ForIRI>(
         if flags.contains_key(&c) {
             continue;
         }
-        let completely_defined = unfolder.unfold(terms, c).all(|d| is_cd_desc(terms, d));
+        let completely_defined = unfolder.unfold(terms, c).all(|d| is_cd_desc(terms, d))
+            && closures.parts_are_independent(c);
         flags.insert(
             c,
             if completely_defined {
@@ -389,12 +448,13 @@ mod tests {
         let ids: Vec<_> = kb.classes().map(|(c, _)| c).collect();
         let classes: Vec<_> = ids.iter().map(|&c| kb.terms.class(c)).collect();
         let has_inverses = kb.expressivity_for(None).inverse;
-        let order = DefinitionOrder::new(&kb, &classes, has_inverses);
+        let edges_back = edges_lead_back(&kb, has_inverses);
+        let order = DefinitionOrder::new(&kb, &classes, edges_back);
         let mut told = Taxonomy::new(kb.terms.top(), kb.terms.bottom());
         classes.iter().for_each(|&c| {
             told.add_leaf(c);
         });
-        let flags = concept_flags(&kb, &order, &told);
+        let flags = concept_flags(&kb, &order, &told, edges_back);
         let name = |t: TermId| match kb.terms.get(t) {
             Term::Top => "Thing".to_string(),
             Term::Bottom => "Nothing".to_string(),

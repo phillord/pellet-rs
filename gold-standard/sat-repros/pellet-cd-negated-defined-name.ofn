@@ -1,0 +1,7 @@
+# TASK-344: `N = not B` and `A <= not N` give `A <= B`. The CD shortcuts of classification miss it.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+EquivalentClasses(:N ObjectComplementOf(:B))
+SubClassOf(:A ObjectComplementOf(:N))
+)

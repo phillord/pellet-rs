@@ -195,6 +195,7 @@ pub struct Terms {
 #[derive(Clone, Copy, Debug, Default)]
 struct Summary {
     inverse_restriction: bool,
+    self_restriction: bool,
     number_restriction: bool,
     qualified_number_restriction: bool,
     nominal: bool,
@@ -205,8 +206,12 @@ struct Summary {
 impl Summary {
     fn note(&mut self, term: &Term) {
         match term {
-            Term::Some(r, _) | Term::All(r, _) | Term::SelfRestriction(r) => {
+            Term::Some(r, _) | Term::All(r, _) => {
                 self.inverse_restriction |= r.is_inverse();
+            }
+            Term::SelfRestriction(r) => {
+                self.inverse_restriction |= r.is_inverse();
+                self.self_restriction = true;
             }
             Term::AllChain(chain, _) => {
                 self.inverse_restriction |= chain.iter().any(|r| r.is_inverse());
@@ -289,6 +294,11 @@ impl Terms {
     /// Whether some restriction is over an inverse role.
     pub fn has_inverse_roles(&self) -> bool {
         self.summary.inverse_restriction
+    }
+
+    /// Whether there is an `ObjectHasSelf` restriction.
+    pub fn has_self_restrictions(&self) -> bool {
+        self.summary.self_restriction
     }
 
     /// Always false: `Top` and `Bottom` exist from the start.

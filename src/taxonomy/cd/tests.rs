@@ -86,6 +86,14 @@ fn inconsistent_and_individuals() {
     assert_eq!(t.node(t.top()).subs().len(), 1);
 }
 
+/// The constructs a random ontology over roles uses.
+#[derive(Clone, Copy)]
+struct RoleMix {
+    selves: bool,
+    inverses: bool,
+    unions: bool,
+}
+
 /// A tiny deterministic generator, so the random ontologies are the same on every run.
 struct Rng(u64);
 
@@ -125,6 +133,75 @@ impl Rng {
                 self.below(2),
                 self.class(depth - 1)
             ),
+        }
+    }
+
+    fn role(&mut self, with: RoleMix) -> String {
+        let r = format!(":r{}", self.below(2));
+        if with.inverses && self.below(3) == 0 {
+            format!("ObjectInverseOf({r})")
+        } else {
+            r
+        }
+    }
+
+    fn role_class(&mut self, with: RoleMix, depth: u32) -> String {
+        let name = format!(":C{}", self.below(5));
+        if depth == 0 {
+            return name;
+        }
+        let d = depth - 1;
+        match self.below(10) {
+            0 => format!("ObjectComplementOf({})", self.role_class(with, d)),
+            1 => format!(
+                "ObjectIntersectionOf({} {})",
+                self.role_class(with, d),
+                self.role_class(with, d)
+            ),
+            2 if with.unions => format!(
+                "ObjectUnionOf({} {})",
+                self.role_class(with, d),
+                self.role_class(with, d)
+            ),
+            3 | 4 => format!(
+                "ObjectAllValuesFrom({} {})",
+                self.role(with),
+                self.role_class(with, d)
+            ),
+            5 => format!(
+                "ObjectSomeValuesFrom({} {})",
+                self.role(with),
+                self.role_class(with, d)
+            ),
+            6 if with.selves => format!("ObjectHasSelf({})", self.role(with)),
+            7 => format!(
+                "ObjectMaxCardinality({} {} {})",
+                self.below(2),
+                self.role(with),
+                self.role_class(with, d)
+            ),
+            _ => name,
+        }
+    }
+
+    /// An axiom over roles, mostly with a name on the left so that CD classification is on.
+    fn role_axiom(&mut self, with: RoleMix) -> String {
+        let name = format!(":C{}", self.below(5));
+        match self.below(10) {
+            0..=3 => format!("SubClassOf({name} {})", self.role_class(with, 2)),
+            4 => format!("EquivalentClasses({name} {})", self.role_class(with, 2)),
+            5 => format!(
+                "ObjectPropertyDomain({} {})",
+                self.role(with),
+                self.role_class(with, 1)
+            ),
+            6 => format!(
+                "ObjectPropertyRange({} {})",
+                self.role(with),
+                self.role_class(with, 1)
+            ),
+            7 => format!("SubClassOf({name} ObjectComplementOf(:C{}))", self.below(5)),
+            _ => format!("SubClassOf({name} :C{})", self.below(5)),
         }
     }
 
@@ -180,21 +257,8 @@ fn absorbed_axioms_are_told_subsumers() {
     let got = tsv(body);
     let got = lines(&got);
     assert!(got.contains(&"sub\tC3\tC0") && got.contains(&"sub\tC4\tC0"));
-    let mut kb = kb(body);
-    let with_cd = kb.control().options().cd_classification;
-    assert!(with_cd);
-    let cd = classify(&mut kb).unwrap().unwrap();
-    kb.set_options(crate::Options {
-        cd_classification: false,
-        ..Default::default()
-    });
-    let plain = classify(&mut kb).unwrap().unwrap();
-    let classes = kb.class_terms();
-    for a in &classes {
-        for b in &classes {
-            assert_eq!(cd.is_sub_node_of(a, b), plain.is_sub_node_of(a, b));
-        }
-    }
+    assert!(kb(body).control().options().cd_classification);
+    assert!(cd_equals_plain(body));
 }
 
 /// Two told subsumers that the tableau finds equivalent are one node: it is a super of the
@@ -237,26 +301,137 @@ fn cd_classification_agrees_with_the_plain_one() {
         bodies.push(axioms.join(" ") + " Declaration(Class(:C0)) Declaration(Class(:C1)) Declaration(Class(:C2)) Declaration(Class(:C3)) Declaration(Class(:C4))");
     }
     for body in bodies {
-        let mut kb = kb(&body);
-        let Some(cd) = classify(&mut kb).unwrap() else {
-            continue;
+        cd_equals_plain(&body);
+    }
+}
+
+/// TASK-344: subsumptions the CD shortcuts lost, with self loops (`ObjectHasSelf`, reflexive
+/// roles, the top role) and without. `(axioms, sub, sup)`.
+#[test]
+fn cd_shortcuts_lose_nothing() {
+    let cases = [
+        (
+            "SubClassOf(:A ObjectIntersectionOf(ObjectAllValuesFrom(:r :B) ObjectHasSelf(:r)))",
+            "A",
+            "B",
+        ),
+        (
+            "ReflexiveObjectProperty(:s) SubObjectPropertyOf(ObjectPropertyChain(:s :s) :r) \
+             SubClassOf(:A ObjectAllValuesFrom(:r :B))",
+            "A",
+            "B",
+        ),
+        (
+            "ReflexiveObjectProperty(ObjectInverseOf(:r)) SubClassOf(:A ObjectAllValuesFrom(:r :B))",
+            "A",
+            "B",
+        ),
+        (
+            "SubClassOf(:A ObjectAllValuesFrom(<http://www.w3.org/2002/07/owl#topObjectProperty> :B))",
+            "A",
+            "B",
+        ),
+        (
+            "FunctionalObjectProperty(:r) \
+             SubClassOf(:A ObjectIntersectionOf(ObjectSomeValuesFrom(:r :B) ObjectHasSelf(:r)))",
+            "A",
+            "B",
+        ),
+        (
+            "SubClassOf(:A ObjectIntersectionOf(ObjectMaxCardinality(0 :r ObjectComplementOf(:B)) \
+             ObjectHasSelf(:r)))",
+            "A",
+            "B",
+        ),
+        (
+            "ObjectPropertyDomain(:r ObjectAllValuesFrom(:s :B)) \
+             SubClassOf(:A ObjectHasSelf(:r)) SubClassOf(:A ObjectHasSelf(:s))",
+            "A",
+            "B",
+        ),
+        // The subsumee is placed first, so a bottom search has to find it.
+        (
+            "Declaration(Class(:A)) Declaration(Class(:N)) Declaration(Class(:B)) \
+             SubClassOf(:A ObjectSomeValuesFrom(:r :M)) SubClassOf(:A ObjectComplementOf(:N)) \
+             EquivalentClasses(:N ObjectComplementOf(:B))",
+            "A",
+            "B",
+        ),
+        (
+            "EquivalentClasses(:N ObjectComplementOf(:B)) DisjointClasses(:A :N)",
+            "A",
+            "B",
+        ),
+        (
+            "SubClassOf(:A :S) SubClassOf(:A ObjectAllValuesFrom(:r :E)) \
+             SubClassOf(:S ObjectUnionOf(:B ObjectSomeValuesFrom(:r ObjectComplementOf(:E))))",
+            "A",
+            "B",
+        ),
+        // A domain leads to D, and D on to C and A.
+        (
+            "EquivalentClasses(:N ObjectSomeValuesFrom(:r <http://www.w3.org/2002/07/owl#Thing>)) \
+             SubClassOf(:N :D) SubClassOf(:D :C) SubClassOf(:C :A) \
+             SubClassOf(:A ObjectSomeValuesFrom(:r :E))",
+            "A",
+            "D",
+        ),
+    ];
+    for (body, sub, sup) in cases {
+        let got = tsv(body);
+        assert!(
+            lines(&got).contains(&format!("sub\t{sub}\t{sup}").as_str()),
+            "{body}\n{sub} < {sup}"
+        );
+    }
+}
+
+/// TASK-344: random ontologies with restrictions, self loops and inverses, where the CD
+/// classification must be the plain one.
+#[test]
+fn cd_classification_agrees_with_the_plain_one_over_roles() {
+    let mut rng = Rng(0x6a09_e667_f3bc_c908);
+    let mut compared = 0;
+    for _ in 0..400 {
+        let with = RoleMix {
+            selves: rng.below(2) == 0,
+            inverses: rng.below(2) == 0,
+            unions: rng.below(2) == 0,
         };
-        kb.set_options(crate::Options {
-            cd_classification: false,
-            ..Default::default()
-        });
-        let plain = classify(&mut kb).unwrap().unwrap();
-        let classes = kb.class_terms();
-        for a in &classes {
-            for b in &classes {
-                assert_eq!(
-                    cd.is_sub_node_of(a, b),
-                    plain.is_sub_node_of(a, b),
-                    "{body}\n{a:?} < {b:?}"
-                );
-            }
+        let mut body: Vec<String> = (0..rng.below(8) + 3)
+            .map(|_| rng.role_axiom(with))
+            .collect();
+        if rng.below(4) == 0 {
+            body.push("ReflexiveObjectProperty(:r0)".to_string());
+        }
+        body.extend((0..5).map(|c| format!("Declaration(Class(:C{c}))")));
+        compared += usize::from(cd_equals_plain(&body.join(" ")));
+    }
+    assert!(compared > 200, "{compared} consistent cases");
+}
+
+/// Whether `body` is consistent; if so its classifications with and without CD are compared.
+fn cd_equals_plain(body: &str) -> bool {
+    let mut kb = kb(body);
+    let Some(cd) = classify(&mut kb).unwrap() else {
+        return false;
+    };
+    kb.set_options(crate::Options {
+        cd_classification: false,
+        ..Default::default()
+    });
+    let plain = classify(&mut kb).unwrap().unwrap();
+    let classes = kb.class_terms();
+    for a in &classes {
+        for b in &classes {
+            assert_eq!(
+                cd.is_sub_node_of(a, b),
+                plain.is_sub_node_of(a, b),
+                "{body}\n{a:?} < {b:?}"
+            );
         }
     }
+    true
 }
 
 /// A class that no axiom mentions is placed without tests, as the searches would place it: the

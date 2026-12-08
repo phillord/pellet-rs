@@ -16,6 +16,7 @@
 
 pub mod builder;
 pub mod cd;
+mod closure;
 mod definition;
 mod merge;
 pub mod printer;

@@ -1,0 +1,8 @@
+# TASK-344: The `Self` that the universal needs comes from a told subsumer: `A <= B`. The CD shortcuts of classification miss it.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+SubClassOf(:A :S)
+SubClassOf(:A ObjectAllValuesFrom(:r :B))
+SubClassOf(:S ObjectHasSelf(:r))
+)

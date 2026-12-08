@@ -1,0 +1,7 @@
+# TASK-344: `A <= all(r, B)` with `r` reflexive gives `A <= B`. The CD shortcuts of classification miss it.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+ReflexiveObjectProperty(:r)
+SubClassOf(:A ObjectAllValuesFrom(:r :B))
+)

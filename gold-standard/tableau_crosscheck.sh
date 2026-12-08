@@ -2,8 +2,8 @@
 # Usage: gold-standard/tableau_crosscheck.sh GEN MODE SEED COUNT [MAX_AXIOMS [WORKDIR]]
 # Compares `pellet-rs classify --format tsv` with the pairwise tableau check (examples/tableau_classify.rs)
 # on COUNT files from random_GEN.py (GEN `el` or `alc`; MODE as there, e.g. `top`; TASK-258). Prints
-#   CD-only FILE            differs, but `classify --no-cd` agrees with the tableau: the useCD placement of
-#                           completely defined classes (docs/deviations.md, TASK-235, a port of Pellet);
+#   CD-only FILE            differs, but `classify --no-cd` agrees with the tableau: a shortcut of CD
+#                           classification lost a subsumption (a finding since TASK-344);
 #   inconsistent-ok FILE    classify says `consistent false` and the tableau finds every class unsatisfiable;
 #   DIFF FILE               anything else (a finding).
 # Needs `cargo build --release --bin pellet-rs --example tableau_classify`. Every run is capped (4 GB, no swap, 60 s).

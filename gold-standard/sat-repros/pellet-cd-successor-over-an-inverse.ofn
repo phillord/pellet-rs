@@ -1,0 +1,9 @@
+# TASK-344: The successor `S` gives has a universal over the inverse from `T`: `A <= B`. The CD shortcuts of classification miss it.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+SubClassOf(:A :S)
+SubClassOf(:A :T)
+SubClassOf(:S ObjectSomeValuesFrom(:r :Y))
+SubClassOf(:T ObjectAllValuesFrom(:r ObjectAllValuesFrom(ObjectInverseOf(:r) :B)))
+)

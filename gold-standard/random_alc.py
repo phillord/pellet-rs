@@ -39,6 +39,11 @@ unsatisfiable classes of the whole ontology, ABox included.
 With `self` (TASK-294) `shoiq` also has ObjectHasSelf anywhere, as a filler too; with `selfpos` only where it is not
 negated (not under a complement, a max or exact filler, the left of SubClassOf, EquivalentClasses or
 DisjointClasses); files self-NNN and selfpos-NNN. Pellet is often wrong here (docs/deviations.md, `not(self(r))`).
+With `cdloop` (TASK-344) the ontologies are for CD classification: class names on the left of most axioms
+(so that little is general) and no nominals, over C0..C7. Each file takes its own mix of ObjectHasSelf,
+reflexive roles and the top role (self loops), inverse roles, unions and complements, equivalences, number
+restrictions, domains and ranges (also complex ones), role chains and (in half the files) assertions; files
+cdloop-NNN. Compare `classify` with and without --no-cd, and with Pellet (classify_crosscheck.sh, NO_CD=1 too).
 With `forced` (TASK-160) the `shiqf` mode over three roles deliberately breaks the OWL 2 DL simple-role
 restrictions: any role (inverted or not) may be transitive, the target of a role chain, or have sub-roles, and
 any role may then be used in a number restriction, ObjectHasSelf, FunctionalObjectProperty,
@@ -97,7 +102,7 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 max_axioms = int(sys.argv[4]) if len(sys.argv) > 4 else 7
 mode = sys.argv[5] if len(sys.argv) > 5 else "alc"
-assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv", "finkey", "pigkey", "self", "selfpos"), mode
+assert mode in ("alc", "shi", "card", "shiq", "func", "shiqf", "sroiq", "top", "shoiq", "data", "dataf", "datak", "datakey", "forced", "merge", "gci", "gcii", "chaindr", "degen", "degend", "anon", "funcinv", "finkey", "pigkey", "self", "selfpos", "cdloop"), mode
 selfs = mode in ("self", "selfpos")
 merge = mode == "merge"
 nom = mode in ("shoiq", "merge", "anon", "funcinv", "self", "selfpos")
@@ -433,8 +438,8 @@ def cls(depth):
 
 
 def write(n, axioms):
-    decls = ["Declaration(Class(:C%d))" % i for i in range(5)]
-    individuals = {"finkey": 4, "pigkey": 8}.get(mode, 3 if nom or data else 0)
+    decls = ["Declaration(Class(:C%d))" % i for i in range(8 if mode == "cdloop" else 5)]
+    individuals = {"finkey": 4, "pigkey": 8, "cdloop": 3}.get(mode, 3 if nom or data else 0)
     decls += ["Declaration(NamedIndividual(:i%d))" % i for i in range(individuals)]
     decls += ["Declaration(ObjectProperty(:r%d))" % i for i in range(nroles)]
     if data or mode in ("finkey", "pigkey"):
@@ -520,6 +525,84 @@ def funcinv_ontology():
             axioms.append("DisjointClasses(%s)" % " ".join(rng.sample([":C%d" % i for i in range(5)], 2)))
         else:
             axioms.append(nominal_child())
+    return axioms
+
+
+def cdloop_ontology():
+    """TASK-344: one ontology of the `cdloop` mode, as a list of axioms."""
+    selves, reflexive, inverses, unions, numbers = (rng.randrange(2) for _ in range(5))
+    chains = rng.randrange(4) == 0
+    top_role = rng.randrange(6) == 0
+    # Names in a random order, so that a subsumee is as often placed before its subsumer as after.
+    names = rng.sample([":C%d" % i for i in range(8)], 8)
+
+    def named():
+        return rng.choice(names)
+
+    def role(restricted=False):
+        # r2 is the one with chains, so it is not in number or Self restrictions.
+        if top_role and not restricted and rng.randrange(8) == 0:
+            return TOP
+        r = ":r%d" % rng.randrange(2 if restricted else 3)
+        return "ObjectInverseOf(%s)" % r if inverses and rng.randrange(3) == 0 else r
+
+    def expr(depth):
+        k = rng.randrange(14 if depth else 3)
+        if k < 3:
+            return named()
+        if k == 3:
+            return "ObjectComplementOf(%s)" % (named() if rng.randrange(3) else expr(depth - 1))
+        if k == 4:
+            return "ObjectIntersectionOf(%s %s)" % (expr(depth - 1), expr(depth - 1))
+        if k == 5 and unions:
+            return "ObjectUnionOf(%s %s)" % (expr(depth - 1), expr(depth - 1))
+        if k in (6, 7, 8):
+            return "ObjectAllValuesFrom(%s %s)" % (role(), expr(depth - 1))
+        if k in (9, 10):
+            return "ObjectSomeValuesFrom(%s %s)" % (role(), expr(depth - 1))
+        if k in (11, 12) and selves:
+            return "ObjectHasSelf(%s)" % role(True)
+        if k == 13 and numbers:
+            return "Object%sCardinality(%d %s %s)" % (
+                rng.choice(["Min", "Max", "Max", "Exact"]), rng.randrange(3), role(True), expr(depth - 1))
+        return named()
+
+    def axiom():
+        k = rng.randrange(25)
+        if k == 24 and inverses:
+            return rng.choice(["InverseObjectProperties(:r0 :r1)", "SymmetricObjectProperty(:r%d)" % rng.randrange(2)])
+        if k < 11:
+            return "SubClassOf(%s %s)" % (named(), expr(2))
+        if k < 14:
+            return "EquivalentClasses(%s %s)" % (named(), expr(2))
+        if k == 14:
+            return "DisjointClasses(%s %s)" % tuple(rng.sample(names, 2))
+        if k == 15:
+            return "SubClassOf(%s %s)" % (expr(1), expr(1))
+        if k == 16:
+            return "ObjectPropertyDomain(%s %s)" % (role(True), expr(rng.randrange(3)))
+        if k == 17:
+            return "ObjectPropertyRange(%s %s)" % (role(True), expr(rng.randrange(3)))
+        if k == 18 and reflexive:
+            return "ReflexiveObjectProperty(%s)" % role(True)
+        if k == 19:
+            return "SubObjectPropertyOf(%s %s)" % (role(True), role())
+        if k == 20 and chains:
+            return rng.choice(["SubObjectPropertyOf(ObjectPropertyChain(%s %s) :r2)" % (role(True), role(True)),
+                               "TransitiveObjectProperty(:r2)"])
+        if k == 21 and numbers:
+            return "FunctionalObjectProperty(%s)" % role(True)
+        return "SubClassOf(%s %s)" % (named(), named())
+
+    axioms = [axiom() for _ in range(rng.randrange(3, max_axioms + 1))]
+    if rng.randrange(2):
+        individuals = [":i0", ":i1", ":i2"]
+        for _ in range(rng.randrange(1, 5)):
+            if rng.randrange(2):
+                axioms.append("ClassAssertion(%s %s)" % (expr(1), rng.choice(individuals)))
+            else:
+                axioms.append("ObjectPropertyAssertion(:r%d %s %s)" % (
+                    rng.randrange(3), rng.choice(individuals), rng.choice(individuals)))
     return axioms
 
 
@@ -727,6 +810,9 @@ for n in range(count):
         continue
     if mode == "funcinv":
         write(n, funcinv_ontology())
+        continue
+    if mode == "cdloop":
+        write(n, cdloop_ontology())
         continue
     if kinds:
         kind_pair = rng.sample(sorted(KINDS), 2)

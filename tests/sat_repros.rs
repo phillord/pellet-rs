@@ -1645,3 +1645,30 @@ fn a_node_whose_witness_is_pruned_gets_another() {
 fn a_model_with_a_forced_predecessor_that_pellet_misses() {
     assert!(consistent("pellet-inconsistent-identity-model.ofn"));
 }
+
+/// TASK-344. The shortcuts of CD classification (no top search for a completely defined class,
+/// no bottom search for a primitive one) lost subsumptions that the tableau finds, most of them
+/// in Java Pellet too (the `pellet-cd-*` files: a deviation from Pellet on purpose).
+#[test]
+fn cd_classification_finds_what_the_tableau_does() {
+    for (file, sub, sup) in [
+        ("pellet-cd-reflexive-universal.ofn", "A", "B"),
+        ("pellet-cd-self-from-a-told-subsumer.ofn", "A", "B"),
+        ("pellet-cd-choice-of-a-told-subsumer.ofn", "A", "B"),
+        ("pellet-cd-negated-defined-name.ofn", "A", "B"),
+        ("pellet-cd-successor-over-an-inverse.ofn", "A", "B"),
+        ("cd-below-a-domain-class.ofn", "A", "C"),
+        // TASK-235 listed this one as missed.
+        (
+            "cd-classification-misses-subsumption-of-completely-defined.ofn",
+            "A",
+            "B",
+        ),
+    ] {
+        let (_, subsumptions) = el_classification(file);
+        assert!(
+            subsumptions.contains(&(sub.to_string(), sup.to_string())),
+            "{file}: {sub} < {sup}"
+        );
+    }
+}

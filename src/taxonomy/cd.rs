@@ -24,7 +24,8 @@
 //! defined, primitive and role-domain classes, the completely defined ones with no top search
 //! (their position is that of their told subsumers) and the primitive ones with no bottom
 //! search; then the rest with both. The order is the one the unfolded definitions give
-//! (`definition::DefinitionOrder`). With `useCD` off every class is placed in that order with
+//! (`definition::DefinitionOrder`). Fewer classes skip a search than in Pellet, which skips
+//! some it needs (see `definition`). With `useCD` off every class is placed in that order with
 //! both searches. Not ported: the told-subsumer explanations (tracing).
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -32,7 +33,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 use horned_owl::model::ForIRI;
 
-use super::definition::{concept_flags, ConceptFlag, DefinitionOrder};
+use super::definition::{concept_flags, edges_lead_back, ConceptFlag, DefinitionOrder};
 use super::{NodeId, Taxonomy};
 use crate::kb::KnowledgeBase;
 use crate::reasoner::Unsupported;
@@ -56,7 +57,7 @@ pub fn classify<A: ForIRI>(
         && kb.expressivity_for(None).nominals.is_empty()
         && !kb.unfolds_top();
     let mut builder = Builder::new(kb, classes, use_cd);
-    builder.has_inverses = has_inverses;
+    builder.edges_back = edges_lead_back(builder.kb, has_inverses);
     builder.unmentioned = unmentioned;
     builder.run()?;
     Ok(Some(builder.taxonomy))
@@ -103,7 +104,8 @@ struct Builder<'a, A: ForIRI> {
     union_classes: std::collections::BTreeMap<TermId, Vec<TermId>>,
     taxonomy: Taxonomy<TermId>,
     use_cd: bool,
-    has_inverses: bool,
+    /// [`edges_lead_back`].
+    edges_back: bool,
     flags: HashMap<TermId, ConceptFlag>,
     /// The classes that no axiom mentions.
     unmentioned: HashSet<TermId>,
@@ -124,7 +126,7 @@ impl<'a, A: ForIRI> Builder<'a, A> {
             union_classes: Default::default(),
             taxonomy: Taxonomy::new(top, bottom),
             use_cd,
-            has_inverses: false,
+            edges_back: false,
             flags: HashMap::default(),
             unmentioned: HashSet::default(),
             marks: Vec::new(),
@@ -134,11 +136,11 @@ impl<'a, A: ForIRI> Builder<'a, A> {
 
     fn run(&mut self) -> Result<(), Unsupported> {
         self.compute_told_information();
-        let order = DefinitionOrder::new(self.kb, &self.classes, self.has_inverses);
+        let order = DefinitionOrder::new(self.kb, &self.classes, self.edges_back);
         // The order has top and bottom too, and each is counted as placed.
         self.kb.control().classes_to_place(order.order.len());
         let (phase_one, phase_two): (Vec<TermId>, Vec<TermId>) = if self.use_cd {
-            self.flags = concept_flags(self.kb, &order, &self.told);
+            self.flags = concept_flags(self.kb, &order, &self.told, self.edges_back);
             order
                 .order
                 .iter()

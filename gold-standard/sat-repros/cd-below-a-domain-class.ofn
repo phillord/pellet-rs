@@ -1,0 +1,10 @@
+# TASK-344: `N = some(r, Thing)`, `N <= D` (a domain of `r`), `D <= C`, `C <= A`, `A <= some(r, Thing)`: `A`, `C` and `D` are one. The CD shortcuts of classification miss it.
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.org/t>
+EquivalentClasses(:N ObjectSomeValuesFrom(:r owl:Thing))
+SubClassOf(:N :D)
+SubClassOf(:D :C)
+SubClassOf(:C :A)
+SubClassOf(:A ObjectSomeValuesFrom(:r :E))
+)
