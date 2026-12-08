@@ -81,6 +81,8 @@ struct Blocked {
     parent: NodeId,
     /// The roles from the parent to `node`, with their super-roles (`getIncomingRoles`).
     incoming: Vec<RoleExpr>,
+    /// The roles of the edges themselves, each as seen from `node`.
+    up: Vec<RoleExpr>,
 }
 
 impl Blocked {
@@ -200,6 +202,10 @@ impl<'a> Blocking<'a> {
             node: x,
             parent,
             incoming: self.incoming_roles(graph, x, parent),
+            up: graph
+                .roles_from_parent(x, parent)
+                .map(|r| r.inverse())
+                .collect(),
         };
         let mut blocker = Some(parent);
         let mut top = parent;
@@ -307,8 +313,9 @@ impl<'a> Blocking<'a> {
         block2(graph, terms, roles, blocked, blocker)
             && (!matches!(self.kind, Kind::Double(_))
                 || (block4(self, graph, terms, roles, blocked, blocker)
-                    && (block3(graph, terms, roles, blocked, blocker)
-                        || block5(graph, terms, roles, blocked, blocker))))
+                    // Block5 first: it asks less of the graph.
+                    && (block5(graph, terms, roles, blocked, blocker)
+                        || block3(graph, terms, roles, blocked, blocker))))
     }
 
     /// Whether the blocked node hangs from a parent like the blocker's own: at least the roles on
@@ -484,16 +491,19 @@ fn block2(
             let (chain, c) = terms
                 .universal(av)
                 .expect("the all bucket holds universal restrictions");
-            all_values::steps(roles, chain).all(|(first, rest, _)| {
-                !blocked.incoming.contains(&first.inverse())
-                    || terms
-                        .find_universal(&rest, c)
-                        .is_some_and(|all| parent.has_type(all))
-            })
+            // Most restrictions are over roles that no edge up to the parent is below.
+            !blocked.up.iter().any(|&r| roles.takes_a_step(chain[0], r))
+                || all_values::steps(roles, chain).all(|(first, rest, _)| {
+                    !blocked.incoming.contains(&first.inverse())
+                        || terms
+                            .find_universal(&rest, c)
+                            .is_some_and(|all| parent.has_type(all))
+                })
         })
 }
 
-/// The maximum restrictions of `blocker` that blocking has to respect: those in its label, and
+/// The maximum restrictions `max(n, s, C)` of `blocker` that blocking has to respect, those
+/// over an `s` whose inverse the blocked node is a successor over: those in its label, and
 /// `max(1, s, Top)` for each functional role `s`, which is in no label (the max rule applies
 /// it from the role box) but restricts every node all the same. Without them a node could be
 /// blocked by one that has an `s`-successor, though the copy of that blocker would give the
@@ -502,6 +512,7 @@ fn blocker_maxes<'a>(
     graph: &'a Graph,
     terms: &'a Terms,
     roles: &'a RoleBox,
+    blocked: &'a Blocked,
     blocker: NodeId,
 ) -> impl Iterator<Item = (u32, RoleExpr, TermId)> + 'a {
     let from_label = graph
@@ -514,8 +525,16 @@ fn blocker_maxes<'a>(
                 unreachable!("the max bucket holds maximum restrictions")
             };
             (n, s, c)
-        });
-    let functional = roles.functional_roles().iter().map(|&s| (1, s, Terms::TOP));
+        })
+        .filter(|&(_, s, _)| blocked.is_successor_over(s.inverse()));
+    // Looked up from the blocked node's side: an ontology can have far more functional roles
+    // than an edge has super-roles.
+    let functional = blocked
+        .incoming
+        .iter()
+        .map(|r| r.inverse())
+        .filter(|&s| roles.is_functional(s))
+        .map(|s| (1, s, Terms::TOP));
     from_label.chain(functional)
 }
 
@@ -532,18 +551,31 @@ fn block3(
     blocker: NodeId,
 ) -> bool {
     let parent = graph.node(blocked.parent);
-    blocker_maxes(graph, terms, roles, blocker).all(|(n, s, c)| {
-        !blocked.is_successor_over(s.inverse())
-            || terms
+    blocker_maxes(graph, terms, roles, blocked, blocker).all(|(n, s, c)| {
+        terms
                 .find_complement(c)
                 .is_some_and(|not_c| parent.has_type(not_c))
             || (parent.has_type(c)
-                && graph
-                    .r_successors_or_self_with_type(roles, blocker, s, c)
-                    .into_iter()
-                    .filter(|&y| Some(y) != graph.node(blocker).parent())
-                    .count()
-                    < n as usize)
+                && !at_least(
+                    n,
+                    graph
+                        .r_successors_or_self_with_type(roles, blocker, s, c)
+                        .filter(|&y| Some(y) != graph.node(blocker).parent()),
+                ))
+    })
+}
+
+/// Whether there are `n` distinct nodes among `nodes`, looking no further than it takes.
+fn at_least(n: u32, mut nodes: impl Iterator<Item = NodeId>) -> bool {
+    if n <= 1 {
+        return n == 0 || nodes.next().is_some();
+    }
+    let mut found = Vec::new();
+    nodes.any(|y| {
+        if !found.contains(&y) {
+            found.push(y);
+        }
+        found.len() >= n as usize
     })
 }
 
@@ -576,18 +608,15 @@ fn block4(
             if roles.is_data(role) {
                 return true;
             }
-            let neighbours = graph.r_successors_or_self_with_type(roles, blocker, role, c);
+            if blocked.is_successor_over(role.inverse()) && parent.has_type(c) {
+                return true;
+            }
             let own_parent = graph.node(blocker).parent();
-            let others = neighbours
-                .iter()
-                .filter(|&&y| Some(y) != own_parent)
-                .count();
-            (blocked.is_successor_over(role.inverse()) && parent.has_type(c))
-                || others >= m as usize
+            let neighbours = || graph.r_successors_or_self_with_type(roles, blocker, role, c);
+            at_least(m, neighbours().filter(|&y| Some(y) != own_parent))
                 // The blocker's own parent meets the restriction too if the blocked node's parent
                 // is like it (the copy of the blocker has a parent just like the blocker's).
-                || (neighbours.len() >= m as usize
-                    && blocking.same_parent_edge(graph, blocked, blocker))
+                || (at_least(m, neighbours()) && blocking.same_parent_edge(graph, blocked, blocker))
         })
 }
 
@@ -601,10 +630,9 @@ fn block5(
     blocker: NodeId,
 ) -> bool {
     let parent = graph.node(blocked.parent);
-    blocker_maxes(graph, terms, roles, blocker).all(|(_, t, c)| {
-        !blocked.is_successor_over(t.inverse())
-            || terms
-                .find_complement(c)
+    blocker_maxes(graph, terms, roles, blocked, blocker).all(|(_, _, c)| {
+        terms
+            .find_complement(c)
                 .is_some_and(|not_c| parent.has_type(not_c))
     })
 }

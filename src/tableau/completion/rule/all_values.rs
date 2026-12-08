@@ -225,15 +225,10 @@ fn along_edge(c: &mut Completion<'_>, subj: NodeId, pred: RoleExpr, obj: NodeId,
             .terms()
             .universal(av)
             .expect("the all bucket holds universal restrictions");
-        // A plain restriction over a role that the edge's role is not below reaches nothing:
-        // most of a node's restrictions are over other roles (GO has thousands), so say so
+        // Most of a node's restrictions are over other roles (GO has thousands), so say so
         // before the steps are made and the dependency looked up.
-        if let [over] = *chain {
-            if c.roles().sub_role_chains(over).is_empty()
-                && (c.roles().is_top(over) || !c.roles().is_sub_role_of(pred, over))
-            {
-                continue;
-            }
+        if !c.roles().takes_a_step(chain[0], pred) {
+            continue;
         }
         let av_ds = c.graph().node(subj).dependency(av);
         let obj_is_individual = c.graph().node(obj).is_individual();

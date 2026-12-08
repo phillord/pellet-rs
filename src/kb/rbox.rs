@@ -9,7 +9,9 @@ use crate::tableau::depset::DepSet;
 use crate::tableau::graph::RoleHierarchy;
 use crate::terms::{RoleExpr, RoleId, Term, TermId, Terms};
 
+mod role_set;
 mod trace;
+use role_set::RoleSet;
 use trace::Trace;
 
 /// One asserted role axiom.
@@ -99,6 +101,10 @@ impl RoleAxioms {
 #[derive(Clone, Debug, Default)]
 pub struct RoleBox {
     subs: Vec<Vec<RoleExpr>>,
+    /// `subs` again, as bits.
+    sub_sets: Vec<RoleSet>,
+    /// See [`RoleBox::takes_a_step`].
+    step_sets: Vec<RoleSet>,
     supers: Vec<Vec<RoleExpr>>,
     chains: Vec<Vec<Vec<RoleExpr>>>,
     transitive: Vec<bool>,
@@ -333,8 +339,28 @@ impl RoleBox {
             })
             .collect();
 
+        let sub_sets = subs
+            .iter()
+            .map(|ss| RoleSet::new(ss.iter().map(|&s| index(s))))
+            .collect();
+
+        let step_sets = subs
+            .iter()
+            .zip(&chains)
+            .map(|(ss, chains)| {
+                let first_roles = chains.iter().filter_map(|c| c.first());
+                RoleSet::new(
+                    ss.iter()
+                        .chain(first_roles.flat_map(|&r| &subs[index(r)]))
+                        .map(|&s| index(s)),
+                )
+            })
+            .collect();
+
         let mut boxed = RoleBox {
             subs,
+            sub_sets,
+            step_sets,
             supers,
             chains,
             transitive,
@@ -508,7 +534,18 @@ impl RoleBox {
     }
 
     pub fn is_sub_role_of(&self, sub: RoleExpr, sup: RoleExpr) -> bool {
-        self.sub_roles(sup).binary_search(&sub).is_ok()
+        self.sub_sets
+            .get(index(sup))
+            .is_some_and(|subs| subs.contains(index(sub)))
+    }
+
+    /// Whether an edge labelled `edge` is below `r` or below the first role of one of
+    /// [`RoleBox::sub_role_chains`] of `r`: if not, a universal restriction over `r` (or over a
+    /// chain starting with `r`) has nothing to say about the edge.
+    pub fn takes_a_step(&self, r: RoleExpr, edge: RoleExpr) -> bool {
+        self.step_sets
+            .get(index(r))
+            .is_some_and(|edges| edges.contains(index(edge)))
     }
 
     /// Transitive by assertion, through an inverse, or by being equivalent to

@@ -1367,34 +1367,32 @@ impl Graph {
         distinct(found.collect())
     }
 
-    /// The distinct `role`-successors of `n` that have `c`, as [`Graph::r_successors_with_type`],
-    /// plus the nodes that have `c` and an edge to `n` over a role below the inverse of `role`,
-    /// except `n`'s parent. Those are neighbours over `role` that a copy of `n` (a blocked
-    /// node) has too: `n` itself (a reflexive role gives every node a self edge, TASK-171) and
-    /// a child `n` made for `some(role, C)` when `role` is an inverse, which is stored as an
-    /// edge from the child over the named role. The parent is left out: a copy of `n` has a
-    /// parent of its own, which blocking asks about separately.
-    pub fn r_successors_or_self_with_type(
-        &self,
-        roles: &impl RoleHierarchy,
+    /// The `role`-successors of `n` that have `c`, as [`Graph::r_successors_with_type`], plus the
+    /// nodes that have `c` and an edge to `n` over a role below the inverse of `role`, except
+    /// `n`'s parent. Those are neighbours over `role` that a copy of `n` (a blocked node) has
+    /// too: `n` itself (a reflexive role gives every node a self edge, TASK-171) and a child `n`
+    /// made for `some(role, C)` when `role` is an inverse, which is stored as an edge from the
+    /// child over the named role. The parent is left out: a copy of `n` has a parent of its own,
+    /// which blocking asks about separately. A node is given once per edge, so may repeat.
+    pub fn r_successors_or_self_with_type<'a>(
+        &'a self,
+        roles: &'a impl RoleHierarchy,
         n: NodeId,
         role: RoleExpr,
         c: TermId,
-    ) -> Vec<NodeId> {
-        let mut found = self.r_successors_with_type(roles, n, role, c);
+    ) -> impl Iterator<Item = NodeId> + 'a {
         let parent = self.node(n).parent();
-        for e in self.r_predecessor_edges(roles, n, role.inverse()) {
-            let y = self.edge(e).from;
+        let successors = self
+            .r_successor_edges(roles, n, role)
+            .map(|e| self.edge(e).to);
+        let predecessors = self
+            .r_predecessor_edges(roles, n, role.inverse())
+            .map(|e| self.edge(e).from)
             // A node a merge pruned still has its out-edges at their targets.
-            if Some(y) != parent
-                && !self.node(y).is_pruned()
-                && self.node(y).has_type(c)
-                && !found.contains(&y)
-            {
-                found.push(y);
-            }
-        }
-        found
+            .filter(move |&y| Some(y) != parent && !self.node(y).is_pruned());
+        successors
+            .chain(predecessors)
+            .filter(move |&y| self.node(y).has_type(c))
     }
 
     /// Out-edges of `n` to `to`, any role (Pellet `getEdgesTo`).
