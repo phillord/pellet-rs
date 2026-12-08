@@ -109,6 +109,13 @@ impl Expressivity {
             && self.nominals.is_empty()
     }
 
+    /// Whether an edge can be read from its far end, so that a node can tell its predecessor
+    /// something: inverse roles, or an inverse that is only a step of a role chain of `roles`
+    /// (`r- o s <= t`), which Pellet's flag does not count.
+    pub(crate) fn edges_go_up(&self, roles: &RoleBox) -> bool {
+        self.inverse || roles.chain_inverses().next().is_some()
+    }
+
     pub fn has_nominal(&self) -> bool {
         !self.nominals.is_empty()
     }

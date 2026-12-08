@@ -18,7 +18,7 @@ use crate::tableau::depset::DepSet;
 use crate::tableau::graph::NodeId;
 use crate::tableau::label::Bucket;
 use crate::taxonomy::Bool;
-use crate::terms::{TermId, Terms};
+use crate::terms::{Term, TermId, Terms};
 
 /// The cache a test reads and writes, the safety check for its expressivity, and the concept
 /// each node was expanded with when it had no cached answer (Pellet `cachedNodes`).
@@ -95,12 +95,20 @@ impl Completion<'_> {
     }
 
     /// Put in `key` the concept of `x`: the conjunction of what its label has (Pellet
-    /// `createConcept`), sorted and without repeats, `Top` if it has nothing else.
+    /// `createConcept`), sorted and without repeats, `Top` if it has nothing else. The negated
+    /// self restrictions, which are in no bucket, are part of it: without them a node was taken
+    /// for satisfiable by what the rest of its label is (TASK-347).
     fn fill_node_key(&self, x: NodeId, key: &mut Vec<TermId>) {
         let label = self.graph.node(x).label();
         key.clear();
         for &b in Bucket::ALL.iter().filter(|&&b| b != Bucket::Nom) {
             key.extend(label.bucket(b).iter().filter(|&&c| c != self.terms.top()));
+        }
+        if self.terms.has_self_restrictions() {
+            key.extend(label.types().filter(|&c| match self.terms.get(c) {
+                Term::Not(inner) => matches!(self.terms.get(*inner), Term::SelfRestriction(_)),
+                _ => false,
+            }));
         }
         if key.is_empty() {
             key.push(self.terms.top());

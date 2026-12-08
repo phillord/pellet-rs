@@ -1,0 +1,8 @@
+# TASK-347: `C` is unsatisfiable. Its successor is not in `self(r)` and is in `D`, which is. The cache
+# looked the successor up without the negated self restriction and found `D` satisfiable.
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t>
+SubClassOf(:C ObjectSomeValuesFrom(:s ObjectComplementOf(ObjectHasSelf(:r))))
+SubClassOf(:C ObjectAllValuesFrom(:s :D))
+SubClassOf(:D ObjectHasSelf(ObjectInverseOf(:r)))
+)

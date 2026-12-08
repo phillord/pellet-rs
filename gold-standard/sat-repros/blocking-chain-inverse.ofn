@@ -1,0 +1,11 @@
+# TASK-347: the ontology is inconsistent. The only inverses are steps of the chain, which sends what
+# the third element says back to the second. Subset blocking, which Pellet uses here, stops before it.
+Prefix(:=<http://example.org/t#>)
+Ontology(<http://example.org/t>
+SubObjectPropertyOf(ObjectPropertyChain(ObjectInverseOf(:r) :r ObjectInverseOf(:r)) :t)
+SubClassOf(:Q ObjectSomeValuesFrom(:r ObjectSomeValuesFrom(:r ObjectIntersectionOf(:D :C))))
+SubClassOf(:C ObjectSomeValuesFrom(:r :C))
+SubClassOf(:C ObjectAllValuesFrom(:t :B))
+SubClassOf(:D ObjectComplementOf(:B))
+ClassAssertion(:Q :i)
+)

@@ -121,10 +121,12 @@ impl<'a> Blocking<'a> {
 
     /// The blocking for a KB (Pellet `BlockingFactory.createBlocking`): with inverse roles,
     /// optimised double blocking if there is functionality or any number restriction, equality
-    /// blocking otherwise; subset blocking without inverse roles.
+    /// blocking otherwise; subset blocking without inverse roles. An inverse that is only a step
+    /// of a role chain counts ([`Expressivity::edges_go_up`]): Pellet's subset blocking there
+    /// takes unsatisfiable concepts for satisfiable (TASK-347).
     pub fn for_expressivity(expr: &Expressivity, terms: &'a Terms, roles: &'a RoleBox) -> Self {
         let context = Context { terms, roles };
-        let mut blocking = if !expr.inverse {
+        let mut blocking = if !expr.edges_go_up(roles) {
             Blocking::SUBSET
         } else if expr.functionality || expr.cardinality || expr.cardinality_q {
             Blocking::double(context)

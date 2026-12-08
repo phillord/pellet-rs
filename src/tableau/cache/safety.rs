@@ -29,7 +29,7 @@ impl Safety {
     pub fn new(expressivity: &Expressivity, roles: &RoleBox) -> Safety {
         if expressivity.has_nominal() {
             Safety::Never
-        } else if expressivity.inverse || roles.chain_inverses().next().is_some() {
+        } else if expressivity.edges_go_up(roles) {
             Safety::Dynamic
         } else {
             Safety::Always

@@ -1672,3 +1672,22 @@ fn cd_classification_finds_what_the_tableau_does() {
         );
     }
 }
+
+/// TASK-347 (`blocking-chain-inverse.ofn`). With inverses only in role chains Pellet's subset
+/// blocking calls the ontology consistent; HermiT agrees with us that it is not.
+#[test]
+fn blocking_counts_an_inverse_in_a_chain() {
+    assert!(!consistent("blocking-chain-inverse.ofn"));
+}
+
+/// TASK-347 (`cache-key-negated-self.ofn`). `C` is unsatisfiable (HermiT too), but only without the
+/// caches unless a node's negated self restrictions are part of what it is looked up by.
+#[test]
+fn cache_key_has_the_negated_self_restrictions() {
+    let mut kb = load_kb("cache-key-negated-self.ofn");
+    // As classification does, so that the cache has a model of `D`.
+    let d = repro_class(&mut kb, "D");
+    assert!(kb.is_satisfiable(d).unwrap());
+    let c = repro_class(&mut kb, "C");
+    assert!(!kb.is_satisfiable(c).unwrap());
+}
