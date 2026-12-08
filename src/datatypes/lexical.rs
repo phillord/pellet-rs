@@ -298,7 +298,7 @@ impl Restricted for LengthRange {
 /// An `xsd:anyURI`: Pellet accepts what `java.net.URI` does. Here, no space, control or
 /// delimiter characters that RFC 2396 excludes and well-formed `%` escapes. The value is the
 /// trimmed text. Pellet also removes dot segments (`java.net.URI.normalize`); here the value is
-/// the string, as in XSD (docs/architecture.md, 15.4).
+/// the string, as in XSD (docs/deviations.md).
 fn canonical_uri(lexical: &str) -> Option<String> {
     let s = lexical.trim();
     let bytes = s.as_bytes();

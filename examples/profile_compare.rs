@@ -2,7 +2,7 @@
 //! pellet-rs's EL gate verdict, as TSV on stdout (one load per ontology, classification only to see whether pellet-rs declines):
 //!   id TAB load TAB dl TAB el TAB ql TAB rl TAB gate TAB gate-reason TAB first-EL-violation TAB first-DL-violation
 //! `load` is `ok`, `incomplete` (RDF parse dropped triples) or `fail`. Verdicts are 1/0.
-//! Compared with Pellet's verdicts (gold-standard/run_profiles.sh) by `docs/reports/horned-profile-vs-pellet.md`.
+//! Compared with Pellet's verdicts (gold-standard/run_profiles.sh).
 //! Usage: cargo run --release --example profile_compare [ID_PREFIX | DIRECTORY_OF_OFN_FILES]
 #[path = "../tests/common/mod.rs"]
 mod common;

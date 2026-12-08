@@ -1,6 +1,6 @@
 # FaCT++ and JFact as cross-check reasoners
 
-Task: TASK-79 (W3C results: TASK-80, `conformance/RESULTS.md`). Background and licence notes: `reports/factplusplus.md`. External
+Task: TASK-79 (W3C results: TASK-80, `conformance/RESULTS.md`). External
 tools only; nothing is copied from them. Pellet remains the ground truth.
 
 ## Run

@@ -194,7 +194,7 @@ pub fn run(
 
 /// [`run`], and for an unsatisfiable test the dependency set of the clash that ended it, with
 /// no branch left: with a tracing role box ([`RoleBox::with_tracing`]) it names the role axioms
-/// the contradiction used. Not yet a justification: see `docs/architecture.md`, section 18. A test
+/// the contradiction used. Not yet a justification. A test
 /// answered from the cache has no clash.
 pub(crate) fn run_with_clash(
     terms: &mut Terms,

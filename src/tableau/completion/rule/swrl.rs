@@ -7,7 +7,7 @@
 //! (a [`Branch::rule`]) between the negation of each of those and `H`. A rule with several head
 //! atoms is split into one rule per head atom: the clause for each atom is the same as the
 //! conjunction's, whereas Pellet's single choice between all of them is weaker (a deviation,
-//! architecture section 22).
+//! see docs/deviations.md).
 //!
 //! Where Pellet keeps its partial matches in a Rete network, updated as facts arrive, the rules
 //! are run when the queue of nodes is empty: [`Completion::apply_swrl_rules`] finds the instances

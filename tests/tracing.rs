@@ -745,7 +745,7 @@ fn check_ontology(text: &str, stats: &mut Stats) -> Result<(), Failure> {
 /// merge list (`gold-standard/sat-repros/funcinv-*`; 5767 was a guess that left the inverse role axiom
 /// out of its dependency set, and 10856 a check that ran out of time). Beyond the default 500
 /// (`TRACING_RANDOM=15000`, TASK-289) these time out and are skipped (`TRACING_LIST`): FuncInv 8634
-/// and 14933 (`docs/architecture.md`, 11).
+/// and 14933.
 const KNOWN_OPEN: [(Mode, u64); 0] = [];
 
 fn run(mode: Mode, seed: u64, count: u64, axioms: u64) -> Stats {

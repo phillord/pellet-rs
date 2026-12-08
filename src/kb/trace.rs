@@ -5,7 +5,7 @@
 //! A tracing run keeps, with each fact the tableau derives, the axioms it came from; the clash
 //! that ends the last branch names the axioms the contradiction used. The ids are positions in
 //! [`super::load::source_order`] of the ontology that was loaded, so the caller maps them back
-//! to its own axioms. See `docs/architecture.md`, section 18, for what the tracing covers.
+//! to its own axioms.
 
 use horned_owl::model::ForIRI;
 

@@ -24,7 +24,7 @@ the same with declarations. `docs/api.md` says which API is stable, how to bound
 and how unsupported input is reported.
 
 Layout: library crate `pellet` (`src/`), binary `pellet-rs`, modules mirroring
-the Pellet packages (see `docs/plan.md` and `docs/architecture.md`). Tests,
+the Pellet packages. Tests,
 the conformance runner and the gold standard are described in `corpus/README.md`,
 `conformance/README.md` and `docs/gold-standard.md`.
 

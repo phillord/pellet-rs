@@ -16,8 +16,8 @@
 //!
 //! This is a measuring tool, not production code: it is deliberately outside
 //! the `pellet` crate. Dependency sets are a `u64` bitmask here (so at most 63
-//! open branches); that is orthogonal to the restore choice (docs/architecture.md
-//! section 13 gives the real `DepSet`).
+//! open branches); that is orthogonal to the restore choice (see
+//! `src/tableau/depset.rs` for the real `DepSet`).
 //!
 //! Run the benchmark with `cargo run --release --example backtracking_spike`.
 //! The tests (`cargo test --example backtracking_spike`) check all three

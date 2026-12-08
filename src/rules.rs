@@ -12,7 +12,7 @@
 //! [`Rules::ignored`] and the knowledge base stays answerable. Atoms Pellet supports and this
 //! port does not yet are declined, not ignored: the rule is recorded in [`Rules::unsupported`]
 //! with the reason and the knowledge base refuses every reasoning task that would have needed
-//! it (see section 22 of `docs/architecture.md`).
+//! it.
 
 use crate::terms::{IndividualId, RoleExpr, TermId};
 

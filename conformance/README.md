@@ -64,8 +64,6 @@ conclusion), so that these reasoners are not limited to what their command lines
   subsumption below a complement, `C ⊑ ¬D`, is also asked as `C ⊓ D ⊑ ⊥`. whelk
   drops premise axioms it cannot translate without saying so, so its consistency and
   non-entailment passes are not evidence of completeness.
-- The failures are triaged by cause in
-  [../docs/reports/lib-adapter-triage.md](../docs/reports/lib-adapter-triage.md).
 - Both: anonymous individuals, `HasKey`, `DatatypeDefinition` and rules in a conclusion are
   `UNSUPPORTED`.
 - pellet-rs does not depend on any of this. Each adapter is its own cargo workspace with its own
@@ -89,7 +87,7 @@ thing the `Reasoner` interface can answer today). Where the EL classifier declin
 subsumption/unsatisfiability checks with the DL tableau (TASK-131; SHIQ with functional roles).
 With only class assertions (no role assertions, `SameIndividual` or nominals) the individuals are
 unrelated and consistency is the TBox plus one satisfiability check per individual; with role assertions, `SameIndividual` or
-nominals (TASK-19) the tableau starts from all the individuals (nominal and guess rules, `docs/architecture.md` section 21); data properties
+nominals (TASK-19) the tableau starts from all the individuals (nominal and guess rules); data properties
 whose only range is `rdfs:Literal` (unqualified data cardinalities, `FunctionalDataProperty`) are
 roles over free literal nodes (TASK-132; 28 to 113 pass in the other-DL group, no failures).
 Conclusions that are class assertions on a named individual are decided too (TASK-130: the premise plus the negated
@@ -140,5 +138,4 @@ reasoner named by `--fail-on` (default pellet-rs) has a `DIFF`. Binaries: `$PELL
 | rustdl | `rustdl classify --json --pair-timeout-ms 0` (direct hierarchy, closed transitively) | reads OFN; other syntaxes are converted with ROBOT. Dropped axioms are `DECLINED`; a partial or `consistency_undetermined` result, a non-zero exit or a kill is `ERROR`. Killed if its resident and swapped memory exceeds `$RUSTDL_MAX_GB` GB (default 6). A class its output does not mention is not expected to have a `sub` line to owl:Thing |
 
 Gold standard TSVs for the W3C wg cases and whelk fixtures come from `gold-standard/run_fixtures.sh` (one docker container,
-`--memory=6g`, one java at a time); `whelk/go-extract` has none (Pellet runs out of memory). The full run and its
-triage are in `docs/reports/differential-triage.md`.
+`--memory=6g`, one java at a time); `whelk/go-extract` has none (Pellet runs out of memory).

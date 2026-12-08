@@ -58,7 +58,7 @@ With `forced` (TASK-160) the `shiqf` mode over three roles deliberately breaks t
 restrictions: any role (inverted or not) may be transitive, the target of a role chain, or have sub-roles, and
 any role may then be used in a number restriction, ObjectHasSelf, FunctionalObjectProperty,
 InverseFunctionalObjectProperty, IrreflexiveObjectProperty, AsymmetricObjectProperty or DisjointObjectProperties.
-Pellet is lenient: it forces such a role simple and drops its transitivity and chains (docs/architecture.md, 14.x),
+Pellet is lenient: it forces such a role simple and drops its transitivity and chains,
 so this checks pellet-rs does the same; files forced-NNN.
 With `merge` (TASK-199) `forced` also gets the nominals and individuals of `shoiq` and more functional and
 inverse functional roles, so that nodes are merged (by functional roles, maximum restrictions, nominals) as often as
@@ -93,7 +93,7 @@ DataSomeValuesFrom, DataAllValuesFrom, DataHasValue and data cardinalities over 
 decimals, bytes, facet restrictions, DataOneOf and the Boolean
 combinations), DataPropertyRange, DataPropertyDomain, FunctionalDataProperty, DisjointDataProperties,
 SubDataPropertyOf, and DataPropertyAssertion, NegativeDataPropertyAssertion and ClassAssertion axioms;
-files data-NNN. Left out because Pellet answers wrongly there (see docs/architecture.md, 15.4):
+files data-NNN. Left out because Pellet answers wrongly there (see docs/deviations.md):
 owl:rational and owl:real (Pellet gives them a different primitive datatype from xsd:decimal and
 the integers, so it finds their intersection empty), and xsd:string and xsd:boolean as named
 ranges (their `intersect` ignores the complement). The cross-check compares consistency and the unsatisfiable classes, ABox included.

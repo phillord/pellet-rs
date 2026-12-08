@@ -3,8 +3,7 @@
 //! A [`Branch`] is a choice point: the strategy keeps them in a stack, and the branch number
 //! is its 1-based position, which is also the number the facts of its current alternative
 //! depend on. Where Pellet's `restore` scans the graph, a branch remembers a trail [`Mark`]
-//! taken before its first alternative and the graph is restored to it (architecture,
-//! section 12). The kinds are the disjunction (also Pellet's `ChooseBranch`, which is a
+//! taken before its first alternative and the graph is restored to it. The kinds are the disjunction (also Pellet's `ChooseBranch`, which is a
 //! disjunction `not C or C` at a neighbour), the max branch, whose alternatives are the
 //! merges of two neighbours, and the guess branch, whose alternatives are how many nominal
 //! neighbours a nominal has (Pellet's `IndividualBranch` is only their common base; the nominal

@@ -65,8 +65,7 @@ sides read only that copy.
 `bench/manifest.json` lists four large ontologies outside the conformance manifest: GO, GALEN, EFO and NCIT
 (`bench/prepare_data.sh` builds `data/bench-corpus/`). Pellet gives no result for any of them in 30 to 60 minutes
 (`failures.tsv`, with the last phase reached), so they have timings but no gold standard TSV. Run
-`MANIFEST=bench/manifest.json gold-standard/run_corpus.sh bench/` and `bench/run_bench.py --set bench`; see
-architecture.md section 20.
+`MANIFEST=bench/manifest.json gold-standard/run_corpus.sh bench/` and `bench/run_bench.py --set bench`.
 
 ## Gold standard gaps (TASK-84)
 

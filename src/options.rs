@@ -40,7 +40,7 @@ pub struct Options {
     /// test names a justification ([`crate::kb::KnowledgeBase::trace_unsatisfiable`]). It never
     /// changes an answer. It turns the concept caches off, since a cached answer has no axioms
     /// behind it, and keeps the tableau (not the EL classifier) for every question; some paths
-    /// stay untraced, see `docs/architecture.md`, section 18.
+    /// stay untraced.
     pub tracing: bool,
     /// Find explanations with the glass box where it can (on by default): one tracing run names
     /// the axioms of a contradiction, which a few entailment tests then shrink to a justification

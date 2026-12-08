@@ -11,8 +11,7 @@
 //! needs nothing from the tableau, so it explains whatever the reasoner can decide, at the price
 //! of many entailment tests (each loads the subset into a fresh knowledge base). Both are
 //! ported. With [`Options::glass_box`] (the default) a tracing run first names the axioms
-//! of the contradiction, and only those are shrunk (see
-//! `docs/architecture.md`, section 18). The black box here is Pellet's expand-then-contract with
+//! of the contradiction, and only those are shrunk. The black box here is Pellet's expand-then-contract with
 //! the contraction done by QuickXplain (divide and conquer), which needs fewer tests than a
 //! sliding window.
 //!

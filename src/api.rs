@@ -526,7 +526,7 @@ pub enum Refresh {
 /// [`insert`](Self::insert) and [`remove`](Self::remove) only edit the ontology and note what
 /// changed (Pellet's `OWLReasoner` buffered mode: `BUFFERING` plus `flush`); the next query, or
 /// [`flush`](Self::flush), brings the classification up to date, once for any number of
-/// changes. What is reused is deliberately modest: see `docs/architecture.md` section 19.
+/// changes. What is reused is deliberately modest.
 /// A change set whose net effect is only components the loader ignores
 /// ([`crate::kb::load::coverage`]) keeps the earlier classification; anything else is
 /// classified again from scratch, so the result is always what [`classify`] gives for the

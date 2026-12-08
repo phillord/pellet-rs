@@ -1619,7 +1619,7 @@ fn a_maximum_of_another_filler_does_not_stop_a_guess() {
     );
 }
 
-/// TASK-271. Small forms of Pellet 2.4 defects (docs/reports/pellet-defects-draft.md); the
+/// TASK-271. Small forms of Pellet 2.4 defects; the
 /// expected answers are HermiT's, and Pellet gives the other answer on each.
 #[test]
 fn answers_pellet_gets_wrong_on_reduced_repros() {

@@ -15,11 +15,10 @@
 //! top bit set (see [`DepSet::axiom`]), so a set with none costs what it always did and every
 //! branch query ([`DepSet::max`], [`DepSet::as_slice`], [`DepSet::len`]) ignores them. Backtracking
 //! never removes an axiom ([`DepSet::without`] takes a branch number). An id is the position of an
-//! ontology component in [`crate::kb::load::source_order`] (see `Options::tracing` and
-//! `docs/architecture.md`, section 18); [`DepSet::UNTRACED`] stands for an axiom with no origin.
+//! ontology component in [`crate::kb::load::source_order`] (see `Options::tracing`); [`DepSet::UNTRACED`] stands for an axiom with no origin.
 //!
 //! Pellet also stamps each set with the branch counter at the time the fact was added. That is
-//! not kept: the undo trail replaces the stamp (see `docs/architecture.md`, section 12).
+//! not kept: the undo trail replaces the stamp.
 
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;

@@ -1105,7 +1105,7 @@ fn owl_real_and_rational() {
 }
 
 /// `gold-standard/datatype-repros`: where Pellet answers wrongly. The answers here are the
-/// entailed ones; Pellet's are in the comments (see docs/architecture.md, 15.4).
+/// entailed ones; Pellet's are in the comments (see docs/deviations.md).
 fn repro(file: &str) -> Ontology {
     let path = format!(
         "{}/gold-standard/datatype-repros/{file}.ofn",
@@ -1213,7 +1213,7 @@ fn where_pellet_is_wrong() {
     // A deviation, not a defect: xsd:token collapses white space, so "a  b" is "a b" and not the
     // string "a  b". Pellet takes the lexical form as it is and finds A satisfiable.
     assert!(repro_unsat("token-value-keeps-its-white-space", "A"));
-    // Signed zeros (deviation, see architecture.md 15.4): `0.0` and `-0.0` are two values here,
+    // Signed zeros (deviation, see docs/deviations.md): `0.0` and `-0.0` are two values here,
     // equal for the facets (`value_spaces_where_pellet_counts_otherwise`). Pellet finds C0 satisfiable for a functional property with both
     // (it merges them), and finds the double C0 unsatisfiable but the float C1 satisfiable
     // for two values out of `{0.0, -0.0}`.

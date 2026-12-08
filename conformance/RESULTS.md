@@ -32,8 +32,7 @@ runs the consistency check of each entailment test).
 - **rustdl and whelk-rs through their library APIs** (`rustdl-lib`, `whelk-lib`; TASK-81, run
   2026-12-04 on the same commits; `README.md` describes the adapters): rustdl passes **206 of 271**
   (CLI 142), whelk-rs **127** (CLI 86). Rerun 2026-12-04 by TASK-278, which taught the whelk
-  adapter to ask `C ⊑ ¬D` as `C ⊓ D ⊑ ⊥` (125 before); the failures are triaged by cause in
-  [../docs/reports/lib-adapter-triage.md](../docs/reports/lib-adapter-triage.md). Every test the CLI runs passed still passes.
+  adapter to ask `C ⊑ ¬D` as `C ⊓ D ⊑ ⊥` (125 before). Every test the CLI runs passed still passes.
   - rustdl-lib: 59 wrong answers, 4 unsupported (anonymous individuals in the conclusion), 2
     timeouts (one of them, `Consistent-but-all-unsat`, sometimes hits the 3 GiB memory limit instead). Its inconsistency score is the CLI's (56 of 98); the
     gain is in entailment (3 to 57 of 79) and non-entailment (1 to 8 of 9).

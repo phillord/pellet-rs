@@ -1,7 +1,7 @@
 //! Asserted class axioms (Pellet `tbox`) and, in [`unfolder`], the DL phase's unfolding
 //! TBox (Pellet's `TBoxExpImpl` with `TuBox` and `TgBox`, which absorbs general axioms).
 //!
-//! The EL classifier reads the raw asserted axioms (architecture, section 2),
+//! The EL classifier reads the raw asserted axioms,
 //! so this stores them as loaded, after Pellet's load-time normalisation
 //! (n-ary `EquivalentClasses` becomes a chain of pairs).
 

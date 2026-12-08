@@ -7,7 +7,7 @@
 //!
 //! Every mutation goes through a `Graph` method that pushes an undo record on a trail. A
 //! [`Restore::mark`] remembers the trail length and [`Restore::restore`] pops back to it. This
-//! is the design chosen by the backtracking spike (`docs/architecture.md`, section 12): it
+//! is the design chosen by the backtracking spike (`examples/backtracking_spike.rs`): it
 //! replaces Pellet's per-fact branch stamps and the restore scan over all nodes. The fields of
 //! [`Node`] are private so a mutation cannot skip the trail.
 //!

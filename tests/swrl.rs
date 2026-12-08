@@ -4,7 +4,7 @@
 //! what they must give. The first directory agrees with Pellet except for the declined ones
 //! (skipped by `examples/sat_dump.rs`, and Pellet ignores their rules): compare with
 //! `gold-standard/sat_crosscheck.sh gold-standard/swrl`. In the second Pellet answers differently
-//! and is wrong (architecture section 22).
+//! and is wrong (docs/deviations.md).
 
 use std::path::PathBuf;
 
