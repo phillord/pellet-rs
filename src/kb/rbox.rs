@@ -351,7 +351,8 @@ impl RoleBox {
                 let first_roles = chains.iter().filter_map(|c| c.first());
                 RoleSet::new(
                     ss.iter()
-                        .chain(first_roles.flat_map(|&r| &subs[index(r)]))
+                        // A chain may name a role above `role_count`.
+                        .chain(first_roles.flat_map(|&r| Self::get(&subs, r)))
                         .map(|&s| index(s)),
                 )
             })
