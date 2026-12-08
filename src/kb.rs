@@ -33,6 +33,7 @@ use rbox::{RoleAxiom, RoleAxioms, RoleBox};
 
 pub mod abox;
 mod chain_implied;
+mod inverses;
 pub mod lazy;
 pub mod load;
 mod model;
@@ -166,6 +167,10 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// (environment variable `PELLET_NO_CHAIN_IMPLIED`) the answers can be incomplete: it is for
     /// measuring what the axioms cost (TASK-237).
     pub chain_implied: bool,
+    /// Whether the tableau leaves out the inverse axioms no constraint observes (see the
+    /// `inverses` module), which changes no answer. Off with the environment variable
+    /// `PELLET_KEEP_INVERSES` (for comparing the two), and once a query observes one.
+    pub drop_inverses: bool,
 }
 
 /// What the tableau needs besides the terms, built from the axioms once per KB state.
@@ -190,6 +195,10 @@ pub(crate) struct Prepared {
     cache: ConceptCache,
     /// Expressivity of the KB, computed when a test first needs it.
     expressivity: Option<Expressivity>,
+    /// The roles the left out inverse axioms would add pairs to, empty if none is left out.
+    pub(crate) grown: BTreeSet<RoleId>,
+    /// The ABox the inverse axioms were left out for: more assertions can observe them.
+    grown_for: AboxStamp,
     /// A model of the ABox, once asked for (see [`model::AboxModel`]).
     abox_model: Option<(AboxStamp, Option<Arc<model::AboxModel>>)>,
     /// What [`KnowledgeBase::unlinked_abox`] found.
@@ -242,6 +251,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             prepared: None,
             lazy_domains_min: Self::LAZY_DOMAINS_MIN,
             chain_implied: std::env::var_os("PELLET_NO_CHAIN_IMPLIED").is_none(),
+            drop_inverses: std::env::var_os("PELLET_KEEP_INVERSES").is_none(),
         }
     }
 
@@ -375,9 +385,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     /// plus what Pellet's `RBox` says of the built-in object properties
     /// (see [`Self::built_in_role_axioms`]).
     pub fn prepare_roles(&self) -> RoleBox {
-        RoleBox::prepare(&self.built_in_role_axioms(), self.role_count())
-            .with_top(self.role_named(TOP_OBJECT_PROPERTY))
-            .with_data_roles(&self.all_data_roles())
+        self.prepare_role_box(&self.built_in_role_axioms())
     }
 
     /// [`Self::prepare_roles`] that answers the `why_*` queries, each role axiom named by its
@@ -514,16 +522,31 @@ impl<A: ForIRI> KnowledgeBase<A> {
         // A query can also bring the first inverse role or number restriction, with which the
         // lazy rules are not safe.
         let flags = self.blocking_flags();
+        let abox = self.abox_stamp();
         let stale = |p: &Prepared| {
-            p.stamp != stamp || !p.roles.lazy_rules().is_empty() && p.blocking_flags != flags
+            p.stamp != stamp
+                || !p.roles.lazy_rules().is_empty() && p.blocking_flags != flags
+                || !p.grown.is_empty() && p.grown_for != abox
         };
         if self.prepared.as_ref().is_none_or(stale) {
+            let tracing = self.tracing();
+            let mut role_axioms = self.built_in_role_axioms();
+            let (mut universals, mut grown) = (Vec::new(), BTreeSet::new());
+            if self.drop_inverses && !tracing {
+                if let Some(rewrite) = self.without_unobserved_inverses(&role_axioms) {
+                    role_axioms = rewrite.role_axioms;
+                    universals = rewrite.universals;
+                    grown = rewrite.grown;
+                }
+            }
+            if crate::prof::is_on() {
+                eprintln!("roles grown by left out inverse axioms: {}", grown.len());
+            }
             // Role absorption (Pellet `TgBox.absorbRole`): a general axiom `some(r, ..) and rest
             // subClassOf Nothing` becomes a domain of `r`, applied to every edge below `r`,
             // unless `r` has a complex sub-role.
-            let simple = self.prepare_roles();
+            let simple = self.prepare_role_box(&role_axioms);
             let simple_role = |r| !simple.has_complex_sub_role(r);
-            let tracing = self.tracing();
             // The domains and ranges of chain-implied edges, as general axioms (see
             // `chain_implied`). Each rests on role axioms only, so a trace names all of them.
             let implied = if self.chain_implied {
@@ -539,12 +562,13 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 &self.origins.tbox,
                 if tracing { self.tbox.len() } else { 0 },
             );
-            if !implied.is_empty() {
+            let added: Vec<_> = implied.into_iter().chain(universals).collect();
+            if !added.is_empty() {
                 let mut tbox = self.tbox.clone();
                 let all_role_axioms = (0..self.rbox.len()).fold(DepSet::empty(), |all, i| {
                     all.union(&Origins::why(&self.origins.rbox, i))
                 });
-                for (sub, sup) in implied {
+                for (sub, sup) in added {
                     tbox.add(Axiom::SubClassOf { sub, sup });
                     if tracing {
                         why.push(all_role_axioms.clone());
@@ -558,7 +582,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             } else {
                 Unfolder::from_axioms(&mut self.terms, tbox, Some(&simple_role))
             };
-            let roles = self.role_box(&unfolder, &absorbed);
+            let roles = self.role_box(role_axioms, !grown.is_empty(), &unfolder, &absorbed);
             self.prepared = Some(Prepared {
                 stamp,
                 blocking_flags: self.blocking_flags(),
@@ -573,6 +597,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 abox_model: None,
                 unlinked: None,
                 inconsistency: None,
+                grown,
+                grown_for: self.abox_stamp(),
             });
         }
     }
@@ -606,6 +632,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         self.check_rules_supported()?;
         self.ensure_prepared();
         let c = self.terms.nnf(c);
+        self.keep_inverses_for(&[(c, true)]);
         if c != self.terms.top() && self.tbox_has_no_model()? {
             return Ok((false, None));
         }
@@ -780,6 +807,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         if sub == sup {
             return Ok(true);
         }
+        self.keep_inverses_for(&[(sub, true), (sup, false)]);
         // A TBox without a model: the cache has taken whole concepts for `Top`, so it must not
         // answer (Pellet's `isSubClassOf` starts with `ensureConsistency`; here everything holds).
         if self.tbox_has_no_model()? {
@@ -839,6 +867,11 @@ impl<A: ForIRI> KnowledgeBase<A> {
     ) -> Result<bool, Unsupported> {
         self.check_rules_supported()?;
         let extra: Vec<_> = extra.iter().map(|&(i, c)| (i, self.terms.nnf(c))).collect();
+        if !extra.is_empty() {
+            self.ensure_prepared();
+            let held: Vec<_> = extra.iter().map(|&(_, c)| (c, true)).collect();
+            self.keep_inverses_for(&held);
+        }
         if self.needs_abox_tableau(&extra.iter().map(|&(_, c)| c).collect::<Vec<_>>()) {
             return self.is_consistent_tableau(&extra);
         }

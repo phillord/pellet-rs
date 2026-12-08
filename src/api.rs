@@ -38,6 +38,8 @@ use crate::terms::{IndividualId, Literal, RoleExpr, TermId};
 /// the loader left out, which the flags do not cover.
 pub fn expressivity<A: ForIRI, O: Ontology<A>>(ontology: &O) -> (Expressivity, Vec<LoadWarning>) {
     let Loaded { mut kb, warnings } = load(ontology);
+    // The expressivity is of the axioms as written.
+    kb.drop_inverses = false;
     (expressivity::expressivity(&mut kb), warnings)
 }
 

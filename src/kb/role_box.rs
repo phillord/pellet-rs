@@ -11,9 +11,15 @@ use horned_owl::model::ForIRI;
 use std::collections::HashSet;
 
 impl<A: ForIRI> KnowledgeBase<A> {
-    /// The role box for the role axioms and what `unfolder`'s preparation `absorbed` into it.
-    pub(super) fn role_box(&mut self, unfolder: &Unfolder, absorbed: &Absorbed) -> RoleBox {
-        let mut role_axioms = self.built_in_role_axioms();
+    /// The role box for `role_axioms` and what `unfolder`'s preparation `absorbed` into it.
+    /// `inverses_left_out`: the ontology has inverse axioms that `role_axioms` do not.
+    pub(super) fn role_box(
+        &mut self,
+        mut role_axioms: RoleAxioms,
+        inverses_left_out: bool,
+        unfolder: &Unfolder,
+        absorbed: &Absorbed,
+    ) -> RoleBox {
         // What names each role axiom: its ontology axiom, nothing for a built-in one, the
         // TBox axioms of an absorbed domain.
         let mut why = Origins::whys(&self.origins.rbox, self.rbox.len());
@@ -27,7 +33,9 @@ impl<A: ForIRI> KnowledgeBase<A> {
         // (random `gci` ontology 067 of seed 11). Nor when tracing, which then need not
         // name the axioms behind a marker.
         let (inverse, numbers) = self.blocking_flags();
-        let inverse = inverse || role_axioms.iter().any(crate::expressivity::has_inverse);
+        let inverse = inverse
+            || inverses_left_out
+            || role_axioms.iter().any(crate::expressivity::has_inverse);
         let numbers = numbers
             || role_axioms
                 .iter()
@@ -57,7 +65,8 @@ impl<A: ForIRI> KnowledgeBase<A> {
         roles
     }
 
-    fn prepare_role_box(&self, role_axioms: &RoleAxioms) -> RoleBox {
+    /// The role box of `role_axioms`, which know the top and data roles.
+    pub(super) fn prepare_role_box(&self, role_axioms: &RoleAxioms) -> RoleBox {
         RoleBox::prepare(role_axioms, self.role_count())
             .with_top(self.role_named(TOP_OBJECT_PROPERTY))
             .with_data_roles(&self.all_data_roles())

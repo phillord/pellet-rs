@@ -690,6 +690,9 @@ pub fn dl_expressivity<A: ForIRI>(kb: &mut KnowledgeBase<A>) -> Expressivity {
         visitor.visit(c);
     }
     ex.role_hierarchy |= kb.has_annotation_hierarchy;
+    // Blocking, caching and the order of classification stay as they are with inverse roles when
+    // inverse axioms are left out of the role box, which only changes the models built.
+    ex.inverse |= !prepared.grown.is_empty();
     ex
 }
 
