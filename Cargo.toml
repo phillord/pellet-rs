@@ -7,6 +7,17 @@ license = "AGPL-3.0-only"
 repository = "https://github.com/phillord/pellet-rs"
 readme = "README.md"
 rust-version = "1.88"
+# The gold-standard directories are the samples the unit tests read. The integration tests, the
+# examples and the development scripts need the repository and its data, so are left out.
+include = [
+    "/src",
+    "/docs",
+    "/gold-standard/samples",
+    "/gold-standard/tbox-repros",
+    "/README.md",
+    "/LICENSE",
+    "/NOTICE",
+]
 
 [lib]
 name = "pellet"
