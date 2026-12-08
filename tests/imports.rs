@@ -1,10 +1,12 @@
 //! Checks that `common::load_with_imports` reads the same import closure as the Pellet gold standard:
 //! imports come from `corpus/data/imports` (made by `corpus/fetch_imports.py`), never the network.
-//! Skipped, with a message, if that data is missing.
+//! Without that data they fail, unless `PELLET_SKIP_CORPUS` is set.
 
 mod common;
 
-use common::{corpus_data_dir, load_checked, load_with_imports, load_with_imports_checked};
+use common::{
+    corpus_data_dir, load_checked, load_with_imports, load_with_imports_checked, skip_corpus_test,
+};
 use horned_owl::model::Component;
 
 fn class_count(o: &pellet::reasoner::Ontology) -> usize {
@@ -15,6 +17,9 @@ fn class_count(o: &pellet::reasoner::Ontology) -> usize {
 
 #[test]
 fn closure_is_merged_from_the_local_catalog() {
+    if skip_corpus_test() {
+        return;
+    }
     let data = corpus_data_dir();
     assert!(
         data.join("imports/catalog.xml").exists(),
@@ -31,6 +36,9 @@ fn closure_is_merged_from_the_local_catalog() {
 
 #[test]
 fn import_missing_from_the_catalog_is_an_error() {
+    if skip_corpus_test() {
+        return;
+    }
     let data = corpus_data_dir();
     assert!(
         data.join("imports/catalog.xml").exists(),

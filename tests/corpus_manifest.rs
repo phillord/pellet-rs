@@ -6,10 +6,13 @@
 
 mod common;
 
-use common::{format_of, load_checked, read_manifest, require_corpus, resolve};
+use common::{format_of, load_checked, read_manifest, require_corpus, resolve, skip_corpus_test};
 
 #[test]
 fn manifest_entries_load() {
+    if skip_corpus_test() {
+        return;
+    }
     let manifest = read_manifest();
     require_corpus(&manifest);
     let full = std::env::var("CORPUS_FULL").is_ok();

@@ -26,7 +26,7 @@ use std::time::Duration;
 use common::runner::{
     known_failures, regressions, report, run_all_limited, Case, CaseLimits, Status,
 };
-use common::{conformance_data_dir, corpus_dir, env_u64, selected};
+use common::{conformance_data_dir, corpus_dir, env_u64, selected, skip_corpus_test};
 use pellet::reasoner::GoldStandardAdapter;
 use serde_json::{json, Value};
 
@@ -149,6 +149,9 @@ fn assert_no_regressions(group: &str, cases: &[Case]) {
 
 #[test]
 fn w3c_gate_el_then_dl() {
+    if skip_corpus_test() {
+        return;
+    }
     let tsv = export_dir().join("manifest.tsv");
     assert!(
         tsv.exists(),

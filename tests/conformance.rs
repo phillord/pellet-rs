@@ -15,11 +15,14 @@ use common::runner::{
     known_failures, regressions, report, run_all, run_all_limited, Case, CaseLimits, Status,
     SLOW_CASES,
 };
-use common::{corpus_dir, env_u64, read_manifest, require_corpus, selected};
+use common::{corpus_dir, env_u64, read_manifest, require_corpus, selected, skip_corpus_test};
 use pellet::reasoner::{GoldStandardAdapter, NullReasoner};
 
 #[test]
 fn runs_end_to_end_with_null_reasoner() {
+    if skip_corpus_test() {
+        return;
+    }
     let manifest = read_manifest();
     require_corpus(&manifest);
     let entries = manifest["entries"].as_array().unwrap().clone();
@@ -81,6 +84,9 @@ fn select(entries: Vec<Value>) -> (Vec<Value>, Vec<Case>) {
 /// that fails and is not in `known_failures.txt`, or a listed one that passes, fails the test.
 #[test]
 fn pellet_rs_over_the_el_corpus() {
+    if skip_corpus_test() {
+        return;
+    }
     let manifest = read_manifest();
     require_corpus(&manifest);
     let entries = manifest["entries"].as_array().unwrap().clone();

@@ -8,6 +8,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # The integration tests against the W3C suite and the ontology corpus need data that is not in
+  # the repository; they report themselves as skipped.
+  PELLET_SKIP_CORPUS: "1"
 
 jobs:
   build-and-test:

@@ -4,6 +4,7 @@
 pub mod conclusion;
 pub mod runner;
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use pellet::reasoner::Ontology;
@@ -118,6 +119,20 @@ pub fn require_corpus(manifest: &Value) -> PathBuf {
         whelk.display()
     );
     data
+}
+
+/// For the integration tests, which need data the repository does not carry: true, after saying
+/// so, if `PELLET_SKIP_CORPUS` is set, as it is in CI. Without it such a test fails when its data
+/// is missing.
+pub fn skip_corpus_test() -> bool {
+    let skip = std::env::var_os("PELLET_SKIP_CORPUS").is_some();
+    if skip {
+        // Written to stderr directly, as the test harness hides `eprintln!` of a passing test.
+        let thread = std::thread::current();
+        let name = thread.name().unwrap_or("test");
+        let _ = writeln!(std::io::stderr(), "{name}: SKIPPED (PELLET_SKIP_CORPUS)");
+    }
+    skip
 }
 
 /// For the opt-in full runs: `None` (after saying why) unless `var` is set; then the data is required.
