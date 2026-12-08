@@ -554,8 +554,8 @@ fn block3(
     let parent = graph.node(blocked.parent);
     blocker_maxes(graph, terms, roles, blocked, blocker).all(|(n, s, c)| {
         terms
-                .find_complement(c)
-                .is_some_and(|not_c| parent.has_type(not_c))
+            .find_complement(c)
+            .is_some_and(|not_c| parent.has_type(not_c))
             || (parent.has_type(c)
                 && !at_least(
                     n,
@@ -634,7 +634,7 @@ fn block5(
     blocker_maxes(graph, terms, roles, blocked, blocker).all(|(_, _, c)| {
         terms
             .find_complement(c)
-                .is_some_and(|not_c| parent.has_type(not_c))
+            .is_some_and(|not_c| parent.has_type(not_c))
     })
 }
 
