@@ -103,8 +103,7 @@ Each case has `W3C_TIMEOUT_SECS` (default 10)
 on its own thread; a case that overruns is a failure and its thread is left running.
 Regressions fail the test: a failure not in `pellet_rs_known_failures.txt`, or a listed case
 that now passes. `W3C_BLESS=1` rewrites that file from the current results. It currently lists
-nothing. (`wg/WebOnt-Nothing-001`, the horned-owl RDF reader bug, horned-owl TASK-52, is a known
-failure of the corpus runner only: `corpus/known_failures.txt`.)
+nothing.
 
 ## Differential comparison with Pellet and other reasoners (TASK-5)
 
