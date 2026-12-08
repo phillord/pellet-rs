@@ -34,8 +34,9 @@ thread_local! {
 }
 
 /// The size of graph from which the nodes are indexed by their concepts, so that a blocker is
-/// looked for among those that can be one rather than all through the tree.
-const INDEX_FROM: usize = 1000;
+/// looked for among those that can be one rather than all through the tree. 128 made CARO 25%
+/// slower (TASK-178); 300 does not, and is 10 to 25% faster than 1000 on EFO modules (TASK-303).
+const INDEX_FROM: usize = 300;
 
 /// Which condition lets a node block another (Pellet `BlockingFactory`).
 #[derive(Clone, Copy)]
