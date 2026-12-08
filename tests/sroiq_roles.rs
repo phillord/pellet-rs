@@ -158,6 +158,7 @@ fn role_characteristic_conclusions_are_decided_by_the_tableau() {
 /// organelle makes that organelle have a membrane part (`InverseObjectProperties`), so the
 /// organelle is membrane-bounded and the membrane an organelle membrane. The three shapes are
 /// those of the 14 GO subsumptions pellet-rs has beyond ELK; Pellet has them too.
+/// Class names and shapes follow the Gene Ontology (https://geneontology.org), CC BY 4.0.
 #[test]
 fn a_membrane_part_of_an_organelle_is_an_organelle_membrane_through_the_inverse() {
     let go = "TransitiveObjectProperty(:partOf) TransitiveObjectProperty(:hasPart) \
