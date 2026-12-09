@@ -18,7 +18,7 @@ use crate::expressivity::Expressivity;
 use crate::kb::lazy::LazyRules;
 use crate::kb::rbox::RoleBox;
 use crate::tableau::completion::rule::all_values;
-use crate::tableau::graph::{Graph, NodeId};
+use crate::tableau::graph::{Graph, Node, NodeId};
 use crate::tableau::label::Bucket;
 use crate::terms::{RoleExpr, Term, TermId, Terms};
 use rustc_hash::FxHashSet as HashSet;
@@ -95,28 +95,24 @@ impl Blocked {
 
 impl Blocking<'static> {
     /// Subset blocking with no lazy rules.
-    pub const SUBSET: Self = Blocking {
-        kind: Kind::Subset,
-        lazy: None,
-        ordered: false,
-    };
+    pub const SUBSET: Self = Blocking::of(Kind::Subset);
 }
 
 impl<'a> Blocking<'a> {
-    pub fn equality(context: Context<'a>) -> Self {
+    const fn of(kind: Kind<'a>) -> Self {
         Blocking {
-            kind: Kind::Equality(context),
+            kind,
             lazy: None,
             ordered: false,
         }
     }
 
+    pub fn equality(context: Context<'a>) -> Self {
+        Self::of(Kind::Equality(context))
+    }
+
     pub fn double(context: Context<'a>) -> Self {
-        Blocking {
-            kind: Kind::Double(context),
-            lazy: None,
-            ordered: false,
-        }
+        Self::of(Kind::Double(context))
     }
 
     /// The blocking for a KB (Pellet `BlockingFactory.createBlocking`): with inverse roles,
@@ -520,15 +516,8 @@ fn blocker_maxes<'a>(
 ) -> impl Iterator<Item = (u32, RoleExpr, TermId)> + 'a {
     let from_label = graph
         .node(blocker)
-        .label()
-        .bucket(Bucket::Max)
-        .iter()
-        .map(|&mc| {
-            let Term::Max(n, s, c) = *terms.get(mc) else {
-                unreachable!("the max bucket holds maximum restrictions")
-            };
-            (n, s, c)
-        })
+        .maxes(terms)
+        .map(|(_, n, s, c)| (n, s, c))
         .filter(|&(_, s, _)| blocked.is_successor_over(s.inverse()));
     // Looked up from the blocked node's side: an ontology can have far more functional roles
     // than an edge has super-roles.
@@ -555,9 +544,7 @@ fn block3(
 ) -> bool {
     let parent = graph.node(blocked.parent);
     blocker_maxes(graph, terms, roles, blocked, blocker).all(|(n, s, c)| {
-        terms
-            .find_complement(c)
-            .is_some_and(|not_c| parent.has_type(not_c))
+        is_excluded(terms, parent, c)
             || (parent.has_type(c)
                 && !at_least(
                     n,
@@ -633,11 +620,15 @@ fn block5(
     blocker: NodeId,
 ) -> bool {
     let parent = graph.node(blocked.parent);
-    blocker_maxes(graph, terms, roles, blocked, blocker).all(|(_, _, c)| {
-        terms
-            .find_complement(c)
-            .is_some_and(|not_c| parent.has_type(not_c))
-    })
+    blocker_maxes(graph, terms, roles, blocked, blocker)
+        .all(|(_, _, c)| is_excluded(terms, parent, c))
+}
+
+/// Whether `node` has the complement of `c`, so it is not a `c`.
+fn is_excluded(terms: &Terms, node: &Node, c: TermId) -> bool {
+    terms
+        .find_complement(c)
+        .is_some_and(|not_c| node.has_type(not_c))
 }
 
 #[cfg(test)]

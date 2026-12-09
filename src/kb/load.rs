@@ -244,6 +244,9 @@ struct Loader<A: ForIRI> {
 /// The most literal combinations a key over data properties is expanded for.
 const MAX_KEY_COMBINATIONS: usize = 10_000;
 
+/// The values of a key's data property, each with its term and who it is asserted of.
+type Holders = HashMap<Value, (TermId, HashSet<IndividualId>)>;
+
 /// A `HasKey` axiom.
 struct Key {
     class: TermId,
@@ -413,11 +416,7 @@ impl<A: ForIRI> Loader<A> {
             }
             Component::EquivalentDataProperties(dps) => {
                 let rs: Vec<_> = dps.0.iter().map(|p| self.data_property(p)).collect();
-                for pair in rs.windows(2) {
-                    self.kb
-                        .rbox
-                        .add(RoleAxiom::EquivalentRoles(pair[0], pair[1]));
-                }
+                self.equivalent_roles(&rs);
             }
             Component::DataPropertyDomain(ax) => {
                 let role = self.data_property(&ax.dp);
@@ -447,9 +446,7 @@ impl<A: ForIRI> Loader<A> {
                 let role = self.data_property(&ax.dp);
                 let individual = self.kb.individual(&ax.from);
                 if let Some(value) = self.asserted_value(kind, individual, &ax.to) {
-                    let has = self.kb.terms.some(role, value);
-                    let class = self.kb.terms.not(has);
-                    self.kb.abox.add(Assertion::Class { individual, class });
+                    self.deny_value(individual, role, value);
                 }
             }
             Component::SubAnnotationPropertyOf(_) => self.kb.has_annotation_hierarchy = true,
@@ -522,11 +519,7 @@ impl<A: ForIRI> Loader<A> {
             }
             Component::EquivalentObjectProperties(rs) => {
                 let rs: Vec<_> = rs.0.iter().map(|r| self.role_expr(r)).collect();
-                for pair in rs.windows(2) {
-                    self.kb
-                        .rbox
-                        .add(RoleAxiom::EquivalentRoles(pair[0], pair[1]));
-                }
+                self.equivalent_roles(&rs);
             }
             // `r` is the inverse of `s`: they are equivalent to each other's inverse.
             Component::InverseObjectProperties(ax) => {
@@ -545,35 +538,21 @@ impl<A: ForIRI> Loader<A> {
                     .rbox
                     .add(RoleAxiom::EquivalentRoles(role, role.inverse()));
             }
-            Component::TransitiveObjectProperty(r) => {
-                let role = self.role_expr(&r.0);
-                self.kb.rbox.add(RoleAxiom::Transitive(role));
-            }
-            Component::FunctionalObjectProperty(r) => {
-                let role = self.role_expr(&r.0);
-                self.kb.rbox.add(RoleAxiom::Functional(role));
-            }
+            Component::TransitiveObjectProperty(r) => self.role_axiom(&r.0, RoleAxiom::Transitive),
+            Component::FunctionalObjectProperty(r) => self.role_axiom(&r.0, RoleAxiom::Functional),
             // A data property is a role over unconstrained literal nodes (see `data_role`).
             Component::FunctionalDataProperty(p) => {
                 let role = self.data_property(&p.0);
                 self.kb.rbox.add(RoleAxiom::Functional(role));
             }
             Component::InverseFunctionalObjectProperty(r) => {
-                let role = self.role_expr(&r.0);
-                self.kb.rbox.add(RoleAxiom::Functional(role.inverse()));
+                self.role_axiom(&r.0, |role| RoleAxiom::Functional(role.inverse()))
             }
-            Component::ReflexiveObjectProperty(r) => {
-                let role = self.role_expr(&r.0);
-                self.kb.rbox.add(RoleAxiom::Reflexive(role));
-            }
+            Component::ReflexiveObjectProperty(r) => self.role_axiom(&r.0, RoleAxiom::Reflexive),
             Component::IrreflexiveObjectProperty(r) => {
-                let role = self.role_expr(&r.0);
-                self.kb.rbox.add(RoleAxiom::Irreflexive(role));
+                self.role_axiom(&r.0, RoleAxiom::Irreflexive)
             }
-            Component::AsymmetricObjectProperty(r) => {
-                let role = self.role_expr(&r.0);
-                self.kb.rbox.add(RoleAxiom::Asymmetric(role));
-            }
+            Component::AsymmetricObjectProperty(r) => self.role_axiom(&r.0, RoleAxiom::Asymmetric),
             Component::DisjointObjectProperties(ax) => {
                 let rs: Vec<RoleExpr> = ax.0.iter().map(|r| self.role_expr(r)).collect();
                 self.disjoint_roles(&rs);
@@ -587,29 +566,14 @@ impl<A: ForIRI> Loader<A> {
             Component::ObjectPropertyDomain(ax) => {
                 let role = self.role_expr(&ax.ope);
                 if let Some(ts) = self.terms(kind, [&ax.ce]) {
-                    // The domain of `r-` is the range of `r` (as in Pellet's `RBox`), so no
-                    // inverse role carries a domain or range and the EL gate accepts it.
-                    self.kb.rbox.add(if role.is_inverse() {
-                        RoleAxiom::Range {
-                            role: role.inverse(),
-                            class: ts[0],
-                        }
-                    } else {
-                        RoleAxiom::Domain { role, class: ts[0] }
-                    });
+                    self.add_domain(role, ts[0]);
                 }
             }
+            // The range of `r` is the domain of `r-`.
             Component::ObjectPropertyRange(ax) => {
                 let role = self.role_expr(&ax.ope);
                 if let Some(ts) = self.terms(kind, [&ax.ce]) {
-                    self.kb.rbox.add(if role.is_inverse() {
-                        RoleAxiom::Domain {
-                            role: role.inverse(),
-                            class: ts[0],
-                        }
-                    } else {
-                        RoleAxiom::Range { role, class: ts[0] }
-                    });
+                    self.add_domain(role.inverse(), ts[0]);
                 }
             }
             Component::ClassAssertion(ax) => {
@@ -648,9 +612,7 @@ impl<A: ForIRI> Loader<A> {
                 let role = self.role_expr(&ax.ope);
                 let individual = self.kb.individual(&ax.from);
                 let value = self.nominal(&ax.to);
-                let has = self.kb.terms.some(role, value);
-                let class = self.kb.terms.not(has);
-                self.kb.abox.add(Assertion::Class { individual, class });
+                self.deny_value(individual, role, value);
             }
             Component::HasKey(ax) => self.has_key(&ax.ce, &ax.vpe),
             // Given before all the other components (`define_datatypes`).
@@ -739,7 +701,7 @@ impl<A: ForIRI> Loader<A> {
             let below = self.reachable_roles(HashSet::from([role]), false);
             // Keyed by value, so `"1"^^xsd:int` and `"1"^^xsd:integer` are one value; the
             // first term seen stands for it. With each, who it is asserted of.
-            let mut holders: HashMap<Value, (TermId, HashSet<IndividualId>)> = HashMap::new();
+            let mut holders = Holders::new();
             for a in self.kb.abox.iter() {
                 if let Assertion::Data {
                     role: r,
@@ -759,15 +721,18 @@ impl<A: ForIRI> Loader<A> {
             }
             let (literals, ranges) = self.forcible_ranges(below);
             let mut forcible = HashSet::new();
-            for term in literals {
-                let value = self.literal_value(term);
+            // A value an individual can have without it being asserted of it.
+            let force = |value: Value, term, holders: &mut Holders, forcible: &mut HashSet<_>| {
                 holders
                     .entry(value.clone())
                     .or_insert_with(|| (term, HashSet::new()));
                 forcible.insert(value);
+            };
+            for term in literals {
+                let value = self.literal_value(term);
+                force(value, term, &mut holders, &mut forcible);
             }
-            let sorted = |holders: &HashMap<Value, (TermId, HashSet<IndividualId>)>,
-                          forcible: &HashSet<Value>| {
+            let sorted = |holders: &Holders, forcible: &HashSet<Value>| {
                 let mut values: Vec<TermId> = holders
                     .iter()
                     .filter(|(value, (_, from))| from.len() > 1 || forcible.contains(value))
@@ -784,10 +749,7 @@ impl<A: ForIRI> Loader<A> {
                     self.kb.made_literals.insert(literal);
                 }
                 let value = self.literal_value(term);
-                holders
-                    .entry(value.clone())
-                    .or_insert_with(|| (term, HashSet::new()));
-                forcible.insert(value);
+                force(value, term, &mut holders, &mut forcible);
             }
             all.push(sorted(&holders, &forcible));
         }
@@ -1062,6 +1024,44 @@ impl<A: ForIRI> Loader<A> {
 
     fn individuals(&mut self, inds: &[Individual<A>]) -> Vec<IndividualId> {
         inds.iter().map(|i| self.kb.individual(i)).collect()
+    }
+
+    /// Add the role axiom `axiom` makes of the role of `ope`.
+    fn role_axiom(
+        &mut self,
+        ope: &ObjectPropertyExpression<A>,
+        axiom: impl FnOnce(RoleExpr) -> RoleAxiom,
+    ) {
+        let role = self.role_expr(ope);
+        self.kb.rbox.add(axiom(role));
+    }
+
+    /// The domain of `role` is `class`. The domain of `r-` is the range of `r` (as in Pellet's
+    /// `RBox`), so no inverse role carries a domain or range and the EL gate accepts it.
+    fn add_domain(&mut self, role: RoleExpr, class: TermId) {
+        self.kb.rbox.add(if role.is_inverse() {
+            RoleAxiom::Range {
+                role: role.inverse(),
+                class,
+            }
+        } else {
+            RoleAxiom::Domain { role, class }
+        });
+    }
+
+    /// `individual : not(some(role, value))`.
+    fn deny_value(&mut self, individual: IndividualId, role: RoleExpr, value: TermId) {
+        let has = self.kb.terms.some(role, value);
+        let class = self.kb.terms.not(has);
+        self.kb.abox.add(Assertion::Class { individual, class });
+    }
+
+    fn equivalent_roles(&mut self, rs: &[RoleExpr]) {
+        for pair in rs.windows(2) {
+            self.kb
+                .rbox
+                .add(RoleAxiom::EquivalentRoles(pair[0], pair[1]));
+        }
     }
 
     fn disjoint_roles(&mut self, rs: &[RoleExpr]) {

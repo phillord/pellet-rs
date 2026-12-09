@@ -345,21 +345,37 @@ impl Node {
     /// this is the exact test.
     fn is_redundant(&self, terms: &Terms, roles: &impl RoleHierarchy, c: TermId) -> bool {
         match *terms.get(c) {
-            Term::Min(n, r, q) => self.label.bucket(Bucket::Min).iter().any(|&prev| {
-                let Term::Min(pn, pr, pq) = *terms.get(prev) else {
-                    unreachable!("the min bucket holds minimum restrictions")
-                };
+            Term::Min(n, r, q) => self.mins(terms).any(|(_, pn, pr, pq)| {
                 n <= pn && roles.is_sub_role_of(pr, r) && (q == pq || q == Terms::TOP)
             }),
             Term::Max(1, r, _) if roles.is_functional(r) => true,
-            Term::Max(n, r, q) => self.label.bucket(Bucket::Max).iter().any(|&prev| {
-                let Term::Max(pn, pr, pq) = *terms.get(prev) else {
-                    unreachable!("the max bucket holds maximum restrictions")
-                };
+            Term::Max(n, r, q) => self.maxes(terms).any(|(_, pn, pr, pq)| {
                 n >= pn && roles.is_sub_role_of(r, pr) && (q == pq || pq == Terms::TOP)
             }),
             _ => false,
         }
+    }
+
+    /// The restrictions of the min bucket, each as (concept, number, role, filler).
+    pub fn mins<'a>(
+        &'a self,
+        terms: &'a Terms,
+    ) -> impl Iterator<Item = (TermId, u32, RoleExpr, TermId)> + 'a {
+        self.label.bucket(Bucket::Min).iter().map(|&t| {
+            let (n, r, q) = terms.min_restriction(t);
+            (t, n, r, q)
+        })
+    }
+
+    /// [`Node::mins`] for the max bucket.
+    pub fn maxes<'a>(
+        &'a self,
+        terms: &'a Terms,
+    ) -> impl Iterator<Item = (TermId, u32, RoleExpr, TermId)> + 'a {
+        self.label.bucket(Bucket::Max).iter().map(|&t| {
+            let (n, r, q) = terms.max_restriction(t);
+            (t, n, r, q)
+        })
     }
 
     /// The smallest maximum the label sets on the `r`-neighbours with `filler`: over the
@@ -373,17 +389,9 @@ impl Node {
         filler: TermId,
     ) -> u32 {
         let smallest = self
-            .label
-            .bucket(Bucket::Max)
-            .iter()
-            .filter_map(|&t| match *terms.get(t) {
-                Term::Max(n, s, q)
-                    if (q == filler || q == Terms::TOP) && roles.is_sub_role_of(r, s) =>
-                {
-                    Some(n)
-                }
-                _ => None,
-            })
+            .maxes(terms)
+            .filter(|&(_, _, s, q)| (q == filler || q == Terms::TOP) && roles.is_sub_role_of(r, s))
+            .map(|(_, n, _, _)| n)
             .min()
             .unwrap_or(u32::MAX);
         if roles.is_functional(r) {
@@ -391,6 +399,19 @@ impl Node {
         } else {
             smallest
         }
+    }
+
+    /// The restrictions of [`Node::mins`] on a sub-role of `r` with filler `q` or, when `q` is
+    /// `Top`, any filler.
+    fn mins_under<'a>(
+        &'a self,
+        terms: &'a Terms,
+        roles: &'a impl RoleHierarchy,
+        r: RoleExpr,
+        q: TermId,
+    ) -> impl Iterator<Item = (TermId, u32, RoleExpr, TermId)> + 'a {
+        self.mins(terms)
+            .filter(move |&(_, _, s, f)| roles.is_sub_role_of(s, r) && (f == q || q == Terms::TOP))
     }
 
     /// The largest minimum the label sets on a sub-role of `r` with filler `q` or, when `q` is
@@ -402,15 +423,8 @@ impl Node {
         r: RoleExpr,
         q: TermId,
     ) -> u32 {
-        self.label
-            .bucket(Bucket::Min)
-            .iter()
-            .filter_map(|&t| match *terms.get(t) {
-                Term::Min(n, s, f) if roles.is_sub_role_of(s, r) && (f == q || q == Terms::TOP) => {
-                    Some(n)
-                }
-                _ => None,
-            })
+        self.mins_under(terms, roles, r, q)
+            .map(|(_, n, _, _)| n)
             .max()
             .unwrap_or(0)
     }
@@ -425,18 +439,10 @@ impl Node {
         q: TermId,
     ) -> DepSet {
         let best = self
-            .label
-            .bucket(Bucket::Min)
-            .iter()
-            .filter_map(|&t| match *terms.get(t) {
-                Term::Min(n, s, f) if roles.is_sub_role_of(s, r) && (f == q || q == Terms::TOP) => {
-                    Some((n, t, s))
-                }
-                _ => None,
-            })
-            .max_by_key(|&(n, ..)| n);
+            .mins_under(terms, roles, r, q)
+            .max_by_key(|&(_, n, _, _)| n);
         match best {
-            Some((_, t, s)) => self
+            Some((t, _, s, _)) => self
                 .depends(t)
                 .cloned()
                 .unwrap_or_default()
@@ -453,11 +459,8 @@ impl Node {
         roles: &impl RoleHierarchy,
         r: RoleExpr,
     ) -> Option<DepSet> {
-        self.label.bucket(Bucket::Max).iter().find_map(|&t| {
-            let Term::Max(1, s, Terms::TOP) = *terms.get(t) else {
-                return None;
-            };
-            roles.is_sub_role_of(r, s).then(|| {
+        self.maxes(terms).find_map(|(t, n, s, q)| {
+            (n == 1 && q == Terms::TOP && roles.is_sub_role_of(r, s)).then(|| {
                 let ds = self.depends(t).expect("in the label");
                 ds.union(&roles.why_sub(r, s))
             })

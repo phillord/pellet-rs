@@ -249,9 +249,7 @@ impl<'a> Completion<'a> {
             .graph
             .add_fresh_individual(self.terms, None, DepSet::independent());
         self.graph.set_concept_root(root, true);
-        self.apply_universal_restrictions(root);
-        // The individuals of a completed ABox may have universal restrictions over the top role.
-        all_values::on_new_node(self, root);
+        self.on_new_node(root);
         self.add_type(root, concept, DepSet::independent());
         root
     }
@@ -484,8 +482,7 @@ impl<'a> Completion<'a> {
         let node = self
             .graph
             .add_individual(self.terms, individual, DepSet::independent());
-        self.apply_universal_restrictions(node);
-        all_values::on_new_node(self, node);
+        self.on_new_node(node);
         self.add_type(node, nominal, DepSet::independent());
         self.queue.push_back(node);
         node
@@ -507,8 +504,7 @@ impl<'a> Completion<'a> {
         let node = self.graph.add_fresh_individual(self.terms, None, ds);
         let level = self.graph.node(from).nominal_level().saturating_add(1);
         self.graph.set_nominal_level(node, level);
-        self.apply_universal_restrictions(node);
-        all_values::on_new_node(self, node);
+        self.on_new_node(node);
         self.queue.push_back(node);
         node
     }
@@ -518,9 +514,16 @@ impl<'a> Completion<'a> {
         let node = self
             .graph
             .add_fresh_individual(self.terms, Some(parent), ds);
+        self.on_new_node(node);
+        node
+    }
+
+    /// Give a node just made what every node has: the self edges of the reflexive roles, and
+    /// what universal restrictions over the top role (of the individuals of a completed ABox,
+    /// say) put on every individual.
+    fn on_new_node(&mut self, node: NodeId) {
         self.apply_universal_restrictions(node);
         all_values::on_new_node(self, node);
-        node
     }
 
     /// Add the edge `from -role-> to` (Pellet `CompletionStrategy.addEdge`): the domain and
@@ -675,13 +678,9 @@ impl<'a> Completion<'a> {
                     return Err(failure);
                 }
                 if self.is_closed() {
-                    if let Some(control) = self.control {
-                        control.backtracked();
-                    }
-                    if !self.backtrack() {
+                    if !self.recover() {
                         return Ok(false);
                     }
-                    self.graph.clear_clash();
                 } else if self.blocking.is_dynamic() {
                     self.requeue_ancestor_if_needed(x);
                 }
@@ -699,13 +698,9 @@ impl<'a> Completion<'a> {
             if self.queue.is_empty() {
                 data::recheck(self);
                 if self.is_closed() {
-                    if let Some(control) = self.control {
-                        control.backtracked();
-                    }
-                    if !self.backtrack() {
+                    if !self.recover() {
                         return Ok(false);
                     }
-                    self.graph.clear_clash();
                     continue;
                 }
             }
@@ -713,14 +708,8 @@ impl<'a> Completion<'a> {
                 // The nodes are saturated: the rules may give them more to do (Pellet runs
                 // them whenever a sweep changes nothing).
                 if self.apply_swrl_rules() {
-                    if self.is_closed() {
-                        if let Some(control) = self.control {
-                            control.backtracked();
-                        }
-                        if !self.backtrack() {
-                            return Ok(false);
-                        }
-                        self.graph.clear_clash();
+                    if self.is_closed() && !self.recover() {
+                        return Ok(false);
                     }
                     self.queue = self.nodes_with_work();
                     // What the rules did may need the rules again, after the nodes.
@@ -732,6 +721,19 @@ impl<'a> Completion<'a> {
                 return Ok(true);
             }
         }
+    }
+
+    /// A rule closed the graph: count the backtrack, and go back to an open one. False if there
+    /// is none.
+    fn recover(&mut self) -> bool {
+        if let Some(control) = self.control {
+            control.backtracked();
+        }
+        let open = self.backtrack();
+        if open {
+            self.graph.clear_clash();
+        }
+        open
     }
 
     /// A sweep found nodes with work. If sweep after sweep does while nothing but blocked flags

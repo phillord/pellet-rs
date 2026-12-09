@@ -27,7 +27,7 @@ use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::NodeId;
 use crate::tableau::label::Bucket;
-use crate::terms::{RoleExpr, Term, TermId, Terms};
+use crate::terms::{RoleExpr, TermId, Terms};
 
 /// What a guess is about.
 struct Guess {
@@ -43,9 +43,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     if !c.guesses() || c.graph().node(x).is_blockable() {
         return;
     }
-    let mut i = 0;
-    while let Some(&mc) = c.graph().node(x).label().bucket(Bucket::Max).get(i) {
-        i += 1;
+    super::apply_all(c, x, Bucket::Max, |c, mc| {
         if let Some(guess) = plan(c, x, mc) {
             c.open_branch(|number, mark| {
                 Branch::guess(
@@ -57,10 +55,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
                 )
             });
         }
-        if c.is_gone(x) {
-            return;
-        }
-    }
+    });
 }
 
 /// Whether `x` has `min` pairwise different nominal `role`-neighbours with `filler`. The search
@@ -92,9 +87,7 @@ pub fn pending(c: &Completion<'_>, x: NodeId) -> bool {
 
 /// The guess to make for the maximum restriction `mc` of the nominal `x`, if one is due.
 fn plan(c: &Completion<'_>, x: NodeId, mc: TermId) -> Option<Guess> {
-    let Term::Max(n, role, filler) = *c.terms().get(mc) else {
-        unreachable!("the max bucket holds maximum restrictions")
-    };
+    let (n, role, filler) = c.terms().max_restriction(mc);
     let graph = c.graph();
     let node = graph.node(x);
     if !c.may_make_nominal(x) {

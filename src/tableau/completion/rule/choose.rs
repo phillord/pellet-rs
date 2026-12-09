@@ -5,7 +5,7 @@ use crate::tableau::branch::{Branch, StatsKey};
 use crate::tableau::completion::strategy::Completion;
 use crate::tableau::graph::NodeId;
 use crate::tableau::label::Bucket;
-use crate::terms::{Term, TermId, Terms};
+use crate::terms::{TermId, Terms};
 
 pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     if !c.chooses() || !c.graph().node(x).can_apply(Bucket::Max) {
@@ -14,20 +14,11 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     // The bucket can grow under the loop: the alternative `not C` of a `max(n, r, C)` can itself
     // be a `max(0, s, D)`, and it needs choosing too (the max rule would otherwise count the
     // neighbours that happen to have `D`; blocking cannot see what is undecided, TASK-244).
-    let mut i = 0;
-    while let Some(&mc) = c.graph().node(x).label().bucket(Bucket::Max).get(i) {
-        i += 1;
-        apply_one(c, x, mc);
-        if c.is_gone(x) {
-            return;
-        }
-    }
+    super::apply_all(c, x, Bucket::Max, |c, mc| apply_one(c, x, mc));
 }
 
 fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
-    let Term::Max(_, role, filler) = *c.terms().get(mc) else {
-        unreachable!("the max bucket holds maximum restrictions")
-    };
+    let (_, role, filler) = c.terms().max_restriction(mc);
     if filler == Terms::TOP {
         return;
     }

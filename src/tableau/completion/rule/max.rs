@@ -16,28 +16,19 @@ use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::{DepSet, DepSetUnion};
 use crate::tableau::graph::{EdgeId, Graph, NodeId};
 use crate::tableau::label::Bucket;
-use crate::terms::{RoleExpr, Term, TermId};
+use crate::terms::{RoleExpr, TermId};
 
 pub fn apply(c: &mut Completion<'_>, x: NodeId) {
     if !c.graph().node(x).can_apply(Bucket::Max) {
         return;
     }
-    // Rules may add to the bucket, so it is re-read.
-    let mut i = 0;
-    while let Some(&mc) = c.graph().node(x).label().bucket(Bucket::Max).get(i) {
-        i += 1;
-        apply_one(c, x, mc);
-        if c.is_gone(x) {
-            return;
-        }
+    if let Some(done) = super::apply_all(c, x, Bucket::Max, |c, mc| apply_one(c, x, mc)) {
+        c.graph_mut().set_apply_next(x, Bucket::Max, done);
     }
-    c.graph_mut().set_apply_next(x, Bucket::Max, i);
 }
 
 fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
-    let Term::Max(n, role, filler) = *c.terms().get(mc) else {
-        unreachable!("the max bucket holds maximum restrictions")
-    };
+    let (n, role, filler) = c.terms().max_restriction(mc);
     let mut ds = c.graph().node(x).dependency(mc);
     if n == 1 {
         apply_functional(c, x, role, filler, ds);

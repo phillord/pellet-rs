@@ -45,3 +45,22 @@ pub(crate) fn apply_new(
     }
     c.graph_mut().set_apply_next(x, bucket, size);
 }
+
+/// Run `one` on every concept of `bucket` at `x`, those that `one` adds there too. The number
+/// of them, or `None` once `x` is gone, when the rest are left.
+pub(crate) fn apply_all(
+    c: &mut Completion<'_>,
+    x: NodeId,
+    bucket: Bucket,
+    mut one: impl FnMut(&mut Completion<'_>, TermId),
+) -> Option<usize> {
+    let mut i = 0;
+    while let Some(&concept) = c.graph().node(x).label().bucket(bucket).get(i) {
+        i += 1;
+        one(c, concept);
+        if c.is_gone(x) {
+            return None;
+        }
+    }
+    Some(i)
+}

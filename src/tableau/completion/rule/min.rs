@@ -9,7 +9,7 @@ use crate::tableau::completion::strategy::Completion;
 use crate::tableau::depset::DepSet;
 use crate::tableau::graph::NodeId;
 use crate::tableau::label::Bucket;
-use crate::terms::{Term, TermId, HUGE_MINIMUM};
+use crate::terms::{TermId, HUGE_MINIMUM};
 
 /// The largest minimum whose successors get their differences pair by pair (half a million of
 /// them). Pellet always does that, and runs out of a 4 GB heap between 5000 and 10000.
@@ -26,9 +26,7 @@ pub fn apply(c: &mut Completion<'_>, x: NodeId) {
 }
 
 fn apply_one(c: &mut Completion<'_>, x: NodeId, mc: TermId) {
-    let Term::Min(n, role, filler) = *c.terms().get(mc) else {
-        unreachable!("the min bucket holds minimum restrictions")
-    };
+    let (n, role, filler) = c.terms().min_restriction(mc);
     let found = c.graph().has_distinct_r_neighbors_for_min(
         c.roles(),
         x,

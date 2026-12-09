@@ -549,6 +549,23 @@ impl Terms {
         matches!(self.get(t), Term::All(..) | Term::AllChain(..))
     }
 
+    /// The number, role and filler of `t`, which must be a minimum restriction (as the concepts
+    /// of a min bucket are).
+    pub fn min_restriction(&self, t: TermId) -> (u32, RoleExpr, TermId) {
+        match *self.get(t) {
+            Term::Min(n, r, filler) => (n, r, filler),
+            _ => unreachable!("not a minimum restriction"),
+        }
+    }
+
+    /// [`Terms::min_restriction`] for a maximum restriction.
+    pub fn max_restriction(&self, t: TermId) -> (u32, RoleExpr, TermId) {
+        match *self.get(t) {
+            Term::Max(n, r, filler) => (n, r, filler),
+            _ => unreachable!("not a maximum restriction"),
+        }
+    }
+
     /// The restriction `self(r)` if it already exists in the arena; never interns.
     pub fn find_self(&self, r: RoleExpr) -> Option<TermId> {
         self.index.get(&Term::SelfRestriction(r)).copied()
