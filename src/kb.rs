@@ -1368,6 +1368,52 @@ mod tests {
         }
     }
 
+    /// A rule that has a body role atom over a role with no edges never fires, so its head role
+    /// does not keep a chain-implied axiom (TASK-372); an edge for that role makes it fire.
+    #[test]
+    fn chain_implied_axioms_ignore_rules_that_cannot_fire() {
+        use crate::rules::{Arg, Atom, Rule};
+        let build = Build::<ArcStr>::new();
+        for with_edge in [false, true] {
+            let (mut kb, [a, b, c]) = abc();
+            let [r, s, p] = ["r", "s", "p"]
+                .map(|n| RoleExpr::Named(kb.role(&build.iri(format!("http://e.org/{n}")))));
+            kb.rbox.add(RoleAxiom::SubRoleChain {
+                chain: vec![r, r],
+                sup: s,
+            });
+            kb.rbox.add(RoleAxiom::Domain { role: s, class: c });
+            let [i, j] = ["i", "j"].map(|n| {
+                let name = build.named_individual(format!("e:{n}"));
+                kb.individual(&Individual::Named(name))
+            });
+            let (x, y) = (Arg::Var(0), Arg::Var(1));
+            kb.rules.add(Rule {
+                body: vec![Atom::Role {
+                    role: p,
+                    from: x,
+                    to: y,
+                }],
+                head: vec![Atom::Role {
+                    role: r,
+                    from: x,
+                    to: y,
+                }],
+                vars: 2,
+            });
+            if with_edge {
+                kb.abox.add(Assertion::Role {
+                    role: p,
+                    from: i,
+                    to: j,
+                });
+            }
+            assert_eq!(kb.is_subclass_of(a, b), Ok(true));
+            let left_out = !kb.prepared.as_ref().unwrap().dormant.is_empty();
+            assert_eq!(left_out, !with_edge);
+        }
+    }
+
     /// A domain `some(r, B) subClassOf C` waits for `B` to arrive at a neighbour instead of going
     /// on every node with an `r` edge (TASK-188), unless `B` has an equivalence definition, whose
     /// truth the label does not tell.
