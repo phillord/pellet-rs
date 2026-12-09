@@ -513,9 +513,9 @@ fn axioms_reports_loaded_ignored_and_unsupported() {
 fn a_declined_ontology_lists_every_unsupported_axiom() {
     let text = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n\
                 ClassAssertion(:A :a)\n\
-                DLSafeRule(Body(ClassAtom(:A Variable(:x)) DataPropertyAtom(:d Variable(:x) Variable(:v))) \
+                DLSafeRule(Body(ClassAtom(:A Variable(:x)) BuiltInAtom(<http://www.w3.org/2003/11/swrlb#equal> Variable(:v) \"1\")) \
                 Head(ClassAtom(:B Variable(:x))))\n\
-                DLSafeRule(Body(ClassAtom(:A Variable(:x)) DataPropertyAtom(:d Variable(:x) Variable(:v))) \
+                DLSafeRule(Body(ClassAtom(:A Variable(:x)) BuiltInAtom(<http://www.w3.org/2003/11/swrlb#equal> Variable(:v) \"1\")) \
                 Head(ClassAtom(:C Variable(:x)))))\n";
     let file = fixture("rules.ofn", text);
     let o = run(&["classify"], &file);

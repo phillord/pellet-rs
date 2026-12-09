@@ -11,10 +11,10 @@
 //! no logical content, deliberately ignored. Nothing is dropped silently.
 
 use horned_owl::model::{
-    AnnotatedComponent, Atom as SwrlAtom, ClassExpression, Component, ComponentKind, DArgument,
-    DataProperty, DataRange, DeclareClass, DeclareDataProperty, DeclareNamedIndividual,
-    DeclareObjectProperty, ForIRI, IArgument, Individual, Kinded, Literal as OwlLiteral,
-    ObjectPropertyExpression, Ontology, PropertyExpression, SubObjectPropertyExpression, IRI,
+    AnnotatedComponent, ClassExpression, Component, ComponentKind, DataProperty, DataRange,
+    DeclareClass, DeclareDataProperty, DeclareNamedIndividual, DeclareObjectProperty, ForIRI,
+    Individual, Kinded, Literal as OwlLiteral, ObjectPropertyExpression, Ontology,
+    PropertyExpression, SubObjectPropertyExpression,
 };
 
 use std::collections::{HashMap, HashSet};
@@ -34,6 +34,7 @@ use crate::terms::{
 };
 use crate::Error;
 
+mod swrl;
 mod top_data;
 
 /// What the loader does with a kind of component.
@@ -204,6 +205,12 @@ fn load_controlled<A: ForIRI, O: Ontology<A>>(
         loader.expand_data_key(&key);
         loader.kb.record_origins(before, source);
     }
+    for (source, rule) in std::mem::take(&mut loader.data_rules) {
+        loader.kb.control().check()?;
+        let before = loader.kb.axiom_counts();
+        loader.expand_data_rule(&rule);
+        loader.kb.record_origins(before, source);
+    }
     loader.kb.loaded_terms = Some(loader.kb.terms.len());
     Ok(Loaded {
         kb: loader.kb,
@@ -234,6 +241,12 @@ struct Loader<A: ForIRI> {
     /// until the assertions are all loaded.
     pending_keys: Vec<Key>,
     data_keys: Vec<(u32, Key)>,
+    /// Rules over data variables, for the component being loaded, then with its source index
+    /// until the assertions are all loaded.
+    pending_data_rules: Vec<swrl::DataRule>,
+    data_rules: Vec<(u32, swrl::DataRule)>,
+    /// The role and literal of each `DataHasValue`: values that can be bound to a data variable.
+    valued: Vec<(RoleExpr, TermId)>,
     /// The data ranges in the ontology, each with the property it restricts, or `None` for a
     /// datatype definition. Their literals are values an individual can be forced to have.
     restricting_ranges: Vec<(Option<RoleExpr>, TermId)>,
@@ -301,6 +314,9 @@ impl<A: ForIRI> Loader<A> {
             being_defined: HashSet::new(),
             pending_keys: Vec::new(),
             data_keys: Vec::new(),
+            pending_data_rules: Vec::new(),
+            data_rules: Vec::new(),
+            valued: Vec::new(),
             restricting_ranges: Vec::new(),
             ticker: Ticker::default(),
         }
@@ -382,6 +398,8 @@ impl<A: ForIRI> Loader<A> {
         self.kb.record_origins(before, source);
         let keys = self.pending_keys.drain(..).map(|k| (source, k));
         self.data_keys.extend(keys);
+        let rules = self.pending_data_rules.drain(..).map(|r| (source, r));
+        self.data_rules.extend(rules);
         // It relates every individual to every literal, which no finite set of edges does.
         if std::mem::take(&mut self.top_data_property) {
             self.warn(ac.component.kind(), "owl:topDataProperty is not supported");
@@ -622,25 +640,6 @@ impl<A: ForIRI> Loader<A> {
                 Coverage::Loaded => unreachable!("{kind:?} is marked Loaded but has no arm"),
             },
         }
-    }
-
-    /// A DL-safe rule (Pellet `PelletVisitor.visit(SWRLRule)`). A rule with an atom or a
-    /// variable the engine does not handle is recorded as unsupported, with a warning.
-    fn rule(&mut self, head: &[SwrlAtom<A>], body: &[SwrlAtom<A>]) {
-        let mut vars: Vec<IRI<A>> = Vec::new();
-        let translated = (|| {
-            let mut atoms = |list: &[SwrlAtom<A>]| -> Result<Vec<Atom>, String> {
-                list.iter().map(|a| self.rule_atom(a, &mut vars)).collect()
-            };
-            let body = atoms(body)?;
-            Ok::<_, String>((body, atoms(head)?))
-        })();
-        let rule = translated.map(|(body, head)| Rule {
-            body,
-            head,
-            vars: vars.len(),
-        });
-        self.add_rule(rule);
     }
 
     /// `HasKey(C p1 .. pn)` as Pellet's `KnowledgeBase.addKey` makes it: the DL-safe rule
@@ -898,67 +897,6 @@ impl<A: ForIRI> Loader<A> {
         self.kb.rules.add_unsupported(why);
     }
 
-    fn rule_atom(&mut self, atom: &SwrlAtom<A>, vars: &mut Vec<IRI<A>>) -> Result<Atom, String> {
-        let mut arg = |a: &IArgument<A>, kb: &mut KnowledgeBase<A>| match a {
-            IArgument::Individual(i) => Arg::Individual(kb.individual(i)),
-            IArgument::Variable(v) => {
-                let n = vars.iter().position(|w| *w == v.0).unwrap_or_else(|| {
-                    vars.push(v.0.clone());
-                    vars.len() - 1
-                });
-                Arg::Var(n)
-            }
-        };
-        Ok(match atom {
-            SwrlAtom::ClassAtom { pred, arg: a } => {
-                let class = self.class_expression(pred)?;
-                Atom::Class {
-                    class,
-                    arg: arg(a, &mut self.kb),
-                }
-            }
-            SwrlAtom::ObjectPropertyAtom { pred, args } => Atom::Role {
-                role: self.role_expr(pred),
-                from: arg(&args.0, &mut self.kb),
-                to: arg(&args.1, &mut self.kb),
-            },
-            SwrlAtom::SameIndividualAtom(a, b) => {
-                Atom::Same(arg(a, &mut self.kb), arg(b, &mut self.kb))
-            }
-            SwrlAtom::DifferentIndividualsAtom(a, b) => {
-                Atom::Different(arg(a, &mut self.kb), arg(b, &mut self.kb))
-            }
-            // `p(x, "v")` says what the class atom `DataHasValue(p "v")(x)` does. horned-owl types
-            // the subject as a data argument too, so it can only be a variable here.
-            SwrlAtom::DataPropertyAtom { pred, args } => match args {
-                (DArgument::Variable(x), DArgument::Literal(value)) => {
-                    let class = self.class_expression(&ClassExpression::DataHasValue {
-                        dp: pred.clone(),
-                        l: value.clone(),
-                    })?;
-                    Atom::Class {
-                        class,
-                        arg: arg(&IArgument::Variable(x.clone()), &mut self.kb),
-                    }
-                }
-                (DArgument::Literal(_), _) => {
-                    return Err("a data property atom has a literal as its subject".into())
-                }
-                (_, DArgument::Variable(_)) => {
-                    return Err(
-                        "data property atoms with a variable value are not supported".into(),
-                    )
-                }
-            },
-            SwrlAtom::DataRangeAtom { .. } => {
-                return Err("data range atoms need the datatype reasoner in rules".into())
-            }
-            SwrlAtom::BuiltInAtom { pred, .. } => {
-                return Err(format!("built-in atom {pred:?} is not supported"))
-            }
-        })
-    }
-
     /// The terms of `ces` that differ as OWL class expressions (Pellet sees the operands of a
     /// disjointness axiom as a set of them), each once. Two operands that normalise to the same
     /// term, such as `A` and `not(not(A))`, stay two: they are disjoint, so unsatisfiable. `ts`
@@ -1195,6 +1133,7 @@ impl<A: ForIRI> Loader<A> {
                 let r = self.data_property(dp);
                 let v = self.data_value(l)?;
                 self.restricting_ranges.push((Some(r), v));
+                self.valued.push((r, v));
                 self.kb.terms.some(r, v)
             }
         })

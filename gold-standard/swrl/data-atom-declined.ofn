@@ -1,5 +1,0 @@
-Prefix(:=<http://example.org/swrl#>)
-Ontology(<http://example.org/swrl>
-DataPropertyAssertion(:d :a "x")
-DLSafeRule(Body(DataPropertyAtom(:d Variable(:x) Variable(:l))) Head(ClassAtom(:A Variable(:x))))
-)

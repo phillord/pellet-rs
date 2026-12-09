@@ -2,7 +2,7 @@
 """Random ontologies with DL-safe SWRL rules, for cross-checking the rules against Pellet (TASK-33).
 
 usage: random_swrl.py OUTDIR [COUNT] [SEED] [MODE]
-MODE is `plain` (default), `nominal`, `ignored` (some rules have a sameAs atom in the body or a head variable not in the body: Pellet ignores such a rule, as do we, TASK-205), `multihead` (rules with two head atoms) or `abox` (no differentFrom in a body, for the
+MODE is `plain` (default), `data` (data properties d0, d1 with string values, and rules with data property atoms over a variable value, TASK-370), `nominal`, `ignored` (some rules have a sameAs atom in the body or a head variable not in the body: Pellet ignores such a rule, as do we, TASK-205), `multihead` (rules with two head atoms) or `abox` (no differentFrom in a body, for the
 individual and classification cross-checks `abox_crosscheck.sh` and `classify_crosscheck.sh`: Pellet matches such an atom against
 asserted differences only, so it misses what the rule entails, `swrl-repros/pellet-differentfrom-unasserted-consistent.ofn`; the
 consistency cross-check is not affected). Writes OUTDIR/swrl-NNN.ofn (`nominal-NNN`, `multihead-NNN`, `abox-NNN` for the others): classes C0..C4, simple roles r0, r1, a transitive role t, individuals i0..i3,
@@ -27,6 +27,8 @@ os.makedirs(out, exist_ok=True)
 CLASSES = [f":C{i}" for i in range(5)]
 ROLES = [":r0", ":r1", ":t"]
 INDS = [f":i{i}" for i in range(4)]
+DATA_ROLES = [":d0", ":d1"]
+VALUES = ['"a"', '"b"', '"c"']
 VARS = ["x", "y", "z"]
 
 
@@ -93,10 +95,20 @@ def rule():
     if not used:
         body.append(f"ClassAtom({rng.choice(CLASSES)} Variable(:x))")
         used = {"x"}
+    if mode == "data":
+        # Data atoms over a variable value: a body atom or two (they may share the value), and a
+        # head atom that copies a value or has a constant.
+        dvars = ["v", "w"]
+        for _ in range(rng.randint(1, 2)):
+            body.append("DataPropertyAtom(%s Variable(:%s) Variable(:%s))" % (rng.choice(DATA_ROLES), rng.choice(sorted(used)), rng.choice(dvars)))
     # A rule with two head atoms is a conjunction; Pellet turns it into a weaker disjunction when
     # the body is not all known, so only MODE multihead has them.
     heads = [0, 1, 1, 1, 2] if mode == "multihead" else [0, 1, 1, 1]
     head = [head_atom(sorted(used)) for _ in range(rng.choice(heads))]
+    if mode == "data" and rng.random() < 0.5:
+        bound = sorted({v for a in body for v in dvars if f"Variable(:{v})" in a})
+        value = f"Variable(:{rng.choice(bound)})" if bound and rng.random() < 0.7 else rng.choice(VALUES)
+        head.append("DataPropertyAtom(%s Variable(:%s) %s)" % (rng.choice(DATA_ROLES), rng.choice(sorted(used)), value))
     if mode == "ignored" and rng.random() < 0.2:
         head.append(f"ClassAtom({rng.choice(CLASSES)} Variable(:{rng.choice(sorted(set(VARS) - used) or VARS)}))")
     return f"DLSafeRule(Body({' '.join(body)}) Head({' '.join(head)}))"
@@ -120,6 +132,13 @@ def axioms():
     if rng.random() < 0.15:
         ax.append("FunctionalObjectProperty(:r1)")
     ax.append("TransitiveObjectProperty(:t)")
+    if mode == "data":
+        for _ in range(rng.randint(2, 5)):
+            ax.append(f"DataPropertyAssertion({rng.choice(DATA_ROLES)} {rng.choice(INDS)} {rng.choice(VALUES)})")
+        if rng.random() < 0.3:
+            ax.append(f"FunctionalDataProperty({rng.choice(DATA_ROLES)})")
+        if rng.random() < 0.2:
+            ax.append("SubDataPropertyOf(:d0 :d1)")
     if mode == "nominal":
         ax.append(f"SubClassOf({rng.choice(CLASSES)} ObjectOneOf({rng.choice(INDS)}))")
     for _ in range(rng.randint(2, 6)):
@@ -142,6 +161,8 @@ for n in range(count):
     decl = [f"Declaration(Class({c}))" for c in CLASSES]
     decl += [f"Declaration(ObjectProperty({r}))" for r in ROLES]
     decl += [f"Declaration(NamedIndividual({i}))" for i in INDS]
+    if mode == "data":
+        decl += [f"Declaration(DataProperty({d}))" for d in DATA_ROLES]
     body = "\n".join(decl + axioms())
     with open(os.path.join(out, f"{prefix}-{n:03d}.ofn"), "w") as f:
         f.write(f"Prefix(:=<http://example.org/rs#>)\nOntology(<http://example.org/rs>\n{body}\n)\n")

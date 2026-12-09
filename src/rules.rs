@@ -25,7 +25,7 @@ pub enum Arg {
 
 /// A rule atom over individuals (Pellet `RuleAtom` without the data range and built-in atoms). A
 /// data property atom with a literal value is a [`Atom::Class`] of `DataHasValue`; one with a
-/// variable value is not supported.
+/// variable value is expanded by the loader to one rule for each literal it can take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Atom {
     /// `class(arg)`; `class` is any class expression (Pellet `ClassAtom`).

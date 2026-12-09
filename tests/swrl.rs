@@ -105,18 +105,88 @@ fn rules_do_not_affect_a_class_without_nominals() {
 
 #[test]
 fn a_declined_rule_is_reported_not_ignored() {
-    // A data atom is something Pellet uses and the port does not: the ontology is declined.
+    // A built-in atom is something Pellet uses and the port does not: the ontology is declined.
     let o = parse_body(
         "ClassAssertion(:A :a) \
-         DLSafeRule(Body(ClassAtom(:A Variable(:x)) DataPropertyAtom(:d Variable(:x) Variable(:v))) \
+         DLSafeRule(Body(ClassAtom(:A Variable(:x)) DataPropertyAtom(:d Variable(:x) Variable(:v)) \
+         BuiltInAtom(<http://www.w3.org/2003/11/swrlb#equal> Variable(:v) \"1\")) \
          Head(ClassAtom(:B Variable(:x))))",
     );
     let loaded = pellet::kb::load::load(&o);
     assert_eq!(loaded.warnings.len(), 1);
-    assert!(loaded.warnings[0].message.contains("data property atoms"));
+    assert!(loaded.warnings[0].message.contains("built-in atom"));
     let mut kb = loaded.kb;
     let err = kb.is_consistent().unwrap_err();
     assert!(err.to_string().contains("SWRL rule declined"), "{err}");
+}
+
+/// A data variable takes the values the property has in the ontology (TASK-370), one rule for
+/// each, so `d(x, v)` with `d(a, "1")` and `d(b, "2")` is `d(x, "1")` and `d(x, "2")`.
+#[test]
+fn a_data_variable_takes_each_value_of_its_property() {
+    let rule = "DLSafeRule(Body(DataPropertyAtom(:d Variable(:x) Variable(:v)) \
+                DataPropertyAtom(:e Variable(:y) Variable(:v))) Head(DifferentIndividualsAtom(Variable(:x) Variable(:y))))";
+    let case = |e_value: &str| {
+        parse_body(&format!(
+            "DataPropertyAssertion(:d :a \"1\") DataPropertyAssertion(:d :b \"2\") \
+             DataPropertyAssertion(:e :c \"{e_value}\") SameIndividual(:a :c) {rule}"
+        ))
+    };
+    let mut r = GoldStandardAdapter::default();
+    // `a` and `c` share "1", so the rule says they differ; they are the same.
+    assert_eq!(r.is_consistent(&case("1")), Ok(false));
+    assert_eq!(r.is_consistent(&case("3")), Ok(true));
+}
+
+/// A data range atom in a body keeps the values in the range; Pellet ignores the atom and so
+/// fires for any value (docs/deviations.md).
+#[test]
+fn a_data_range_atom_keeps_the_values_in_the_range() {
+    let o = |value: &str| {
+        parse(&format!(
+            "Prefix(:=<http://example.org/swrl#>)\nPrefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)\n\
+             Ontology(<http://example.org/swrl>\nDataPropertyAssertion(:d :a {value}) \
+             DLSafeRule(Body(DataPropertyAtom(:d Variable(:x) Variable(:v)) \
+             DataRangeAtom(xsd:integer Variable(:v))) Head()))"
+        ))
+    };
+    let mut r = GoldStandardAdapter::default();
+    assert_eq!(r.is_consistent(&o("\"1\"^^xsd:integer")), Ok(false));
+    assert_eq!(r.is_consistent(&o("\"x\"")), Ok(true));
+}
+
+#[test]
+fn a_data_variable_only_a_head_or_a_range_has_is_ignored_or_declined() {
+    // Pellet ignores a rule with a head variable that is not in the body.
+    let o = parse_body(
+        "DataPropertyAssertion(:d :a \"1\") ClassAssertion(:A :a) \
+         DLSafeRule(Body(ClassAtom(:A Variable(:x))) Head(DataPropertyAtom(:d Variable(:x) Variable(:v))))",
+    );
+    let loaded = pellet::kb::load::load(&o);
+    assert!(loaded.warnings.is_empty());
+    assert_eq!(loaded.kb.rules.ignored().len(), 1);
+    assert!(loaded.kb.rules.unsupported().is_empty());
+}
+
+/// Rules with two data variables of 101 values each are more than the cap (TASK-370).
+#[test]
+fn a_rule_with_too_many_data_value_combinations_is_declined() {
+    let values: String = (0..101)
+        .map(|v| {
+            format!("DataPropertyAssertion(:d :a \"{v}\") DataPropertyAssertion(:e :a \"{v}\") ")
+        })
+        .collect();
+    let o = parse_body(&format!(
+        "{values} DLSafeRule(Body(DataPropertyAtom(:d Variable(:x) Variable(:v)) \
+         DataPropertyAtom(:e Variable(:x) Variable(:w))) Head(ClassAtom(:B Variable(:x))))"
+    ));
+    let result = GoldStandardAdapter::default().is_consistent(&o);
+    assert!(
+        result
+            .as_ref()
+            .is_err_and(|e| e.to_string().contains("data variables")),
+        "{result:?}"
+    );
 }
 
 #[test]
