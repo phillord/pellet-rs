@@ -8,5 +8,6 @@
 pub mod caching;
 pub mod data;
 pub mod merge;
+pub mod queue;
 pub mod rule;
 pub mod strategy;

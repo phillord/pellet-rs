@@ -292,3 +292,51 @@ fn a_key_sees_a_value_that_only_a_rule_head_gives() {
     );
     assert_eq!(GoldStandardAdapter::default().is_consistent(&o), Ok(false));
 }
+
+/// `individuals` named individuals, a transitive `:r` (so an atom over it is not safe: nothing
+/// binds its variables) and a rule whose body is a path of `variables - 1` such atoms.
+fn path_rule(individuals: usize, variables: usize) -> Ontology {
+    let assertions: String = (0..individuals)
+        .map(|i| format!("ClassAssertion(:A :a{i}) "))
+        .collect();
+    let atoms: String = (1..variables)
+        .map(|i| {
+            format!(
+                "ObjectPropertyAtom(:r Variable(:v{}) Variable(:v{i})) ",
+                i - 1
+            )
+        })
+        .collect();
+    parse_body(&format!(
+        "TransitiveObjectProperty(:r) {assertions} \
+         DLSafeRule(Body({atoms}) Head(ClassAtom(:B Variable(:v0))))"
+    ))
+}
+
+/// TASK-371. The rules of OMRSE have four variables that no safe atom binds (their roles have
+/// chains), so over its 500 individuals one rule has more instances than it can look at. The
+/// product of the bindings used to be built in memory before the first was tried, and took the
+/// 6 GB the run was allowed within seconds; now the rule is declined by the number of instances.
+#[test]
+fn a_rule_with_too_many_instances_is_declined_not_out_of_memory() {
+    let o = path_rule(12, 11);
+    let err = GoldStandardAdapter::default()
+        .is_consistent(&o)
+        .unwrap_err();
+    assert!(err.to_string().contains("instances"), "{err}");
+}
+
+/// TASK-371. A rule with many instances (25^5 here) is looked at one by one, and the timeout
+/// stops the run.
+#[test]
+fn a_rule_with_many_instances_respects_the_timeout() {
+    use pellet::Options;
+    let o = path_rule(25, 5);
+    let mut kb = pellet::kb::load::load(&o).kb;
+    kb.set_options(Options {
+        timeout: Some(std::time::Duration::from_millis(100)),
+        ..Default::default()
+    });
+    let err = kb.is_consistent().unwrap_err();
+    assert_eq!(err.interruption(), Some(pellet::Interruption::TimedOut));
+}

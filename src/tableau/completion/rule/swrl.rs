@@ -31,6 +31,7 @@ use rustc_hash::FxHashSet as HashSet;
 
 use crate::kb::rbox::RoleBox;
 use crate::kb::Origins;
+use crate::options::Ticker;
 use crate::rules::{Arg, Atom, Rule};
 use crate::tableau::branch::Branch;
 use crate::tableau::clash::Clash;
@@ -174,6 +175,38 @@ pub fn compile(
 /// The individuals of a pass: one for each node, the first to name it.
 type Universe = Vec<IndividualId>;
 
+/// The most instances of one rule to look at in a pass. Looking at one costs a microsecond or
+/// more, so this is a quarter of an hour; a rule with more has too many variables that no safe
+/// atom binds (a role with a chain makes its atom unsafe), and Pellet would not finish either.
+const MAX_INSTANCES: u128 = 1_000_000_000;
+
+/// The bindings of a rule from its safe atoms, and the variables left to take every individual.
+#[derive(Default)]
+struct Bindings {
+    partial: Vec<Vec<Option<IndividualId>>>,
+    free: Vec<usize>,
+}
+
+impl Bindings {
+    /// How many instances there are, with `universe` individuals to choose from.
+    fn count(&self, universe: usize) -> u128 {
+        let each = (universe as u128).saturating_pow(self.free.len() as u32);
+        (self.partial.len() as u128).saturating_mul(each)
+    }
+}
+
+/// Step `digits`, a number in base `base`, to the next; false after the last.
+fn next_digits(digits: &mut [usize], base: usize) -> bool {
+    for d in digits.iter_mut() {
+        *d += 1;
+        if *d < base {
+            return true;
+        }
+        *d = 0;
+    }
+    false
+}
+
 impl Completion<'_> {
     /// Whether the knowledge base has rules to run.
     pub(crate) fn has_swrl_rules(&self) -> bool {
@@ -188,12 +221,45 @@ impl Completion<'_> {
         if self.close_if_keys_overfull(&universe) {
             return true;
         }
+        let Some(&first) = universe.first() else {
+            return false;
+        };
+        // Where a clash that stops the run is put.
+        let anchor = self.node_of(first);
+        let mut ticker = Ticker::default();
         for r in 0..self.rules.len() {
             let rule = self.rules[r].clone();
-            for binding in self.bindings(&rule, &universe) {
-                self.apply_instance(r, &rule, &binding);
-                if self.is_closed() {
-                    return true;
+            let joined = self.bindings(&rule, &universe);
+            let count = joined.count(universe.len());
+            if count > MAX_INSTANCES {
+                self.refuse(
+                    anchor,
+                    DepSet::independent(),
+                    format!(
+                        "a rule with {} variables that no safe atom binds has {count} instances",
+                        joined.free.len()
+                    ),
+                );
+                return true;
+            }
+            for partial in &joined.partial {
+                let mut binding: Vec<Option<IndividualId>> = partial.clone();
+                let mut digits = vec![0; joined.free.len()];
+                loop {
+                    for (&v, &d) in joined.free.iter().zip(&digits) {
+                        binding[v] = Some(universe[d]);
+                    }
+                    let full: Vec<IndividualId> = binding
+                        .iter()
+                        .map(|i| i.expect("every variable is bound"))
+                        .collect();
+                    self.apply_instance(r, &rule, &full);
+                    if self.is_closed() || self.is_interrupted(anchor, &mut ticker) {
+                        return true;
+                    }
+                    if !next_digits(&mut digits, universe.len()) {
+                        break;
+                    }
                 }
             }
         }
@@ -228,8 +294,10 @@ impl Completion<'_> {
     // ----- bindings (Pellet `BindingGenerator`, `rete`) -----
 
     /// The assignments of individuals to the variables of `rule` that satisfy its safe atoms
-    /// against the facts known now; the other variables take every individual.
-    fn bindings(&self, rule: &CompiledRule, universe: &Universe) -> Vec<Vec<IndividualId>> {
+    /// against the facts known now. The other variables take every individual: they are left
+    /// out of the assignments and named in [`Bindings::free`], since their product is too large
+    /// to hold when there are many (TASK-371).
+    fn bindings(&self, rule: &CompiledRule, universe: &Universe) -> Bindings {
         let mut partial: Vec<Vec<Option<IndividualId>>> = vec![vec![None; rule.vars]];
         let mut pending: Vec<&CompiledAtom> = rule.body.iter().filter(|a| a.is_safe()).collect();
         let mut bound: HashSet<usize> = HashSet::default();
@@ -246,32 +314,11 @@ impl Completion<'_> {
                 .collect();
             bound.extend(atom.vars());
             if partial.is_empty() {
-                return Vec::new();
+                return Bindings::default();
             }
         }
-        let mut full = partial;
-        for v in 0..rule.vars {
-            if bound.contains(&v) {
-                continue;
-            }
-            full = full
-                .into_iter()
-                .flat_map(|b| {
-                    universe.iter().map(move |&i| {
-                        let mut b = b.clone();
-                        b[v] = Some(i);
-                        b
-                    })
-                })
-                .collect();
-        }
-        full.into_iter()
-            .map(|b| {
-                b.into_iter()
-                    .map(|i| i.expect("every variable is bound"))
-                    .collect()
-            })
-            .collect()
+        let free = (0..rule.vars).filter(|v| !bound.contains(v)).collect();
+        Bindings { partial, free }
     }
 
     /// The ways to bind the variables of the safe `atom` that `binding` leaves open so that it

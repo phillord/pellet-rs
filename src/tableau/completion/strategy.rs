@@ -19,6 +19,7 @@ use crate::tableau::branch::{Branch, DisjunctStats};
 use crate::tableau::clash::Clash;
 use crate::tableau::completion::caching::Caching;
 use crate::tableau::completion::data;
+use crate::tableau::completion::queue::NodeQueue;
 use crate::tableau::completion::rule::{
     all_values, choose, disjunction, guess, lazy, max, min, nominal, role_properties, some_values,
     swrl, unfolding,
@@ -73,7 +74,7 @@ pub struct Completion<'a> {
     pub(super) universals_over_top: bool,
     /// The nodes that may need rules applied, the next to expand first (Pellet
     /// `mayNeedExpanding`).
-    pub(super) queue: VecDeque<NodeId>,
+    pub(super) queue: NodeQueue,
     /// The [`Graph::content_version`] after the last node expanded, and how many have been
     /// expanded since it last moved (see [`Completion::is_going_round`]).
     quiet: (u64, usize),
@@ -166,7 +167,7 @@ impl<'a> Completion<'a> {
             branches: Vec::new(),
             disjunct_stats: DisjunctStats::default(),
             universals_over_top: true,
-            queue: VecDeque::new(),
+            queue: NodeQueue::default(),
             quiet: (0, 0),
             quiet_sweeps: (0, 0),
             merging: false,
@@ -396,7 +397,7 @@ impl<'a> Completion<'a> {
     pub fn open_branch(&mut self, build: impl FnOnce(u32, Mark) -> Branch) -> bool {
         crate::prof::count(&crate::prof::OR_BRANCHES, 1);
         let number = self.branches.len() as u32 + 1;
-        let pending = self.queue.clone();
+        let pending = self.queue.snapshot();
         self.branches
             .push(build(number, self.graph.mark()).with_pending(pending));
         self.try_branch(number as usize - 1)
@@ -651,7 +652,7 @@ impl<'a> Completion<'a> {
     }
 
     fn search(&mut self) -> Result<bool, Error> {
-        self.queue = if self.start.is_empty() {
+        let initial: VecDeque<NodeId> = if self.start.is_empty() {
             self.graph
                 .node_ids()
                 .filter(|&n| {
@@ -661,6 +662,7 @@ impl<'a> Completion<'a> {
         } else {
             self.start.iter().copied().collect()
         };
+        self.queue.set(initial);
         // Loading the individuals can already have ended in a clash.
         if self.is_closed() {
             if !self.backtrack() {
@@ -691,7 +693,8 @@ impl<'a> Completion<'a> {
             }
             // Pellet stops here, but a node dropped as blocked, or left behind by a requeued
             // parent, may have work after all (its blocker was itself blocked since).
-            self.queue = self.nodes_with_work();
+            let work = self.nodes_with_work();
+            self.queue.set(work);
             if !self.queue.is_empty() {
                 self.note_sweep();
             }
@@ -708,10 +711,14 @@ impl<'a> Completion<'a> {
                 // The nodes are saturated: the rules may give them more to do (Pellet runs
                 // them whenever a sweep changes nothing).
                 if self.apply_swrl_rules() {
+                    if let Some(failure) = self.failure.take() {
+                        return Err(failure);
+                    }
                     if self.is_closed() && !self.recover() {
                         return Ok(false);
                     }
-                    self.queue = self.nodes_with_work();
+                    let work = self.nodes_with_work();
+                    self.queue.set(work);
                     // What the rules did may need the rules again, after the nodes.
                     continue;
                 }
@@ -943,7 +950,7 @@ impl<'a> Completion<'a> {
             self.branches.truncate(target);
             self.clear_merge_list();
             if self.retry_branch(target - 1) {
-                self.queue = self.branches[target - 1].pending().clone();
+                self.queue.restore(self.branches[target - 1].pending());
                 if let Some(mut reseed) = self.reseed.take_if(|r| target <= r.branches) {
                     // The branch is older than the addition: the restore dropped it.
                     crate::prof::count(&crate::prof::RESEEDS, 1);

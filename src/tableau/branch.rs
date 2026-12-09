@@ -15,6 +15,7 @@
 //! exhausted branch is formed is shared and lives here.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use crate::tableau::clash::Clash;
 use crate::tableau::completion::rule::max::MergePairs;
@@ -45,7 +46,7 @@ pub struct Branch {
     /// max branch, which does not know how many there are, it grows.
     failed: Vec<DepSet>,
     /// The nodes still to expand when the branch was opened, to go back to (Pellet `mnx`).
-    pending: VecDeque<NodeId>,
+    pending: Arc<VecDeque<NodeId>>,
     kind: Kind,
 }
 
@@ -99,7 +100,7 @@ impl Branch {
             try_next: 0,
             combined_clash: DepSet::empty(),
             failed: vec![DepSet::empty(); tries],
-            pending: VecDeque::new(),
+            pending: Arc::default(),
             kind,
         }
     }
@@ -191,12 +192,12 @@ impl Branch {
     }
 
     /// The branch with the queue of nodes to expand at the time it opened.
-    pub fn with_pending(mut self, pending: VecDeque<NodeId>) -> Self {
+    pub fn with_pending(mut self, pending: Arc<VecDeque<NodeId>>) -> Self {
         self.pending = pending;
         self
     }
 
-    pub fn pending(&self) -> &VecDeque<NodeId> {
+    pub fn pending(&self) -> &Arc<VecDeque<NodeId>> {
         &self.pending
     }
 
