@@ -14,12 +14,12 @@
 //! gold standard TSVs print only `consistent false`, `properties` also the hierarchies and an `exception` line per property. The library API answers [`Error::Inconsistent`] where Pellet's throws (TASK-213); so does explaining
 //! anything but the inconsistency, where Pellet (glass and black box) throws too.
 
+mod common;
+
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{Build, RcStr};
-use horned_owl::ontology::set::SetOntology;
 use pellet::kb::load::load;
 use pellet::{classify, classify_properties, Error, Options};
 
@@ -180,12 +180,7 @@ fn a_consistent_ontology_with_an_unsatisfiable_class_still_answers() {
 #[test]
 fn the_library_errors_where_pellet_throws() {
     for name in INCONSISTENT {
-        let text = std::fs::read_to_string(repro(name)).unwrap();
-        let (ontology, _): (SetOntology<RcStr>, _) = ofn::reader::read(
-            &mut text.as_bytes(),
-            ParserConfiguration::new(Build::<RcStr>::new()),
-        )
-        .unwrap();
+        let ontology = common::load(&repro(name), "ofn").unwrap();
         assert_eq!(
             classify(&ontology).unwrap_err(),
             Error::Inconsistent,
@@ -204,12 +199,7 @@ fn the_library_errors_where_pellet_throws() {
 
 #[test]
 fn a_test_from_an_abox_found_inconsistent_does_not_search_again() {
-    let text = std::fs::read_to_string(repro("abox-disjoint-nominal")).unwrap();
-    let (ontology, _): (SetOntology<RcStr>, _) = ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<RcStr>::new()),
-    )
-    .unwrap();
+    let ontology = common::load(&repro("abox-disjoint-nominal"), "ofn").unwrap();
     for tracing in [false, true] {
         let mut kb = load(&ontology).kb;
         kb.set_options(Options {

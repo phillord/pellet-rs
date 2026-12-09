@@ -1,9 +1,11 @@
 //! Explanations (justifications) by the black box and hitting set tree.
 
+mod common;
+
+use common::parse;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{
     AnnotatedComponent, Build, ClassExpression, Component, Individual, MutableOntology, RcStr,
 };
@@ -13,17 +15,6 @@ use pellet::{classify, explain, explain_all, Entailment, Error, Interruption, Op
 
 type Ont = SetOntology<RcStr>;
 type Justification = BTreeSet<AnnotatedComponent<RcStr>>;
-
-fn parse(body: &str) -> Ont {
-    let text =
-        format!("Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{body}\n)");
-    ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<RcStr>::new()),
-    )
-    .unwrap()
-    .0
-}
 
 fn class(name: &str) -> ClassExpression<RcStr> {
     ClassExpression::Class(Build::new().class(format!("http://example.org/t#{name}")))

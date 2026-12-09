@@ -1,9 +1,11 @@
 //! Individual queries on `PelletReasoner`: types, instances, same and different individuals and
 //! object property values (TASK-72).
 
+mod common;
+
+use common::parse;
 use std::collections::BTreeSet;
 
-use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{
     Build, ClassExpression, DataProperty, Literal, ObjectPropertyExpression, RcStr, IRI,
 };
@@ -22,14 +24,7 @@ const FAMILY: &str = "\
     DifferentIndividuals(:alice :eve)";
 
 fn reasoner(body: &str) -> PelletReasoner<RcStr> {
-    let text =
-        format!("Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{body}\n)");
-    let (ontology, _) = ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<RcStr>::new()),
-    )
-    .unwrap();
-    PelletReasoner::new(ontology)
+    PelletReasoner::new(parse(body))
 }
 
 fn iri(name: &str) -> IRI<RcStr> {
@@ -446,16 +441,7 @@ fn a_key_adds_no_data_property_values() {
 /// `alice` has the anonymous short child `_:q`. Pellet gives the same (gold-standard/anon-repros).
 #[test]
 fn anonymous_individuals_in_the_premise() {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/gold-standard/anon-repros/anon-premise.ofn"
-    ))
-    .unwrap();
-    let (ontology, _) = ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<RcStr>::new()),
-    )
-    .unwrap();
+    let ontology = common::repro("anon-repros/anon-premise");
     let mut r = PelletReasoner::new(ontology);
     assert_eq!(
         r.types(&iri("alice"), true).unwrap(),
@@ -482,16 +468,7 @@ fn anonymous_individuals_in_the_premise() {
 /// Pellet fails on this consistent ontology (an error about an anonymous nominal, TASK-133).
 #[test]
 fn nominal_cardinality_repro_is_consistent() {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/gold-standard/abox-repros/pellet-anon-nominal-error.ofn"
-    ))
-    .unwrap();
-    let (ontology, _) = ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<RcStr>::new()),
-    )
-    .unwrap();
+    let ontology = common::repro("abox-repros/pellet-anon-nominal-error");
     assert!(PelletReasoner::new(ontology).is_consistent().unwrap());
 }
 

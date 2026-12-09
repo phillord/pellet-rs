@@ -7,9 +7,47 @@ pub mod runner;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use horned_owl::io::{ofn, ParserConfiguration};
+use horned_owl::model::{Build, ForIRI};
+use horned_owl::ontology::set::SetOntology;
 use pellet::reasoner::Ontology;
 use pellet::syntax::{read_file, read_file_lenient, Read, Syntax};
 use serde_json::Value;
+
+/// What `:` stands for in the ontologies of [`parse`].
+pub const NS: &str = "http://example.org/t#";
+
+/// The ontology `<http://example.org/t>` with the axioms `body`, in functional syntax, with `:`
+/// bound to [`NS`] and `owl:`, `rdf:`, `rdfs:` and `xsd:` to their usual namespaces.
+pub fn parse(body: &str) -> Ontology {
+    parse_as(body)
+}
+
+/// [`parse`] with another IRI representation.
+pub fn parse_as<A: ForIRI>(body: &str) -> SetOntology<A> {
+    let text = format!(
+        "Prefix(:=<{NS}>)\n\
+         Prefix(owl:=<http://www.w3.org/2002/07/owl#>)\n\
+         Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)\n\
+         Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\n\
+         Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)\n\
+         Ontology(<http://example.org/t>\n{body}\n)"
+    );
+    ofn::reader::read(
+        &mut text.as_bytes(),
+        ParserConfiguration::new(Build::<A>::new()),
+    )
+    .unwrap()
+    .0
+}
+
+/// The ontology `gold-standard/<name>.ofn`.
+pub fn repro(name: &str) -> Ontology {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("gold-standard")
+        .join(format!("{name}.ofn"));
+    load(&path, "ofn").unwrap()
+}
 
 /// `SubClassOf(:C0 :C1) SubClassOf(:C1 :C2) ...` in functional syntax: a chain of `n` classes.
 pub fn chain_axioms(n: usize) -> String {

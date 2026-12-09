@@ -2,26 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{AnnotatedComponent, ArcStr, Build, ForIRI, RcStr, SubClassOf, IRI};
 use horned_owl::model::{ClassExpression, Component, Individual};
-use horned_owl::ontology::set::SetOntology;
 mod common;
-use common::chain_axioms;
+use common::{chain_axioms, parse_as};
 use pellet::reasoner::{GoldStandardAdapter, Reasoner};
 use pellet::reasoner::{OWL_NOTHING as NOTHING, OWL_THING as THING};
 use pellet::{classify, Error, PelletReasoner};
-
-fn parse<A: ForIRI>(body: &str) -> SetOntology<A> {
-    let text =
-        format!("Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{body}\n)");
-    ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<A>::new()),
-    )
-    .unwrap()
-    .0
-}
 
 fn iri<A: ForIRI>(name: &str) -> IRI<A> {
     let full = if name.starts_with("http") {
@@ -40,7 +27,7 @@ const CHAIN: &str = "SubClassOf(:A :B) SubClassOf(:B :C) EquivalentClasses(:C :D
                      SubClassOf(:U :A) SubClassOf(:U :Z) DisjointClasses(:A :Z)";
 
 fn queries<A: ForIRI>() {
-    let h = classify(&parse::<A>(CHAIN)).unwrap();
+    let h = classify(&parse_as::<A>(CHAIN)).unwrap();
     assert_eq!(h.subsumers(&iri("A"), false), set(&["B", "C", "D", THING]));
     assert_eq!(h.subsumers(&iri("A"), true), set(&["B"]));
     assert_eq!(h.subsumers(&iri("B"), true), set(&["C", "D"]));
@@ -77,7 +64,7 @@ fn classify_is_generic_over_the_iri_type() {
 
 #[test]
 fn an_inconsistent_ontology_has_no_classification() {
-    let mut r = PelletReasoner::new(parse::<RcStr>(
+    let mut r = PelletReasoner::new(parse_as::<RcStr>(
         "SubClassOf(<http://www.w3.org/2002/07/owl#Thing> :A) SubClassOf(:A :B) DisjointClasses(:A :B)",
     ));
     assert_eq!(classify(r.ontology()).unwrap_err(), Error::Inconsistent);
@@ -103,14 +90,14 @@ fn an_inconsistent_ontology_has_no_classification() {
 #[test]
 fn classify_declines_what_neither_classifier_handles() {
     let body = "SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#QName>))";
-    let err = classify(&parse::<RcStr>(body)).unwrap_err();
+    let err = classify(&parse_as::<RcStr>(body)).unwrap_err();
     assert!(err.to_string().starts_with("unsupported: "), "{body}");
 }
 
 /// TASK-113: the top role in a restriction or a domain is classified (by the tableau), not declined.
 #[test]
 fn classify_answers_the_top_role_in_a_restriction_or_domain() {
-    let h = classify(&parse::<RcStr>(
+    let h = classify(&parse_as::<RcStr>(
         "SubClassOf(:A ObjectSomeValuesFrom(<http://www.w3.org/2002/07/owl#topObjectProperty> :B))
          ObjectPropertyDomain(<http://www.w3.org/2002/07/owl#topObjectProperty> :Z)",
     ))
@@ -123,7 +110,7 @@ fn classify_answers_the_top_role_in_a_restriction_or_domain() {
 #[test]
 fn a_universal_over_the_top_role_reaches_later_successors() {
     let top = "<http://www.w3.org/2002/07/owl#topObjectProperty>";
-    let h = classify(&parse::<RcStr>(&format!(
+    let h = classify(&parse_as::<RcStr>(&format!(
         "SubObjectPropertyOf(:r {top})
          SubClassOf(:A ObjectAllValuesFrom({top} :B))
          SubClassOf(:A ObjectSomeValuesFrom(:r ObjectSomeValuesFrom(:r :C)))
@@ -140,7 +127,7 @@ const TOP: &str = "<http://www.w3.org/2002/07/owl#topObjectProperty>";
 #[test]
 fn the_bottom_role_has_no_edges() {
     // As Pellet (gold standard): `A` and the sub-role's users are empty.
-    let h = classify(&parse::<RcStr>(&format!(
+    let h = classify(&parse_as::<RcStr>(&format!(
         "SubClassOf(:A ObjectSomeValuesFrom({BOTTOM} <http://www.w3.org/2002/07/owl#Thing>))
          SubObjectPropertyOf(:r {BOTTOM}) SubClassOf(:C ObjectSomeValuesFrom(:r :B))
          SubObjectPropertyOf({BOTTOM} :s) SubClassOf(:D ObjectSomeValuesFrom(:s :B))"
@@ -155,7 +142,7 @@ fn the_bottom_role_has_no_edges() {
 #[test]
 fn an_individual_with_a_bottom_role_edge_is_inconsistent() {
     // W3C New-Feature-BottomObjectProperty-001.
-    let error = classify(&parse::<RcStr>(&format!(
+    let error = classify(&parse_as::<RcStr>(&format!(
         "ClassAssertion(ObjectSomeValuesFrom({BOTTOM} <http://www.w3.org/2002/07/owl#Thing>) :i)"
     )))
     .unwrap_err();
@@ -167,7 +154,7 @@ fn the_top_role_is_above_the_other_roles() {
     // Gold standard: `r` is a sub-role of the top role, which has a range;
     // the range holds of Top (reflexivity), and the sub-role gets no
     // domain from the top role because there is none.
-    let h = classify(&parse::<RcStr>(&format!(
+    let h = classify(&parse_as::<RcStr>(&format!(
         "SubObjectPropertyOf(:r {TOP}) ObjectPropertyRange({TOP} :Z)
          SubClassOf(:A ObjectSomeValuesFrom(:r :B))
          SubClassOf(ObjectSomeValuesFrom(:r :C) :X) SubClassOf(:B :C)"
@@ -181,7 +168,7 @@ fn the_top_role_is_above_the_other_roles() {
 
 /// Whether `class` is unsatisfiable in `body`, by the tableau (the top role is not EL).
 fn tableau_unsatisfiable(body: &str, class: &str) -> bool {
-    let ont = parse::<RcStr>(body);
+    let ont = parse_as::<RcStr>(body);
     GoldStandardAdapter::default()
         .is_unsatisfiable(&ont, &format!("http://example.org/t#{class}"))
         .unwrap()
@@ -218,7 +205,7 @@ fn all_values_over_the_top_role_applies_to_the_whole_ontology() {
 
 #[test]
 fn the_reasoner_reclassifies_after_changes() {
-    let mut r = PelletReasoner::new(parse::<RcStr>("SubClassOf(:A :B) SubClassOf(:C :D)"));
+    let mut r = PelletReasoner::new(parse_as::<RcStr>("SubClassOf(:A :B) SubClassOf(:C :D)"));
     assert!(r.is_consistent().unwrap());
     assert!(!r.is_subclass_of(&iri("B"), &iri("C")).unwrap());
 
@@ -238,7 +225,7 @@ fn the_reasoner_reclassifies_after_changes() {
 
 #[test]
 fn classify_uses_the_tableau_outside_el() {
-    let h = classify(&parse::<RcStr>(
+    let h = classify(&parse_as::<RcStr>(
         "SubClassOf(:A ObjectUnionOf(:B :C)) SubClassOf(:B :D) SubClassOf(:C :D) \
          SubObjectPropertyOf(:r ObjectInverseOf(:s)) EquivalentClasses(:E ObjectIntersectionOf(:B :C)) \
          DisjointClasses(:B :C)",
@@ -252,7 +239,7 @@ fn classify_uses_the_tableau_outside_el() {
 
 #[test]
 fn the_reasoner_declines_and_recovers() {
-    let mut r = PelletReasoner::new(parse::<RcStr>(
+    let mut r = PelletReasoner::new(parse_as::<RcStr>(
         "SubClassOf(:A DataSomeValuesFrom(:d <http://www.w3.org/2001/XMLSchema#QName>))",
     ));
     assert!(r.is_consistent().is_err());
@@ -271,7 +258,7 @@ fn the_reasoner_declines_and_recovers() {
 #[test]
 fn a_long_chain_classifies() {
     let n = 300;
-    let h = classify(&parse::<RcStr>(&chain_axioms(n))).unwrap();
+    let h = classify(&parse_as::<RcStr>(&chain_axioms(n))).unwrap();
     let (bottom, top) = (iri("C0"), iri(&format!("C{}", n - 1)));
     assert!(h.is_subclass_of(&bottom, &top));
     assert!(!h.is_subclass_of(&top, &bottom));
@@ -286,7 +273,7 @@ fn a_long_chain_classifies() {
 /// stand-in per distinct prefix and does not derive it (TASK-257; the tableau and HermiT agree).
 #[test]
 fn role_chain_prefix_reuse_is_not_overgeneral() {
-    let h = classify(&parse::<RcStr>(
+    let h = classify(&parse_as::<RcStr>(
         "Declaration(ObjectProperty(:c)) \
          SubObjectPropertyOf(ObjectPropertyChain(:a :b) :c) \
          SubObjectPropertyOf(ObjectPropertyChain(:a :b :d) :e) \
@@ -301,7 +288,7 @@ fn role_chain_prefix_reuse_is_not_overgeneral() {
 
 #[test]
 fn individuals_have_types_and_direct_types() {
-    let h = classify(&parse::<RcStr>(
+    let h = classify(&parse_as::<RcStr>(
         "SubClassOf(:A :B) EquivalentClasses(:B :B2) SubClassOf(:B :C) \
          ClassAssertion(:A :i) ClassAssertion(:C :j) Declaration(NamedIndividual(:k)) \
          ClassAssertion(ObjectSomeValuesFrom(:r :A) :j) \
@@ -322,7 +309,7 @@ fn individuals_have_types_and_direct_types() {
 
 #[test]
 fn role_assertions_give_domains_ranges_and_chains() {
-    let h = classify(&parse::<RcStr>(
+    let h = classify(&parse_as::<RcStr>(
         "ObjectPropertyDomain(:r :D) ObjectPropertyRange(:r :R) SubObjectPropertyOf(:r :s) \
          ObjectPropertyDomain(:t :T) SubObjectPropertyOf(ObjectPropertyChain(:r :r) :t) \
          ObjectPropertyAssertion(:r :a :b) ObjectPropertyAssertion(:r :b :c)",
@@ -335,7 +322,7 @@ fn role_assertions_give_domains_ranges_and_chains() {
 
 #[test]
 fn same_individuals_share_types_and_different_ones_are_reported() {
-    let h = classify(&parse::<RcStr>(
+    let h = classify(&parse_as::<RcStr>(
         "SameIndividual(:a :b :c) DifferentIndividuals(:c :d) ClassAssertion(:A :a) \
          ClassAssertion(:B :c)",
     ))
@@ -356,7 +343,7 @@ fn contradictory_individuals_are_inconsistent() {
         "SubClassOf(:A ObjectSomeValuesFrom(:r :B)) DisjointClasses(:A :B) ObjectPropertyDomain(:r :A) \
          ObjectPropertyAssertion(:r :i :j) ClassAssertion(:B :j) ClassAssertion(:A :j)",
     ] {
-        let found = classify(&parse::<RcStr>(&body.replace("owl:Nothing", "<http://www.w3.org/2002/07/owl#Nothing>")));
+        let found = classify(&parse_as::<RcStr>(&body.replace("owl:Nothing", "<http://www.w3.org/2002/07/owl#Nothing>")));
         assert_eq!(found.unwrap_err(), Error::Inconsistent, "{body}");
     }
 }
@@ -395,7 +382,7 @@ fn public_types_are_send_sync() {
 fn a_reasoner_can_be_moved_to_a_thread_and_classify() {
     let body = "SubClassOf(:A ObjectUnionOf(:B :C)) SubClassOf(:B :D) SubClassOf(:C :D) \
                 SubClassOf(:E ObjectSomeValuesFrom(:r :A)) DisjointClasses(:B :C)";
-    let mut r = PelletReasoner::new(parse::<ArcStr>(body));
+    let mut r = PelletReasoner::new(parse_as::<ArcStr>(body));
     assert!(r.is_subclass_of(&iri("B"), &iri("D")).unwrap());
 
     let handle = std::thread::spawn(move || {
@@ -416,7 +403,7 @@ fn a_reasoner_can_be_moved_to_a_thread_and_classify() {
 /// one of the two concepts needs the other.
 #[test]
 fn a_concept_test_can_backtrack_into_the_branches_of_the_abox() {
-    let h = classify(&parse::<RcStr>(
+    let h = classify(&parse_as::<RcStr>(
         "ClassAssertion(ObjectUnionOf(:A :B) :a) DisjointClasses(:A :B) \
          EquivalentClasses(:CA ObjectIntersectionOf(ObjectOneOf(:a) :A)) \
          EquivalentClasses(:CB ObjectIntersectionOf(ObjectOneOf(:a) :B)) \
@@ -432,7 +419,7 @@ fn a_concept_test_can_backtrack_into_the_branches_of_the_abox() {
 /// made again, and the other questions then meet a merged individual (TASK-282).
 #[test]
 fn an_instance_check_can_backtrack_into_the_branches_of_the_abox() {
-    let ontology = parse::<RcStr>(
+    let ontology = parse_as::<RcStr>(
         "ClassAssertion(ObjectUnionOf(ObjectMaxCardinality(1 :r) ObjectMaxCardinality(1 :s)) :a) \
          ObjectPropertyAssertion(:r :a :b) ObjectPropertyAssertion(:r :a :c) \
          ObjectPropertyAssertion(:s :a :d) ObjectPropertyAssertion(:s :a :e) \
@@ -467,7 +454,7 @@ fn an_instance_check_can_backtrack_into_the_branches_of_the_abox() {
 /// restrictions over the top role elsewhere put on every individual (TASK-267).
 #[test]
 fn a_concept_test_from_the_completed_abox_meets_the_top_universals() {
-    let ontology = parse::<RcStr>(
+    let ontology = parse_as::<RcStr>(
         "EquivalentClasses(:N ObjectOneOf(:a)) \
          ClassAssertion(ObjectAllValuesFrom(<http://www.w3.org/2002/07/owl#topObjectProperty> :B) :a) \
          DisjointClasses(:B :C)",
@@ -494,7 +481,7 @@ fn a_new_data_property_in_a_query_prepares_the_knowledge_base_again() {
             datatype_iri: xsd("integer"),
         },
     };
-    let mut kb = load(&parse::<RcStr>("SubClassOf(:A :B)")).kb;
+    let mut kb = load(&parse_as::<RcStr>("SubClassOf(:A :B)")).kb;
     assert!(kb.is_consistent().unwrap());
     let top = kb.terms.top();
     assert!(kb.is_satisfiable(top).unwrap());
@@ -516,7 +503,7 @@ fn a_new_data_property_in_a_query_prepares_the_knowledge_base_again() {
 /// TASK-275. A class the ontology does not have is still below what is equivalent to `Thing`.
 #[test]
 fn everything_is_below_a_class_equivalent_to_thing() {
-    let o = parse::<RcStr>("EquivalentClasses(<http://www.w3.org/2002/07/owl#Thing> :X)");
+    let o = parse_as::<RcStr>("EquivalentClasses(<http://www.w3.org/2002/07/owl#Thing> :X)");
     let h = classify(&o).unwrap();
     assert!(h.is_subclass_of(&iri("Nope"), &iri(THING)));
     assert!(h.is_subclass_of(&iri("Nope"), &iri("X")));

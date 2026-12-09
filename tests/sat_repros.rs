@@ -1,10 +1,11 @@
 //! Ontologies from `gold-standard/sat-repros` that once made the tableau slow, with the answers Pellet
 //! and HermiT give.
 
-use horned_owl::io::{ofn, ParserConfiguration};
+mod common;
+
 use horned_owl::model::RcStr;
 use pellet::kb::load::load;
-use pellet::reasoner::{GoldStandardAdapter, Ontology, Reasoner};
+use pellet::reasoner::{GoldStandardAdapter, Reasoner};
 
 /// Answer of `consistent`, or None if it takes longer than `limit` (a search that does not end
 /// must not hang the test run; the worker thread is left behind).
@@ -26,13 +27,7 @@ fn load_kb(file: &str) -> pellet::kb::KnowledgeBase<RcStr> {
 
 /// `file` with domains that wait for their filler from `lazy_domains_min` of them on.
 fn load_kb_lazy_from(file: &str, lazy_domains_min: usize) -> pellet::kb::KnowledgeBase<RcStr> {
-    let path = format!(
-        "{}/gold-standard/sat-repros/{file}",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let text = std::fs::read_to_string(path).unwrap();
-    let cfg = ParserConfiguration::<RcStr>::default();
-    let (ontology, _): (Ontology, _) = ofn::reader::read(&mut text.as_bytes(), cfg).unwrap();
+    let ontology = common::repro(&format!("sat-repros/{}", file.trim_end_matches(".ofn")));
     let loaded = load(&ontology);
     assert!(loaded.warnings.is_empty());
     let mut kb = loaded.kb;
@@ -280,13 +275,7 @@ fn card_079_minimised_is_consistent_within_a_minute() {
 #[test]
 fn el_existential_over_a_filler_rewritten_by_a_range() {
     use horned_owl::model::Build;
-    let path = format!(
-        "{}/gold-standard/sat-repros/el-range-rewritten-filler.ofn",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let text = std::fs::read_to_string(path).unwrap();
-    let cfg = ParserConfiguration::<RcStr>::default();
-    let (ontology, _): (Ontology, _) = ofn::reader::read(&mut text.as_bytes(), cfg).unwrap();
+    let ontology = common::repro("sat-repros/el-range-rewritten-filler");
     let hierarchy = pellet::classify(&ontology).unwrap();
     let build = Build::<RcStr>::new();
     let class = |name: &str| build.iri(format!("http://example.org/t#{name}"));
@@ -345,13 +334,7 @@ fn a_role_keeps_its_transitivity_unless_it_is_forced_simple() {
 /// What the EL classifier says about `file` (an EL ontology): its unsatisfiable classes and the
 /// entailed `(sub, super)` pairs, each class given by the name after `#`.
 fn el_classification(file: &str) -> (Vec<String>, Vec<(String, String)>) {
-    let path = format!(
-        "{}/gold-standard/sat-repros/{file}",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let text = std::fs::read_to_string(path).unwrap();
-    let cfg = ParserConfiguration::<RcStr>::default();
-    let (ontology, _): (Ontology, _) = ofn::reader::read(&mut text.as_bytes(), cfg).unwrap();
+    let ontology = common::repro(&format!("sat-repros/{}", file.trim_end_matches(".ofn")));
     let c = GoldStandardAdapter::default().classify(&ontology).unwrap();
     let short = |s: &String| s.rsplit(['#']).next().unwrap().to_string();
     (

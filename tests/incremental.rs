@@ -1,21 +1,11 @@
 //! The buffering reasoner against a from-scratch classification of the same final ontology.
 
-use horned_owl::io::{ofn, ParserConfiguration};
+mod common;
+
+use common::parse;
 use horned_owl::model::{AnnotatedComponent, Build, HigherKinded, RcStr, IRI};
-use horned_owl::ontology::set::SetOntology;
 use pellet::{classify, Error, Options, PelletReasoner, Refresh};
 use std::time::Duration;
-
-fn parse(body: &str) -> SetOntology<RcStr> {
-    let text =
-        format!("Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/t>\n{body}\n)");
-    ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<RcStr>::new()),
-    )
-    .unwrap()
-    .0
-}
 
 fn axiom(body: &str) -> AnnotatedComponent<RcStr> {
     let ont = parse(body);

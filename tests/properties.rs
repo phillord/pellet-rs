@@ -1,26 +1,20 @@
 //! The property hierarchies (`pellet::classify_properties`) on small ontologies. The expected
 //! answers were checked against Pellet with `gold-standard/properties_crosscheck.sh`.
 
+mod common;
+
+use common::{parse, NS};
 use std::collections::BTreeSet;
 
-use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{Build, RcStr, IRI};
-use horned_owl::ontology::set::SetOntology;
 use pellet::{classify_properties, Error, PropertyHierarchy};
 
-const NS: &str = "http://example.org/t#";
 const OWL: &str = "http://www.w3.org/2002/07/owl#";
 
 /// Pellet fails with a null pointer when asked for a domain in an ontology with no class at all,
 /// so every test ontology declares one.
 fn hierarchy(body: &str) -> PropertyHierarchy<RcStr> {
-    let text = format!("Prefix(:=<{NS}>)\nPrefix(owl:=<{OWL}>)\nOntology(<http://example.org/t>\nDeclaration(Class(:Unrelated))\n{body}\n)");
-    let ontology: SetOntology<RcStr> = ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<RcStr>::new()),
-    )
-    .unwrap()
-    .0;
+    let ontology = parse(&format!("Declaration(Class(:Unrelated))\n{body}"));
     classify_properties(&ontology).unwrap().1
 }
 

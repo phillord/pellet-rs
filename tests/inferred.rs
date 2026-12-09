@@ -1,6 +1,9 @@
 //! Inferred axioms as horned-owl axioms (`ClassHierarchy::inferred_axioms`), and their round
 //! trip through the OWL syntaxes.
 
+mod common;
+
+use common::parse;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -13,16 +16,6 @@ use horned_owl::ontology::set::SetOntology;
 use pellet::{classify, AxiomGenerator, AxiomSelection, ClassHierarchy, Error};
 
 type Axioms = BTreeSet<AnnotatedComponent<RcStr>>;
-
-const PREFIXES: &str = "Prefix(:=<http://example.org/t#>)\n\
-                        Prefix(owl:=<http://www.w3.org/2002/07/owl#>)\n";
-
-fn parse(body: &str) -> SetOntology<RcStr> {
-    let text = format!("{PREFIXES}Ontology(<http://example.org/t>\n{body}\n)");
-    ofn::reader::read(&mut text.as_bytes(), ParserConfiguration::default())
-        .unwrap()
-        .0
-}
 
 /// The axioms written in `body`, [`normalised`].
 fn axioms(body: &str) -> Axioms {

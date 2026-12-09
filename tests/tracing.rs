@@ -17,9 +17,11 @@
 //! A trace that is not `complete` (an untraced path took part) is counted but not checked.
 //! `TRACING_RANDOM=n` runs `n` ontologies per mode instead of the default (500; 15000 per mode passes, TASK-195/198; at 60000 (TASK-253) sroiq, shoiq, data and rules pass, alc and shiq still differ with the caches on at ontologies alc 22384, 29456, 59605 and shiq 23923, reduced in `gold-standard/sat-repros/cache-subsumption-differs-*.ofn` (a subsumption the cached models answer false that the tableau says holds, no inverse roles needed); `TRACING_ONLY=i` runs only ontology index `i` of each mode (to reproduce a failure at a large count; `TRACING_RANDOM` must exceed `i`); with `TRACING_LIST` the skipped ontologies (too slow, or declined by the tableau, with the reason) are printed, the two shoiq ones of TASK-195 were one requeue loop, fixed in TASK-210).
 
+mod common;
+
+use common::parse;
 use std::collections::BTreeSet;
 
-use horned_owl::io::{ofn, ParserConfiguration};
 use horned_owl::model::{Build, MutableOntology, RcStr};
 use horned_owl::ontology::set::SetOntology;
 use pellet::kb::load::{load, source_order};
@@ -29,17 +31,6 @@ use pellet::Error;
 use pellet::{Interruption, Options};
 
 type Ontology = SetOntology<RcStr>;
-
-fn parse(body: &str) -> Ontology {
-    let text =
-        format!("Prefix(:=<http://example.org/t#>)\nPrefix(owl:=<http://www.w3.org/2002/07/owl#>)\nPrefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)\nOntology(<http://example.org/t>\n{body}\n)");
-    ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<RcStr>::new()),
-    )
-    .unwrap()
-    .0
-}
 
 /// An ontology with a query the tableau cannot answer in this time (some random ones have one,
 /// with or without tracing) is skipped. Each query has the whole of it ([`ask`]).
@@ -945,17 +936,7 @@ fn data_and_rules_are_traced() {
 /// questions must give the answer of the tableau without caches and of a tracing run.
 #[test]
 fn a_subsumption_of_an_unsatisfiable_class_holds_without_caches_and_when_tracing() {
-    let path = format!(
-        "{}/gold-standard/sat-repros/cache-subsumption-differs-alc.ofn",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let text = std::fs::read_to_string(path).unwrap();
-    let ontology = ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<RcStr>::new()),
-    )
-    .unwrap()
-    .0;
+    let ontology = common::repro("sat-repros/cache-subsumption-differs-alc");
     // The cached answer depends on what was asked before: try each combination of the earlier
     // questions.
     let answer = |mut k: KnowledgeBase<RcStr>, consistent: bool, satisfiable: bool| {
@@ -990,17 +971,7 @@ fn a_subsumption_of_an_unsatisfiable_class_holds_without_caches_and_when_tracing
 /// The sub-ontology is still checked without caches here, which is what the trace is sufficient for.
 #[test]
 fn a_trace_is_sufficient_for_the_tableau_where_the_caches_differ() {
-    let path = format!(
-        "{}/gold-standard/sat-repros/cache-subsumption-differs-sroiq.ofn",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let text = std::fs::read_to_string(path).unwrap();
-    let ontology = ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<RcStr>::new()),
-    )
-    .unwrap()
-    .0;
+    let ontology = common::repro("sat-repros/cache-subsumption-differs-sroiq");
     let mut traced = kb(&ontology, true);
     let (a, b) = (class_term(&mut traced, "A0"), class_term(&mut traced, "A4"));
     assert!(traced.is_subclass_of(a, b).unwrap());

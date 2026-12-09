@@ -1,24 +1,10 @@
 //! Data ranges and data restrictions through the public reasoner (TASK-70): from ontology text
 //! to an answer, with the tableau's literal nodes and data rules.
 
-use horned_owl::io::{ofn, ParserConfiguration};
-use horned_owl::model::{Build, RcStr};
+mod common;
+
+use common::{parse, NS};
 use pellet::reasoner::{GoldStandardAdapter, Ontology, Reasoner};
-
-const NS: &str = "http://example.org/t#";
-
-fn parse(body: &str) -> Ontology {
-    let text = format!(
-        "Prefix(:=<{NS}>)\nPrefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)\n\
-         Prefix(owl:=<http://www.w3.org/2002/07/owl#>)\nPrefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nOntology(<http://example.org/t>\n{body}\n)"
-    );
-    ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<RcStr>::new()),
-    )
-    .unwrap()
-    .0
-}
 
 fn unsat(body: &str, class: &str) -> bool {
     GoldStandardAdapter::default()
@@ -1107,17 +1093,7 @@ fn owl_real_and_rational() {
 /// `gold-standard/datatype-repros`: where Pellet answers wrongly. The answers here are the
 /// entailed ones; Pellet's are in the comments (see docs/deviations.md).
 fn repro(file: &str) -> Ontology {
-    let path = format!(
-        "{}/gold-standard/datatype-repros/{file}.ofn",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let text = std::fs::read_to_string(path).unwrap();
-    ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<RcStr>::new()),
-    )
-    .unwrap()
-    .0
+    common::repro(&format!("datatype-repros/{file}"))
 }
 
 fn repro_unsat(file: &str, class: &str) -> bool {

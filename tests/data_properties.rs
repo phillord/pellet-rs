@@ -4,21 +4,8 @@
 
 mod common;
 
-use horned_owl::io::{ofn, ParserConfiguration};
-use horned_owl::model::{Build, RcStr};
-use pellet::reasoner::{GoldStandardAdapter, Ontology, Reasoner};
-
-const NS: &str = "http://example.org/t#";
-
-fn parse(body: &str) -> Ontology {
-    let text = format!("Prefix(:=<{NS}>)\nOntology(<http://example.org/t>\n{body}\n)");
-    ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<RcStr>::new()),
-    )
-    .unwrap()
-    .0
-}
+use common::{parse, NS};
+use pellet::reasoner::{GoldStandardAdapter, Reasoner};
 
 fn unsat(body: &str, class: &str) -> bool {
     GoldStandardAdapter::default()
@@ -73,18 +60,8 @@ fn disjoint_minimums(n: usize, values: usize) -> bool {
         "SubClassOf(:A DataMinCardinality({n} :p {range})) \
          SubClassOf(:A DataMinCardinality({n} :q {range})) DisjointDataProperties(:p :q)"
     );
-    let text = format!(
-        "Prefix(:=<{NS}>)\nPrefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)\n\
-         Ontology(<http://example.org/t>\n{body}\n)"
-    );
-    let o = ofn::reader::read(
-        &mut text.as_bytes(),
-        ParserConfiguration::new(Build::<RcStr>::new()),
-    )
-    .unwrap()
-    .0;
     GoldStandardAdapter::default()
-        .is_unsatisfiable(&o, &format!("{NS}A"))
+        .is_unsatisfiable(&parse(&body), &format!("{NS}A"))
         .unwrap()
 }
 
