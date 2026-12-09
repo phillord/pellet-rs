@@ -171,13 +171,16 @@ pub struct KnowledgeBase<A: ForIRI> {
     /// `inverses` module), which changes no answer. Off with the environment variable
     /// `PELLET_KEEP_INVERSES` (for comparing the two), and once a query observes one.
     pub drop_inverses: bool,
+    /// Whether the chain-implied axioms for chains that no edges can walk are left out (see the
+    /// `chain_implied` module), which changes no answer. Off once a query needs one.
+    narrow_chain_implied: bool,
 }
 
 /// What the tableau needs besides the terms, built from the axioms once per KB state.
 #[derive(Debug)]
 pub(crate) struct Prepared {
     /// Number of TBox and role axioms this was built from.
-    stamp: [usize; 4],
+    stamp: [usize; 5],
     /// [`KnowledgeBase::blocking_flags`] when built.
     blocking_flags: (bool, bool),
     pub(crate) unfolder: Unfolder,
@@ -197,8 +200,10 @@ pub(crate) struct Prepared {
     expressivity: Option<Expressivity>,
     /// The roles the left out inverse axioms would add pairs to, empty if none is left out.
     pub(crate) grown: BTreeSet<RoleId>,
-    /// The ABox the inverse axioms were left out for: more assertions can observe them.
-    grown_for: AboxStamp,
+    /// [`chain_implied::Implied::dormant`].
+    dormant: BTreeSet<RoleId>,
+    /// The ABox that `grown` and `dormant` were found for: more assertions can change them.
+    built_for: AboxStamp,
     /// A model of the ABox, once asked for (see [`model::AboxModel`]).
     abox_model: Option<(AboxStamp, Option<Arc<model::AboxModel>>)>,
     /// What [`KnowledgeBase::unlinked_abox`] found.
@@ -252,6 +257,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             lazy_domains_min: Self::LAZY_DOMAINS_MIN,
             chain_implied: std::env::var_os("PELLET_NO_CHAIN_IMPLIED").is_none(),
             drop_inverses: std::env::var_os("PELLET_KEEP_INVERSES").is_none(),
+            narrow_chain_implied: true,
         }
     }
 
@@ -510,7 +516,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
     }
 
     /// The unfolding TBox and role box for the axioms as they stand, built once and reused until
-    /// the axiom counts or the roles change (both only grow; a query can name a new role, which
+    /// the axiom counts or the roles change (all only grow; a query can name a new role, which
     /// may be a data role).
     pub(crate) fn ensure_prepared(&mut self) {
         let stamp = [
@@ -518,6 +524,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
             self.rbox.len(),
             self.role_count(),
             self.data_roles.len(),
+            self.rules.usable().len(),
         ];
         // A query can also bring the first inverse role or number restriction, with which the
         // lazy rules are not safe.
@@ -526,7 +533,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         let stale = |p: &Prepared| {
             p.stamp != stamp
                 || !p.roles.lazy_rules().is_empty() && p.blocking_flags != flags
-                || !p.grown.is_empty() && p.grown_for != abox
+                || !(p.grown.is_empty() && p.dormant.is_empty()) && p.built_for != abox
         };
         if self.prepared.as_ref().is_none_or(stale) {
             let tracing = self.tracing();
@@ -550,19 +557,19 @@ impl<A: ForIRI> KnowledgeBase<A> {
             // The domains and ranges of chain-implied edges, as general axioms (see
             // `chain_implied`). Each rests on role axioms only, so a trace names all of them.
             let implied = if self.chain_implied {
-                chain_implied::axioms(&mut self.terms, &simple)
+                self.chain_implied_axioms(&simple)
             } else {
-                Vec::new()
+                Default::default()
             };
             if crate::prof::is_on() {
-                eprintln!("chain-implied axioms: {}", implied.len());
+                eprintln!("chain-implied axioms: {}", implied.axioms.len());
             }
             let mut with_implied = None;
             let mut why = Origins::whys(
                 &self.origins.tbox,
                 if tracing { self.tbox.len() } else { 0 },
             );
-            let added: Vec<_> = implied.into_iter().chain(universals).collect();
+            let added: Vec<_> = implied.axioms.into_iter().chain(universals).collect();
             if !added.is_empty() {
                 let mut tbox = self.tbox.clone();
                 let all_role_axioms = (0..self.rbox.len()).fold(DepSet::empty(), |all, i| {
@@ -598,8 +605,28 @@ impl<A: ForIRI> KnowledgeBase<A> {
                 unlinked: None,
                 inconsistency: None,
                 grown,
-                grown_for: self.abox_stamp(),
+                dormant: implied.dormant,
+                built_for: self.abox_stamp(),
             });
+        }
+    }
+
+    /// Before a query that holds each of `classes` of some node (`positive`) or denies it:
+    /// prepare the knowledge base again if it needs an inverse axiom or a chain-implied axiom
+    /// that was left out. The knowledge base must be prepared.
+    fn prepare_for_query(&mut self, classes: &[(TermId, bool)]) {
+        let Some(p) = self.prepared.as_ref() else {
+            return;
+        };
+        let inverses = self.reads_negatively(classes, &p.grown);
+        let chains = classes
+            .iter()
+            .any(|&(c, _)| self.terms.restricts_any(c, &p.dormant));
+        if inverses || chains {
+            self.drop_inverses &= !inverses;
+            self.narrow_chain_implied &= !chains;
+            self.prepared = None;
+            self.ensure_prepared();
         }
     }
 
@@ -632,7 +659,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         self.check_rules_supported()?;
         self.ensure_prepared();
         let c = self.terms.nnf(c);
-        self.keep_inverses_for(&[(c, true)]);
+        self.prepare_for_query(&[(c, true)]);
         if c != self.terms.top() && self.tbox_has_no_model()? {
             return Ok((false, None));
         }
@@ -817,7 +844,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         if sub == sup {
             return Ok(true);
         }
-        self.keep_inverses_for(&[(sub, true), (sup, false)]);
+        self.prepare_for_query(&[(sub, true), (sup, false)]);
         // A TBox without a model: the cache has taken whole concepts for `Top`, so it must not
         // answer (Pellet's `isSubClassOf` starts with `ensureConsistency`; here everything holds).
         if self.tbox_has_no_model()? {
@@ -877,7 +904,7 @@ impl<A: ForIRI> KnowledgeBase<A> {
         if !extra.is_empty() {
             self.ensure_prepared();
             let held: Vec<_> = extra.iter().map(|&(_, c)| (c, true)).collect();
-            self.keep_inverses_for(&held);
+            self.prepare_for_query(&held);
         }
         if self.needs_abox_tableau(&extra.iter().map(|&(_, c)| c).collect::<Vec<_>>()) {
             return self.is_consistent_tableau(&extra);
@@ -1303,6 +1330,42 @@ mod tests {
         kb.chain_implied = false;
         kb.prepared = None;
         assert_eq!(kb.is_subclass_of(a, c), Ok(false));
+    }
+
+    /// A chain-implied axiom is left out while its chain can have no edges (TASK-308), and comes
+    /// back when a query or a new assertion brings them.
+    #[test]
+    fn chain_implied_axioms_wait_for_edges() {
+        let build = Build::<ArcStr>::new();
+        for by_query in [true, false] {
+            let (mut kb, [a, b, c]) = abc();
+            let r = RoleExpr::Named(kb.role(&build.iri("http://e.org/r")));
+            let s = RoleExpr::Named(kb.role(&build.iri("http://e.org/s")));
+            kb.rbox.add(RoleAxiom::SubRoleChain {
+                chain: vec![r, r],
+                sup: s,
+            });
+            kb.rbox.add(RoleAxiom::Domain { role: s, class: c });
+            assert_eq!(kb.is_subclass_of(a, b), Ok(true));
+            let left_out =
+                |kb: &KnowledgeBase<ArcStr>| !kb.prepared.as_ref().unwrap().dormant.is_empty();
+            assert!(left_out(&kb));
+            if by_query {
+                let r_b = kb.terms.some(r, b);
+                let r_r_b = kb.terms.some(r, r_b);
+                assert_eq!(kb.is_subclass_of(r_r_b, c), Ok(true));
+            } else {
+                let [i, j, k] = ["i", "j", "k"].map(|n| {
+                    let name = build.named_individual(format!("e:{n}"));
+                    kb.individual(&Individual::Named(name))
+                });
+                for (from, to) in [(i, j), (j, k)] {
+                    kb.abox.add(Assertion::Role { role: r, from, to });
+                }
+                assert_eq!(kb.is_instance_of(i, c), Ok(true));
+            }
+            assert!(!left_out(&kb));
+        }
     }
 
     /// A domain `some(r, B) subClassOf C` waits for `B` to arrive at a neighbour instead of going

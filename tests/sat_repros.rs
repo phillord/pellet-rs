@@ -6,6 +6,7 @@ mod common;
 use horned_owl::model::RcStr;
 use pellet::kb::load::load;
 use pellet::reasoner::{GoldStandardAdapter, Reasoner};
+use pellet::terms::RoleExpr;
 
 /// Answer of `consistent`, or None if it takes longer than `limit` (a search that does not end
 /// must not hang the test run; the worker thread is left behind).
@@ -871,12 +872,20 @@ fn a_negated_maximum_over_one_nominal_makes_the_ontology_inconsistent() {
 /// TASK-208 (forced-580). Closing the role box under its chains (`r0 o r2 <= r0` with
 /// `r0 o r0 o r0 <= r1 <= r2`, not regular) made ever longer chains and ran out of memory (4 GB)
 /// before the term count limit; the tableau now declines it by the total length as well. Pellet
-/// answers consistent.
+/// answers consistent, and so do we while nothing can have an edge (TASK-308); a query that can
+/// brings in the restriction over the chains.
 #[test]
 fn a_chain_closure_that_only_grows_longer_is_declined_not_out_of_memory() {
-    assert!(load_kb("chain-closure-not-regular-memory.ofn")
-        .is_consistent()
-        .is_err());
+    let mut kb = load_kb("chain-closure-not-regular-memory.ofn");
+    assert_eq!(kb.is_consistent(), Ok(true));
+    let r0 = kb
+        .roles()
+        .find(|(_, iri)| iri.to_string().ends_with("#r0"))
+        .map(|(id, _)| RoleExpr::Named(id))
+        .unwrap();
+    let top = kb.terms.top();
+    let some = kb.terms.some(r0, top);
+    assert!(kb.is_satisfiable(some).is_err());
 }
 
 /// TASK-224. `min 53` over the integers 1..52 (or 53 values over 52 strings) made the datatype

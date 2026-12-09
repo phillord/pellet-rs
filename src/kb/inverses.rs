@@ -32,7 +32,7 @@
 //! Satisfiability and subsumption of classes, consistency, instance tests and realisation are
 //! therefore unchanged. A query that reads a grown role negatively (a class expression with a
 //! universal over it, or `p(a, b)`, whose refutation is `a : all(p, not {b})`) is not covered:
-//! [`KnowledgeBase::keep_inverses_for`] prepares the knowledge base again with every axiom
+//! [`KnowledgeBase::prepare_for_query`] prepares the knowledge base again with every axiom
 //! before it is answered. Property hierarchies come from the asserted axioms, and a tracing run
 //! (which must name the axioms behind what it finds) leaves none out.
 
@@ -276,25 +276,21 @@ impl<A: ForIRI> KnowledgeBase<A> {
         (observed.roles, universals)
     }
 
-    /// Before a query that holds each of `classes` of some node (`positive`) or denies it: if one
-    /// reads negatively a role that an axiom left out would add pairs to, prepare the knowledge
-    /// base again with every inverse axiom. The knowledge base must be prepared.
-    pub(super) fn keep_inverses_for(&mut self, classes: &[(TermId, bool)]) {
-        let Some(prepared) = self.prepared.as_ref() else {
-            return;
-        };
-        if prepared.grown.is_empty() {
-            return;
+    /// Whether a query that holds each of `classes` of some node (`positive`) or denies it reads
+    /// negatively one of `grown`, the roles that a left out axiom would add pairs to.
+    pub(super) fn reads_negatively(
+        &self,
+        classes: &[(TermId, bool)],
+        grown: &BTreeSet<RoleId>,
+    ) -> bool {
+        if grown.is_empty() {
+            return false;
         }
         let mut observed = Observed::default();
         for &(c, positive) in classes {
             observed.class(&self.terms, c, positive);
         }
-        if !observed.roles.is_disjoint(&prepared.grown) {
-            self.drop_inverses = false;
-            self.prepared = None;
-            self.ensure_prepared();
-        }
+        !observed.roles.is_disjoint(grown)
     }
 }
 

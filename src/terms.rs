@@ -24,6 +24,7 @@
 //! to the enum and does not change existing ids.
 
 use rustc_hash::FxHashMap as HashMap;
+use std::collections::BTreeSet;
 
 /// Id of a named class, assigned by the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -503,6 +504,29 @@ impl Terms {
             | Term::Min(_, _, c)
             | Term::Max(_, _, c) => self.mentions_nominal(*c),
             Term::And(cs) | Term::Or(cs) => cs.iter().any(|&c| self.mentions_nominal(c)),
+            _ => false,
+        }
+    }
+
+    /// The role of every restriction in the arena. Not those of an [`Term::AllChain`], which the
+    /// tableau derives and which neither makes an edge nor is ever negated.
+    pub(crate) fn restriction_roles(&self) -> impl Iterator<Item = RoleExpr> + '_ {
+        self.terms.iter().filter_map(|t| match t {
+            Term::Some(r, _) | Term::All(r, _) | Term::SelfRestriction(r) => Some(*r),
+            Term::Min(_, r, _) | Term::Max(_, r, _) => Some(*r),
+            _ => None,
+        })
+    }
+
+    /// Is there a restriction over one of `roles`, or its inverse, anywhere in `t`?
+    pub(crate) fn restricts_any(&self, t: TermId, roles: &BTreeSet<RoleId>) -> bool {
+        let among = |r: &RoleExpr| roles.contains(&r.role());
+        match self.get(t) {
+            Term::Some(r, c) | Term::All(r, c) => among(r) || self.restricts_any(*c, roles),
+            Term::Min(_, r, c) | Term::Max(_, r, c) => among(r) || self.restricts_any(*c, roles),
+            Term::SelfRestriction(r) => among(r),
+            Term::Not(c) | Term::AllChain(_, c) => self.restricts_any(*c, roles),
+            Term::And(cs) | Term::Or(cs) => cs.iter().any(|&c| self.restricts_any(c, roles)),
             _ => false,
         }
     }
