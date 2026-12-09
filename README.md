@@ -12,9 +12,9 @@ hierarchies, inverses, domains and ranges) and `pellet::explain`. The `pellet-rs
 has `classify`, `realize`, `consistency`, `individuals`, `properties`, `explain`,
 `expressivity` and `axioms` (which reports loaded, ignored and unsupported axioms).
 
-What it does not handle is declined, not answered: for example SWRL rules with data
-property, data range or built-in atoms, datatypes it does not know, some uses of
-`owl:topDataProperty` and role chains that are not regular. An answer can still carry
+What it does not handle is declined, not answered: for example SWRL rules with a data
+property atom over a variable value, data range or built-in atoms, datatypes it does not
+know, some uses of `owl:topDataProperty` and role chains that are not regular. An answer can still carry
 warnings that it is incomplete (`docs/api.md`). Differences from Pellet are listed in
 `docs/deviations.md`.
 

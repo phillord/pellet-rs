@@ -282,3 +282,13 @@ fn finite_key_values_left_out_for_their_number_are_a_warning() {
     );
     assert_eq!(GoldStandardAdapter::default().is_consistent(&o), Ok(true));
 }
+
+#[test]
+fn a_key_sees_a_value_that_only_a_rule_head_gives() {
+    let o = parse_body(
+        "HasKey(:K () (:p)) ClassAssertion(:K :a) ClassAssertion(:K :b) \
+         DifferentIndividuals(:a :b) \
+         DLSafeRule(Body(ClassAtom(:K Variable(:x))) Head(DataPropertyAtom(:p Variable(:x) \"v\")))",
+    );
+    assert_eq!(GoldStandardAdapter::default().is_consistent(&o), Ok(false));
+}

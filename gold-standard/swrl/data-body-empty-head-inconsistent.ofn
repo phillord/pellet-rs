@@ -1,0 +1,8 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/t>
+ClassAssertion(:C :a)
+DataPropertyAssertion(:d :a "x")
+DLSafeRule(Body(ClassAtom(:C Variable(:x)) DataPropertyAtom(:d Variable(:x) "x")) Head())
+)

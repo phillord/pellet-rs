@@ -1,0 +1,8 @@
+Prefix(:=<http://example.org/t#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/t>
+ClassAssertion(:B :a)
+FunctionalDataProperty(:d)
+DataPropertyAssertion(:d :a "x")
+DLSafeRule(Body(ClassAtom(:B Variable(:x))) Head(DataPropertyAtom(:d Variable(:x) "y")))
+)

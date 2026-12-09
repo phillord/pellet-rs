@@ -11,10 +11,10 @@
 //! no logical content, deliberately ignored. Nothing is dropped silently.
 
 use horned_owl::model::{
-    AnnotatedComponent, Atom as SwrlAtom, ClassExpression, Component, ComponentKind, DataProperty,
-    DataRange, DeclareClass, DeclareDataProperty, DeclareNamedIndividual, DeclareObjectProperty,
-    ForIRI, IArgument, Individual, Kinded, Literal as OwlLiteral, ObjectPropertyExpression,
-    Ontology, PropertyExpression, SubObjectPropertyExpression, IRI,
+    AnnotatedComponent, Atom as SwrlAtom, ClassExpression, Component, ComponentKind, DArgument,
+    DataProperty, DataRange, DeclareClass, DeclareDataProperty, DeclareNamedIndividual,
+    DeclareObjectProperty, ForIRI, IArgument, Individual, Kinded, Literal as OwlLiteral,
+    ObjectPropertyExpression, Ontology, PropertyExpression, SubObjectPropertyExpression, IRI,
 };
 
 use std::collections::{HashMap, HashSet};
@@ -683,7 +683,7 @@ impl<A: ForIRI> Loader<A> {
 
     /// `HasKey(C p1 .. pn)` as Pellet's `KnowledgeBase.addKey` makes it: the DL-safe rule
     /// `C(x), C(y), p1(x, z1), p1(y, z1), .. -> sameAs(x, y)`, so keys apply to named
-    /// individuals only. The rule engine has no data atoms, so a data property in the key is
+    /// individuals only. The rule engine has no data variables, so a data property in the key is
     /// put off until every assertion is loaded ([`Self::expand_data_key`]).
     fn has_key(&mut self, ce: &ClassExpression<A>, properties: &[PropertyExpression<A>]) {
         let class = match self.class_expression(ce) {
@@ -966,9 +966,28 @@ impl<A: ForIRI> Loader<A> {
             SwrlAtom::DifferentIndividualsAtom(a, b) => {
                 Atom::Different(arg(a, &mut self.kb), arg(b, &mut self.kb))
             }
-            SwrlAtom::DataPropertyAtom { .. } => {
-                return Err("data property atoms need the datatype reasoner in rules".into())
-            }
+            // `p(x, "v")` says what the class atom `DataHasValue(p "v")(x)` does. horned-owl types
+            // the subject as a data argument too, so it can only be a variable here.
+            SwrlAtom::DataPropertyAtom { pred, args } => match args {
+                (DArgument::Variable(x), DArgument::Literal(value)) => {
+                    let class = self.class_expression(&ClassExpression::DataHasValue {
+                        dp: pred.clone(),
+                        l: value.clone(),
+                    })?;
+                    Atom::Class {
+                        class,
+                        arg: arg(&IArgument::Variable(x.clone()), &mut self.kb),
+                    }
+                }
+                (DArgument::Literal(_), _) => {
+                    return Err("a data property atom has a literal as its subject".into())
+                }
+                (_, DArgument::Variable(_)) => {
+                    return Err(
+                        "data property atoms with a variable value are not supported".into(),
+                    )
+                }
+            },
             SwrlAtom::DataRangeAtom { .. } => {
                 return Err("data range atoms need the datatype reasoner in rules".into())
             }
