@@ -7,7 +7,7 @@ use crate::expressivity::Expressivity;
 use crate::kb::abox::{AboxStamp, Assertion, Assertions};
 use crate::kb::rbox::RoleBox;
 use crate::kb::Origins;
-use crate::options::Control;
+use crate::options::{Control, Ticker};
 use crate::rules::{DataKey, Rule};
 use crate::tableau::branch::{Branch, DisjunctStats};
 use crate::tableau::cache::{key_of, CachedNode, ConceptCache, Safety};
@@ -413,7 +413,8 @@ fn run_on(
                 individuals.count,
                 individuals.existence_whys(),
             );
-            load_individuals(&mut completion, individuals, &classes);
+            // A run stopped here is reported by `complete`.
+            let _ = load_individuals(&mut completion, individuals, &classes);
         }
         root
     };
@@ -499,21 +500,27 @@ fn prepare_individuals(
 
 /// Make the asserted individuals nodes of the graph (Pellet `CompletionStrategy.initialize`
 /// over the ABox): the ones asserted the same are merged, then differences, classes and roles
-/// are added to the nodes that stand for them.
+/// are added to the nodes that stand for them. `None` if the run was stopped part way: the
+/// differences alone grow with the square of the individuals told apart.
 fn load_individuals(
     c: &mut Completion<'_>,
     individuals: &Individuals<'_>,
     classes: &[(IndividualId, TermId, DepSet)],
-) {
-    let node = |c: &mut Completion<'_>, i| c.individual_representative(i);
+) -> Option<()> {
+    let mut ticker = Ticker::default();
+    // Every step of every loop below looks up a node, so this is where the run is stopped.
+    let mut node = |c: &mut Completion<'_>, i| {
+        let (node, ds) = c.individual_representative(i);
+        (!c.is_interrupted(node, &mut ticker)).then_some((node, ds))
+    };
     // Each assertion depends on its own ontology axiom when tracing, on nothing otherwise.
     let why = |i: usize| DepSet::independent().union(&individuals.assertion_why(i));
     for i in 0..individuals.count {
-        node(c, IndividualId(i as u32));
+        node(c, IndividualId(i as u32))?;
     }
     for (i, a) in individuals.assertions.iter().enumerate() {
         if let Assertion::Same(x, y) = a {
-            let ((x, x_ds), (y, y_ds)) = (node(c, *x), node(c, *y));
+            let ((x, x_ds), (y, y_ds)) = (node(c, *x)?, node(c, *y)?);
             c.merge_to(x, y, why(i).union(&x_ds).union(&y_ds));
         }
     }
@@ -522,18 +529,18 @@ fn load_individuals(
             Assertion::Different(members) => {
                 for (k, &x) in members.iter().enumerate() {
                     for &y in &members[k + 1..] {
-                        let ((x, x_ds), (y, y_ds)) = (node(c, x), node(c, y));
+                        let ((x, x_ds), (y, y_ds)) = (node(c, x)?, node(c, y)?);
                         c.graph_mut()
                             .set_different(x, y, why(i).union(&x_ds).union(&y_ds));
                     }
                 }
             }
             Assertion::Role { role, from, to } => {
-                let ((from, from_ds), (to, to_ds)) = (node(c, *from), node(c, *to));
+                let ((from, from_ds), (to, to_ds)) = (node(c, *from)?, node(c, *to)?);
                 c.add_edge(from, *role, to, why(i).union(&from_ds).union(&to_ds));
             }
             Assertion::Data { role, from, value } => {
-                let (from, from_ds) = node(c, *from);
+                let (from, from_ds) = node(c, *from)?;
                 if let Some(literal) = c.valued_literal(*value, from) {
                     c.add_edge(from, *role, literal, why(i).union(&from_ds));
                 }
@@ -542,13 +549,14 @@ fn load_individuals(
         }
     }
     for (i, class, class_why) in classes {
-        let (n, n_ds) = node(c, *i);
+        let (n, n_ds) = node(c, *i)?;
         c.add_type(
             n,
             *class,
             DepSet::independent().union(class_why).union(&n_ds),
         );
     }
+    Some(())
 }
 
 #[cfg(test)]
@@ -556,9 +564,12 @@ mod trace_tests;
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::kb::abox::Assertions;
     use crate::kb::rbox::RoleAxioms;
+    use crate::options::{Interruption, Options};
     use crate::tbox::Axiom;
     use crate::terms::{ClassId, IndividualId, RoleExpr, RoleId, Term};
 
@@ -1404,6 +1415,47 @@ mod tests {
             &different,
             Some(two_values)
         ));
+    }
+
+    /// A run whose time is up stops among the differences of the individuals, long before they
+    /// are all in the graph (TASK-324).
+    #[test]
+    fn a_stopped_run_does_not_finish_loading_the_individuals() {
+        const COUNT: usize = 200;
+        let mut f = Fx::new();
+        let (u, absorbed) = Unfolder::from_axioms(&mut f.t, &f.axioms, None);
+        let roles = RoleBox::prepare(&RoleAxioms::default(), 5);
+        let mut abox = Assertions::default();
+        let members = (0..COUNT).map(|i| IndividualId(i as u32)).collect();
+        abox.add(Assertion::Different(members));
+        let individuals = Individuals {
+            count: COUNT,
+            assertions: &abox,
+            absorbed: &[],
+            absorbed_why: &[],
+            extra: &[],
+            rules: &[],
+            data_keys: &[],
+            origins: None,
+        };
+        let classes = prepare_individuals(&mut f.t, &roles, Some(&individuals), true);
+        let control = Control::new(Options {
+            timeout: Some(Duration::ZERO),
+            ..Options::default()
+        });
+        let ex = worst_case();
+        let mut completion =
+            Completion::new(&ex, Graph::default(), &f.t, &u, &roles, &absorbed.ranges)
+                .with_control(&control);
+        let loaded = load_individuals(&mut completion, &individuals, &classes);
+        assert_eq!(loaded, None);
+        let graph = completion.graph();
+        let differences: usize = graph.node_ids().map(|n| graph.differents(n).count()).sum();
+        assert!(differences < 2 * Ticker::EVERY as usize, "{differences}");
+        assert_eq!(
+            completion.complete(),
+            Err(Error::Interrupted(Interruption::TimedOut))
+        );
     }
 
     #[test]
