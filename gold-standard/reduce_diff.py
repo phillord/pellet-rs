@@ -5,7 +5,7 @@ usage: reduce_diff.py OLD_SAT_DUMP NEW_SAT_DUMP FILE.ofn OUT.ofn
 FILE.ofn has one axiom per line (random_alc.py writes them so). Axioms are dropped one at a time for
 as long as the two builds' outputs still differ; the Prefix, Ontology and Declaration lines stay.
 Prints the remaining axioms and writes the ontology to OUT.ofn. Every run is capped like those of
-old_new_crosscheck.sh (4 GB, no swap, 10 s); set PELLET_LAZY_DOMAINS_MIN in the environment as
+`option_crosscheck.py old-new` (4 GB, no swap, 10 s); set PELLET_LAZY_DOMAINS_MIN in the environment as
 there. A run that fails or times out counts as an output of its own.
 """
 import subprocess

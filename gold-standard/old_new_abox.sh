@@ -1,6 +1,6 @@
 #!/bin/bash
 # Usage: gold-standard/old_new_abox.sh OLD_PELLET_RS NEW_PELLET_RS MODE COUNT SEED MAX_AXIOMS [WORKDIR]
-# Like old_new_crosscheck.sh, for the individual queries (TASK-166): writes COUNT random ontologies
+# Like `option_crosscheck.py old-new`, for the individual queries (TASK-166): writes COUNT random ontologies
 # with random_alc.py (MODE, SEED, MAX_AXIOMS as there; an individual mode such as shoiq, merge,
 # data or dataf), runs `pellet-rs individuals --tsv` of both builds on each, and prints DIFF for each
 # ontology where the output or the exit code differs (copied to WORKDIR). A file the old build does not

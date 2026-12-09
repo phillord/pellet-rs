@@ -125,7 +125,7 @@ fn blocking_counts_a_functional_role_as_a_maximum_restriction() {
     assert!(kb.is_subclass_of(a4, a2).unwrap());
 }
 
-/// TASK-217, found by `gold-standard/cache_crosscheck.sh shi` (cached against uncached). `r0` and
+/// TASK-217, found by `option_crosscheck.py cache` on `shi` files. `r0` and
 /// `r1` are inverse, `r1` is symmetric and transitive, so `C1 = all(r0, not(C1))` in a child sends
 /// `all(r0, not(C1))` up to its parent, which sends it on to the child again and clashes. The
 /// cache safety check looked only at the parent having the filler and took the cached model of
@@ -139,7 +139,7 @@ fn cache_safety_sees_a_universal_go_up_over_a_transitive_role() {
     assert_eq!(unsat_classes_of(kb), ["C0", "C3"]);
 }
 
-/// TASK-217, found by `gold-standard/cache_crosscheck.sh chaindr`. The only inverse is a step of a
+/// TASK-217, found by `option_crosscheck.py cache` on `chaindr` files. The only inverse is a step of a
 /// chain (`r1- o r1 o r1- <= r2`), which the expressivity does not count, so the cache safety
 /// check was off: the cached model of `C1 = not(C2 or C0)` (which has `all(r2, ..)`) was used
 /// below `r1`, where the chain gives it an `r2`-edge back to its parent. `C2` was called
@@ -763,7 +763,7 @@ fn lazy_domain_does_not_cache_a_clash_of_the_neighbours() {
 }
 
 /// TASK-217. Is the lazy-domain exclusion in `forget_cached_nodes` still needed after TASK-215? Yes:
-/// with it taken out, cached against uncached differs on this ontology (`cache_crosscheck.sh alc`
+/// with it taken out, cached against uncached differs on this ontology (`option_crosscheck.py cache`, `alc` files
 /// with `PELLET_LAZY_DOMAINS_MIN=1`, seed 312): `C3` came out satisfiable. Pellet: `C0` and `C3`
 /// unsatisfiable.
 #[test]

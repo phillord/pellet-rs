@@ -11,7 +11,7 @@ sub-roles. MODE `lazy` (default) adds inverses (InverseObjectProperties, ObjectI
 SymmetricObjectProperty); `lazyn` has number restrictions and functional roles instead (the lazy
 rules are off with both); `lazyo` is `lazy` with nominals, individuals and assertions.
 
-Compare with gold-standard/lazy_crosscheck.sh (lazy against eager and uncached), or with Pellet:
+Compare with `option_crosscheck.py lazy` (lazy against eager and uncached), or with Pellet:
 `PELLET_LAZY_DOMAINS_MIN=1 SAT_DUMP_SUBS=1 gold-standard/sat_crosscheck.sh OUTDIR`.
 """
 import os
